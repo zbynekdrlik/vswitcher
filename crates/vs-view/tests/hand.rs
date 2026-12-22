@@ -1,0 +1,149 @@
+//! What clicks, buttons and keys ask vswitcher for.
+
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use vs_api::{CgLayer, CgPhase, Command, State, TransitionKind};
+use vs_core::Switcher;
+use vs_view::{Action, DOUBLE_CLICK, Hand, Key};
+
+fn state() -> State {
+    let setup = vs_desk::strih("test", "0.0.0");
+    Switcher::new(setup).unwrap().state()
+}
+
+fn json(command: Option<Command>) -> Value {
+    serde_json::to_value(command).unwrap()
+}
+
+fn preview(source: &str) -> Value {
+    json!({"name": "preview", "args": {"source": source}})
+}
+
+fn cut_to(source: &str) -> Value {
+    json!({"name": "program", "args": {"source": source, "kind": "cut"}})
+}
+
+#[test]
+fn a_click_is_preview_and_a_double_click_is_program() {
+    let (state, start) = (state(), Instant::now());
+    let mut hand = Hand::default();
+    let mut click = |field, source: &str, ms| {
+        let now = start + Duration::from_millis(ms);
+        json(hand.field(field, &source.into(), &state, now))
+    };
+    assert_eq!(click(4, "cam3", 0), preview("cam3"));
+    assert_eq!(click(4, "cam3", 300), cut_to("cam3"));
+    // The third click starts anew.
+    assert_eq!(click(4, "cam3", 400), preview("cam3"));
+    // Too late for a double click, but it can be the first of the next one.
+    assert_eq!(click(4, "cam3", 701), preview("cam3"));
+    assert_eq!(click(4, "cam3", 900), cut_to("cam3"));
+    // Two fields are not a double click, also when they show the same.
+    assert_eq!(click(4, "cam3", 2000), preview("cam3"));
+    assert_eq!(click(5, "cam4", 2100), preview("cam4"));
+    assert_eq!(click(9, "cam4", 2200), preview("cam4"));
+    // Every source can go to program, not only a camera.
+    assert_eq!(click(3, "bible", 3000), preview("bible"));
+    assert_eq!(click(3, "bible", 3100), cut_to("bible"));
+    // What always shows the preview or the program is no source.
+    for (field, source) in [(0, "preview"), (1, "program"), (14, "grading"), (13, "cg")] {
+        assert_eq!(click(field, source, 5000), Value::Null, "{source}");
+    }
+    assert_eq!(DOUBLE_CLICK, Duration::from_millis(300));
+}
+
+#[test]
+fn a_button_between_two_clicks_makes_them_two() {
+    let (state, now) = (state(), Instant::now());
+    let mut hand = Hand::default();
+    let take = Action::Take(TransitionKind::Cut);
+    let camera = Key::Camera {
+        number: 1,
+        program: false,
+    };
+    type Between<'a> = &'a dyn Fn(&mut Hand) -> Option<Command>;
+    let between: [Between; 2] = [&|h| h.action(take, &state), &|h| h.key(camera, &state)];
+    for between in between {
+        assert_eq!(
+            json(hand.field(2, &"cam1".into(), &state, now)),
+            preview("cam1")
+        );
+        assert!(between(&mut hand).is_some());
+        assert_eq!(
+            json(hand.field(2, &"cam1".into(), &state, now)),
+            preview("cam1")
+        );
+        assert_eq!(
+            json(hand.field(2, &"cam1".into(), &state, now)),
+            cut_to("cam1")
+        );
+    }
+}
+
+#[test]
+fn buttons_ask_for_what_the_operator_does_not_have() {
+    let mut state = state();
+    let mut hand = Hand::default();
+    for (phase, wanted) in [
+        (CgPhase::Off, true),
+        (CgPhase::FadingOut, true),
+        (CgPhase::On, false),
+        (CgPhase::FadingIn, false),
+    ] {
+        state.cg.get_mut(&CgLayer::SpProgram).unwrap().state = phase;
+        let command = hand.action(Action::Cg(CgLayer::SpProgram), &state);
+        let args = json!({"layer": "sp-program", "on": wanted});
+        assert_eq!(json(command), json!({"name": "cg", "args": args}));
+    }
+    for (kind, word) in [(TransitionKind::Cut, "cut"), (TransitionKind::Fade, "fade")] {
+        let command = hand.action(Action::Take(kind), &state);
+        assert_eq!(
+            json(command),
+            json!({"name": "take", "args": {"kind": word}})
+        );
+    }
+    state.cg.clear();
+    let command = hand.action(Action::Cg(CgLayer::Presenter), &state);
+    assert_eq!(command, None);
+}
+
+#[test]
+fn a_camera_for_moderatori_is_chosen_by_a_click() {
+    let (state, now) = (state(), Instant::now());
+    let mut hand = Hand::default();
+    assert_eq!(hand.action(Action::ChooseModeratori, &state), None);
+    assert!(hand.is_choosing());
+    // Only a camera can be in it.
+    assert_eq!(hand.field(3, &"bible".into(), &state, now), None);
+    assert!(hand.is_choosing());
+    let command = hand.field(6, &"cam5".into(), &state, now);
+    let wanted = json!({"name": "moderatori", "args": {"camera": "cam5"}});
+    assert_eq!(json(command), wanted);
+    assert!(!hand.is_choosing());
+    // The next click is a click again, and not the second one of a double click.
+    let command = hand.field(6, &"cam5".into(), &state, now);
+    assert_eq!(json(command), preview("cam5"));
+
+    for end in [Key::Action(Action::ChooseModeratori), Key::Cancel] {
+        assert_eq!(
+            hand.key(Key::Action(Action::ChooseModeratori), &state),
+            None
+        );
+        assert!(hand.is_choosing());
+        assert_eq!(hand.key(end, &state), None);
+        assert!(!hand.is_choosing(), "{end:?}");
+    }
+}
+
+#[test]
+fn a_number_is_a_camera() {
+    let state = state();
+    let mut hand = Hand::default();
+    let mut key = |number, program| json(hand.key(Key::Camera { number, program }, &state));
+    assert_eq!(key(1, false), preview("cam1"));
+    assert_eq!(key(7, false), preview("cam7"));
+    assert_eq!(key(7, true), cut_to("cam7"));
+    assert_eq!(key(0, true), Value::Null);
+    assert_eq!(key(8, true), Value::Null, "there are seven");
+}

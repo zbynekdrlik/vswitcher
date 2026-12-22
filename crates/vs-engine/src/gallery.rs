@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use tracing::{info, warn};
 use vs_api::{Layout, SourceId, State, ViewId};
 use vs_gpu::{Error, Field, Inputs, Kept, Overlay, Plan, Scene, Size, Views, ViewsSetup};
-use vs_look::{Face, Fill, Painter, Spot, faces, spots};
+use vs_look::{Face, Fill, Spot, faces, paint, spots};
 
 use crate::mixing::Shelf;
 use crate::program::Shown;
@@ -85,7 +85,6 @@ impl Gallery {
             shelf,
             patience,
             wall: wall.clone(),
-            painter: Painter::default(),
             open: None,
             not_before: None,
         };
@@ -201,7 +200,6 @@ struct Painting {
     shelf: Shelf,
     patience: Duration,
     wall: Wall,
-    painter: Painter,
     open: Option<Open>,
     /// After a failure.
     not_before: Option<Instant>,
@@ -273,9 +271,7 @@ impl Painting {
             .canvases
             .iter_mut()
             .zip(wanted)
-            .map(|(canvas, (_, layout))| {
-                canvas.scene(&spots(layout), moment, &pictures, &self.painter)
-            });
+            .map(|(canvas, (_, layout))| canvas.scene(&spots(layout), moment, &pictures));
         let scenes = scenes.collect::<Result<Vec<_>, _>>()?;
         open.views.draw(moment.frame, &scenes)?;
         let drawn = open.views.finish(moment.frame, self.patience)?;
@@ -323,7 +319,6 @@ impl Canvas {
         spots: &[Spot],
         moment: &Moment,
         pictures: &Pictures,
-        painter: &Painter,
     ) -> Result<Option<Scene>, Error> {
         let faces = faces(spots, &moment.state, |source| pictures.of(source).is_some());
         let fields = faces
@@ -346,7 +341,7 @@ impl Canvas {
             Some((painted, over)) if painted == faces => over,
             _ => {
                 let Size { width, height } = self.size;
-                let pixels = painter.paint(width, height, &faces);
+                let pixels = paint(width, height, &faces);
                 Arc::new(Overlay::new(self.size, pixels)?)
             }
         };
@@ -474,7 +469,6 @@ mod tests {
             shelf: mixing.shelf(),
             patience: LONG,
             wall: Wall::default(),
-            painter: Painter::default(),
             open: None,
             not_before: None,
         };

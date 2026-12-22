@@ -4,27 +4,28 @@ use swash::zeno::Vector;
 use swash::{FontRef, GlyphId};
 
 /// Red, green, blue and how much it covers.
-pub(crate) type Colour = [u8; 4];
+pub type Colour = [u8; 4];
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Rect {
-    pub(crate) x: u32,
-    pub(crate) y: u32,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
 }
 
 /// Something to draw on. It starts as nothing. Its colours are multiplied by how much they cover.
-pub(crate) struct Canvas {
+pub struct Canvas {
     width: u32,
     height: u32,
     pixels: Vec<u8>,
 }
 
-/// Text of one size, as in CSS.
-pub(crate) struct Pen<'a> {
-    pub(crate) font: FontRef<'a>,
-    pub(crate) size: f32,
+/// Text of one font and size. The size is that of CSS.
+#[derive(Clone, Copy)]
+pub struct Pen {
+    font: FontRef<'static>,
+    size: f32,
 }
 
 /// The letters of a text, where each of them starts, and how wide they are together.
@@ -34,7 +35,7 @@ struct Line {
 }
 
 impl Canvas {
-    pub(crate) fn new(width: u32, height: u32) -> Self {
+    pub fn new(width: u32, height: u32) -> Self {
         Self {
             width,
             height,
@@ -42,17 +43,40 @@ impl Canvas {
         }
     }
 
-    pub(crate) fn into_pixels(self) -> Vec<u8> {
+    pub fn into_pixels(self) -> Vec<u8> {
         self.pixels
     }
 
     /// Fills a rectangle. What reaches out of the canvas is left out.
-    pub(crate) fn fill(&mut self, rect: Rect, colour: Colour) {
+    pub fn fill(&mut self, rect: Rect, colour: Colour) {
         self.fill_with(rect, |_, _| colour);
     }
 
+    /// Fills a rectangle with round corners.
+    pub fn fill_round(&mut self, rect: Rect, radius: u32, colour: Colour) {
+        let radius = radius.min(rect.width / 2).min(rect.height / 2);
+        // From the middle of a pixel to the middle of the circle in its corner, along one side.
+        let reach = |at: u32, length: u32| {
+            let from_edge = at.min(length - 1 - at);
+            radius.saturating_sub(from_edge) as f32 - 0.5
+        };
+        self.fill_with(rect, |x, y| {
+            let (across, down) = (
+                reach(x - rect.x, rect.width),
+                reach(y - rect.y, rect.height),
+            );
+            if across <= 0.0 || down <= 0.0 {
+                return colour;
+            }
+            let outside = across.hypot(down) - radius as f32;
+            let covered = (0.5 - outside).clamp(0.0, 1.0);
+            let [r, g, b, a] = colour;
+            [r, g, b, (f32::from(a) * covered).round() as u8]
+        });
+    }
+
     /// Fills a rectangle with a colour for every pixel.
-    pub(crate) fn fill_with(&mut self, rect: Rect, colour: impl Fn(u32, u32) -> Colour) {
+    pub fn fill_with(&mut self, rect: Rect, colour: impl Fn(u32, u32) -> Colour) {
         for y in rect.y..(rect.y + rect.height).min(self.height) {
             for x in rect.x..(rect.x + rect.width).min(self.width) {
                 self.lay(x, y, colour(x, y));
@@ -61,7 +85,7 @@ impl Canvas {
     }
 
     /// Draws the inner edge of a rectangle.
-    pub(crate) fn frame(&mut self, rect: Rect, thickness: u32, colour: Colour) {
+    pub fn frame(&mut self, rect: Rect, thickness: u32, colour: Colour) {
         let Rect {
             x,
             y,
@@ -88,7 +112,7 @@ impl Canvas {
 
     /// Writes one line that starts at `x`, its letters in the middle of the height of `inside`. What reaches
     /// out of `inside` is left out.
-    pub(crate) fn write(&mut self, pen: &Pen, x: f32, inside: Rect, text: &str, colour: Colour) {
+    pub fn write(&mut self, pen: &Pen, x: f32, inside: Rect, text: &str, colour: Colour) {
         let metrics = pen.font.metrics(&[]).scale(pen.size);
         let above = inside.height as f32 - metrics.ascent - metrics.descent;
         let base = (inside.y as f32 + above / 2.0 + metrics.ascent).round() as i32;
@@ -134,13 +158,28 @@ impl Canvas {
     }
 }
 
-impl Pen<'_> {
-    pub(crate) fn width(&self, text: &str) -> f32 {
+impl Pen {
+    /// Barlow SemiBold, for names and all other text.
+    pub fn text(size: f32) -> Self {
+        Self::new(include_bytes!("../fonts/Barlow-SemiBold.ttf"), size)
+    }
+
+    /// Barlow Condensed Bold, for tags and short titles.
+    pub fn tag(size: f32) -> Self {
+        Self::new(include_bytes!("../fonts/BarlowCondensed-Bold.ttf"), size)
+    }
+
+    fn new(bytes: &'static [u8], size: f32) -> Self {
+        let font = FontRef::from_index(bytes, 0).expect("a font of the program itself");
+        Self { font, size }
+    }
+
+    pub fn width(&self, text: &str) -> f32 {
         self.line(text).width
     }
 
     /// The text, or its beginning when it is longer than `most`.
-    pub(crate) fn fit(&self, text: &str, most: f32) -> String {
+    pub fn fit(&self, text: &str, most: f32) -> String {
         if self.width(text) <= most {
             return text.into();
         }
@@ -176,14 +215,9 @@ impl Pen<'_> {
 mod tests {
     use super::*;
 
-    fn font() -> FontRef<'static> {
-        FontRef::from_index(include_bytes!("../fonts/Barlow-SemiBold.ttf"), 0).unwrap()
-    }
-
     #[test]
     fn a_text_is_as_wide_as_its_letters() {
-        let font = font();
-        let width = |size, text| Pen { font, size }.width(text);
+        let width = |size, text| Pen::text(size).width(text);
         assert_eq!(width(20.0, ""), 0.0);
         let one = width(20.0, "n");
         assert!((width(20.0, "nnnn") - 4.0 * one).abs() < 0.01);
@@ -196,8 +230,7 @@ mod tests {
 
     #[test]
     fn a_text_that_is_too_long_ends_with_an_ellipsis() {
-        let font = font();
-        let pen = Pen { font, size: 20.0 };
+        let pen = Pen::text(20.0);
         let whole = "Kamera pri pódiu";
         let width = pen.width(whole);
         assert_eq!(pen.fit(whole, width), whole);
@@ -206,6 +239,51 @@ mod tests {
         assert_eq!(pen.fit(whole, pen.width("Kamera …")), "Kamera…");
         assert_eq!(pen.fit(whole, pen.width("…")), "…");
         assert_eq!(pen.fit(whole, 1.0), "");
+    }
+
+    #[test]
+    fn a_plate_has_round_corners() {
+        let mut canvas = Canvas::new(44, 34);
+        let rect = Rect {
+            x: 2,
+            y: 2,
+            width: 40,
+            height: 30,
+        };
+        canvas.fill_round(rect, 10, [0, 0, 0, 255]);
+        let covers = |x: u32, y: u32| canvas.pixels[((y * 44 + x) * 4 + 3) as usize];
+        // The circle of a corner goes 2.93 pixels away from it on the diagonal.
+        for (x, y) in [(2, 2), (4, 4), (41, 2), (2, 31), (39, 29)] {
+            assert_eq!(covers(x, y), 0, "{x} {y}");
+        }
+        for (x, y) in [(5, 5), (38, 5), (5, 28), (38, 28)] {
+            assert_eq!(covers(x, y), 255, "{x} {y}");
+        }
+        assert!((1..255).contains(&covers(8, 2)), "{}", covers(8, 2));
+        // The sides are straight and whole.
+        for at in 12..32 {
+            assert_eq!((covers(at, 2), covers(at, 31)), (255, 255), "{at}");
+        }
+        for at in 12..22 {
+            assert_eq!((covers(2, at), covers(41, at)), (255, 255), "{at}");
+        }
+        assert_eq!((covers(1, 15), covers(42, 15)), (0, 0));
+        // All in all a plate without 0.86 of the square of its radius.
+        let sum: u32 = canvas.pixels.chunks(4).map(|p| u32::from(p[3])).sum();
+        let area = f64::from(sum) / 255.0;
+        assert!((area - (1200.0 - 85.8)).abs() < 2.0, "{area}");
+
+        // A radius that is too big makes it as round as it can be.
+        let mut canvas = Canvas::new(10, 4);
+        let all = Rect {
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 4,
+        };
+        canvas.fill_round(all, 99, [0, 0, 0, 255]);
+        let row: Vec<_> = canvas.pixels[..40].chunks(4).map(|p| p[3]).collect();
+        assert!(row[0] < 100 && row[2..8] == [255; 6], "{row:?}");
     }
 
     #[test]
@@ -238,10 +316,7 @@ mod tests {
 
     #[test]
     fn a_letter_stands_where_the_font_says() {
-        let pen = Pen {
-            font: font(),
-            size: 200.0,
-        };
+        let pen = Pen::text(200.0);
         let inside = Rect {
             x: 20,
             y: 30,
@@ -270,10 +345,7 @@ mod tests {
 
     #[test]
     fn letters_do_not_leave_their_place() {
-        let pen = Pen {
-            font: font(),
-            size: 40.0,
-        };
+        let pen = Pen::text(40.0);
         let inside = Rect {
             x: 13,
             y: 17,

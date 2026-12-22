@@ -2,7 +2,7 @@
 
 use vs_api::{Area, FalseColor, Field, Layout, Signal, SourceId, State, ViewId};
 use vs_core::Switcher;
-use vs_look::{Caption, Face, Fill, Mark, Painter, Spot, faces, spots};
+use vs_look::{Caption, Face, Fill, Mark, Spot, faces, paint, spots};
 
 const RED: [u8; 4] = [0xff, 0x3b, 0x30, 255];
 const GREEN: [u8; 4] = [0x36, 0xd6, 0x7a, 255];
@@ -49,7 +49,7 @@ struct Painted(Vec<u8>);
 
 const FIELD: (u32, u32, u32, u32) = (200, 100, 400, 200);
 
-fn paint(fill: Fill, mark: Option<Mark>, caption: Option<Caption>) -> Painted {
+fn painted(fill: Fill, mark: Option<Mark>, caption: Option<Caption>) -> Painted {
     let (x, y, width, height) = FIELD;
     let face = Face {
         spot: spot(x, y, width, height, None),
@@ -57,7 +57,7 @@ fn paint(fill: Fill, mark: Option<Mark>, caption: Option<Caption>) -> Painted {
         mark,
         caption,
     };
-    Painted(Painter::default().paint(WIDTH, HEIGHT, &[face]))
+    Painted(paint(WIDTH, HEIGHT, &[face]))
 }
 
 impl Painted {
@@ -215,7 +215,7 @@ fn only_the_frame_lies_over_a_picture() {
         (Some(Mark::Preview), GREEN, 3),
         (Some(Mark::Program), RED, 3),
     ] {
-        let painted = paint(Fill::Picture, mark, None);
+        let painted = painted(Fill::Picture, mark, None);
         assert_eq!(
             painted.bounds(|p| p != NOTHING),
             Some([x, y, right, bottom])
@@ -238,7 +238,7 @@ fn only_the_frame_lies_over_a_picture() {
 #[test]
 fn a_field_without_a_picture_hides_what_is_under_it() {
     for fill in [Fill::Missing, Fill::Free] {
-        let painted = paint(fill, None, None);
+        let painted = painted(fill, None, None);
         let (x, y, width, height) = FIELD;
         let wanted = Some([x, y, x + width - 1, y + height - 1]);
         assert_eq!(painted.bounds(|p| p != NOTHING), wanted);
@@ -246,7 +246,7 @@ fn a_field_without_a_picture_hides_what_is_under_it() {
         assert!(covered.into_iter().all(|(x, y)| painted.at(x, y)[3] == 255));
     }
     // It says so in the middle.
-    let missing = paint(Fill::Missing, None, None);
+    let missing = painted(Fill::Missing, None, None);
     let [left, top, right, bottom] = missing.bounds(|p| p[0] > 0x60).unwrap();
     assert!(right - left > 40 && bottom - top > 5);
     assert!((left + right).abs_diff(2 * 400) <= 3, "{left} to {right}");
@@ -257,13 +257,13 @@ fn a_field_without_a_picture_hides_what_is_under_it() {
     for (i, stripe) in stripes.iter().enumerate() {
         assert_eq!(*stripe, stripes[i / 7 % 2 * 7], "{i}");
     }
-    let free = paint(Fill::Free, None, None);
+    let free = painted(Fill::Free, None, None);
     assert_eq!(free.at(400, 200), [0x05, 0x05, 0x08, 255]);
 }
 
 #[test]
 fn a_name_stands_in_the_middle_of_the_lower_edge() {
-    let name = |text: &str| paint(Fill::Picture, None, Some(Caption::Name(text.into())));
+    let name = |text: &str| painted(Fill::Picture, None, Some(Caption::Name(text.into())));
     let shade = |painted: &Painted| painted.bounds(|p| p == [0, 0, 0, 0x99]).unwrap();
     let short = name("Cam 1");
     let [left, top, right, bottom] = shade(&short);
@@ -284,14 +284,14 @@ fn a_name_stands_in_the_middle_of_the_lower_edge() {
     let [longer_left, .., longer_right, _] = shade(&name("Moderatori"));
     assert!(longer_right - longer_left > right - left + 20);
 
-    let lost = paint(Fill::Picture, None, Some(Caption::Lost("Cam 1".into())));
+    let lost = painted(Fill::Picture, None, Some(Caption::Lost("Cam 1".into())));
     assert!(lost.bounds(|p| p == ORANGE).is_some());
     assert!(short.bounds(|p| p == ORANGE).is_none());
 }
 
 #[test]
 fn a_name_that_is_too_long_stays_in_its_field() {
-    let name = |text: &str| paint(Fill::Picture, None, Some(Caption::Name(text.into())));
+    let name = |text: &str| painted(Fill::Picture, None, Some(Caption::Name(text.into())));
     // One more of these letters needs less than 3 pixels.
     let painted = name(&"i".repeat(300));
     let [left, _, right, _] = painted.bounds(|p| p == [0, 0, 0, 0x99]).unwrap();
@@ -303,7 +303,7 @@ fn a_name_that_is_too_long_stays_in_its_field() {
 #[test]
 fn a_tag_that_is_too_long_stays_in_its_field() {
     let text = Caption::Tag("i".repeat(300));
-    let painted = paint(Fill::Picture, Some(Mark::Program), Some(text));
+    let painted = painted(Fill::Picture, Some(Mark::Program), Some(text));
     let [left, _, right, _] = painted.bounds(|p| p[2] > 0x80).unwrap();
     // 6.9 pixels on both sides are free.
     assert!((206..=211).contains(&left), "{left}");
@@ -313,7 +313,7 @@ fn a_tag_that_is_too_long_stays_in_its_field() {
 #[test]
 fn a_tag_has_the_colour_of_its_frame() {
     let tag = |mark| {
-        paint(
+        painted(
             Fill::Picture,
             Some(mark),
             Some(Caption::Tag("PROGRAM · 5".into())),
@@ -342,7 +342,7 @@ fn a_tag_has_the_colour_of_its_frame() {
 fn letters_of_slovak_are_in_the_fonts() {
     // A letter that a font lacks looks like any other letter it lacks.
     for caption in [Caption::Tag, Caption::Name] {
-        let painted = |c: char| paint(Fill::Free, None, Some(caption(c.into()))).0;
+        let painted = |c: char| painted(Fill::Free, None, Some(caption(c.into()))).0;
         let missing = painted('\u{10FFFF}');
         for c in "áäčďéíĺľňóôŕšťúýžÁÄČĎÉÍĹĽŇÓÔŔŠŤÚÝŽ·…".chars()
         {
@@ -373,7 +373,7 @@ fn a_view_of_another_size_looks_the_same() {
                 caption: caption.clone(),
             };
             let (width, height) = (100 * scale, 60 * scale);
-            let pixels = Painter::default().paint(width, height, &[face]);
+            let pixels = paint(width, height, &[face]);
             let all = pixels.chunks(4).enumerate();
             let found = all.filter(|(_, p)| is((*p).try_into().unwrap()));
             let places = found.map(|(i, _)| (i as u32 % width, i as u32 / width));
@@ -399,7 +399,7 @@ fn a_view_of_another_size_looks_the_same() {
         mark: Some(Mark::Program),
         caption: None,
     };
-    let pixels = Painter::default().paint(100, 60, &[face]);
+    let pixels = paint(100, 60, &[face]);
     assert_eq!(pixels[15 * 100 * 4..][..8], [RED, NOTHING].concat());
 }
 
@@ -411,7 +411,7 @@ fn a_field_smaller_than_its_name_still_works() {
         mark: Some(Mark::Program),
         caption: Some(Caption::Name("Camera info".into())),
     });
-    let painted = Painted(Painter::default().paint(WIDTH, HEIGHT, &faces));
+    let painted = Painted(paint(WIDTH, HEIGHT, &faces));
     let bounds = painted.bounds(|p| p != NOTHING);
     assert_eq!(bounds, Some([950, 581, 989, 589]));
 }
