@@ -68,8 +68,9 @@ impl Shared {
         let bytes = size.bytes();
         let (buffer, mapped) =
             card.system_buffer(bytes * inputs * slots, vk::BufferUsageFlags::TRANSFER_SRC)?;
-        let cells = mapped.pieces(bytes).into_iter().enumerate();
-        let cells = cells.map(|(i, mapped)| {
+        // SAFETY: the card is open and has no work yet.
+        let pieces = unsafe { mapped.pieces(bytes) };
+        let cells = pieces.into_iter().enumerate().map(|(i, mapped)| {
             Mutex::new(Cell {
                 slot: None,
                 reader: 0,

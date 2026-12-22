@@ -424,11 +424,17 @@ unsafe impl Send for Mapped {}
 
 impl Mapped {
     /// Cuts the memory into pieces of the same length.
-    pub(crate) fn pieces(self, len: usize) -> Vec<Self> {
-        (0..self.len / len)
-            .map(|i| Self {
-                // SAFETY: piece `i` ends inside the memory.
-                start: unsafe { self.start.add(i * len) },
+    ///
+    /// # Safety
+    ///
+    /// The card this belongs to is open and does not touch this memory yet.
+    pub(crate) unsafe fn pieces(mut self, len: usize) -> Vec<Self> {
+        // SAFETY: the caller answers for it.
+        let bytes = unsafe { self.bytes_mut() };
+        bytes
+            .chunks_exact_mut(len)
+            .map(|piece| Self {
+                start: NonNull::from(piece).cast(),
                 len,
             })
             .collect()
