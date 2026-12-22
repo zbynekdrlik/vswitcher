@@ -38,6 +38,15 @@ fn state(fields: &[&str]) -> State {
     state
 }
 
+/// Its multiview takes this card much longer than a handful of calls.
+fn big() -> State {
+    let mut state = state(&["cam1"]);
+    let multiview = state.views.get_mut(&ViewId::Multiview).unwrap();
+    (multiview.width, multiview.height) = (3840, 2160);
+    (multiview.areas[0].width, multiview.areas[0].height) = (3840, 2160);
+    state
+}
+
 fn row(fields: &[&str]) -> Layout {
     let width = 100 * fields.len() as u32;
     Layout {
@@ -257,12 +266,7 @@ fn a_new_taker_does_not_get_what_was_before_it() {
 fn views_that_are_late_leave_slots_out_and_the_program_does_not_wait() {
     let mixing = mixing(Choice::Software);
     let mut gallery = Gallery::start(mixing.shelf(), LONG).unwrap();
-    // A big view takes this card much longer than a handful of calls.
-    let mut state = state(&["cam1"]);
-    let multiview = state.views.get_mut(&ViewId::Multiview).unwrap();
-    (multiview.width, multiview.height) = (3840, 2160);
-    (multiview.areas[0].width, multiview.areas[0].height) = (3840, 2160);
-    let state = Arc::new(state);
+    let state = Arc::new(big());
     let mut taker = gallery.wall().take(ViewId::Multiview);
     let moments: Vec<_> = (1..=5).map(|n| moment(&mixing, n, &state)).collect();
     let started = Instant::now();
@@ -310,6 +314,34 @@ fn without_a_card_there_are_no_views_until_it_is_back() {
     gallery.show(|| Some(gone));
     assert!(taker.next(SHORT).is_none());
     assert_eq!(gallery.left_out(), 0, "it goes on");
+}
+
+#[test]
+fn a_card_that_was_given_up_gets_no_work() {
+    let mixing = mixing(Choice::Software);
+    let mut gallery = Gallery::start(mixing.shelf(), LONG).unwrap();
+    let mut taker = gallery.wall().take(ViewId::Multiview);
+    let state = Arc::new(state(&["cam1"]));
+    let given_up = Moment {
+        has_card: false,
+        ..moment(&mixing, 1, &state)
+    };
+    gallery.show(|| Some(given_up));
+    assert!(taker.next(SHORT).is_none());
+    gallery.show(|| Some(moment(&mixing, 2, &state)));
+    assert_eq!(taker.next(LONG).unwrap().frame, 2);
+}
+
+#[test]
+fn it_ends_when_it_is_dropped() {
+    let mixing = mixing(Choice::Software);
+    let mut gallery = Gallery::start(mixing.shelf(), LONG).unwrap();
+    let _taker = gallery.wall().take(ViewId::Multiview);
+    let state = Arc::new(big());
+    gallery.show(|| Some(moment(&mixing, 1, &state)));
+    drop(gallery);
+    let all: Vec<_> = (0..24).filter_map(|_| grey_or_full(&mixing)).collect();
+    assert_eq!(all.len(), 24, "nobody has a picture any more");
 }
 
 #[test]

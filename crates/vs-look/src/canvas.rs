@@ -164,7 +164,7 @@ impl Pen<'_> {
         };
         shaper.shape_with(|cluster| {
             for glyph in cluster.glyphs {
-                line.letters.push((glyph.id, line.width + glyph.x));
+                line.letters.push((glyph.id, line.width));
                 line.width += glyph.advance;
             }
         });
@@ -221,6 +221,91 @@ mod tests {
         assert_eq!(canvas.pixels[..4], [100, 50, 0, 128]);
         canvas.fill(all, [0, 0, 255, 51]);
         assert_eq!(canvas.into_pixels()[4..], [80, 40, 51, 153]);
+    }
+
+    /// The first and the last column and row with a colour.
+    fn ink(canvas: &Canvas) -> [u32; 4] {
+        let covered = canvas
+            .pixels
+            .chunks(4)
+            .enumerate()
+            .filter(|(_, p)| p[3] > 0);
+        let places = covered.map(|(i, _)| (i as u32 % canvas.width, i as u32 / canvas.width));
+        places.fold([u32::MAX, 0, u32::MAX, 0], |[l, r, t, b], (x, y)| {
+            [l.min(x), r.max(x), t.min(y), b.max(y)]
+        })
+    }
+
+    #[test]
+    fn a_letter_stands_where_the_font_says() {
+        let pen = Pen {
+            font: font(),
+            size: 200.0,
+        };
+        let inside = Rect {
+            x: 20,
+            y: 30,
+            width: 300,
+            height: 260,
+        };
+        let mut canvas = Canvas::new(400, 400);
+        canvas.write(&pen, 50.0, inside, "I", [10, 20, 30, 128]);
+        // Above and below the 240 of the font are 10 each, so the foot of the letter is at 30 + 10 + 200. FreeType
+        // gives the letter 140 above its foot, and it is 52.4 wide with the same gap on both sides.
+        let [left, right, top, bottom] = ink(&canvas);
+        assert!((239..=240).contains(&bottom), "{bottom}");
+        assert!(bottom + 1 - top >= 140 && bottom + 1 - top <= 142, "{top}");
+        assert!(
+            (left + right).abs_diff(2 * 50 + 52) <= 2,
+            "{left} to {right}"
+        );
+        assert!((60..70).contains(&left), "{left}");
+        // Half of the colour, everywhere inside the letter.
+        let middle = ((170 * 400 + 76) * 4) as usize;
+        assert_eq!(canvas.pixels[middle..middle + 4], [5, 10, 15, 128]);
+        // Its edges are soft.
+        let is_soft = |p: &&[u8]| (1..128).contains(&p[3]);
+        assert!(canvas.pixels.chunks(4).filter(is_soft).count() > 100);
+    }
+
+    #[test]
+    fn letters_do_not_leave_their_place() {
+        let pen = Pen {
+            font: font(),
+            size: 40.0,
+        };
+        let inside = Rect {
+            x: 13,
+            y: 17,
+            width: 50,
+            height: 12,
+        };
+        let mut canvas = Canvas::new(200, 100);
+        canvas.write(&pen, 8.0, inside, "MMMMM", [255; 4]);
+        assert_eq!(ink(&canvas), [13, 13 + 49, 17, 17 + 11]);
+        // Nor the canvas.
+        let mut canvas = Canvas::new(40, 20);
+        canvas.write(&pen, -5.0, inside, "MMMMM", [255; 4]);
+        assert_eq!(ink(&canvas), [13, 39, 17, 19]);
+    }
+
+    #[test]
+    fn a_frame_is_as_thick_as_its_rectangle_allows() {
+        let free = |width, height| {
+            let mut canvas = Canvas::new(width, height);
+            let rect = Rect {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            };
+            canvas.frame(rect, 4, [9, 9, 9, 255]);
+            canvas.pixels.chunks(4).filter(|p| p[3] == 0).count()
+        };
+        // One pixel is all that 3 allow, and 20 allow the whole 4.
+        assert_eq!(free(9, 3), 7);
+        assert_eq!(free(3, 9), 7);
+        assert_eq!(free(20, 20), 12 * 12);
     }
 
     #[test]

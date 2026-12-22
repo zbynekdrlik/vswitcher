@@ -252,11 +252,11 @@ fn a_field_without_a_picture_hides_what_is_under_it() {
     assert!((left + right).abs_diff(2 * 400) <= 3, "{left} to {right}");
     assert!((top + bottom).abs_diff(2 * 200) <= 6, "{top} to {bottom}");
     // The stripes: 7 pixels of one colour, then 7 of the other.
-    let row = [0, 6, 7, 13, 14].map(|i| missing.at(200 + 11 + i, 100 + 3));
-    assert_eq!(row[0], row[1]);
-    assert_eq!(row[2], row[3]);
-    assert_ne!(row[0], row[2]);
-    assert_eq!(row[0], row[4]);
+    let stripes: Vec<_> = (0..21).map(|i| missing.at(200 + 11 + i, 100 + 3)).collect();
+    assert_ne!(stripes[0], stripes[7]);
+    for (i, stripe) in stripes.iter().enumerate() {
+        assert_eq!(*stripe, stripes[i / 7 % 2 * 7], "{i}");
+    }
     let free = paint(Fill::Free, None, None);
     assert_eq!(free.at(400, 200), [0x05, 0x05, 0x08, 255]);
 }
@@ -292,12 +292,22 @@ fn a_name_stands_in_the_middle_of_the_lower_edge() {
 #[test]
 fn a_name_that_is_too_long_stays_in_its_field() {
     let name = |text: &str| paint(Fill::Picture, None, Some(Caption::Name(text.into())));
-    let long = "A name that nobody can read to its end because it is much longer than its field";
-    let painted = name(long);
+    // One more of these letters needs less than 3 pixels.
+    let painted = name(&"i".repeat(300));
     let [left, _, right, _] = painted.bounds(|p| p == [0, 0, 0, 0x99]).unwrap();
-    // Free of the frame, and it uses the place there is.
-    assert!(left >= 202 && right <= 597, "{left} to {right}");
-    assert!(right - left > 350, "{left} to {right}");
+    // Free of the frame of 3 pixels on both sides, and it uses the place there is.
+    let width = right + 1 - left;
+    assert!((391..=394).contains(&width), "{left} to {right}");
+}
+
+#[test]
+fn a_tag_that_is_too_long_stays_in_its_field() {
+    let text = Caption::Tag("i".repeat(300));
+    let painted = paint(Fill::Picture, Some(Mark::Program), Some(text));
+    let [left, _, right, _] = painted.bounds(|p| p[2] > 0x80).unwrap();
+    // 6.9 pixels on both sides are free.
+    assert!((206..=211).contains(&left), "{left}");
+    assert!((587..=593).contains(&right), "{right}");
 }
 
 #[test]
@@ -343,22 +353,54 @@ fn letters_of_slovak_are_in_the_fonts() {
 
 #[test]
 fn a_view_of_another_size_looks_the_same() {
-    let field = |scale: u32| {
-        let face = Face {
-            spot: spot(0, 0, 50 * scale, 30 * scale, None),
-            fill: Fill::Picture,
-            mark: Some(Mark::Program),
-            caption: None,
+    let caption = |text: &str| Caption::Name(text.into());
+    let tag = Caption::Tag("PROGRAM · Cam 1".into());
+    // What to look at: the frame, the tag, the name, the text in an empty field.
+    type Is = fn([u8; 4]) -> bool;
+    let faces: [(_, _, Is); 4] = [
+        (Fill::Picture, None, |p| p == RED),
+        (Fill::Picture, Some(tag), |p| p == [255; 4]),
+        (Fill::Picture, Some(caption("Moderatori")), |p| p[2] > 0x80),
+        (Fill::Missing, None, |p| p[0] > 0x80 && p[1] > 0x50),
+    ];
+    for (fill, caption, is) in faces {
+        // The width and the height of it, and where it starts, in a view that is `scale` times 100 wide.
+        let measure = |scale: u32| {
+            let face = Face {
+                spot: spot(0, 0, 50 * scale, 30 * scale, None),
+                fill,
+                mark: Some(Mark::Program),
+                caption: caption.clone(),
+            };
+            let (width, height) = (100 * scale, 60 * scale);
+            let pixels = Painter::default().paint(width, height, &[face]);
+            let all = pixels.chunks(4).enumerate();
+            let found = all.filter(|(_, p)| is((*p).try_into().unwrap()));
+            let places = found.map(|(i, _)| (i as u32 % width, i as u32 / width));
+            let [left, right, top, bottom] = places
+                .fold([u32::MAX, 0, u32::MAX, 0], |[l, r, t, b], (x, y)| {
+                    [l.min(x), r.max(x), t.min(y), b.max(y)]
+                });
+            [left, right + 1, top, bottom + 1].map(|at| f64::from(at) / f64::from(scale))
         };
-        let pixels = Painter::default().paint(100 * scale, 60 * scale, &[face]);
-        let middle = (15 * scale * 100 * scale * 4) as usize;
-        let row = pixels[middle..].chunks(4).take(50 * scale as usize);
-        row.take_while(|p| **p == RED).count()
-    };
-    assert_eq!(field(10), 3);
-    assert_eq!(field(20), 6);
+        let (small, big) = (measure(8), measure(40));
+        for (small, big) in small.into_iter().zip(big) {
+            // A pixel and a half of the small one.
+            assert!(
+                (small - big).abs() < 1.5 / 8.0,
+                "{caption:?}: {small} and {big}"
+            );
+        }
+    }
     // Never thinner than a pixel.
-    assert_eq!(field(1), 1);
+    let face = Face {
+        spot: spot(0, 0, 50, 30, None),
+        fill: Fill::Picture,
+        mark: Some(Mark::Program),
+        caption: None,
+    };
+    let pixels = Painter::default().paint(100, 60, &[face]);
+    assert_eq!(pixels[15 * 100 * 4..][..8], [RED, NOTHING].concat());
 }
 
 #[test]

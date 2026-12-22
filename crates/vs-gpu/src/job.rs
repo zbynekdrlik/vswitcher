@@ -107,3 +107,14 @@ impl Job<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_place_has_stamps_of_its_own() {
+        let first = |place| Stamps::of(vk::QueryPool::null(), place).first;
+        assert_eq!([0, 1, 2].map(first), [0, 4, 8]);
+    }
+}

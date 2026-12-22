@@ -640,6 +640,13 @@ mod tests {
     }
 
     #[test]
+    fn drawing_is_reading_and_writing() {
+        use vk::AccessFlags2 as Access;
+        assert!(DRAWING.1.contains(Access::SHADER_STORAGE_READ));
+        assert!(DRAWING.1.contains(Access::SHADER_STORAGE_WRITE));
+    }
+
+    #[test]
     fn a_picture_must_fit_the_sums_of_the_shader() {
         let summable = |width, height| summable(Size { width, height });
         assert!(summable(4096, 4095));

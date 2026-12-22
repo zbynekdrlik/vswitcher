@@ -235,7 +235,7 @@ impl Painting {
                 self.open = None;
                 continue;
             }
-            if self.not_before.is_some_and(|at| Instant::now() < at) {
+            if self.not_before.is_some_and(is_ahead) {
                 continue;
             }
             match self.draw(&moment, &wanted) {
@@ -413,9 +413,92 @@ impl<'a> Pictures<'a> {
     }
 }
 
+fn is_ahead(moment: Instant) -> bool {
+    Instant::now().checked_duration_since(moment).is_none()
+}
+
 fn size(layout: &Layout) -> Size {
     Size {
         width: layout.width,
         height: layout.height,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use vs_api::Signal;
+    use vs_core::Switcher;
+    use vs_gpu::{Choice, Setup};
+
+    use super::*;
+    use crate::Mixing;
+
+    const SIZE: Size = Size {
+        width: 16,
+        height: 8,
+    };
+    const LONG: Duration = Duration::from_secs(20);
+
+    /// What is over the first view, after a moment was drawn.
+    fn over(painting: &mut Painting, frame: u64, state: &State) -> Arc<Overlay> {
+        let picture = SIZE.split(&[128; 16 * 8 * 2]).unwrap();
+        let picture = painting.shelf.keep(&picture).unwrap();
+        let moment = Moment {
+            frame,
+            state: Arc::new(state.clone()),
+            program: Plan::cut(picture.clone()),
+            shown: vec![Shown {
+                camera: "cam1".into(),
+                picture: Some(picture),
+                signal: Signal::Ok,
+            }],
+            has_card: true,
+        };
+        let views = &moment.state.views;
+        let wanted = [(ViewId::Crew, &views[&ViewId::Crew])];
+        painting.draw(&moment, &wanted).unwrap();
+        let canvas = &painting.open.as_ref().unwrap().canvases[0];
+        Arc::clone(&canvas.over.as_ref().unwrap().1)
+    }
+
+    #[test]
+    fn what_is_prepared_is_used_again() {
+        let setup = Setup {
+            choice: Choice::Software,
+            size: SIZE,
+            pictures: 4,
+            slots: 1,
+        };
+        let mixing = Mixing::start(setup, LONG, LONG).unwrap();
+        let mut painting = Painting {
+            shelf: mixing.shelf(),
+            patience: LONG,
+            wall: Wall::default(),
+            painter: Painter::default(),
+            open: None,
+            not_before: None,
+        };
+        let switcher = Switcher::new(vs_desk::strih("test", "0.0.0")).unwrap();
+        let mut state = switcher.state();
+        let layout = state.views.get_mut(&ViewId::Crew).unwrap();
+        layout.areas.truncate(2);
+        for (n, area) in layout.areas.iter_mut().enumerate() {
+            (area.x, area.width, area.height) = (n as u32 * 40, 40, 30);
+        }
+        (layout.width, layout.height) = (80, 30);
+
+        let first = over(&mut painting, 1, &state);
+        // Nothing changed, so neither the card nor the painter has to do it again.
+        assert!(Arc::ptr_eq(&first, &over(&mut painting, 2, &state)));
+        state.preview = "cam5".into();
+        let second = over(&mut painting, 3, &state);
+        assert!(!Arc::ptr_eq(&first, &second), "another name is shown");
+        assert!(Arc::ptr_eq(&second, &over(&mut painting, 4, &state)));
+    }
+
+    #[test]
+    fn a_time_is_ahead_until_it_comes() {
+        assert!(is_ahead(Instant::now() + LONG));
+        assert!(!is_ahead(Instant::now()));
     }
 }

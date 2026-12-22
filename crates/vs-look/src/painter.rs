@@ -101,7 +101,7 @@ impl Painter {
             size,
         };
         let padding = 0.6 * size;
-        let text = pen.fit(text, spot.width as f32 - 2.0 * padding);
+        let text = pen.fit(text, between(spot.width, padding));
         let height = size * (LINE + 0.3);
         let under = Rect {
             width: pixels(pen.width(&text) + 2.0 * padding).min(spot.width),
@@ -126,8 +126,7 @@ impl Painter {
         };
         let padding = 0.5 * size;
         // The frame stays free.
-        let most = spot.width as f32 - 2.0 * (padding + THICK * unit);
-        let text = pen.fit(text, most);
+        let text = pen.fit(text, between(spot.width, padding + THICK * unit));
         if text.is_empty() {
             return;
         }
@@ -150,6 +149,11 @@ fn colour(mark: Mark) -> Colour {
         Mark::Preview => PREVIEW,
         Mark::Program => PROGRAM,
     }
+}
+
+/// What is left of a width between two margins.
+fn between(width: u32, margin: f32) -> f32 {
+    width as f32 - 2.0 * margin
 }
 
 /// A length in whole pixels, at least one.

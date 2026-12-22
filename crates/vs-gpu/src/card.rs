@@ -346,14 +346,12 @@ fn lanes(device: &ash::Device, family: u32, queues: usize) -> Result<(Lane, Lane
         let queue = unsafe { device.get_device_queue(family, index) };
         Arc::new(Mutex::new(queue))
     };
-    let first = queue(0);
-    let second = if queues > 1 {
-        queue(1)
-    } else {
-        Arc::clone(&first)
+    let queues: Vec<_> = (0..queues as u32).map(queue).collect();
+    let (Some(first), Some(last)) = (queues.first(), queues.last()) else {
+        return Err(vk::Result::ERROR_INITIALIZATION_FAILED.into());
     };
-    let program = lane(&first)?;
-    let views = lane(&second).inspect_err(|_| {
+    let program = lane(first)?;
+    let views = lane(last).inspect_err(|_| {
         // SAFETY: nobody has used the semaphore, and nobody will.
         unsafe { device.destroy_semaphore(program.timeline, None) };
     })?;

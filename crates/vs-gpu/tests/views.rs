@@ -297,6 +297,39 @@ fn a_view_nobody_takes_is_not_drawn() {
 }
 
 #[test]
+fn two_views_of_two_slots_do_not_get_mixed_up() {
+    let (inputs, _renderer) = open(PICTURE, 4);
+    let sizes = [size(16, 9), size(20, 10)];
+    let mut views = views(&inputs, &sizes, 2, 2);
+    let slots = [[16, 70], [126, 235]];
+    for (slot, levels) in slots.into_iter().enumerate() {
+        let scenes = [0, 1].map(|number| {
+            let plan = cut(&inputs, [levels[number], 128, 128]);
+            let whole = field(0, 0, sizes[number], plan);
+            let mut over = vec![0; (sizes[number].width * sizes[number].height * 4) as usize];
+            over[..4].copy_from_slice(&[slot as u8, number as u8, 9, 255]);
+            Some(Scene {
+                fields: vec![whole],
+                over: Arc::new(Overlay::new(sizes[number], over).unwrap()),
+            })
+        });
+        views.draw(slot as u64, &scenes).unwrap();
+    }
+    for (slot, wanted) in [[0, 63], [128, 255]].into_iter().enumerate() {
+        let drawn = views.finish(slot as u64, PATIENCE).unwrap();
+        for (number, wanted) in wanted.into_iter().enumerate() {
+            let view = drawn.view(number).unwrap();
+            assert_eq!(view[..4], [slot as u8, number as u8, 9, 255]);
+            assert!(
+                view[4..]
+                    .chunks(4)
+                    .all(|p| p == [wanted, wanted, wanted, 255])
+            );
+        }
+    }
+}
+
+#[test]
 fn many_fields_with_the_same_picture_need_it_once() {
     let (inputs, _renderer) = open(PICTURE, 3);
     let view = size(40, 10);
