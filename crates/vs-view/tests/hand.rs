@@ -147,3 +147,21 @@ fn a_number_is_a_camera() {
     assert_eq!(key(0, true), Value::Null);
     assert_eq!(key(8, true), Value::Null, "there are seven");
 }
+
+/// The bar asks for a camera then.
+#[test]
+fn a_number_can_be_the_camera_for_moderatori() {
+    let state = state();
+    let mut hand = Hand::default();
+    for (number, program) in [(6, false), (3, true)] {
+        hand.action(Action::ChooseModeratori, &state);
+        // There is none, so it still waits for one.
+        let none = Key::Camera { number: 8, program };
+        assert_eq!(hand.key(none, &state), None);
+        let command = hand.key(Key::Camera { number, program }, &state);
+        let camera = format!("cam{number}");
+        let wanted = json!({"name": "moderatori", "args": {"camera": camera}});
+        assert_eq!(json(command), wanted);
+        assert!(!hand.is_choosing());
+    }
+}
