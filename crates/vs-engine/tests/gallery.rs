@@ -458,3 +458,27 @@ fn views_that_break_are_made_anew() {
         moment(&mixing, frame, &right)
     });
 }
+
+/// A layout that cannot be drawn must not make the screen in the hall black.
+#[test]
+fn the_program_for_screens_goes_on_without_the_views() {
+    let mixing = mixing(Choice::Software);
+    let mut gallery = Gallery::start(mixing.shelf(), LONG, None).unwrap();
+    let mut program = gallery.wall().take(Subject::Program);
+    let mut multiview = gallery.wall().take(ViewId::Multiview);
+    let mut too_wide = state(&["cam1"]);
+    too_wide.views.get_mut(&ViewId::Multiview).unwrap().width = u32::MAX;
+    let mut broken = state(&["cam1", "cam2", "cam1"]);
+    let areas = &mut broken.views.get_mut(&ViewId::Multiview).unwrap().areas;
+    areas[0].width = u32::MAX;
+    let right = Arc::new(state(&["cam1"]));
+    for wrong in [too_wide, broken].map(Arc::new) {
+        for _ in 0..3 {
+            let next = |frame| moment(&mixing, frame, &wrong);
+            let drawing = until_drawn(&mut gallery, &mut program, next);
+            assert_eq!(pixel(&drawing, 0, 0), [255; 3]);
+        }
+        let next = |frame| moment(&mixing, frame, &right);
+        until_drawn(&mut gallery, &mut multiview, next);
+    }
+}

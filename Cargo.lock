@@ -3063,7 +3063,7 @@ dependencies = [
 
 [[package]]
 name = "vs-feed"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "card-share",
@@ -3095,7 +3095,7 @@ dependencies = [
 
 [[package]]
 name = "vs-out"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "ash",

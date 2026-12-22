@@ -129,6 +129,23 @@ fn an_old_client_reads_the_state_of_a_newer_vswitcher() {
     assert_eq!(state.alerts[0].code, AlertCode::Unknown);
 }
 
+/// And a client may be updated before its vswitcher.
+#[test]
+fn a_new_client_reads_the_state_of_an_older_vswitcher() {
+    let state: State = from_value(json!({
+        "api": 1, "version": "0.3.0", "box": "strih-snv", "rev": 7,
+        "program": "cam1", "preview": "cam2",
+        "transition": {"active": false, "kind": "cut", "durationMs": 500},
+        "fades": {"sourcesMs": 500, "cgMs": 500},
+        "tally": {"program": ["cam1"], "preview": ["cam2"]},
+        "cg": {}, "moderatori": {"camera": "cam3"}, "grading": {"source": "cam3"},
+        "crew": {"cam4": false},
+        "recording": {"active": false}, "sources": [], "views": {}, "alerts": []
+    }))
+    .unwrap();
+    assert!(state.outputs.is_empty());
+}
+
 #[test]
 fn an_old_client_reads_the_messages_of_a_newer_vswitcher() {
     let read = |v| from_value::<ServerMessage>(v).unwrap();
