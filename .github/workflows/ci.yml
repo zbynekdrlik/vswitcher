@@ -67,7 +67,7 @@ jobs:
         with:
           tool: cargo-llvm-cov,cargo-nextest
       - name: Coverage
-        run: cargo llvm-cov nextest --locked --workspace --fail-under-lines ${{ vars.COVERAGE_THRESHOLD || '80' }}
+        run: cargo llvm-cov nextest --locked --workspace --fail-under-lines ${{ vars.COVERAGE_THRESHOLD || '95' }}
 
   deny:
     name: cargo deny
