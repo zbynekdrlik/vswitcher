@@ -3,12 +3,13 @@
 //!
 //! `cargo run --release -p vs-gpu --example measure -- --plan fade`
 
+use std::collections::VecDeque;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
 use clap::{Parser, ValueEnum};
-use vs_gpu::{Choice, Error, Picture, Plan, Setup, Share, Size, cpu};
+use vs_gpu::{Choice, Error, Kept, Picture, Plan, Setup, Share, Size, cpu};
 
 #[derive(Parser)]
 struct Args {
@@ -38,6 +39,8 @@ enum Kind {
 /// The slots of a fade that starts again and again.
 const FADE: u64 = 30;
 const SLOTS: usize = 4;
+/// Pictures of one input that wait or are shown, with a delay of three slots.
+const WAITING: usize = 5;
 
 fn main() -> anyhow::Result<()> {
     let args = Args::parse();
@@ -52,7 +55,7 @@ fn main() -> anyhow::Result<()> {
             Some(name) => Choice::Named(name.into()),
         },
         size,
-        inputs: args.inputs,
+        pictures: args.inputs * WAITING + 2 * SLOTS,
         slots: SLOTS,
     })?;
     // Two pictures for every input, so that a mixed up slot shows.
@@ -67,6 +70,8 @@ fn main() -> anyhow::Result<()> {
         size.split(&cameras[2 * input + (slot % 2) as usize])
     };
 
+    // The newest pictures of every input, the oldest first.
+    let mut kept: Vec<VecDeque<Kept>> = vec![VecDeque::new(); args.inputs];
     let mut write = Vec::new();
     let mut render = Vec::new();
     let mut whole = Vec::new();
@@ -81,23 +86,28 @@ fn main() -> anyhow::Result<()> {
         let due = start + Duration::from_secs_f64(slot as f64 / args.fps);
         thread::sleep(due.saturating_duration_since(Instant::now()));
 
-        for input in 0..args.inputs {
+        for (input, kept) in kept.iter_mut().enumerate() {
             let picture = camera(slot, input)?;
             let from = Instant::now();
-            inputs.write(slot, input, &picture)?;
+            kept.push_back(inputs.keep(&picture)?);
             write.push(from.elapsed());
+            if kept.len() == WAITING {
+                kept.pop_front();
+            }
         }
+        // The program is made of the newest pictures.
+        let newest = |input: usize| kept[input].back().cloned().context("no picture");
 
         // Every fade is between the next two inputs.
         let first = (slot / FADE) as usize % args.inputs;
         let second = (first + 1) % args.inputs;
         let share = Share::of(slot % FADE, FADE - 1);
-        let (plan, fade) = match args.plan {
-            Kind::Cut => (Plan::cut(first), None),
-            Kind::Fade => (Plan::fade(first, second, share), Some((second, share))),
+        let plan = match args.plan {
+            Kind::Cut => Plan::cut(newest(first)?),
+            Kind::Fade => Plan::fade(newest(first)?, newest(second)?, share),
         };
         let from = Instant::now();
-        renderer.render(slot, &plan)?;
+        renderer.render(slot, plan.clone())?;
         render.push(from.elapsed());
         let program = match renderer.finish(slot, patience) {
             Ok(program) => program,
@@ -119,18 +129,9 @@ fn main() -> anyhow::Result<()> {
 
         // Once a second the same on the processor, and whether both agree.
         if slot % (args.fps.ceil() as u64) == 0 {
-            let first = camera(slot, first)?;
-            let second = fade
-                .map(|(input, share)| camera(slot, input).map(|picture| (picture, share)))
-                .transpose()?;
             let mut planes = size.split_mut(&mut reference)?;
             let from = Instant::now();
-            cpu::mix(
-                size,
-                &first,
-                second.as_ref().map(|(picture, share)| (picture, *share)),
-                &mut planes,
-            )?;
+            cpu::mix(&plan, &mut planes)?;
             processor.push(from.elapsed());
             if program.picture != size.split(&reference)? {
                 bail!("slot {slot}: the card and the processor do not agree");
@@ -141,7 +142,7 @@ fn main() -> anyhow::Result<()> {
     println!("{}, {size}, {slots} slots, {late} late", renderer.card());
     println!("{:<34}{:>9}{:>9}{:>9}", "ms", "p50", "p99", "max");
     let [upload, mix, download] = card;
-    line("one picture into the ring", write);
+    line("one picture into its place", write);
     line("handing a slot to the card", render);
     line("  upload", upload);
     line("  mix", mix);

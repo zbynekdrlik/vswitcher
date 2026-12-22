@@ -4,18 +4,22 @@ use std::time::Duration;
 use ash::vk;
 
 use crate::card::{Card, Mapped, Object, groups};
-use crate::inputs::{Inputs, Shared, place};
+use crate::kept::Home;
 use crate::pass::Pass;
-use crate::{Error, Picture, Plan, Setup};
+use crate::{Error, Inputs, Picture, Plan, Setup, Size};
 
 const MIX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mix.spv"));
 
 /// Time stamps of one slot: before the upload, and after the upload, the mix and the download.
 const STAMPS: usize = 4;
 
+/// How long letting go of the card waits for its last work.
+const LAST_WORK: Duration = Duration::from_secs(1);
+
 /// Makes the program on the card. It belongs to one thread.
 pub struct Renderer {
-    shared: Arc<Shared>,
+    home: Arc<Home>,
+    size: Size,
     places: Vec<Place>,
     mix: Pass,
     stamps: Option<vk::QueryPool>,
@@ -25,6 +29,8 @@ pub struct Renderer {
 struct Place {
     /// The slot that was rendered here last.
     slot: Option<u64>,
+    /// Its pictures. The card may read them until it is done with the slot.
+    plan: Option<Plan>,
     /// Its submission.
     submission: u64,
     commands: vk::CommandBuffer,
@@ -61,7 +67,7 @@ pub struct CardTimes {
 }
 
 pub(crate) fn open(setup: &Setup) -> Result<(Inputs, Renderer), Error> {
-    if setup.inputs == 0 || setup.slots == 0 {
+    if setup.pictures == 0 || setup.slots == 0 {
         return Err(Error::NothingToOpen);
     }
     let mut card = Card::open(&setup.choice)?;
@@ -90,12 +96,10 @@ pub(crate) fn open(setup: &Setup) -> Result<(Inputs, Renderer), Error> {
         .collect();
     let mix = Pass::new(&mut card, MIX, size_of::<u32>() as u32, &buffers)?;
 
-    let shared = Arc::new(Shared::new(card, setup.size, setup.inputs, setup.slots)?);
-    let inputs = Inputs {
-        shared: Arc::clone(&shared),
-    };
+    let (inputs, home) = Inputs::on_card(card, setup.size, setup.pictures)?;
     let renderer = Renderer {
-        shared,
+        home,
+        size: setup.size,
         places,
         mix,
         stamps,
@@ -106,24 +110,21 @@ pub(crate) fn open(setup: &Setup) -> Result<(Inputs, Renderer), Error> {
 impl Renderer {
     /// The name of the card.
     pub fn card(&self) -> &str {
-        &self.shared.card.name
+        &self.home.card.name
     }
 
-    /// Starts the program of a slot and does not wait for it. Only the pictures that the plan names go to
-    /// the card.
-    pub fn render(&mut self, slot: u64, plan: &Plan) -> Result<(), Error> {
+    /// Starts the program of a slot and does not wait for it. The card holds the pictures of the plan until
+    /// the place of the slot is used again, that is for as many slots as there are places.
+    pub fn render(&mut self, slot: u64, plan: Plan) -> Result<(), Error> {
         let index = place(slot, self.places.len());
         let place = &mut self.places[index];
-        let card = &self.shared.card;
+        let card = &self.home.card;
         if !card.is_done(place.submission)? {
             return Err(Error::Busy { slot });
         }
-        // The pictures stay locked until the card has the commands. Only this thread holds two of them,
-        // and never the same one twice: a picture faded into itself is that picture.
-        let mut first = self.shared.picture(slot, plan.picture)?;
-        let fade = plan.fade.filter(|(input, _)| *input != plan.picture);
-        let mut second = match fade {
-            Some((input, share)) => Some((self.shared.picture(slot, input)?, share)),
+        let first = plan.picture.offset_on(&self.home)?;
+        let second = match &plan.fade {
+            Some((picture, _)) => Some(picture.offset_on(&self.home)?),
             None => None,
         };
 
@@ -137,20 +138,19 @@ impl Renderer {
         let whole = |from| {
             vk::BufferCopy::default()
                 .src_offset(from)
-                .size(self.shared.size.bytes() as u64)
+                .size(self.size.bytes() as u64)
         };
-        let share = second.as_ref().map_or(0, |(_, share)| share.raw());
+        let share = plan.fade.as_ref().map_or(0, |(_, share)| share.raw());
         // SAFETY: the card is done with this place, so its commands and buffers are free. All handles are
-        // of this card, and the copies stay inside the buffers. The pictures are locked until their
-        // `reader` is set, and from then on nobody writes there before the submission is done.
+        // of this card, and the copies stay inside the buffers. The place holds the pictures until the
+        // submission is done, so nobody writes there.
         let submission = unsafe {
             job.begin()?;
             let device = &card.device;
-            let from = self.shared.buffer;
-            device.cmd_copy_buffer(commands, from, place.buffers.first, &[whole(first.offset)]);
-            if let Some((second, _)) = &second {
-                let to = place.buffers.second;
-                device.cmd_copy_buffer(commands, from, to, &[whole(second.offset)]);
+            let from = self.home.buffer;
+            device.cmd_copy_buffer(commands, from, place.buffers.first, &[whole(first)]);
+            if let Some(second) = second {
+                device.cmd_copy_buffer(commands, from, place.buffers.second, &[whole(second)]);
             }
             job.stamp(1);
 
@@ -164,7 +164,7 @@ impl Renderer {
                     vk::AccessFlags2::SHADER_STORAGE_READ,
                 ),
             );
-            let groups = groups(self.shared.size);
+            let groups = groups(self.size);
             self.mix
                 .record(card, commands, index, &share.to_ne_bytes(), groups);
             job.stamp(2);
@@ -191,10 +191,7 @@ impl Renderer {
             device.end_command_buffer(commands)?;
             card.submit(commands)?
         };
-        first.reader = submission;
-        if let Some((second, _)) = &mut second {
-            second.reader = submission;
-        }
+        place.plan = Some(plan);
         place.submission = submission;
         place.slot = Some(slot);
         Ok(())
@@ -208,20 +205,20 @@ impl Renderer {
         if place.slot != Some(slot) {
             return Err(Error::NotRendered { slot });
         }
-        if !self.shared.card.wait(place.submission, timeout)? {
+        if !self.home.card.wait(place.submission, timeout)? {
             return Err(Error::TimedOut { slot });
         }
         // SAFETY: the card is open and done with this place. The next work for it needs `&mut self`.
         let bytes = unsafe { place.bytes.bytes() };
         Ok(Program {
-            picture: self.shared.size.split(bytes)?,
+            picture: self.size.split(bytes)?,
             times: self.times(index)?,
         })
     }
 
     /// The times of a place whose work is done.
     fn times(&self, index: usize) -> Result<Option<CardTimes>, Error> {
-        let card = &self.shared.card;
+        let card = &self.home.card;
         let (Some(pool), Some(clock)) = (self.stamps, card.clock) else {
             return Ok(None);
         };
@@ -244,6 +241,25 @@ impl Renderer {
     }
 }
 
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        if !self.home.card.finished(LAST_WORK) {
+            // Destroying what the card may still use is not allowed, and waiting longer would hold up the
+            // one who lets go. So the card and the pictures it may read are never given back.
+            tracing::error!(card = self.card(), "the card hangs, its memory stays taken");
+            std::mem::forget(Arc::clone(&self.home));
+            for place in &mut self.places {
+                std::mem::forget(place.plan.take());
+            }
+        }
+    }
+}
+
+/// The place of a slot. The slots take turns.
+fn place(slot: u64, places: usize) -> usize {
+    (slot % places as u64) as usize
+}
+
 impl Place {
     fn new(card: &mut Card, commands: vk::CommandBuffer, bytes: usize) -> Result<Self, Error> {
         use vk::BufferUsageFlags as Usage;
@@ -257,6 +273,7 @@ impl Place {
         let (result, mapped) = card.system_buffer(bytes, Usage::TRANSFER_DST)?;
         Ok(Self {
             slot: None,
+            plan: None,
             submission: 0,
             commands,
             buffers,
@@ -363,7 +380,7 @@ mod tests {
 
     use super::*;
     use crate::card::timeline;
-    use crate::{Choice, Share, Size};
+    use crate::{Choice, Kept, Share};
 
     const SIZE: Size = Size {
         width: 64,
@@ -374,14 +391,14 @@ mod tests {
 
     /// Holds up everything that is handed to the card after it, until it is dropped.
     struct Gate {
-        shared: Arc<Shared>,
+        home: Arc<Home>,
         semaphore: vk::Semaphore,
     }
 
     impl Gate {
         fn close(renderer: &Renderer) -> Self {
-            let shared = Arc::clone(&renderer.shared);
-            let card = &shared.card;
+            let home = Arc::clone(&renderer.home);
+            let card = &home.card;
             let semaphore = timeline(&card.device).unwrap();
             let mut queue = card.queue();
             let number = queue.submitted + 1;
@@ -404,13 +421,13 @@ mod tests {
             }
             queue.submitted = number;
             drop(queue);
-            Self { shared, semaphore }
+            Self { home, semaphore }
         }
     }
 
     impl Drop for Gate {
         fn drop(&mut self) {
-            let device = &self.shared.card.device;
+            let device = &self.home.card.device;
             let info = vk::SemaphoreSignalInfo::default()
                 .semaphore(self.semaphore)
                 .value(1);
@@ -418,42 +435,35 @@ mod tests {
             // others off the queue.
             unsafe {
                 device.signal_semaphore(&info).unwrap();
-                let queue = self.shared.card.queue();
+                let queue = self.home.card.queue();
                 device.queue_wait_idle(queue.handle).unwrap();
                 device.destroy_semaphore(self.semaphore, None);
             }
         }
     }
 
-    fn opened(inputs: usize, slots: usize) -> (Inputs, Renderer) {
+    fn opened(pictures: usize, slots: usize) -> (Inputs, Renderer) {
         open(&Setup {
             choice: Choice::Software,
             size: SIZE,
-            inputs,
+            pictures,
             slots,
         })
         .expect("Vulkan on the processor")
     }
 
-    fn grey(level: u8) -> Vec<u8> {
-        vec![level; SIZE.bytes()]
+    fn grey(inputs: &Inputs, level: u8) -> Result<Kept, Error> {
+        inputs.keep(&SIZE.split(&vec![level; SIZE.bytes()]).unwrap())
     }
 
     #[test]
     fn a_wait_that_runs_out_is_told_and_the_slot_still_comes() {
-        let (inputs, mut renderer) = opened(3, 2);
-        let write = |slot, input, level| {
-            let picture = grey(level);
-            inputs.write(slot, input, &SIZE.split(&picture).unwrap())
-        };
-        for input in 0..3 {
-            write(0, input, 10 * input as u8).unwrap();
-            write(1, input, 100 + input as u8).unwrap();
-        }
+        let (inputs, mut renderer) = opened(4, 2);
+        let grey = |level| grey(&inputs, level);
         let gate = Gate::close(&renderer);
-        let half = Share::of(1, 2);
-        renderer.render(0, &Plan::fade(0, 1, half)).unwrap();
-        renderer.render(1, &Plan::cut(2)).unwrap();
+        let fade = Plan::fade(grey(0).unwrap(), grey(10).unwrap(), Share::of(1, 2));
+        renderer.render(0, fade).unwrap();
+        renderer.render(1, Plan::cut(grey(102).unwrap())).unwrap();
 
         let started = Instant::now();
         for slot in [0, 1] {
@@ -464,14 +474,13 @@ mod tests {
         }
         assert!(started.elapsed() >= 2 * SHORT);
         assert!(started.elapsed() < PATIENCE);
-        assert!(!renderer.shared.card.finished(SHORT));
+        assert!(!renderer.home.card.finished(SHORT));
 
-        // The card may still read the two pictures of the fade, and only those.
-        assert!(matches!(write(2, 0, 1), Err(Error::Busy { slot: 2 })));
-        assert!(matches!(write(2, 1, 1), Err(Error::Busy { slot: 2 })));
-        write(2, 2, 77).unwrap();
+        // The card may still read its three pictures, although nobody else has them.
+        let last = grey(77).unwrap();
+        assert!(matches!(grey(1), Err(Error::Full)));
         assert!(matches!(
-            renderer.render(2, &Plan::cut(2)),
+            renderer.render(2, Plan::cut(last.clone())),
             Err(Error::Busy { slot: 2 })
         ));
 
@@ -483,43 +492,40 @@ mod tests {
         };
         assert_eq!(level(&renderer, 0), 5);
         assert_eq!(level(&renderer, 1), 102);
-        assert!(renderer.shared.card.finished(PATIENCE));
-        write(2, 0, 1).unwrap();
-        renderer.render(2, &Plan::cut(2)).unwrap();
+        assert!(renderer.home.card.finished(PATIENCE));
+        renderer.render(2, Plan::cut(last)).unwrap();
         assert_eq!(level(&renderer, 2), 77);
+        // Slot 2 took the place of slot 0, so the pictures of the fade are free again.
+        let free = [grey(1), grey(1)];
+        assert!(free.iter().all(Result::is_ok));
+        assert!(matches!(grey(1), Err(Error::Full)));
     }
 
     #[test]
     fn a_place_nobody_waited_for_is_used_again() {
-        let (inputs, mut renderer) = opened(1, 1);
-        let picture = grey(1);
-        let picture = SIZE.split(&picture).unwrap();
-        inputs.write(0, 0, &picture).unwrap();
-        renderer.render(0, &Plan::cut(0)).unwrap();
-        assert!(renderer.shared.card.wait(1, PATIENCE).unwrap());
-        inputs.write(1, 0, &picture).unwrap();
-        renderer.render(1, &Plan::cut(0)).unwrap();
-        assert_eq!(renderer.finish(1, PATIENCE).unwrap().picture, picture);
+        let (inputs, mut renderer) = opened(2, 1);
+        let plan = |level| Plan::cut(grey(&inputs, level).unwrap());
+        renderer.render(0, plan(1)).unwrap();
+        assert!(renderer.home.card.wait(1, PATIENCE).unwrap());
+        renderer.render(1, plan(2)).unwrap();
+        assert_eq!(renderer.finish(1, PATIENCE).unwrap().picture.y[0], 2);
     }
 
     #[test]
-    fn a_card_that_hangs_is_let_go() {
-        let (inputs, mut renderer) = opened(1, 1);
-        let picture = grey(1);
-        inputs.write(0, 0, &SIZE.split(&picture).unwrap()).unwrap();
+    fn a_card_that_hangs_is_let_go_but_keeps_what_it_reads() {
+        let (inputs, mut renderer) = opened(2, 1);
         // Nobody opens this one.
         std::mem::forget(Gate::close(&renderer));
-        renderer.render(0, &Plan::cut(0)).unwrap();
-        // The gate has a share in the card, so the last one has to go by hand.
-        let shared = Arc::as_ptr(&renderer.shared);
-        // SAFETY: this is the share of the forgotten gate.
-        unsafe { Arc::decrement_strong_count(shared) };
+        let plan = Plan::cut(grey(&inputs, 1).unwrap());
+        renderer.render(0, plan).unwrap();
 
         let (done, wait) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            drop((inputs, renderer));
+            drop(renderer);
             done.send(()).unwrap();
         });
         wait.recv_timeout(PATIENCE).expect("letting go has an end");
+        let _last = grey(&inputs, 2).unwrap();
+        assert!(matches!(grey(&inputs, 3), Err(Error::Full)));
     }
 }

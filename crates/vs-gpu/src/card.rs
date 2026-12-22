@@ -39,9 +39,6 @@ impl Choice {
     }
 }
 
-/// How long letting go of a card waits for its last work.
-const PATIENCE: Duration = Duration::from_secs(1);
-
 /// Work items of one group, as written in the shaders.
 const GROUP: u32 = 64;
 
@@ -57,7 +54,7 @@ pub(crate) struct Card {
     pub(crate) timeline: vk::Semaphore,
     queue: Mutex<Queue>,
     objects: Vec<Object>,
-    // Outlives the device, or stays with it when the card hangs.
+    // Outlives the device.
     instance: ManuallyDrop<Instance>,
 }
 
@@ -373,14 +370,9 @@ impl Card {
 
 impl Drop for Card {
     fn drop(&mut self) {
-        if !self.finished(PATIENCE) {
-            // Destroying what the card may still use is not allowed, and waiting longer would hold up the
-            // one who lets go.
-            tracing::error!(card = self.name, "the card hangs, its memory stays taken");
-            return;
-        }
-        // SAFETY: the card is done with everything, and nobody else has the objects. They go in the
-        // opposite order of their making, then the device, then the instance, each once.
+        // SAFETY: only a renderer hands work to the card, and it waits for the end of it before it lets
+        // go. Nobody else has the objects. They go in the opposite order of their making, then the
+        // device, then the instance, each once.
         unsafe {
             while let Some(object) = self.objects.pop() {
                 object.destroy(&self.device);
@@ -421,6 +413,8 @@ pub(crate) struct Mapped {
 
 // SAFETY: the memory belongs to the process, not to a thread, and only this value leads to it.
 unsafe impl Send for Mapped {}
+// SAFETY: through a shared reference the bytes can only be read.
+unsafe impl Sync for Mapped {}
 
 impl Mapped {
     /// Cuts the memory into pieces of the same length.

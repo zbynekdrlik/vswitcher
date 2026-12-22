@@ -55,7 +55,7 @@ impl Size {
         self.width as usize * self.height as usize
     }
 
-    fn check(self, bytes: usize) -> Result<(), Error> {
+    pub(crate) fn check(self, bytes: usize) -> Result<(), Error> {
         if self.width.is_multiple_of(2) && bytes == self.bytes() {
             Ok(())
         } else {

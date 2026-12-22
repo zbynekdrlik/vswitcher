@@ -14,18 +14,16 @@ pub enum Error {
     NoMemoryType,
     #[error("the card cannot work with pictures of {0}")]
     UnusableSize(Size),
-    #[error("there must be at least one input and one slot")]
+    #[error("there must be a place for at least one picture and one slot")]
     NothingToOpen,
 
     #[error("the planes are not those of a picture of {0}")]
     WrongPlanes(Size),
-    #[error("there is no input {input}")]
-    NoInput { input: usize },
-    #[error("input {input} has no picture for slot {slot}")]
-    NoPicture { slot: u64, input: usize },
-    /// The place already belongs to a later slot.
-    #[error("the picture of input {input} for slot {slot} came too late")]
-    TooLate { slot: u64, input: usize },
+    /// More pictures wait or are shown than was planned for.
+    #[error("all places for pictures are taken")]
+    Full,
+    #[error("the picture was not kept for this card")]
+    OtherCard,
     #[error("slot {slot} was not rendered, or a later one took its place")]
     NotRendered { slot: u64 },
 

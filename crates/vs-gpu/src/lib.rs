@@ -1,17 +1,18 @@
 //! The pictures of vswitcher on the graphics card.
 //!
-//! [`open`] gives two halves. [`Inputs`] takes the decoded pictures, from any thread. [`Renderer`]
-//! belongs to the thread that makes the program: [`Renderer::render`] starts a slot from a [`Plan`]
-//! and [`Renderer::finish`] waits for its picture, never longer than it is told to.
+//! [`open`] gives two halves. [`Inputs`] takes the decoded pictures, from any thread, and gives them
+//! back as [`Kept`]. [`Renderer`] belongs to the thread that makes the program: [`Renderer::render`]
+//! starts a slot from a [`Plan`] and [`Renderer::finish`] waits for its picture, never longer than it is
+//! told to.
 //!
-//! When the card fails, [`cpu::mix`] makes the same bytes without it.
+//! When the card fails, [`cpu::mix`] makes the same bytes from the same plan without it.
 //!
 //! This is the only crate of the workspace with `unsafe`.
 
 mod card;
 pub mod cpu;
 mod error;
-mod inputs;
+mod kept;
 mod pass;
 mod picture;
 mod plan;
@@ -19,7 +20,7 @@ mod renderer;
 
 pub use card::Choice;
 pub use error::Error;
-pub use inputs::Inputs;
+pub use kept::{Inputs, Kept};
 pub use picture::{Picture, PictureMut, Size};
 pub use plan::{Plan, Share};
 pub use renderer::{CardTimes, Program, Renderer};
@@ -30,15 +31,17 @@ pub struct Setup {
     pub choice: Choice,
     /// The size of every picture, in and out.
     pub size: Size,
-    pub inputs: usize,
-    /// How many slots have a place at once: those whose pictures are coming in and those on the card.
+    /// How many decoded pictures have a place at once: those that wait, those that are shown, and those
+    /// that the last `slots` slots were made of.
+    pub pictures: usize,
+    /// How many slots can be on the card at once.
     pub slots: usize,
 }
 
 /// Opens a card and prepares everything that a slot needs, so that a slot allocates nothing.
 ///
-/// The card is let go with the last of the two halves and their clones. When it hangs, that takes up to
-/// a second and its memory stays taken.
+/// The card is let go with the last of the two halves and of the kept pictures. When it hangs, dropping
+/// the renderer takes up to a second and its memory stays taken.
 pub fn open(setup: &Setup) -> Result<(Inputs, Renderer), Error> {
     renderer::open(setup)
 }

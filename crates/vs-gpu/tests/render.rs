@@ -5,7 +5,7 @@ use std::fs;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use vs_gpu::{Choice, Error, Inputs, Picture, Plan, Renderer, Setup, Share, Size, cpu};
+use vs_gpu::{Choice, Error, Inputs, Kept, Picture, Plan, Renderer, Setup, Share, Size, cpu};
 
 /// Every pair of two bytes has a place in a picture of this size.
 const PAIRS: Size = Size {
@@ -19,14 +19,18 @@ const SMALL: Size = Size {
 /// Long enough for a busy computer; a test that needs it all fails.
 const PATIENCE: Duration = Duration::from_secs(20);
 
-fn open(size: Size, inputs: usize, slots: usize) -> (Inputs, Renderer) {
+fn open(size: Size, pictures: usize, slots: usize) -> (Inputs, Renderer) {
     vs_gpu::open(&Setup {
         choice: Choice::Software,
         size,
-        inputs,
+        pictures,
         slots,
     })
     .expect("Vulkan on the processor")
+}
+
+fn keep(inputs: &Inputs, size: Size, bytes: &[u8]) -> Kept {
+    inputs.keep(&size.split(bytes).unwrap()).unwrap()
 }
 
 /// A picture without a pattern, another one for every number.
@@ -46,28 +50,24 @@ fn bytes(picture: &Picture) -> Vec<u8> {
     [picture.y, picture.u, picture.v].concat()
 }
 
-fn reference(size: Size, first: &[u8], second: &[u8], share: Share) -> Vec<u8> {
+fn reference(plan: &Plan) -> Vec<u8> {
+    let size = plan.picture.size();
     let mut program = vec![0; size.bytes()];
-    let (first, second) = (size.split(first).unwrap(), size.split(second).unwrap());
-    let mut planes = size.split_mut(&mut program).unwrap();
-    cpu::mix(size, &first, Some((&second, share)), &mut planes).unwrap();
+    cpu::mix(plan, &mut size.split_mut(&mut program).unwrap()).unwrap();
     program
 }
 
 #[test]
 fn a_cut_is_the_picture_of_the_camera() {
     let size = Size::FULL_HD;
-    let (inputs, mut renderer) = open(size, 2, 2);
+    let (inputs, mut renderer) = open(size, 2, 1);
     let cameras = [noise(size, 1), noise(size, 2)];
-    for (input, camera) in cameras.iter().enumerate() {
-        inputs
-            .write(0, input, &size.split(camera).unwrap())
-            .unwrap();
-    }
-    for (input, camera) in cameras.iter().enumerate() {
-        renderer.render(0, &Plan::cut(input)).unwrap();
+    let kept = cameras.each_ref().map(|c| keep(&inputs, size, c));
+    for (kept, camera) in kept.into_iter().zip(&cameras) {
+        assert!(bytes(&kept.picture()) == *camera);
+        renderer.render(0, Plan::cut(kept)).unwrap();
         let program = renderer.finish(0, PATIENCE).unwrap();
-        assert!(bytes(&program.picture) == *camera, "input {input}");
+        assert!(bytes(&program.picture) == *camera);
     }
 }
 
@@ -77,17 +77,16 @@ fn a_fade_is_right_for_every_pair_of_bytes_at_every_frame() {
     let (inputs, mut renderer) = open(PAIRS, 2, 3);
     let from: Vec<u8> = (0..PAIRS.bytes()).map(|i| i as u8).collect();
     let to: Vec<u8> = (0..PAIRS.bytes()).map(|i| (i >> 8) as u8).collect();
+    let kept = [&from, &to].map(|bytes| keep(&inputs, PAIRS, bytes));
     for frame in 0..=FRAMES {
-        inputs
-            .write(frame, 0, &PAIRS.split(&from).unwrap())
-            .unwrap();
-        inputs.write(frame, 1, &PAIRS.split(&to).unwrap()).unwrap();
         let share = Share::of(frame, FRAMES);
-        renderer.render(frame, &Plan::fade(0, 1, share)).unwrap();
+        let plan = Plan::fade(kept[0].clone(), kept[1].clone(), share);
+        let reference = reference(&plan);
+        renderer.render(frame, plan).unwrap();
         let program = bytes(&renderer.finish(frame, PATIENCE).unwrap().picture);
 
         assert!(
-            program == reference(PAIRS, &from, &to, share),
+            program == reference,
             "frame {frame} is not what the processor makes"
         );
         // The reference itself, against the plain formula.
@@ -110,24 +109,23 @@ fn a_fade_is_right_for_every_pair_of_bytes_at_every_frame() {
 #[test]
 fn a_fade_covers_a_whole_picture() {
     let size = Size::FULL_HD;
-    let (inputs, mut renderer) = open(size, 3, 1);
-    let (from, to) = (noise(size, 3), noise(size, 4));
-    inputs.write(7, 2, &size.split(&from).unwrap()).unwrap();
-    inputs.write(7, 0, &size.split(&to).unwrap()).unwrap();
-    let share = Share::of(1, 3);
-    renderer.render(7, &Plan::fade(2, 0, share)).unwrap();
+    let (inputs, mut renderer) = open(size, 2, 1);
+    let from = keep(&inputs, size, &noise(size, 3));
+    let to = keep(&inputs, size, &noise(size, 4));
+    let plan = Plan::fade(from, to, Share::of(1, 3));
+    let reference = reference(&plan);
+    renderer.render(7, plan).unwrap();
     let program = renderer.finish(7, PATIENCE).unwrap();
-    assert!(bytes(&program.picture) == reference(size, &from, &to, share));
+    assert!(bytes(&program.picture) == reference);
 }
 
 #[test]
 fn a_picture_faded_into_itself_stays() {
     let (inputs, mut renderer) = open(SMALL, 1, 1);
     let camera = noise(SMALL, 5);
-    inputs.write(0, 0, &SMALL.split(&camera).unwrap()).unwrap();
-    renderer
-        .render(0, &Plan::fade(0, 0, Share::of(1, 2)))
-        .unwrap();
+    let kept = keep(&inputs, SMALL, &camera);
+    let plan = Plan::fade(kept.clone(), kept, Share::of(1, 3));
+    renderer.render(0, plan).unwrap();
     let program = renderer.finish(0, PATIENCE).unwrap();
     assert_eq!(bytes(&program.picture), camera);
 }
@@ -136,37 +134,38 @@ fn a_picture_faded_into_itself_stays() {
 fn slots_in_flight_keep_their_own_pictures() {
     const SLOTS: u64 = 4;
     const CAMERAS: usize = 3;
-    let (inputs, mut renderer) = open(SMALL, CAMERAS, SLOTS as usize);
+    // The slots of the round before still hold two pictures each.
+    let (inputs, mut renderer) = open(SMALL, (CAMERAS + 2) * SLOTS as usize, SLOTS as usize);
     let camera = |slot: u64, input: usize| noise(SMALL, 100 + slot * 10 + input as u64);
     for round in 0..5 {
         let slots = round * SLOTS..(round + 1) * SLOTS;
         // Every camera brings its pictures on its own thread, as the decoders do.
-        thread::scope(|scope| {
-            for input in 0..CAMERAS {
-                let (inputs, slots) = (inputs.clone(), slots.clone());
-                scope.spawn(move || {
-                    for slot in slots {
-                        let picture = camera(slot, input);
-                        inputs
-                            .write(slot, input, &SMALL.split(&picture).unwrap())
-                            .unwrap();
-                    }
-                });
-            }
+        let kept: Vec<Vec<Kept>> = thread::scope(|scope| {
+            let threads: Vec<_> = (0..CAMERAS)
+                .map(|input| {
+                    let (inputs, slots) = (inputs.clone(), slots.clone());
+                    scope.spawn(move || {
+                        slots
+                            .map(|slot| keep(&inputs, SMALL, &camera(slot, input)))
+                            .collect()
+                    })
+                })
+                .collect();
+            threads.into_iter().map(|t| t.join().unwrap()).collect()
         });
-        let from = |slot: u64| (slot % CAMERAS as u64) as usize;
-        let to = |slot: u64| (from(slot) + 1) % CAMERAS;
-        let share = |slot: u64| Share::of(slot % SLOTS, SLOTS);
+        let plan = |slot: u64| {
+            let from = (slot % CAMERAS as u64) as usize;
+            let picture = |input: usize| kept[input][(slot % SLOTS) as usize].clone();
+            let share = Share::of(slot % SLOTS, SLOTS);
+            Plan::fade(picture(from), picture((from + 1) % CAMERAS), share)
+        };
         for slot in slots.clone() {
-            renderer
-                .render(slot, &Plan::fade(from(slot), to(slot), share(slot)))
-                .unwrap();
+            renderer.render(slot, plan(slot)).unwrap();
         }
         for slot in slots.rev() {
             let program = renderer.finish(slot, PATIENCE).unwrap();
-            let (from, to) = (camera(slot, from(slot)), camera(slot, to(slot)));
             assert!(
-                bytes(&program.picture) == reference(SMALL, &from, &to, share(slot)),
+                bytes(&program.picture) == reference(&plan(slot)),
                 "slot {slot}"
             );
         }
@@ -174,83 +173,88 @@ fn slots_in_flight_keep_their_own_pictures() {
 }
 
 #[test]
-fn a_plan_needs_the_pictures_of_its_slot() {
-    let (inputs, mut renderer) = open(SMALL, 3, 2);
-    let camera = noise(SMALL, 6);
-    let picture = SMALL.split(&camera).unwrap();
-    inputs.write(0, 0, &picture).unwrap();
-    inputs.write(2, 1, &picture).unwrap();
+fn a_picture_stays_until_nobody_needs_it() {
+    let (inputs, mut renderer) = open(SMALL, 2, 1);
+    let stands = noise(SMALL, 6);
+    let last = keep(&inputs, SMALL, &stands);
+    // The camera stopped long ago, and the others go on.
+    for slot in 0..20 {
+        let other = noise(SMALL, 100 + slot);
+        let kept = keep(&inputs, SMALL, &other);
+        assert!(matches!(
+            inputs.keep(&SMALL.split(&other).unwrap()),
+            Err(Error::Full)
+        ));
+        drop(kept);
+    }
+    renderer.render(20, Plan::cut(last)).unwrap();
+    let program = renderer.finish(20, PATIENCE).unwrap();
+    assert_eq!(bytes(&program.picture), stands);
+}
 
+#[test]
+fn a_picture_of_another_card_is_refused() {
+    let (inputs, mut renderer) = open(SMALL, 1, 1);
+    let picture = noise(SMALL, 7);
+    let own = keep(&inputs, SMALL, &picture);
+    let (others, _renderer) = open(SMALL, 1, 1);
     let half = Share::of(1, 2);
-    let missing = |result: Result<(), Error>| match result {
-        Err(Error::NoPicture { slot, input }) => (slot, input),
-        other => panic!("{other:?}"),
-    };
-    // Input 0 only has the picture of an older slot in the same place.
-    assert_eq!(missing(renderer.render(2, &Plan::cut(0))), (2, 0));
-    assert_eq!(missing(renderer.render(2, &Plan::fade(1, 0, half))), (2, 0));
-    assert_eq!(missing(renderer.render(2, &Plan::fade(0, 1, half))), (2, 0));
+    for foreign in [others, Inputs::without_card(SMALL, 1).unwrap()] {
+        let foreign = keep(&foreign, SMALL, &picture);
+        for plan in [
+            Plan::cut(foreign.clone()),
+            Plan::fade(own.clone(), foreign.clone(), half),
+            Plan::fade(foreign, own.clone(), half),
+        ] {
+            assert_eq!(reference(&plan), picture, "the processor takes any");
+            assert!(matches!(renderer.render(0, plan), Err(Error::OtherCard)));
+        }
+    }
     assert!(matches!(
-        renderer.finish(2, PATIENCE),
-        Err(Error::NotRendered { slot: 2 })
+        renderer.finish(0, PATIENCE),
+        Err(Error::NotRendered { slot: 0 })
     ));
-    assert!(matches!(
-        renderer.render(2, &Plan::cut(3)),
-        Err(Error::NoInput { input: 3 })
-    ));
-
     // A refused plan leaves everything usable.
-    renderer.render(2, &Plan::cut(1)).unwrap();
-    let program = renderer.finish(2, PATIENCE).unwrap();
-    assert_eq!(bytes(&program.picture), camera);
+    renderer.render(0, Plan::cut(own)).unwrap();
+    let program = renderer.finish(0, PATIENCE).unwrap();
+    assert_eq!(bytes(&program.picture), picture);
 }
 
 #[test]
 fn a_place_belongs_to_the_newest_slot() {
-    let (inputs, mut renderer) = open(SMALL, 1, 2);
-    let (old, new) = (noise(SMALL, 7), noise(SMALL, 8));
-    let (old, new) = (SMALL.split(&old).unwrap(), SMALL.split(&new).unwrap());
-    inputs.write(3, 0, &old).unwrap();
-    // The same slot once more is a correction.
-    inputs.write(3, 0, &new).unwrap();
-    assert!(matches!(
-        inputs.write(1, 0, &old),
-        Err(Error::TooLate { slot: 1, input: 0 })
-    ));
-    renderer.render(3, &Plan::cut(0)).unwrap();
-    assert_eq!(renderer.finish(3, PATIENCE).unwrap().picture, new);
-
-    inputs.write(5, 0, &old).unwrap();
-    renderer.render(5, &Plan::cut(0)).unwrap();
+    let (inputs, mut renderer) = open(SMALL, 2, 2);
+    let (old, new) = (noise(SMALL, 8), noise(SMALL, 9));
+    let kept = [&old, &new].map(|bytes| keep(&inputs, SMALL, bytes));
+    let [first, second] = kept;
+    renderer.render(3, Plan::cut(first)).unwrap();
+    assert_eq!(bytes(&renderer.finish(3, PATIENCE).unwrap().picture), old);
+    renderer.render(5, Plan::cut(second)).unwrap();
     assert!(matches!(
         renderer.finish(3, PATIENCE),
         Err(Error::NotRendered { slot: 3 })
     ));
-    assert_eq!(renderer.finish(5, PATIENCE).unwrap().picture, old);
+    assert_eq!(bytes(&renderer.finish(5, PATIENCE).unwrap().picture), new);
 }
 
 #[test]
 fn wrong_pictures_are_refused() {
-    let (inputs, _renderer) = open(SMALL, 2, 1);
-    let picture = noise(PAIRS, 9);
+    let (inputs, _renderer) = open(SMALL, 1, 1);
+    let picture = noise(PAIRS, 10);
     assert!(matches!(
-        inputs.write(0, 0, &PAIRS.split(&picture).unwrap()),
+        inputs.keep(&PAIRS.split(&picture).unwrap()),
         Err(Error::WrongPlanes(SMALL))
     ));
-    let picture = noise(SMALL, 9);
-    assert!(matches!(
-        inputs.write(0, 2, &SMALL.split(&picture).unwrap()),
-        Err(Error::NoInput { input: 2 })
-    ));
+    // It took no place.
+    keep(&inputs, SMALL, &noise(SMALL, 10));
 }
 
 #[test]
 fn what_cannot_be_opened_is_an_error() {
-    let open = |choice, size, inputs, slots| {
+    let open = |choice, size, pictures, slots| {
         vs_gpu::open(&Setup {
             choice,
             size,
-            inputs,
+            pictures,
             slots,
         })
         .err()
@@ -272,12 +276,15 @@ fn what_cannot_be_opened_is_an_error() {
         open(Choice::Software, odd, 1, 1),
         Some(Error::UnusableSize(size)) if size == odd
     ));
-    for (inputs, slots) in [(0, 1), (1, 0)] {
+    for (pictures, slots) in [(0, 1), (1, 0)] {
         assert!(matches!(
-            open(Choice::Software, SMALL, inputs, slots),
+            open(Choice::Software, SMALL, pictures, slots),
             Some(Error::NothingToOpen)
         ));
     }
+    let without = |size, pictures| Inputs::without_card(size, pictures).err();
+    assert!(matches!(without(odd, 1), Some(Error::WrongPlanes(size)) if size == odd));
+    assert!(matches!(without(SMALL, 0), Some(Error::NothingToOpen)));
 }
 
 #[test]
@@ -285,15 +292,10 @@ fn the_card_says_what_it_did() {
     let size = Size::FULL_HD;
     let (inputs, mut renderer) = open(size, 2, 1);
     assert!(renderer.card().contains("llvmpipe"), "{}", renderer.card());
-    let camera = noise(size, 10);
-    for input in 0..2 {
-        inputs
-            .write(0, input, &size.split(&camera).unwrap())
-            .unwrap();
-    }
+    let [from, to] = [11, 12].map(|number| keep(&inputs, size, &noise(size, number)));
     let started = Instant::now();
     renderer
-        .render(0, &Plan::fade(0, 1, Share::of(1, 2)))
+        .render(0, Plan::fade(from, to, Share::of(1, 2)))
         .unwrap();
     let times = renderer.finish(0, PATIENCE).unwrap().times.unwrap();
     let whole = started.elapsed();
@@ -308,7 +310,7 @@ fn the_card_says_what_it_did() {
 
 #[test]
 fn letting_go_gives_everything_back() {
-    const INPUTS: usize = 8;
+    const PICTURES: usize = 32;
     const SLOTS: usize = 4;
     let size = Size::FULL_HD;
     // The address space in bytes, the threads and the open files of this process.
@@ -322,18 +324,18 @@ fn letting_go_gives_everything_back() {
         (value("VmSize:") * 1024, value("Threads:"), files)
     };
     // What the driver keeps for the next time is there after the first.
-    drop(open(size, INPUTS, SLOTS));
+    drop(open(size, PICTURES, SLOTS));
     let (memory, threads, files) = held();
     for _ in 0..3 {
-        drop(open(size, INPUTS, SLOTS));
+        drop(open(size, PICTURES, SLOTS));
     }
-    let ring = INPUTS * SLOTS * size.bytes();
+    let places = PICTURES * size.bytes();
     let started = Instant::now();
     // A thread that ended is counted for a moment longer.
     while held().1 > threads && started.elapsed() < PATIENCE {
         thread::sleep(Duration::from_millis(10));
     }
     let now = held();
-    assert!(now.0 < memory + ring, "{now:?}, before {memory}");
+    assert!(now.0 < memory + places, "{now:?}, before {memory}");
     assert_eq!((now.1, now.2), (threads, files));
 }

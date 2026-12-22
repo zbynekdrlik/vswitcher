@@ -1,20 +1,22 @@
-/// What the program of one slot is made of. Inputs are named by their number.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+use crate::Kept;
+
+/// What the program of one slot is made of.
+#[derive(Debug, Clone)]
 pub struct Plan {
-    pub picture: usize,
-    /// A second input over the picture, and how much of it.
-    pub fade: Option<(usize, Share)>,
+    pub picture: Kept,
+    /// A second picture over the first, and how much of it.
+    pub fade: Option<(Kept, Share)>,
 }
 
 impl Plan {
-    pub fn cut(picture: usize) -> Self {
+    pub fn cut(picture: Kept) -> Self {
         Self {
             picture,
             fade: None,
         }
     }
 
-    pub fn fade(from: usize, to: usize, share: Share) -> Self {
+    pub fn fade(from: Kept, to: Kept, share: Share) -> Self {
         Self {
             picture: from,
             fade: Some((to, share)),
