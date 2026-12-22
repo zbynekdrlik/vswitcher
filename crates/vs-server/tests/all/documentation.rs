@@ -1,14 +1,12 @@
 //! What the documentation says is what the server does.
 
-mod common;
-
-use common::server;
+use crate::common::server;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use vs_api::{ClientMessage, Outcome, ServerMessage, State};
 
-const TEXT: &str = include_str!("../../../docs/API.md");
+const TEXT: &str = include_str!("../../../../docs/API.md");
 
 fn block(name: &str) -> &'static str {
     let start = format!("```json {name}\n");

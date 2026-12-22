@@ -1,7 +1,6 @@
 //! A strih that only pretends, behind the real server.
 
 // Each test program uses a part of it.
-#![allow(dead_code)]
 
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;

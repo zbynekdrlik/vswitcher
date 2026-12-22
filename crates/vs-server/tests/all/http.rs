@@ -1,10 +1,8 @@
 //! The API over real HTTP, with a real vswitcher behind it.
 
-mod common;
-
 use std::time::Duration;
 
-use common::{ask, listen, server};
+use crate::common::{ask, listen, server};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;

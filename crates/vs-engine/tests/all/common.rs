@@ -1,5 +1,4 @@
 //! Cameras that send real JPEG XS over the loopback. Every picture tells its slot by its grey.
-#![allow(dead_code, reason = "every test file uses another part")]
 
 use std::net::{SocketAddr, UdpSocket};
 use std::num::NonZeroU32;

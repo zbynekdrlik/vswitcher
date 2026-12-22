@@ -1,7 +1,5 @@
 //! A real sender and a real receiver of vstack over the loopback.
 
-mod common;
-
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -12,7 +10,7 @@ use svt_jpegxs_sys::YuvPlanes;
 use vs_api::Signal;
 use vs_engine::{Camera, Refused, Slot, Ticks};
 
-use common::*;
+use crate::common::*;
 
 fn first_byte(planes: &YuvPlanes) -> Result<u8, Refused> {
     Ok(planes.y()[0])
