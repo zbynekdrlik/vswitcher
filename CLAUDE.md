@@ -13,4 +13,4 @@ Ask the linked projects with `peer_send`; `peers` lists them with the topic of e
 
 ## Access
 
-This account has no machine yet. Ask airuleset over peer when the work needs a strih box, with the machine and the reason.
+Through the `fleet` MCP server: `linux-strih-snv` and `linux-strih-pp` (owner, 22.12.2026), no other machine. Both cut live productions with OBS today, and the `obs` and `camera-box` projects work on them too. Ask airuleset over peer when the work needs another machine.
