@@ -16,6 +16,7 @@ use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{ConnectionExt, ImageFormat};
 use x11rb::rust_connection::RustConnection;
 
+use crate::next;
 use crate::screen::Screen;
 use crate::stage::Stage;
 
@@ -140,14 +141,7 @@ fn the_screen_shows_what_is_chosen_for_it() {
     let card = stage.sharing().unwrap();
     let name = ShareName::under(share.path(), "vswitcher/hdmi-1").unwrap();
     let mut follower = Follower::new(name);
-    let mut next = |stage: &mut Stage| {
-        stage.prepare().unwrap();
-        let turn = follower.turn(&card, SLOT, |offered| stage.draw(offered));
-        if turn == Turn::New(()) {
-            stage.present().unwrap();
-        }
-        turn
-    };
+    let mut next = || next(&mut stage, &card, &mut follower, SLOT).unwrap();
 
     // The multiview has another size than the program. The screen shows the last picture until the new one is
     // there.
@@ -158,17 +152,16 @@ fn the_screen_shows_what_is_chosen_for_it() {
         while desktop.corners() != [color; 2] {
             assert!(Instant::now() < end, "never {show:?}");
             engine.show(&state);
-            assert_ne!(next(&mut stage), Turn::Gone, "before {show:?}");
+            assert_ne!(next(), Turn::Gone, "before {show:?}");
         }
     }
 
     // Nobody draws any more.
     let start = Instant::now();
-    while next(&mut stage) != Turn::Gone {
+    while next() != Turn::Gone {
         assert_eq!(desktop.corners(), [WHITE; 2]);
         assert!(start.elapsed() < LONG, "the last picture stays for ever");
     }
-    stage.black().unwrap();
     while desktop.corners() != [BLACK; 2] {
         assert!(start.elapsed() < LONG, "it is never black");
     }

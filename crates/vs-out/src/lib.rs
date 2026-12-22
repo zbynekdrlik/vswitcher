@@ -20,8 +20,9 @@ use std::convert::Infallible;
 use std::thread::sleep;
 use std::time::{Duration, SystemTime};
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use card_share::ShareName;
+use card_share::vulkan::CardDevice;
 use sd_notify::NotifyState;
 use tracing::{info, warn};
 use vs_feed::{Ages, Follower, Turn};
@@ -44,6 +45,7 @@ pub struct Setup {
 }
 
 /// Shows the picture until the process ends. When there is no screen, or it goes, it tries again and again.
+/// When X ends while the connector is ours, its library ends the process, and systemd starts the next one.
 pub fn run(setup: &Setup) -> ! {
     let _ = sd_notify::notify(&[NotifyState::Ready]);
     // What went wrong, as it was said last.
@@ -72,23 +74,40 @@ fn show(setup: &Setup, it_works: impl FnOnce()) -> anyhow::Result<Infallible> {
     it_works();
     loop {
         is_alive();
-        stage.prepare()?;
-        let turn = follower.turn(&card, TURN, |offered| {
-            stage.draw(offered)?;
-            Ok(offered.picture.grid_ns)
-        });
-        match turn {
-            Turn::New(grid_ns) => {
-                stage.present()?;
-                ages.shown(grid_ns, SystemTime::now());
-            }
+        match next(&mut stage, &card, &mut follower, TURN)? {
+            Turn::New(grid_ns) => ages.shown(grid_ns, SystemTime::now()),
             Turn::Same => {}
-            Turn::Gone => {
-                info!("{} is black", setup.connector);
-                stage.black()?;
-            }
+            Turn::Gone => info!("{} is black", setup.connector),
         }
     }
+}
+
+/// Shows the next picture, and black when there is none any more.
+fn next(
+    stage: &mut Stage,
+    card: &CardDevice,
+    follower: &mut Follower,
+    patience: Duration,
+) -> anyhow::Result<Turn<i64>> {
+    stage.prepare()?;
+    let mut broken = None;
+    let turn = follower.turn(card, patience, |offered| match stage.draw(offered) {
+        Ok(()) => Ok(offered.picture.grid_ns),
+        Err(why) => {
+            broken = Some(why);
+            bail!("it cannot be drawn")
+        }
+    });
+    // It is the output that is in trouble then, not the way of the picture.
+    if let Some(why) = broken {
+        return Err(why);
+    }
+    match turn {
+        Turn::New(_) => stage.present()?,
+        Turn::Same => {}
+        Turn::Gone => stage.black()?,
+    }
+    Ok(turn)
 }
 
 /// Tells systemd that the driver has not swallowed this process.

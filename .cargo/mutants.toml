@@ -5,6 +5,8 @@ exclude_re = [
     # Sharing, see below: what an offer must fit, and a card that can do it.
     'Views::fits',
     'Instance::can_share',
+    # And an output that shows what the engine offers.
+    'vs-out/.* replace (Stage::(sharing|draw)|next) ',
 ]
 # Pictures for other programs need a real card, and CI has none. The tests called `card` of vs-view and
 # vs-out cover them; they run by hand (CLAUDE.md). A connector of a card (`screen.rs`) needs a strih.

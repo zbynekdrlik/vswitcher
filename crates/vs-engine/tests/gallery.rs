@@ -472,11 +472,22 @@ fn the_program_for_screens_goes_on_without_the_views() {
     let areas = &mut broken.views.get_mut(&ViewId::Multiview).unwrap().areas;
     areas[0].width = u32::MAX;
     let right = Arc::new(state(&["cam1"]));
+    let mut frame = 0;
     for wrong in [too_wide, broken].map(Arc::new) {
-        for _ in 0..3 {
-            let next = |frame| moment(&mixing, frame, &wrong);
-            let drawing = until_drawn(&mut gallery, &mut program, next);
-            assert_eq!(pixel(&drawing, 0, 0), [255; 3]);
+        // The views are tried again now and then, and such a slot is lost. Those between are not.
+        let end = Instant::now() + LONG;
+        let mut in_a_row = 0;
+        while in_a_row < 3 {
+            assert!(Instant::now() < end, "slots are lost all the time");
+            frame += 1;
+            show(&mut gallery, || moment(&mixing, frame, &wrong));
+            in_a_row = match program.next(SHORT) {
+                Some(drawing) if drawing.frame == frame => {
+                    assert_eq!(pixel(&drawing, 0, 0), [255; 3]);
+                    in_a_row + 1
+                }
+                _ => 0,
+            };
         }
         let next = |frame| moment(&mixing, frame, &right);
         until_drawn(&mut gallery, &mut multiview, next);

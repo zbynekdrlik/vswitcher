@@ -127,9 +127,10 @@ impl Follower {
     }
 
     fn open(&mut self, card: &CardDevice) -> anyhow::Result<()> {
-        self.last = 0;
         self.pictures = None;
         let share = self.connection.reader_mut().context("not connected")?;
+        // What is there already was drawn for somebody before, nobody knows when.
+        self.last = share.offered();
         ensure!(
             share.spec().format == PixelFormat::Rgba,
             "it is no picture for a screen"

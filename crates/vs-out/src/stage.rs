@@ -12,6 +12,15 @@ use crate::screen::Screen;
 /// How long the card or the screen may take for one picture. More means that it is in trouble.
 const PATIENCE: Duration = Duration::from_secs(1);
 
+/// What happens to the images of the screen.
+#[cfg(not(test))]
+const USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::TRANSFER_DST;
+/// The tests read them too.
+#[cfg(test)]
+const USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
+    vk::ImageUsageFlags::TRANSFER_DST.as_raw() | vk::ImageUsageFlags::TRANSFER_SRC.as_raw(),
+);
+
 /// `VK_EXT_present_mode_fifo_latest_ready`, which `ash` does not know yet.
 mod latest_ready {
     use std::ffi::CStr;
@@ -165,19 +174,15 @@ impl Stage {
             0 => u32::MAX,
             most => most,
         };
-        let mut usage = vk::ImageUsageFlags::TRANSFER_DST;
-        if cfg!(test) {
-            usage |= vk::ImageUsageFlags::TRANSFER_SRC;
-        }
         let info = vk::SwapchainCreateInfoKHR::default()
             .surface(self.screen.surface)
             // One on the screen, one that waits for it, one to draw on.
-            .min_image_count((can.min_image_count + 1).max(3).min(most))
+            .min_image_count(can.min_image_count.max(3).min(most))
             .image_format(format.format)
             .image_color_space(format.color_space)
             .image_extent(self.size)
             .image_array_layers(1)
-            .image_usage(usage)
+            .image_usage(USAGE)
             .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
             .pre_transform(can.current_transform)
             .composite_alpha(vk::CompositeAlphaFlagsKHR::OPAQUE)
@@ -415,6 +420,9 @@ fn fit(picture: vk::Extent2D, screen: vk::Extent2D) -> [vk::Offset3D; 2] {
 
 #[cfg(test)]
 mod tests {
+    use std::thread::sleep;
+    use std::time::Instant;
+
     use super::*;
 
     /// An image of the engine, or a place where a picture is read.
@@ -619,14 +627,25 @@ mod tests {
     fn it_is_black_when_there_is_nothing_to_show() {
         let mut stage = stage(64, 36);
         stage.draw_halves(64, 36);
-        stage.present().unwrap();
-        stage.black().unwrap();
-        // The next image is not shown yet, so nothing can be said about it before it is drawn.
-        assert!(stage.free.is_none());
-        stage.prepare().unwrap();
         // SAFETY: there is no picture.
         unsafe { stage.record(|_, _| {}).unwrap() };
         assert_eq!(stage.colors([(0, 0), (63, 35)]), [BLACK; 2]);
+        stage.draw_halves(64, 36);
+        stage.black().unwrap();
+        assert!(stage.free.is_none(), "it is on the screen now");
+    }
+
+    /// Without a screen it is tried for ever, so nothing may stay behind. Each test is a process of its own.
+    #[test]
+    fn a_stage_that_ends_leaves_no_threads() {
+        let threads = || std::fs::read_dir("/proc/self/task").unwrap().count();
+        let before = threads();
+        drop(stage(64, 36));
+        let end = Instant::now() + Duration::from_secs(20);
+        while threads() > before {
+            assert!(Instant::now() < end, "{} are left", threads() - before);
+            sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]

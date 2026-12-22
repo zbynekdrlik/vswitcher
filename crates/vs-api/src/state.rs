@@ -65,7 +65,8 @@ pub struct State {
     pub sources: Vec<Source>,
     /// The pictures put together from fields.
     pub views: BTreeMap<ViewId, Layout>,
-    /// The outputs to screens, by the names of their connectors, for example `HDMI-1`.
+    /// The outputs to screens, by the names of their connectors, for example `HDMI-1`. They came in 0.4.0.
+    #[serde(default)]
     pub outputs: BTreeMap<String, Output>,
     pub alerts: Vec<Alert>,
 }

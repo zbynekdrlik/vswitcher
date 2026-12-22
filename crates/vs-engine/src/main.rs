@@ -30,8 +30,9 @@ struct Args {
     /// A camera and the address where its JPEG XS comes, as `cam1=0.0.0.0:7001`. Once for each.
     #[arg(long = "camera", required = true)]
     cameras: Vec<CameraAt>,
-    /// A connector for a screen and what it shows until somebody chooses something else, as
-    /// `HDMI-1=program` or `HDMI-1=multiview`. Once for each. `vswitcher-output` shows it there.
+    /// A connector for a screen and what it shows at the first start, as `HDMI-1=program` or
+    /// `HDMI-1=multiview`; after that it is what was chosen last. Once for each. `vswitcher-output` shows it
+    /// there.
     #[arg(long = "output")]
     outputs: Vec<OutputOf>,
     /// How long a camera's picture waits for datagrams that are sent again, in ms.

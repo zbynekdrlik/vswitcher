@@ -111,7 +111,7 @@ impl Gallery {
             wall: wall.clone(),
             stand: Stand::new(share),
             open: None,
-            not_before: None,
+            rest: None,
         };
         let thread = thread::Builder::new()
             .name("views".into())
@@ -219,8 +219,15 @@ struct Painting {
     wall: Wall,
     stand: Stand,
     open: Option<Open>,
-    /// After a failure.
-    not_before: Option<Instant>,
+    rest: Option<Rest>,
+}
+
+/// After a failure, so that nothing is tried and told in every slot.
+#[derive(Clone, Copy)]
+struct Rest {
+    until: Instant,
+    /// Whether the program for screens could not be drawn alone either.
+    is_whole: bool,
 }
 
 /// Views that are prepared on the card.
@@ -275,17 +282,22 @@ impl Painting {
         let inputs = self.shelf.now();
         let program = moment.program.picture.size();
         self.stand.set_up(&inputs, &goods(&moment.state, program));
-        let wanted = self.wanted(&moment.state.views, program);
+        let mut wanted = self.wanted(&moment.state.views, program);
+        let rest = self.rest();
+        if rest.is_some() {
+            // A layout that the card cannot draw does not take the program from the screens.
+            wanted.truncate(1);
+        }
         if !wanted.iter().any(Wanted::is_drawn) {
             self.open = None;
             return;
         }
-        if self.not_before.is_some_and(is_ahead) {
+        if rest.is_some_and(|rest| rest.is_whole) {
             return;
         }
         match self.draw(&inputs, moment, &wanted) {
             Ok(()) => {
-                if self.not_before.take().is_some() {
+                if rest.is_none() && self.rest.take().is_some() {
                     info!("the views are drawn again");
                 }
             }
@@ -293,12 +305,28 @@ impl Painting {
         }
     }
 
-    fn give_up(&mut self, why: &str) {
-        warn!("the views are not drawn: {why}");
-        self.open = None;
-        self.not_before = Some(Instant::now() + AGAIN);
+    /// The one that is not over yet.
+    fn rest(&self) -> Option<Rest> {
+        self.rest.filter(|rest| is_ahead(rest.until))
     }
 
+    fn give_up(&mut self, why: &str) {
+        // During a rest only the program was tried.
+        let is_whole = self.rest().is_some();
+        let what = if is_whole {
+            "the program for screens is"
+        } else {
+            "the views are"
+        };
+        warn!("{what} not drawn: {why}");
+        self.open = None;
+        self.rest = Some(Rest {
+            until: Instant::now() + AGAIN,
+            is_whole,
+        });
+    }
+
+    /// The program is the first.
     fn wanted<'a>(&self, views: &'a BTreeMap<ViewId, Layout>, program: Size) -> Vec<Wanted<'a>> {
         let taken = self.wall.taken();
         let wanted = |subject, size, layout| Wanted {
@@ -611,7 +639,7 @@ mod tests {
             wall: Wall::default(),
             stand: Stand::new(None),
             open: None,
-            not_before: None,
+            rest: None,
         };
         let switcher = Switcher::new(vs_desk::strih("test", "0.0.0")).unwrap();
         let mut state = switcher.state();
