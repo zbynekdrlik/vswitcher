@@ -29,9 +29,6 @@ const NOTICE: Duration = Duration::from_secs(4);
 /// What is handled this soon after a drawing may have waited for its end.
 const AT_ONCE: Duration = Duration::from_millis(20);
 
-/// In a smaller window there is nothing to see.
-const LEAST: (u32, u32) = (64, 36);
-
 /// The name of the multiview among the pictures that vswitcher offers.
 const MULTIVIEW: &str = "vswitcher/multiview";
 
@@ -183,15 +180,17 @@ impl App {
             return Ok(());
         };
         // Whoever looks at old pictures or an old state would believe that they are live.
-        if self.remote.has_ended() || open.feed.as_ref().is_some_and(Feed::has_ended) {
-            bail!("a thread that takes something from vswitcher is gone");
+        if self.remote.has_ended() {
+            bail!("the connection to vswitcher is gone");
         }
-        let (width, height) = open.glass.size();
-        if width < LEAST.0 || height < LEAST.1 {
-            return Ok(());
+        if open.feed.as_ref().is_some_and(Feed::has_ended) {
+            bail!("nobody takes the multiview any more");
         }
         let state = self.known.state.as_deref();
-        let frame = frame((width, height), state);
+        let frame = frame(open.glass.size(), state);
+        if !frame.is_seen() {
+            return Ok(());
+        }
 
         let shot = open.feed.as_ref().and_then(Feed::newest);
         let shown = Shown {
@@ -344,6 +343,8 @@ impl ApplicationHandler<Wake> for App {
                 button: MouseButton::Left,
                 ..
             } => self.press(),
+            // What is released from now on is told to somebody else.
+            WindowEvent::Focused(false) => self.keyboard = Keyboard::default(),
             WindowEvent::ModifiersChanged(keys) => self.keyboard.hold(keys.state()),
             WindowEvent::KeyboardInput {
                 event,

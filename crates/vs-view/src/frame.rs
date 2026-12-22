@@ -35,6 +35,13 @@ impl Frame {
         }
     }
 
+    /// Whether there is room for both parts.
+    pub(crate) fn is_seen(&self) -> bool {
+        [self.view, self.bar]
+            .iter()
+            .all(|part| part.width > 0 && part.height > 0)
+    }
+
     /// The number of the field at a place in the window, and what it shows.
     pub(crate) fn field_at(&self, layout: &Layout, x: f64, y: f64) -> Option<(usize, SourceId)> {
         let part = |at: f64, start: u32, length: u32, whole: u32| {
@@ -89,6 +96,24 @@ mod tests {
             frame((160, 5), view),
             (rect(80, 0, 0, 0), rect(0, 0, 160, 5))
         );
+    }
+
+    #[test]
+    fn a_tiny_window_has_no_room() {
+        let is_seen = |window| Frame::new(window, (2560, 1440)).is_seen();
+        assert!(is_seen((32, 20)));
+        assert!(is_seen((1280, 82)));
+        // The bar takes all of it.
+        assert!(!is_seen((1280, 80)));
+        assert!(!is_seen((1280, 40)));
+        // There is no bar.
+        assert!(!is_seen((15, 100)));
+        let flat = |width, height| Frame {
+            view: rect(0, 0, width, height),
+            bar: rect(0, 0, 9, 9),
+        };
+        assert!(!flat(0, 9).is_seen());
+        assert!(!flat(9, 0).is_seen());
     }
 
     #[test]
