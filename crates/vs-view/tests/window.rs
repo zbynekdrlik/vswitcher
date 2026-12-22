@@ -383,8 +383,13 @@ fn only_keys_that_are_pressed_for_it_do_something() {
     screen.fake(KEY[1], SPACE, 0, 0);
     screen.focus(window);
     program.signal("CONT");
+    // After this click it surely has the keyboard again.
+    screen.click(middle(field(&strih.state(), "cam6")));
+    until("cam6 in preview", || {
+        (strih.state().preview.as_str() == "cam6").then_some(())
+    });
     screen.key(SPACE);
-    cut_to("cam4");
+    cut_to("cam6");
     screen.end(program, window);
 }
 
@@ -420,13 +425,20 @@ fn it_shows_nothing_that_may_not_be_true() {
     until("a cut in the smaller window", || {
         (strih.state().program.as_str() == "cam2").then_some(())
     });
-    // Too small for anything, and back again.
+    // Too small for anything, and back again. A click on what nobody sees does nothing.
+    let before = strih.state().rev;
     for (width, height) in [(12, 100), (100, 3), (1280, 40), (640, 400)] {
         let size = ConfigureWindowAux::new().width(width).height(height);
         screen.x.configure_window(window, &size).unwrap();
         screen.x.flush().unwrap();
         sleep(Duration::from_millis(300));
+        if height == 40 {
+            let button = red_y - (HEIGHT - WIDTH / 16);
+            screen.click((red_x, button.min(height - 1)));
+            sleep(Duration::from_millis(300));
+        }
     }
+    assert_eq!(strih.state().rev, before);
     screen.see("the bar again", red_x / 2, red_y / 2 + 12, colour::PROGRAM);
     screen.end(program, window);
 }
