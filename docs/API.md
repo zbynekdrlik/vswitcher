@@ -87,7 +87,7 @@ The answer is one of:
 ```
 
 - `ok` means vswitcher has done it, not only received it. For a fade it means the fade has started; its end comes as a change of state.
-- HTTP uses 200, 400 (wrong request), 403 (a web page from another machine), 404 (no such source or address), 409 (not possible now), 500 (the change is in use, but could not be stored on disk) and 503 (vswitcher does not answer). vswitcher leaves out a command it was too late for, so after 503 it can be sent again.
+- HTTP uses 200, 400 (wrong request), 403 (a web page from another machine), 404 (no such source or address), 409 (not possible now), 500 (the change is in use, but could not be stored on disk), 501 (this vswitcher does not have what the command needs) and 503 (vswitcher does not answer). vswitcher leaves out a command it was too late for, so after 503 it can be sent again.
 - A second fade during a fade is refused with `transition_active`. A cut during a fade ends it at once.
 - A source without a picture can be put on air, also a camera into Moderatori that is on air; the answer then carries the warning.
 - CG asked for again while it still fades goes on; with a `fadeMs` it goes on with that length, so `"fadeMs":0` takes it off at once.

@@ -803,10 +803,10 @@ fn a_card_that_fails_is_told_until_it_works() {
 fn a_program_that_goes_nowhere_is_told_first() {
     let mut m = switcher();
     m.set_card_failed(true).unwrap();
-    let change = m.set_program_not_sent(true).unwrap();
-    assert_eq!(change.set["alerts"][0]["code"], "program_not_sent");
+    let change = m.set_program_unheard(true).unwrap();
+    assert_eq!(change.set["alerts"][0]["code"], "program_unheard");
     assert_eq!(change.set["alerts"][1]["code"], "card_failed");
-    assert_eq!(m.set_program_not_sent(true), None, "no news");
-    m.set_program_not_sent(false).unwrap();
+    assert_eq!(m.set_program_unheard(true), None, "no news");
+    m.set_program_unheard(false).unwrap();
     assert_eq!(m.state().alerts.len(), 1);
 }

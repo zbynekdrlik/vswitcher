@@ -120,3 +120,35 @@ fn a_target_that_is_not_there_holds_nothing_up() {
         }
     );
 }
+
+/// Sends the program and says after how many seconds it was lost, if it was within ten.
+fn lost_after(target: SocketAddr, mut viewer: Option<JxsReceiver>) -> Option<u64> {
+    let mut output = Output::start(link(target, 100), grid(), SIZE).unwrap();
+    let bytes = vec![128; SIZE.bytes()];
+    let mut ticks = Ticks::new(grid());
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(10) {
+        output.send(ticks.wait().slot, &SIZE.split(&bytes).unwrap());
+        if let Some(viewer) = &mut viewer {
+            viewer.poll(Duration::ZERO).unwrap();
+        }
+        if output.is_lost() {
+            return Some(start.elapsed().as_secs());
+        }
+    }
+    None
+}
+
+#[test]
+fn a_program_that_somebody_takes_is_not_lost() {
+    let target = free_port();
+    let viewer = JxsReceiver::bind(ReceiverConfig::new(target)).unwrap();
+    assert_eq!(lost_after(target, Some(viewer)), None);
+}
+
+#[test]
+fn a_program_that_nobody_takes_is_lost() {
+    // The link counts for five seconds what it hears from the other end.
+    let after = lost_after(free_port(), None).expect("nobody noticed");
+    assert!((3..9).contains(&after), "{after} s");
+}

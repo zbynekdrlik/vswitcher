@@ -204,7 +204,7 @@ impl Line {
             if let Err(e) = self.program.make(tick.missed, &shown, send) {
                 warn!("there is no program for a slot: {e}");
             }
-            self.program.set_not_sent(self.output.is_lost());
+            self.program.set_unheard(self.output.is_lost());
             self.report.slot(tick.missed, started.elapsed());
             if let Some(report) = self.report.due(Instant::now()) {
                 self.log(&report);

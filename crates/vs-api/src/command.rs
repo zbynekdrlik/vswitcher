@@ -202,7 +202,9 @@ pub enum ErrorCode {
     TransitionActive,
     /// The change is in use, but it could not be written to disk and will be gone after a restart.
     NotStored,
-    /// vswitcher does not answer, or this vswitcher does not have what the command needs.
+    /// This vswitcher does not have what the command needs. It is of no use to send it again.
+    NotSupported,
+    /// vswitcher does not answer.
     Unavailable,
     /// Something a newer vswitcher knows and this version of the types does not.
     #[serde(other)]

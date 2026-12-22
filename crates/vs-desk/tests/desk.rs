@@ -112,9 +112,9 @@ fn everybody_hears_what_changed() {
     let failed = watch.changes.try_recv().unwrap();
     assert_eq!(failed.set["alerts"][0]["code"], "card_failed");
     assert_eq!(desk.switcher().state().alerts.len(), 2);
-    desk.set_program_not_sent(true);
+    desk.set_program_unheard(true);
     let nowhere = watch.changes.try_recv().unwrap();
-    assert_eq!(nowhere.set["alerts"][0]["code"], "program_not_sent");
+    assert_eq!(nowhere.set["alerts"][0]["code"], "program_unheard");
 }
 
 #[test]
@@ -233,4 +233,27 @@ fn a_recording_starts_when_it_was_asked_for() {
     assert_eq!(file, "2026-12-20_10-00-00.mkv");
     let since = desk.switcher().state().recording.since;
     assert_eq!(since.unwrap(), "2026-12-20T10:00:00+01:00");
+}
+
+#[test]
+fn the_end_of_a_fade_is_told_also_when_a_command_fails_just_then() {
+    let mut desk = desk(None);
+    let mut watch = watch(&mut desk);
+    let (request, answer) = command(Command::Take(TakeArgs {
+        kind: TransitionKind::Fade,
+        duration_ms: Some(1000),
+    }));
+    desk.serve(request, 100, nothing);
+    done(answer);
+    watch.changes.try_recv().unwrap();
+
+    let (request, answer) = command(Command::Preview(PreviewArgs {
+        source: "cam99".into(),
+    }));
+    desk.serve(request, 130, nothing);
+    let refused = answer.blocking_recv().unwrap();
+    assert!(matches!(refused, Outcome::Failed(_)), "{refused:?}");
+    desk.step(130);
+    let end = watch.changes.try_recv().expect("nobody hears of the end");
+    assert_eq!(end.set["transition"]["active"], false);
 }

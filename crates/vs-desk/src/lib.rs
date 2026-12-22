@@ -79,8 +79,8 @@ impl Desk {
         self.tell(change);
     }
 
-    pub fn set_program_not_sent(&mut self, not_sent: bool) {
-        let change = self.switcher.set_program_not_sent(not_sent);
+    pub fn set_program_unheard(&mut self, unheard: bool) {
+        let change = self.switcher.set_program_unheard(unheard);
         self.tell(change);
     }
 
@@ -103,6 +103,8 @@ impl Desk {
                 clock,
                 reply,
             } => {
+                // What ended by this frame is told also when the command is refused.
+                self.step(frame);
                 let now = Now { frame, clock };
                 let applied = self.switcher.apply(command, &now);
                 self.finish(applied, reply, act);

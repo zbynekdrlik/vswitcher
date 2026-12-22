@@ -32,6 +32,7 @@ pub(crate) fn status(code: ErrorCode) -> StatusCode {
         ErrorCode::UnknownSource | ErrorCode::NotFound => StatusCode::NOT_FOUND,
         ErrorCode::TransitionActive => StatusCode::CONFLICT,
         ErrorCode::NotStored | ErrorCode::Unknown => StatusCode::INTERNAL_SERVER_ERROR,
+        ErrorCode::NotSupported => StatusCode::NOT_IMPLEMENTED,
         ErrorCode::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
     }
 }

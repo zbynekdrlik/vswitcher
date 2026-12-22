@@ -157,8 +157,8 @@ pub struct Switcher {
     settings_incomplete: bool,
     /// The graphics card does not work and the processor makes the pictures.
     card_failed: bool,
-    /// The program does not leave vswitcher.
-    program_not_sent: bool,
+    /// Nobody takes the program.
+    program_unheard: bool,
     frame: u64,
     rev: u64,
     /// The state as the clients know it.
@@ -195,7 +195,7 @@ impl Switcher {
             views: layouts::defaults(),
             settings_incomplete: false,
             card_failed: false,
-            program_not_sent: false,
+            program_unheard: false,
             frame: 0,
             rev: 0,
             known: Map::new(),
@@ -483,11 +483,11 @@ impl Switcher {
     }
 
     /// The one who sends the program says whether anybody takes it.
-    pub fn set_program_not_sent(&mut self, not_sent: bool) -> Option<Change> {
-        if self.program_not_sent == not_sent {
+    pub fn set_program_unheard(&mut self, unheard: bool) -> Option<Change> {
+        if self.program_unheard == unheard {
             return None;
         }
-        self.program_not_sent = not_sent;
+        self.program_unheard = unheard;
         self.commit()
     }
 
@@ -656,10 +656,10 @@ impl Switcher {
             source: None,
             text: "Grafická karta nefunguje, obraz robí procesor".into(),
         });
-        let not_sent = self.program_not_sent.then(|| Alert {
-            code: AlertCode::ProgramNotSent,
+        let unheard = self.program_unheard.then(|| Alert {
+            code: AlertCode::ProgramUnheard,
             source: None,
-            text: "Program sa neodosiela".into(),
+            text: "Program nikto neprijíma".into(),
         });
         let sources = self.sources.iter().filter_map(|s| {
             let (code, text) = match s.signal {
@@ -673,7 +673,7 @@ impl Switcher {
                 text: format!("{} {text}", s.def.name),
             })
         });
-        let ours = [not_sent, card, settings].into_iter().flatten();
+        let ours = [unheard, card, settings].into_iter().flatten();
         ours.chain(sources).collect()
     }
 

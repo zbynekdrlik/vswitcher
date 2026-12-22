@@ -201,7 +201,7 @@ fn a_program_that_reaches_nobody_is_an_alert() {
     config.program.target = "no-such-box.invalid:7100".into();
     let engine = Engine::start(config).unwrap();
     let end = Instant::now() + LONG;
-    while state(&engine).alerts.first().map(|a| a.code) != Some(AlertCode::ProgramNotSent) {
+    while state(&engine).alerts.first().map(|a| a.code) != Some(AlertCode::ProgramUnheard) {
         assert!(Instant::now() < end, "{:?}", state(&engine).alerts);
         std::thread::sleep(Duration::from_millis(50));
     }

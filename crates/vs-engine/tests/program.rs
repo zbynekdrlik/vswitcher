@@ -179,7 +179,7 @@ async fn what_it_cannot_do_yet_is_refused() {
         let Outcome::Failed(failed) = ask(command).await else {
             panic!("{command} is not refused");
         };
-        assert_eq!(failed.error.code, ErrorCode::Unavailable, "{failed:?}");
+        assert_eq!(failed.error.code, ErrorCode::NotSupported, "{failed:?}");
     }
     let mut state = pin!(watch(link.clone()));
     assert!(state.as_mut().now_or_never().is_none());

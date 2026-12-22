@@ -92,15 +92,15 @@ impl Program {
             (Request::Command { reply, .. }, Some(what)) => {
                 let text = format!("this vswitcher has no {what} yet");
                 // An answer nobody waits for any more is no failure.
-                let _ = reply.send(Outcome::Failed(Failed::new(ErrorCode::Unavailable, text)));
+                let _ = reply.send(Outcome::Failed(Failed::new(ErrorCode::NotSupported, text)));
             }
             (request, _) => self.desk.serve(request, self.frame, |_| None),
         }
     }
 
     /// Whether the program goes nowhere, for the alerts.
-    pub fn set_not_sent(&mut self, not_sent: bool) {
-        self.desk.set_program_not_sent(not_sent);
+    pub fn set_unheard(&mut self, unheard: bool) {
+        self.desk.set_program_unheard(unheard);
     }
 
     fn tell_about_the_card(&mut self) {

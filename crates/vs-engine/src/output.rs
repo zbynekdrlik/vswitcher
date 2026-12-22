@@ -34,6 +34,8 @@ pub struct Output {
     starting: Receiver<JxsHandoff>,
     /// Slots since the last picture that was taken.
     lost: u64,
+    /// The other end was silent in the last window of the link. It reports every second.
+    silent: bool,
     sent: Sent,
 }
 
@@ -68,13 +70,14 @@ impl Output {
             size,
             link: None,
             lost: 0,
+            silent: false,
             sent: Sent::default(),
         })
     }
 
-    /// Whether the program has gone nowhere for some seconds.
+    /// Whether nobody has taken the program for some seconds.
     pub fn is_lost(&self) -> bool {
-        self.lost >= self.limit()
+        self.silent || self.lost >= self.limit()
     }
 
     fn limit(&self) -> u64 {
@@ -91,6 +94,9 @@ impl Output {
             self.sent.no_link += 1;
             return;
         };
+        if let Some((_, window)) = link.take_window() {
+            self.silent = window.reports == 0;
+        }
         let width = self.size.width as usize;
         let offered = link.offer_raw(&RawFrame {
             layout: RawLayout::I422,

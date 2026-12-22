@@ -230,8 +230,8 @@ pub enum AlertCode {
     SettingsIncomplete,
     /// The graphics card does not work and the processor makes the pictures.
     CardFailed,
-    /// The program does not leave vswitcher.
-    ProgramNotSent,
+    /// Nobody takes the program: the one it goes to does not answer, or it does not leave vswitcher.
+    ProgramUnheard,
     /// Something a newer vswitcher knows and this version of the types does not.
     #[serde(other)]
     #[schemars(skip)]
