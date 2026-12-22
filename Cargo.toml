@@ -51,6 +51,10 @@ unsafe_code = "deny"
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
 
+# It goes through millions of pixels, and the tests with a window wait for it.
+[profile.dev.package.vs-look]
+opt-level = 2
+
 # cargo-mutants builds with this profile.
 [profile.mutants]
 inherits = "test"

@@ -1,0 +1,396 @@
+//! The operator's screen as the operator has it: a real window on a screen of its own (Xvfb), a real mouse
+//! and keyboard, and the real server.
+
+mod strih;
+
+use std::io::{BufRead, BufReader, Read};
+use std::process::{Child, Command, Stdio};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use jiff::ZonedDateTime;
+use strih::Strih;
+use vs_api::{CgLayer, CgPhase, State, ViewId};
+use vs_look::{Rect, colour, spots};
+use vs_view::{Action, Bar, Shown};
+use x11rb::connection::Connection;
+use x11rb::protocol::xproto::{
+    ClientMessageEvent, ConfigureWindowAux, ConnectionExt, EventMask, ImageFormat, InputFocus,
+    Window,
+};
+use x11rb::protocol::xtest::ConnectionExt as _;
+use x11rb::rust_connection::RustConnection;
+
+const LONG: Duration = Duration::from_secs(30);
+const WIDTH: u32 = 1280;
+const HEIGHT: u32 = 800;
+
+// What X calls a press and a release.
+const KEY: [u8; 2] = [2, 3];
+const BUTTON: [u8; 2] = [4, 5];
+const MOTION: u8 = 6;
+
+// Keys by their place on the keyboard.
+const ESCAPE: u8 = 9;
+const DIGIT_1: u8 = 10;
+const ENTER: u8 = 36;
+const LETTER_S: u8 = 39;
+const SHIFT: u8 = 50;
+const LETTER_M: u8 = 58;
+const SPACE: u8 = 65;
+
+fn until<T>(what: &str, mut look: impl FnMut() -> Option<T>) -> T {
+    let end = Instant::now() + LONG;
+    loop {
+        if let Some(found) = look() {
+            return found;
+        }
+        assert!(Instant::now() < end, "never {what}");
+        sleep(Duration::from_millis(20));
+    }
+}
+
+/// Ends the process with the test.
+struct Process(Child);
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+struct Screen {
+    x: RustConnection,
+    root: Window,
+    name: String,
+    _server: Process,
+}
+
+impl Screen {
+    fn new() -> Self {
+        let size = format!("{WIDTH}x{HEIGHT}x24");
+        let mut server = Command::new("Xvfb")
+            .args(["-displayfd", "1", "-nolisten", "tcp", "-screen", "0", &size])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("the package xvfb is needed");
+        let mut number = String::new();
+        let mut lines = BufReader::new(server.stdout.take().unwrap());
+        lines.read_line(&mut number).unwrap();
+        let name = format!(":{}", number.trim());
+        let (x, screen) = x11rb::connect(Some(&name)).unwrap();
+        let root = x.setup().roots[screen].root;
+        Self {
+            x,
+            root,
+            name,
+            _server: Process(server),
+        }
+    }
+
+    /// Starts the program on this screen.
+    fn run(&self, server: &str, more: &[&str]) -> Process {
+        let program = Command::new(env!("CARGO_BIN_EXE_vswitcher-view"))
+            .args(["--server", server])
+            .args(more)
+            .env("DISPLAY", &self.name)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn();
+        Process(program.unwrap())
+    }
+
+    /// Starts it in a window as big as the screen, and gives it the keyboard.
+    fn open(&self, server: &str) -> (Process, Window) {
+        let size = format!("{WIDTH}x{HEIGHT}");
+        let program = self.run(server, &["--card", "llvmpipe", "--size", &size]);
+        let window = self.window();
+        (self.x.set_input_focus(InputFocus::PARENT, window, 0u32)).unwrap();
+        self.x.flush().unwrap();
+        (program, window)
+    }
+
+    /// The window that is seen.
+    fn window(&self) -> Window {
+        until("a window", || {
+            let tree = self.x.query_tree(self.root).unwrap().reply().unwrap();
+            tree.children.into_iter().find(|window| {
+                let about = self.x.get_window_attributes(*window).unwrap().reply();
+                about.is_ok_and(|a| a.map_state == 2.into())
+            })
+        })
+    }
+
+    fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
+        let picture = self
+            .x
+            .get_image(
+                ImageFormat::Z_PIXMAP,
+                self.root,
+                x as i16,
+                y as i16,
+                1,
+                1,
+                !0,
+            )
+            .unwrap();
+        let bytes = picture.reply().unwrap().data;
+        [bytes[2], bytes[1], bytes[0], 255]
+    }
+
+    fn see(&self, what: &str, x: u32, y: u32, colour: [u8; 4]) {
+        let end = Instant::now() + LONG;
+        loop {
+            let seen = self.pixel(x, y);
+            if seen == colour {
+                return;
+            }
+            assert!(Instant::now() < end, "never {what}: {seen:?} at {x}, {y}");
+            sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn fake(&self, kind: u8, detail: u8, x: u32, y: u32) {
+        (self.x)
+            .xtest_fake_input(kind, detail, 0, self.root, x as i16, y as i16, 0)
+            .unwrap()
+            .check()
+            .unwrap();
+    }
+
+    fn click(&self, (x, y): (u32, u32)) {
+        self.fake(MOTION, 0, x, y);
+        for kind in BUTTON {
+            self.fake(kind, 1, 0, 0);
+        }
+    }
+
+    fn key(&self, code: u8) {
+        for kind in KEY {
+            self.fake(kind, code, 0, 0);
+        }
+    }
+}
+
+/// The field of the multiview that always shows this, in the window.
+fn field(state: &State, source: &str) -> Rect {
+    let layout = &state.views[&ViewId::Multiview];
+    // 2560 x 1440 in 1280 x 720.
+    let spots = spots(layout);
+    let spot = spots.iter().find(|s| s.source == Some(source.into()));
+    let spot = spot.unwrap();
+    let [x, y, width, height] = [spot.x, spot.y, spot.width, spot.height].map(|at| at / 2);
+    Rect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+fn middle(place: Rect) -> (u32, u32) {
+    (place.x + place.width / 2, place.y + place.height / 2)
+}
+
+fn button(state: &State, action: Action) -> (u32, u32) {
+    let shown = Shown {
+        state: Some(state),
+        is_choosing: false,
+        notice: None,
+        now: &ZonedDateTime::now(),
+    };
+    let bar = Bar::new(WIDTH, WIDTH / 16, &shown);
+    let button = bar.buttons.iter().find(|b| b.action == action).unwrap();
+    let (x, y) = middle(button.place);
+    (x, y + HEIGHT - WIDTH / 16)
+}
+
+#[test]
+fn the_operator_cuts_with_the_mouse_and_the_keyboard() {
+    let strih = Strih::start("127.0.0.1:0");
+    let screen = Screen::new();
+    let (_program, _) = screen.open(&strih.address);
+    let first = strih.state();
+    let place = |source| field(&first, source);
+    // The frame of a field, on its left side.
+    let see = |source, what: &str, colour| {
+        let Rect { x, y, height, .. } = place(source);
+        screen.see(&format!("{source} {what}"), x + 1, y + height / 2, colour);
+    };
+    let on_air = |program: &str, preview: &str| {
+        until(
+            &format!("{program} in program, {preview} in preview"),
+            || {
+                let state = strih.state();
+                let now = (state.program.as_str(), state.preview.as_str());
+                (now == (program, preview)).then_some(())
+            },
+        );
+    };
+    see("program", "is framed", colour::PROGRAM);
+    see("preview", "is framed", colour::PREVIEW);
+    see("cam1", "is on air", colour::PROGRAM);
+    see("cam3", "is not used", colour::EDGE);
+
+    screen.click(middle(place("cam3")));
+    on_air("cam1", "cam3");
+    see("cam3", "is in preview", colour::PREVIEW);
+
+    let both = middle(place("cam5"));
+    screen.click(both);
+    screen.click(both);
+    on_air("cam5", "cam1");
+    see("cam5", "is on air", colour::PROGRAM);
+    see("cam1", "is in preview", colour::PREVIEW);
+    see("cam3", "is not used any more", colour::EDGE);
+
+    // The buttons.
+    let take = |kind| button(&first, Action::Take(kind));
+    screen.click(take(vs_api::TransitionKind::Cut));
+    on_air("cam1", "cam5");
+    screen.click(take(vs_api::TransitionKind::Fade));
+    on_air("cam5", "cam1");
+    until("the end of the fade", || {
+        (!strih.state().transition.active).then_some(())
+    });
+    screen.click(button(&first, Action::Cg(CgLayer::Presenter)));
+    let phase = |layer| strih.state().cg[&layer].state;
+    until("CG", || {
+        (phase(CgLayer::Presenter) == CgPhase::On).then_some(())
+    });
+
+    // The keyboard. A key that is held cuts once.
+    screen.key(DIGIT_1 + 6);
+    on_air("cam5", "cam7");
+    screen.fake(KEY[0], SHIFT, 0, 0);
+    screen.key(DIGIT_1 + 1);
+    screen.fake(KEY[1], SHIFT, 0, 0);
+    on_air("cam2", "cam5");
+    let before = strih.state().rev;
+    screen.fake(KEY[0], SPACE, 0, 0);
+    on_air("cam5", "cam2");
+    sleep(Duration::from_millis(1500));
+    screen.fake(KEY[1], SPACE, 0, 0);
+    screen.key(DIGIT_1);
+    on_air("cam5", "cam1");
+    assert_eq!(strih.state().rev, before + 2);
+    screen.key(ENTER);
+    on_air("cam1", "cam5");
+    screen.key(LETTER_S);
+    until("the other CG", || {
+        (phase(CgLayer::SpProgram) == CgPhase::On).then_some(())
+    });
+
+    // A camera for Moderatori, and the same after a change of mind.
+    screen.key(LETTER_M);
+    let (x, y) = button(&first, Action::ChooseModeratori);
+    screen.see("that a camera is awaited", x, y + 25, colour::ACCENT);
+    screen.click(middle(place("cam6")));
+    until("another camera in Moderatori", || {
+        (strih.state().moderatori.camera.as_str() == "cam6").then_some(())
+    });
+    screen.see("that it is over", x, y + 25, colour::BUTTON);
+    screen.key(LETTER_M);
+    screen.see("that a camera is awaited", x, y + 25, colour::ACCENT);
+    screen.key(ESCAPE);
+    screen.see("that it is over", x, y + 25, colour::BUTTON);
+    screen.click(middle(place("cam4")));
+    on_air("cam1", "cam4");
+    assert_eq!(strih.state().moderatori.camera.as_str(), "cam6");
+}
+
+#[test]
+fn it_shows_nothing_that_may_not_be_true() {
+    let strih = Strih::start("127.0.0.1:0");
+    let address = strih.address.clone();
+    let screen = Screen::new();
+    let (_program, window) = screen.open(&address);
+    let Rect { x, y, height, .. } = field(&strih.state(), "cam1");
+    let frame = (x + 1, y + height / 2);
+    screen.see("a camera on air", frame.0, frame.1, colour::PROGRAM);
+    let (red_x, red_y) = button(&strih.state(), Action::Take(vs_api::TransitionKind::Cut));
+    screen.see("the button for a cut", red_x, red_y + 25, colour::PROGRAM);
+
+    drop(strih);
+    screen.see("the end of it", frame.0, frame.1, [0, 0, 0, 255]);
+    screen.see("the bar without buttons", red_x, red_y + 25, colour::PANEL);
+    // A click goes nowhere now, and not to vswitcher when it is there again.
+    screen.click((red_x, red_y));
+
+    let strih = Strih::start(&address);
+    screen.see("it again", frame.0, frame.1, colour::PROGRAM);
+    assert_eq!(strih.state().program.as_str(), "cam1");
+
+    // A smaller window: 640 x 400, with everything half as big.
+    let half = ConfigureWindowAux::new().width(640).height(400);
+    screen.x.configure_window(window, &half).unwrap();
+    screen.x.flush().unwrap();
+    screen.see("a smaller view", frame.0 / 2, frame.1 / 2, colour::PROGRAM);
+    screen.see("a smaller bar", red_x / 2, red_y / 2 + 12, colour::PROGRAM);
+    screen.click((red_x / 2, red_y / 2));
+    until("a cut in the smaller window", || {
+        (strih.state().program.as_str() == "cam2").then_some(())
+    });
+}
+
+/// Waits for the end of the program and gives what it said.
+fn end(mut program: Process) -> (Option<i32>, String) {
+    let mut said = String::new();
+    let mut out = program.0.stdout.take().unwrap();
+    let mut err = program.0.stderr.take().unwrap();
+    out.read_to_string(&mut said).unwrap();
+    err.read_to_string(&mut said).unwrap();
+    (program.0.wait().unwrap().code(), said)
+}
+
+#[test]
+fn it_ends_when_its_window_is_closed() {
+    let strih = Strih::start("127.0.0.1:0");
+    let screen = Screen::new();
+    let (program, window) = screen.open(&strih.address);
+    let atom = |name: &str| {
+        let atom = screen.x.intern_atom(false, name.as_bytes()).unwrap();
+        atom.reply().unwrap().atom
+    };
+    let close = [atom("WM_DELETE_WINDOW"), 0, 0, 0, 0];
+    let close = ClientMessageEvent::new(32, window, atom("WM_PROTOCOLS"), close);
+    (screen
+        .x
+        .send_event(false, window, EventMask::NO_EVENT, close))
+    .unwrap();
+    screen.x.flush().unwrap();
+    let (code, said) = end(program);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("the window was closed"), "{said}");
+}
+
+#[test]
+fn it_says_why_it_cannot_start() {
+    let screen = Screen::new();
+    for (more, why) in [
+        (["--card", "no such card"], "no card \"no such card\""),
+        (["--screen", "HDMI-9"], "there is no screen HDMI-9"),
+        (["--size", "big"], "a size is like 1280x800"),
+    ] {
+        let (code, said) = end(screen.run("127.0.0.1:1", &more));
+        assert!(code.is_some_and(|code| code != 0), "{more:?}: {code:?}");
+        assert!(said.contains(why), "{more:?}: {said}");
+    }
+}
+
+#[test]
+fn it_takes_the_whole_screen_that_is_named() {
+    let strih = Strih::start("127.0.0.1:0");
+    let screen = Screen::new();
+    // The only screen of Xvfb.
+    let more = ["--card", "llvmpipe", "--screen", "screen"];
+    let _program = screen.run(&strih.address, &more);
+    let window = screen.window();
+    until("the whole screen", || {
+        let size = screen.x.get_geometry(window).unwrap().reply().unwrap();
+        let size = (u32::from(size.width), u32::from(size.height));
+        (size == (WIDTH, HEIGHT)).then_some(())
+    });
+}

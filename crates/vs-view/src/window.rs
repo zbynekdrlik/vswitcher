@@ -11,6 +11,7 @@ use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, KeyEvent, MouseButton, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::monitor::MonitorHandle;
 use winit::window::{Fullscreen, Window, WindowId};
 
 use crate::frame::Frame;
@@ -25,7 +26,7 @@ pub struct Setup {
     pub server: String,
     /// A window of this size. Without it the window takes the whole screen.
     pub size: Option<(u32, u32)>,
-    /// The name of the screen, as `xrandr` says it. Without it, it is the one the system chooses.
+    /// The name of the screen, as `xrandr` says it. Without it, it is the main one.
     pub screen: Option<String>,
     /// A part of the name of the graphics card. Without it, it is the strongest one.
     pub card: Option<String>,
@@ -79,13 +80,12 @@ impl App {
         let window = match self.setup.size {
             Some((width, height)) => window.with_inner_size(PhysicalSize::new(width, height)),
             None => {
-                let name = self.setup.screen.as_deref();
-                let mut screens = events.available_monitors();
-                let screen = name.map(|name| {
-                    (screens.find(|s| s.name().as_deref() == Some(name)))
-                        .with_context(|| format!("there is no screen {name}"))
-                });
-                window.with_fullscreen(Some(Fullscreen::Borderless(screen.transpose()?)))
+                let screen = screen(events, self.setup.screen.as_deref())?;
+                // A window manager does the same, but there may be none.
+                window
+                    .with_position(screen.position())
+                    .with_inner_size(screen.size())
+                    .with_fullscreen(Some(Fullscreen::Borderless(Some(screen))))
             }
         };
         let window = Arc::new(events.create_window(window)?);
@@ -271,6 +271,16 @@ impl ApplicationHandler<News> for App {
             WindowEvent::KeyboardInput { event, .. } => self.key(&event),
             _ => {}
         }
+    }
+}
+
+/// The screen of this name, or the main one.
+fn screen(events: &ActiveEventLoop, name: Option<&str>) -> anyhow::Result<MonitorHandle> {
+    let mut all = events.available_monitors();
+    match name {
+        None => (events.primary_monitor().or_else(|| all.next())).context("there is no screen"),
+        Some(name) => (all.find(|s| s.name().as_deref() == Some(name)))
+            .with_context(|| format!("there is no screen {name}")),
     }
 }
 

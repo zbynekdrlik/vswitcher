@@ -12,14 +12,16 @@ A Rust workspace, version in the root `Cargo.toml` (`dev` must be above `main`).
 | `vs-core` | The mixing logic: `Switcher` takes commands and frame numbers. No clock, network or pictures |
 | `vs-desk` | The owner of the mixing logic, shared by the simulator and the engine: serves the requests of the server, stores the settings. Never waits |
 | `vs-gpu` | The pictures on the graphics card: cut and fade through Vulkan, and the same on the processor; the views (multiview and the like) made of fields. The only crate with `unsafe` |
-| `vs-look` | How the views look: the places of the fields, names, frames, an empty field. Gives the layer that `vs-gpu` lays over the pictures. Fonts: Barlow (OFL) |
+| `vs-look` | How the views look: the places of the fields, names, frames, an empty field. Gives the layer that `vs-gpu` lays over the pictures, and the tools it is painted with. Fonts: Barlow (OFL) |
 | `vs-engine` | `vswitcher-engine`: each camera received and put on the genlock grid, the program mixed and sent as JPEG XS; then the views of that slot, on a thread of their own and only while somebody takes them |
 | `vs-server` | HTTP, WebSocket and their description, on port 8780. Reaches vswitcher only through `Link` |
+| `vs-view` | `vswitcher-view`: the operator's window with the multiview and the control bar. A client of API v1 like any other (`winit`, `wgpu`) |
 | `vs-sim` | `vswitcher-sim`: the server and the logic with pretended cameras |
 
 - The approved design is one text: https://github.com/zbynekdrlik/vswitcher/issues/1#issuecomment-7948240179. The API's ideas: `docs/API.md`.
 - Check: `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`, `cargo nextest run`, `cargo deny check`, `python3 -m unittest discover -s scripts`.
 - The tests of `vs-gpu` need `mesa-vulkan-drivers` (Vulkan on the processor) and fail without it. After a change of its Vulkan calls run them also under `VK_LAYER_KHRONOS_validation` 1.4 with `validate_sync` and `syncval_shader_accesses_heuristic`: it sees a missing barrier that lavapipe forgives. The 1.3.275 of Ubuntu 24.04 reports false hazards.
+- The tests of `vs-view` need `xvfb`: each opens the real window on a screen of its own and uses a real mouse and keyboard there.
 - A test reads the examples in `docs/API.md` and sends its requests to a real server, so change them together with the code.
 - The simulator runs on dev1 as the user service `vswitcher-sim` (`systemd/`), at `http://10.77.9.195:8780`. After a change of the API or the logic: `cargo build --release -p vs-sim`, copy it to `~/.local/bin`, restart the service.
 

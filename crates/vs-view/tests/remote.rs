@@ -1,57 +1,22 @@
 //! The connection to vswitcher: to the real server, and to one that misbehaves.
 
+mod strih;
+
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
+use strih::Strih;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Runtime;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{WebSocketStream, accept_async};
 use vs_api::{Command, ErrorCode, Signal, State, Warning};
-use vs_server::Identity;
 use vs_view::{News, Remote};
 
 const LONG: Duration = Duration::from_secs(20);
-
-/// A strih that only pretends, with the real server.
-struct Strih {
-    runtime: Runtime,
-    simulator: vs_sim::Simulator,
-    address: String,
-}
-
-impl Strih {
-    fn start(listen: &str) -> Self {
-        let runtime = Runtime::new().unwrap();
-        let setup = vs_sim::strih("test");
-        let identity = Identity {
-            version: setup.version.clone(),
-            box_name: setup.box_name.clone(),
-        };
-        let (simulator, address) = runtime.block_on(async {
-            let simulator = vs_sim::start(setup, None).await.unwrap();
-            let listener = TcpListener::bind(listen).await.unwrap();
-            let address = listener.local_addr().unwrap().to_string();
-            let router = vs_server::router(identity, simulator.link.clone());
-            tokio::spawn(vs_server::serve(listener, router, std::future::pending()));
-            (simulator, address)
-        });
-        Self {
-            runtime,
-            simulator,
-            address,
-        }
-    }
-
-    fn set_signal(&self, source: &str, signal: Signal) {
-        let control = vs_sim::Control::from(&self.simulator);
-        let set = control.set_signal(source.into(), signal);
-        self.runtime.block_on(set).unwrap();
-    }
-}
 
 struct Client {
     remote: Remote,
