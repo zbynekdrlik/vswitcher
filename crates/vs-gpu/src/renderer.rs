@@ -196,7 +196,7 @@ impl Renderer {
             );
             job.stamp(3);
             device.end_command_buffer(commands)?;
-            card.submit(Work::Program, commands)?
+            card.submit(Work::Program, commands, &[])?
         };
         place.plan = Some(plan);
         place.submission = submission;

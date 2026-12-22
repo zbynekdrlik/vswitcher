@@ -1,25 +1,32 @@
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context;
+use card_share::ShareName;
 use jiff::ZonedDateTime;
-use tracing::info;
+use tracing::{info, warn};
 use vs_api::{CgLayer, Command, State, TransitionKind, ViewId};
 use vs_look::{Face, Spot, faces, paint, spots};
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, KeyEvent, MouseButton, StartCause, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::monitor::MonitorHandle;
 use winit::window::{Fullscreen, Window, WindowId};
 
+use crate::ages::Ages;
+use crate::feed::Feed;
 use crate::frame::Frame;
 use crate::glass::{Glass, Sheet};
 use crate::{Action, Bar, Hand, Key, News, Remote, Shown, notice};
 
 /// How long the answer to a command stays on the bar.
 const NOTICE: Duration = Duration::from_secs(4);
+
+/// The name of the multiview among the pictures that vswitcher offers.
+const MULTIVIEW: &str = "vswitcher/multiview";
 
 pub struct Setup {
     /// The host and port of vswitcher.
@@ -28,18 +35,32 @@ pub struct Setup {
     pub size: Option<(u32, u32)>,
     /// The name of the screen, as `xrandr` says it. Without it, it is the main one.
     pub screen: Option<String>,
-    /// A part of the name of the graphics card. Without it, it is the strongest one.
+    /// A part of the name of the graphics card. Without it, it is the strongest one. The multiview needs the
+    /// card on which vswitcher draws.
     pub card: Option<String>,
+    /// The directory in which vswitcher offers the multiview.
+    pub share: PathBuf,
+}
+
+/// What wakes the window up.
+enum Wake {
+    News(News),
+    /// The picture is another one, or there is none any more.
+    Picture,
 }
 
 /// Shows the operator's screen until its window is closed.
 pub fn run(setup: Setup) -> anyhow::Result<()> {
-    let events = EventLoop::<News>::with_user_event().build()?;
+    let events = EventLoop::<Wake>::with_user_event().build()?;
     let proxy = events.create_proxy();
-    let news = move |news| proxy.send_event(news).is_ok();
+    let news = {
+        let proxy = proxy.clone();
+        move |news| proxy.send_event(Wake::News(news)).is_ok()
+    };
     let remote = Remote::start(setup.server.clone(), news)?;
     let mut app = App {
         setup,
+        proxy,
         remote,
         state: None,
         hand: Hand::default(),
@@ -55,6 +76,7 @@ pub fn run(setup: Setup) -> anyhow::Result<()> {
 
 struct App {
     setup: Setup,
+    proxy: EventLoopProxy<Wake>,
     remote: Remote,
     /// `None` without a connection.
     state: Option<Arc<State>>,
@@ -69,7 +91,11 @@ struct App {
 
 struct Open {
     window: Arc<Window>,
+    /// The multiview from vswitcher. `None` when this card cannot get it.
+    feed: Option<Feed>,
+    ages: Ages,
     glass: Glass,
+    /// What is shown instead while there is no picture: the fields with their names.
     view: Option<(Vec<Face>, Sheet)>,
     bar: Option<(Bar, Sheet)>,
 }
@@ -90,8 +116,19 @@ impl App {
         };
         let window = Arc::new(events.create_window(window)?);
         let glass = Glass::new(Arc::clone(&window), self.setup.card.as_deref())?;
+        let feed = if glass.card().can_share() {
+            let name = ShareName::under(&self.setup.share, MULTIVIEW)?;
+            let proxy = self.proxy.clone();
+            let news = move || proxy.send_event(Wake::Picture).is_ok();
+            Some(Feed::start(glass.card().clone(), name, news)?)
+        } else {
+            warn!("this card cannot show the pictures of vswitcher");
+            None
+        };
         Ok(Open {
             window,
+            feed,
+            ages: Ages::default(),
             glass,
             view: None,
             bar: None,
@@ -124,8 +161,12 @@ impl App {
             open.bar = Some((bar, sheet));
         }
 
-        // Without a connection nobody knows what is in program, so nothing is shown.
-        match state.and_then(|state| Some((state, state.views.get(&ViewId::Multiview)?))) {
+        let shot = open.feed.as_ref().and_then(Feed::newest);
+        let picture = shot.as_ref().map(|shot| open.glass.hang(&shot.texture));
+        // The picture has everything in it. Only while there is none this window paints the fields itself.
+        // Without a connection nobody knows what is in program, so then it shows nothing.
+        let layout = state.and_then(|state| Some((state, state.views.get(&ViewId::Multiview)?)));
+        match layout.filter(|_| picture.is_none()) {
             None => open.view = None,
             Some((state, layout)) => {
                 let spots: Vec<Spot> = spots(layout);
@@ -142,12 +183,15 @@ impl App {
             }
         }
 
-        let view = open.view.as_ref().map(|(_, sheet)| (sheet, frame.view));
+        let own = open.view.as_ref().map(|(_, sheet)| sheet);
+        let view = picture.as_ref().or(own).map(|sheet| (sheet, frame.view));
         let bar = open.bar.as_ref().map(|(_, sheet)| (sheet, frame.bar));
         let sheets: Vec<_> = view.into_iter().chain(bar).collect();
         open.window.pre_present_notify();
         if !open.glass.draw(&sheets)? {
             open.window.request_redraw();
+        } else if let Some(shot) = shot {
+            open.ages.shown(shot.grid_ns, SystemTime::now());
         }
         Ok(())
     }
@@ -201,7 +245,7 @@ impl App {
     }
 }
 
-impl ApplicationHandler<News> for App {
+impl ApplicationHandler<Wake> for App {
     fn resumed(&mut self, events: &ActiveEventLoop) {
         if self.open.is_none() {
             match self.open(events) {
@@ -224,7 +268,11 @@ impl ApplicationHandler<News> for App {
         events.set_control_flow(ControlFlow::WaitUntil(Instant::now() + rest));
     }
 
-    fn user_event(&mut self, _: &ActiveEventLoop, news: News) {
+    fn user_event(&mut self, _: &ActiveEventLoop, wake: Wake) {
+        let Wake::News(news) = wake else {
+            self.redraw();
+            return;
+        };
         let words = match news {
             News::State(state) => {
                 self.state = Some(state);

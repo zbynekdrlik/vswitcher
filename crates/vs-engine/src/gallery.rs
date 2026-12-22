@@ -1,6 +1,7 @@
 //! The views: the operator's multiview, the picture for the cameramen and the one for shading.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -9,10 +10,11 @@ use std::time::{Duration, Instant};
 use tracing::{info, warn};
 use vs_api::{Layout, SourceId, State, ViewId};
 use vs_gpu::{Error, Field, Inputs, Kept, Overlay, Plan, Scene, Size, Views, ViewsSetup};
-use vs_look::{Face, Fill, Spot, faces, paint, spots};
+use vs_look::{Face, Fill, faces, paint, spots};
 
 use crate::mixing::Shelf;
 use crate::program::Shown;
+use crate::stand::Stand;
 
 /// The time after a failure before the views are tried again.
 const AGAIN: Duration = Duration::from_secs(1);
@@ -20,6 +22,8 @@ const AGAIN: Duration = Duration::from_secs(1);
 /// All that the views of a slot are made of.
 pub struct Moment {
     pub frame: u64,
+    /// When the slot of the program starts, in nanoseconds since the Unix epoch.
+    pub grid_ns: i64,
     pub state: Arc<State>,
     pub program: Plan,
     pub shown: Vec<Shown>,
@@ -40,10 +44,7 @@ pub struct Drawing {
 
 /// Draws the views on a thread of its own, so that the program never waits for them.
 pub struct Gallery {
-    /// `None` says that nobody takes a view any more.
-    moments: Option<SyncSender<Option<Moment>>>,
-    /// Whether the thread has something prepared on the card.
-    busy: bool,
+    moments: Option<SyncSender<Moment>>,
     thread: Option<JoinHandle<()>>,
     wall: Wall,
     left_out: u64,
@@ -67,7 +68,7 @@ struct Place {
     newest: Option<Arc<Drawing>>,
 }
 
-/// Somebody who takes a view. It is drawn for as long as there is one.
+/// Somebody in this process who takes a view. It is drawn for as long as there is one.
 pub struct Taker {
     wall: Wall,
     view: ViewId,
@@ -76,8 +77,13 @@ pub struct Taker {
 }
 
 impl Gallery {
-    /// `patience` is how long the views of a slot may take before they are prepared again.
-    pub fn start(shelf: Shelf, patience: Duration) -> std::io::Result<Self> {
+    /// `patience` is how long the views of a slot may take before they are prepared again. Other programs on
+    /// this computer find the views under `share`, `None` offers them nothing.
+    pub fn start(
+        shelf: Shelf,
+        patience: Duration,
+        share: Option<PathBuf>,
+    ) -> std::io::Result<Self> {
         // One moment may wait. Whoever is later than that leaves one out.
         let (moments, waiting) = sync_channel(1);
         let wall = Wall::default();
@@ -85,6 +91,7 @@ impl Gallery {
             shelf,
             patience,
             wall: wall.clone(),
+            stand: Stand::new(share),
             open: None,
             not_before: None,
         };
@@ -93,7 +100,6 @@ impl Gallery {
             .spawn(move || painting.run(&waiting))?;
         Ok(Self {
             moments: Some(moments),
-            busy: false,
             thread: Some(thread),
             wall,
             left_out: 0,
@@ -104,19 +110,10 @@ impl Gallery {
         &self.wall
     }
 
-    /// Hands over a slot whose program is finished, if anybody takes a view. Never waits.
-    pub fn show(&mut self, moment: impl FnOnce() -> Option<Moment>) {
-        let wanted = !self.wall.wanted().is_empty();
-        if !wanted && !self.busy {
-            return;
-        }
-        let sent = (self.moments.as_ref())
-            .is_some_and(|to| to.try_send(wanted.then(moment).flatten()).is_ok());
-        if sent {
-            self.busy = wanted;
-        } else {
-            self.left_out += u64::from(wanted);
-        }
+    /// Hands over a slot whose program is finished. Never waits.
+    pub fn show(&mut self, moment: Moment) {
+        let sent = (self.moments.as_ref()).is_some_and(|to| to.try_send(moment).is_ok());
+        self.left_out += u64::from(!sent);
     }
 
     /// The slots since the start whose views were left out, because those before took too long.
@@ -146,7 +143,8 @@ impl Wall {
         }
     }
 
-    fn wanted(&self) -> Vec<ViewId> {
+    /// The views that somebody takes.
+    fn taken(&self) -> Vec<ViewId> {
         self.places().keys().copied().collect()
     }
 
@@ -200,6 +198,7 @@ struct Painting {
     shelf: Shelf,
     patience: Duration,
     wall: Wall,
+    stand: Stand,
     open: Option<Open>,
     /// After a failure.
     not_before: Option<Instant>,
@@ -219,24 +218,35 @@ struct Canvas {
     over: Option<(Vec<Face>, Arc<Overlay>)>,
 }
 
+/// A view that is drawn for this slot.
+struct Wanted<'a> {
+    view: ViewId,
+    layout: &'a Layout,
+    /// Whether somebody in this process takes it.
+    is_read: bool,
+    /// Whether another program takes it.
+    is_shared: bool,
+}
+
 impl Painting {
-    fn run(mut self, moments: &Receiver<Option<Moment>>) {
+    fn run(mut self, moments: &Receiver<Moment>) {
         while let Ok(moment) = moments.recv() {
-            let Some(moment) = moment else {
+            if !moment.has_card {
                 self.open = None;
+                self.stand.clear();
                 continue;
-            };
-            let wanted: Vec<_> = (self.wall.wanted().into_iter())
-                .filter_map(|view| Some((view, moment.state.views.get(&view)?)))
-                .collect();
-            if wanted.is_empty() || !moment.has_card {
+            }
+            let inputs = self.shelf.now();
+            self.stand.set_up(&inputs, &moment.state.views);
+            let wanted = self.wanted(&moment.state.views);
+            if wanted.is_empty() {
                 self.open = None;
                 continue;
             }
             if self.not_before.is_some_and(is_ahead) {
                 continue;
             }
-            match self.draw(&moment, &wanted) {
+            match self.draw(&inputs, &moment, &wanted) {
                 Ok(()) => {
                     if self.not_before.take().is_some() {
                         info!("the views are drawn again");
@@ -251,29 +261,46 @@ impl Painting {
         }
     }
 
-    fn draw(&mut self, moment: &Moment, wanted: &[(ViewId, &Layout)]) -> Result<(), Error> {
-        let inputs = self.shelf.now();
+    fn wanted<'a>(&self, views: &'a BTreeMap<ViewId, Layout>) -> Vec<Wanted<'a>> {
+        let taken = self.wall.taken();
+        let wanted = views.iter().map(|(view, layout)| Wanted {
+            view: *view,
+            layout,
+            is_read: taken.contains(view),
+            is_shared: self.stand.is_taken(*view),
+        });
+        wanted.filter(|w| w.is_read || w.is_shared).collect()
+    }
+
+    fn draw(
+        &mut self,
+        inputs: &Inputs,
+        moment: &Moment,
+        wanted: &[Wanted<'_>],
+    ) -> Result<(), Error> {
         let fits = |open: &Open| {
-            let same = |(canvas, (view, layout)): (&Canvas, &(ViewId, &Layout))| {
-                canvas.view == *view && canvas.size == size(layout)
+            let same = |(canvas, wanted): (&Canvas, &Wanted<'_>)| {
+                canvas.view == wanted.view && canvas.size == size(wanted.layout)
             };
-            open.views.are_of(&inputs)
+            open.views.are_of(inputs)
                 && open.canvases.len() == wanted.len()
                 && open.canvases.iter().zip(wanted).all(same)
         };
         let open = match self.open.take() {
             Some(open) if fits(&open) => self.open.insert(open),
-            _ => self.open.insert(Open::new(&inputs, moment, wanted)?),
+            _ => self.open.insert(Open::new(inputs, moment, wanted)?),
         };
 
-        let pictures = Pictures::new(moment, &inputs)?;
+        let pictures = Pictures::new(moment, inputs)?;
         let scenes = open
             .canvases
             .iter_mut()
             .zip(wanted)
-            .map(|(canvas, (_, layout))| canvas.scene(&spots(layout), moment, &pictures));
+            .map(|(canvas, wanted)| canvas.scene(wanted, moment, &pictures));
         let scenes = scenes.collect::<Result<Vec<_>, _>>()?;
-        open.views.draw(moment.frame, &scenes)?;
+        let shared = wanted.iter().map(|w| w.is_shared.then_some(w.view));
+        let offers = self.stand.offerings(shared, moment.grid_ns);
+        open.views.draw(moment.frame, &scenes, offers)?;
         let drawn = open.views.finish(moment.frame, self.patience)?;
         for (number, canvas) in open.canvases.iter().enumerate() {
             let Some(pixels) = drawn.view(number) else {
@@ -292,12 +319,12 @@ impl Painting {
 }
 
 impl Open {
-    fn new(inputs: &Inputs, moment: &Moment, wanted: &[(ViewId, &Layout)]) -> Result<Self, Error> {
+    fn new(inputs: &Inputs, moment: &Moment, wanted: &[Wanted<'_>]) -> Result<Self, Error> {
         let canvases: Vec<_> = wanted
             .iter()
-            .map(|(view, layout)| Canvas {
-                view: *view,
-                size: size(layout),
+            .map(|wanted| Canvas {
+                view: wanted.view,
+                size: size(wanted.layout),
                 over: None,
             })
             .collect();
@@ -316,11 +343,14 @@ const BLACK: usize = 2;
 impl Canvas {
     fn scene(
         &mut self,
-        spots: &[Spot],
+        wanted: &Wanted<'_>,
         moment: &Moment,
         pictures: &Pictures,
     ) -> Result<Option<Scene>, Error> {
-        let faces = faces(spots, &moment.state, |source| pictures.of(source).is_some());
+        let spots = spots(wanted.layout);
+        let faces = faces(&spots, &moment.state, |source| {
+            pictures.of(source).is_some()
+        });
         let fields = faces
             .iter()
             .filter(|face| face.fill == Fill::Picture)
@@ -346,7 +376,11 @@ impl Canvas {
             }
         };
         self.over = Some((faces, Arc::clone(&over)));
-        Ok(Some(Scene { fields, over }))
+        Ok(Some(Scene {
+            fields,
+            over,
+            is_read: wanted.is_read,
+        }))
     }
 }
 
@@ -408,11 +442,11 @@ impl<'a> Pictures<'a> {
     }
 }
 
-fn is_ahead(moment: Instant) -> bool {
+pub(crate) fn is_ahead(moment: Instant) -> bool {
     Instant::now().checked_duration_since(moment).is_none()
 }
 
-fn size(layout: &Layout) -> Size {
+pub(crate) fn size(layout: &Layout) -> Size {
     Size {
         width: layout.width,
         height: layout.height,
@@ -440,6 +474,7 @@ mod tests {
         let picture = painting.shelf.keep(&picture).unwrap();
         let moment = Moment {
             frame,
+            grid_ns: 0,
             state: Arc::new(state.clone()),
             program: Plan::cut(picture.clone()),
             shown: vec![Shown {
@@ -449,9 +484,14 @@ mod tests {
             }],
             has_card: true,
         };
-        let views = &moment.state.views;
-        let wanted = [(ViewId::Crew, &views[&ViewId::Crew])];
-        painting.draw(&moment, &wanted).unwrap();
+        let wanted = [Wanted {
+            view: ViewId::Crew,
+            layout: &moment.state.views[&ViewId::Crew],
+            is_read: true,
+            is_shared: false,
+        }];
+        let inputs = painting.shelf.now();
+        painting.draw(&inputs, &moment, &wanted).unwrap();
         let canvas = &painting.open.as_ref().unwrap().canvases[0];
         Arc::clone(&canvas.over.as_ref().unwrap().1)
     }
@@ -469,6 +509,7 @@ mod tests {
             shelf: mixing.shelf(),
             patience: LONG,
             wall: Wall::default(),
+            stand: Stand::new(None),
             open: None,
             not_before: None,
         };

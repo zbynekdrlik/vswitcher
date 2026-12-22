@@ -1,4 +1,5 @@
 use std::io::IsTerminal;
+use std::path::PathBuf;
 
 use clap::Parser;
 use tracing_subscriber::EnvFilter;
@@ -20,6 +21,9 @@ struct Args {
     /// A part of the name of the graphics card. Without it, it is the strongest one.
     #[arg(long)]
     card: Option<String>,
+    /// The directory in which vswitcher offers the multiview.
+    #[arg(long, default_value = "/run/vstack/share")]
+    share: PathBuf,
 }
 
 fn size(text: &str) -> Result<(u32, u32), String> {
@@ -43,6 +47,7 @@ fn main() -> anyhow::Result<()> {
         size: args.size,
         screen: args.screen,
         card: args.card,
+        share: args.share,
     })
 }
 

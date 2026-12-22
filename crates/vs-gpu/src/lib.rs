@@ -8,9 +8,11 @@
 //! [`Views`] puts the same pictures together into the pictures for people: the operator's multiview and the
 //! like. It has a thread of its own, and the card does the program first.
 //!
+//! Other programs on the same computer take a view straight from the card: [`Offer`].
+//!
 //! When the card fails, [`cpu::mix`] makes the same bytes from the same plan without it.
 //!
-//! This is the only crate of the workspace with `unsafe`.
+//! Vulkan makes `unsafe` necessary here.
 
 mod card;
 pub mod cpu;
@@ -21,6 +23,7 @@ mod in_use;
 mod job;
 mod kept;
 mod kit;
+mod offer;
 mod pass;
 mod picture;
 mod plan;
@@ -28,12 +31,15 @@ mod renderer;
 mod views;
 
 pub use card::Choice;
+/// The name of an [`Offer`].
+pub use card_share::ShareName;
 pub use error::Error;
 pub use kept::{Inputs, Kept};
+pub use offer::Offer;
 pub use picture::{Picture, PictureMut, Size};
 pub use plan::{Plan, Share};
 pub use renderer::{CardTimes, Program, Renderer};
-pub use views::{Drawn, Field, Overlay, Scene, Views, ViewsSetup};
+pub use views::{Drawn, Field, Offering, Overlay, Scene, Views, ViewsSetup};
 
 /// What to open.
 #[derive(Debug, Clone)]

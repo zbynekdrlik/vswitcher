@@ -5,14 +5,14 @@ use std::time::Duration;
 
 use ash::vk;
 
-use crate::card::{Mapped, Work};
+use crate::card::{Card, Mapped, Work};
 use crate::in_use::InUse;
 use crate::job::{Access, Job, STAMPS, Stamps};
 use crate::kept::Home;
 use crate::kit::Kit;
 use crate::pass::Pass;
 use crate::renderer::place;
-use crate::{CardTimes, Error, Inputs, Kept, Plan, Size};
+use crate::{CardTimes, Error, Inputs, Kept, Offer, Plan, Size};
 
 const FIELD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/field.spv"));
 const OVER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/over.spv"));
@@ -64,6 +64,17 @@ pub struct Scene {
     /// A later one lies over an earlier one. Where there is none, the view is black.
     pub fields: Vec<Field>,
     pub over: Arc<Overlay>,
+    /// Whether the processor reads it, with [`Drawn::view`].
+    pub is_read: bool,
+}
+
+/// A view that other programs get too.
+pub struct Offering<'a> {
+    /// The number of the view.
+    pub view: usize,
+    pub offer: &'a mut Offer,
+    /// When the slot starts. The programs are told.
+    pub grid_ns: i64,
 }
 
 /// A picture somewhere in a view.
@@ -130,7 +141,8 @@ struct Canvas {
     view: vk::Buffer,
     result: vk::Buffer,
     bytes: Mapped,
-    drawn: bool,
+    /// Whether the processor gets the last one.
+    is_read: bool,
 }
 
 impl Overlay {
@@ -149,7 +161,7 @@ impl Overlay {
 
 impl Drawn<'_> {
     /// The pixels of a view: red, green, blue and 255, row by row. `None` when the slot had no scene for
-    /// it.
+    /// it, or not for the processor.
     pub fn view(&self, number: usize) -> Option<&[u8]> {
         self.views.get(number).copied().flatten()
     }
@@ -174,7 +186,7 @@ impl Views {
             return Err(Error::UnusableSize(picture));
         }
         for size in &setup.views {
-            card.check_view(*size, GROUP)?;
+            check(card, *size)?;
         }
 
         let mut kit = Kit::new(card);
@@ -218,13 +230,26 @@ impl Views {
 
     /// Starts the views of a slot and does not wait for them. There is a scene or none for each view. The
     /// card holds the pictures until the place of the slot is used again.
-    pub fn draw(&mut self, slot: u64, scenes: &[Option<Scene>]) -> Result<(), Error> {
+    pub fn draw(
+        &mut self,
+        slot: u64,
+        scenes: &[Option<Scene>],
+        offers: Vec<Offering<'_>>,
+    ) -> Result<(), Error> {
         let index = place(slot, self.places.len());
         let card = &self.home.card;
         if !card.is_done(Work::Views, self.places[index].submission)? {
             return Err(Error::Busy { slot });
         }
         let recipe = self.recipe(scenes)?;
+        if !offers.iter().all(|offering| self.fits(offering, scenes)) {
+            return Err(Error::WrongScene);
+        }
+        let turns = offers
+            .into_iter()
+            .map(|o| (o.view, o.offer.turn(o.grid_ns)));
+        let turns: Vec<_> = turns.collect();
+        let signals: Vec<_> = turns.iter().map(|(_, turn)| turn.signal()).collect();
 
         let place = &mut self.places[index];
         place.slot = None;
@@ -236,8 +261,9 @@ impl Views {
             stamps: self.stamps.map(|pool| Stamps::of(pool, index)),
         };
         // SAFETY: the card is done with this place, so its commands and buffers are free. All handles are of
-        // this card, and `recipe` made sure that all copies and fields stay inside the buffers. The place
-        // holds the pictures until the submission is done, so nobody writes there.
+        // this card, and `recipe` made sure that all copies and fields stay inside the buffers and the
+        // offers. The place holds the pictures until the submission is done, so nobody writes there. A turn
+        // has a higher value than all before it.
         let submission = unsafe {
             job.begin()?;
             for (n, from) in recipe.pictures.iter().enumerate() {
@@ -283,25 +309,30 @@ impl Views {
             job.stamp(2);
 
             job.barrier(DRAWN, DOWNLOADING);
-            for (canvas, _) in place.shown(scenes) {
-                let whole = [canvas.whole()];
-                device.cmd_copy_buffer(commands, canvas.view, canvas.result, &whole);
+            for (canvas, scene) in place.shown(scenes) {
+                if scene.is_read {
+                    let whole = [canvas.whole()];
+                    device.cmd_copy_buffer(commands, canvas.view, canvas.result, &whole);
+                }
+            }
+            for (view, turn) in &turns {
+                turn.record(commands, place.canvases[*view].view);
             }
             job.barrier(UPLOADED, READING);
             job.stamp(3);
             device.end_command_buffer(commands)?;
-            card.submit(Work::Views, commands)?
+            card.submit(Work::Views, commands, &signals)?
         };
         for (canvas, scene) in place.shown(scenes) {
             canvas.over = Some(Arc::clone(&scene.over));
         }
         for (canvas, scene) in place.canvases.iter_mut().zip(scenes) {
-            canvas.drawn = scene.is_some();
+            canvas.is_read = scene.as_ref().is_some_and(|scene| scene.is_read);
         }
         place.plans = recipe.plans;
         place.submission = submission;
         place.slot = Some(slot);
-        Ok(())
+        turns.into_iter().try_for_each(|(_, turn)| turn.show())
     }
 
     /// Waits for the views of a slot, at most for `timeout`. They can be read until the next
@@ -324,6 +355,14 @@ impl Views {
             views: place.canvases.iter().map(Canvas::finished).collect(),
             times: times.map(CardTimes::new),
         })
+    }
+
+    /// Whether the view is drawn, on the card of the offer and in its size.
+    fn fits(&self, offering: &Offering<'_>, scenes: &[Option<Scene>]) -> bool {
+        let Offering { view, offer, .. } = offering;
+        matches!(scenes.get(*view), Some(Some(_)))
+            && offer.is_on(&self.home)
+            && offer.size() == self.sizes[*view]
     }
 
     /// Checks the scenes and says what the card has to do for them.
@@ -427,6 +466,11 @@ impl Field {
     }
 }
 
+/// Whether the card can make a view of this size.
+pub(crate) fn check(card: &Card, size: Size) -> Result<(), Error> {
+    card.check_view(size, GROUP)
+}
+
 /// The bytes of a view.
 fn pixels(size: Size) -> usize {
     (size.width as usize)
@@ -489,7 +533,7 @@ impl Canvas {
             view: kit.card_buffer(bytes, input | Usage::TRANSFER_SRC)?,
             result,
             bytes: mapped,
-            drawn: false,
+            is_read: false,
         })
     }
 
@@ -513,7 +557,7 @@ impl Canvas {
     fn finished(&self) -> Option<&[u8]> {
         // SAFETY: the card is open, and `finish` waited for it. The next work for this place needs the
         // views for itself.
-        self.drawn.then(|| unsafe { self.bytes.bytes() })
+        self.is_read.then(|| unsafe { self.bytes.bytes() })
     }
 
     fn whole(&self) -> vk::BufferCopy {
@@ -569,6 +613,7 @@ mod tests {
         [Some(Scene {
             fields: vec![whole],
             over: Arc::new(Overlay::new(SIZE, vec![0; pixels(SIZE)]).unwrap()),
+            is_read: true,
         })]
     }
 
@@ -576,12 +621,14 @@ mod tests {
     fn views_that_are_late_are_told_and_hold_their_pictures() {
         let (inputs, renderer, mut views) = opened(2);
         let gate = Gate::close(&renderer.home, Work::Views);
-        views.draw(0, &scene(grey(&inputs).unwrap())).unwrap();
+        views
+            .draw(0, &scene(grey(&inputs).unwrap()), vec![])
+            .unwrap();
         let late = views.finish(0, SHORT);
         assert!(matches!(late, Err(Error::TimedOut { slot: 0 })));
         let last = grey(&inputs).unwrap();
         assert!(matches!(grey(&inputs), Err(Error::Full)));
-        let next = views.draw(1, &scene(last.clone()));
+        let next = views.draw(1, &scene(last.clone()), vec![]);
         assert!(matches!(next, Err(Error::Busy { slot: 1 })));
 
         drop(gate);
@@ -590,7 +637,7 @@ mod tests {
             drawn.view(0).unwrap()[0]
         };
         assert_eq!(level(&views, 0), 130);
-        views.draw(1, &scene(last)).unwrap();
+        views.draw(1, &scene(last), vec![]).unwrap();
         assert_eq!(level(&views, 1), 130);
         assert!(grey(&inputs).is_ok());
     }
@@ -599,7 +646,9 @@ mod tests {
     fn a_card_that_hangs_keeps_the_pictures_of_the_views() {
         let (inputs, renderer, mut views) = opened(1);
         let gate = Gate::close(&renderer.home, Work::Views);
-        views.draw(0, &scene(grey(&inputs).unwrap())).unwrap();
+        views
+            .draw(0, &scene(grey(&inputs).unwrap()), vec![])
+            .unwrap();
         let started = Instant::now();
         drop(views);
         assert!(started.elapsed() < PATIENCE);

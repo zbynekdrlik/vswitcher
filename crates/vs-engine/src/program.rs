@@ -94,9 +94,11 @@ impl Program {
     }
 
     /// What the views of the last program are made of. `None` before the first one.
-    pub fn moment(&mut self, shown: Vec<Shown>) -> Option<Moment> {
+    /// The slot starts at `grid_ns`.
+    pub fn moment(&mut self, grid_ns: i64, shown: Vec<Shown>) -> Option<Moment> {
         Some(Moment {
             frame: self.frame,
+            grid_ns,
             state: self.state(),
             program: self.plan.clone()?,
             shown,

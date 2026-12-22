@@ -1,4 +1,5 @@
 use ash::vk;
+use card_share::vulkan::CardError;
 
 use crate::{Choice, Size};
 
@@ -30,6 +31,10 @@ pub enum Error {
     WithoutCard,
     #[error("the picture was not kept for this card")]
     OtherCard,
+    #[error("the card cannot share pictures with other programs")]
+    CannotShare,
+    #[error("{0}")]
+    Sharing(Box<CardError>),
     #[error("slot {slot} was not rendered, or a later one took its place")]
     NotRendered { slot: u64 },
 
@@ -52,6 +57,12 @@ impl From<vk::Result> for Error {
             vk::Result::ERROR_DEVICE_LOST => Self::Lost,
             other => Self::Vulkan(other),
         }
+    }
+}
+
+impl From<CardError> for Error {
+    fn from(error: CardError) -> Self {
+        Self::Sharing(Box::new(error))
     }
 }
 

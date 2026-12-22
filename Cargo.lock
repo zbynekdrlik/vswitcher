@@ -324,12 +324,23 @@ dependencies = [
 
 [[package]]
 name = "camera-box-jxs"
-version = "1.9.26"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.26#6829c0a5bbf1e0452ee28ec172fcb88e183e5aad"
+version = "1.9.29"
+source = "git+https://github.com/zbynekdrlik/vstack?rev=e8c94e463a40236182ac98c2f3618a7fae2409d4#e8c94e463a40236182ac98c2f3618a7fae2409d4"
 dependencies = [
  "libc",
  "rig-core",
  "svt-jpegxs-sys",
+ "tracing",
+]
+
+[[package]]
+name = "card-share"
+version = "1.9.29"
+source = "git+https://github.com/zbynekdrlik/vstack?rev=e8c94e463a40236182ac98c2f3618a7fae2409d4#e8c94e463a40236182ac98c2f3618a7fae2409d4"
+dependencies = [
+ "ash",
+ "libc",
+ "rustix 1.1.7",
  "tracing",
 ]
 
@@ -656,6 +667,12 @@ dependencies = [
  "libc",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "fastrand"
+version = "2.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "find-msvc-tools"
@@ -2179,8 +2196,8 @@ dependencies = [
 
 [[package]]
 name = "rig-core"
-version = "1.9.26"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.26#6829c0a5bbf1e0452ee28ec172fcb88e183e5aad"
+version = "1.9.29"
+source = "git+https://github.com/zbynekdrlik/vstack?rev=e8c94e463a40236182ac98c2f3618a7fae2409d4#e8c94e463a40236182ac98c2f3618a7fae2409d4"
 dependencies = [
  "libc",
  "tracing",
@@ -2502,8 +2519,8 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "svt-jpegxs-sys"
-version = "1.9.26"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.26#6829c0a5bbf1e0452ee28ec172fcb88e183e5aad"
+version = "1.9.29"
+source = "git+https://github.com/zbynekdrlik/vstack?rev=e8c94e463a40236182ac98c2f3618a7fae2409d4#e8c94e463a40236182ac98c2f3618a7fae2409d4"
 dependencies = [
  "cmake",
  "libc",
@@ -2566,6 +2583,19 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "tempfile"
+version = "3.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
+dependencies = [
+ "fastrand",
+ "getrandom 0.4.4",
+ "once_cell",
+ "rustix 1.1.7",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3028,6 +3058,7 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "ash",
+ "card-share",
  "clap",
  "naga",
  "thiserror 2.0.21",
@@ -3088,11 +3119,13 @@ name = "vs-view"
 version = "0.3.0"
 dependencies = [
  "anyhow",
+ "card-share",
  "clap",
  "futures-util",
  "jiff",
  "pollster",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-tungstenite 0.30.0",
  "tracing",
@@ -3100,6 +3133,8 @@ dependencies = [
  "vs-api",
  "vs-core",
  "vs-desk",
+ "vs-engine",
+ "vs-gpu",
  "vs-look",
  "vs-server",
  "vs-sim",

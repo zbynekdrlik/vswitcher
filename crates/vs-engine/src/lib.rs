@@ -9,6 +9,7 @@ mod mixing;
 mod output;
 mod program;
 mod report;
+mod stand;
 mod ticks;
 mod track;
 

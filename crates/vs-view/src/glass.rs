@@ -7,12 +7,13 @@ use wgpu::util::{DeviceExt, TextureDataOrder};
 use wgpu::{CurrentSurfaceTexture, PresentMode, TextureFormat};
 use winit::window::Window;
 
+use crate::feed::Card;
+
 /// The window as the card sees it: pictures are put on it side by side.
 pub(crate) struct Glass {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
+    card: Card,
     pipeline: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
 }
@@ -32,27 +33,30 @@ impl Glass {
         let adapter = pollster::block_on(adapter(&instance, &surface, card))?;
         let about = adapter.get_info();
         info!("shown by {} ({})", about.name, about.driver_info);
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                required_limits: adapter.limits(),
-                ..Default::default()
-            }))?;
+        let card = pollster::block_on(Card::open(&adapter))?;
+        let device = &card.device;
 
-        let formats = surface.get_capabilities(&adapter).formats;
+        let can = surface.get_capabilities(&adapter);
         // The colours are made as they are to be seen, so the card must not change them.
         let is_plain =
             |f: &TextureFormat| matches!(f, TextureFormat::Bgra8Unorm | TextureFormat::Rgba8Unorm);
-        let format = (formats.into_iter().find(is_plain)).context("no plain 8-bit window")?;
+        let format = (can.formats.into_iter().find(is_plain)).context("no plain 8-bit window")?;
+        // Neither of the two is ever torn. With the first the screen takes the newest picture, with the
+        // second, which every card has, one after another.
+        let newest = can.present_modes.contains(&PresentMode::Mailbox);
         let config = wgpu::SurfaceConfiguration {
             format,
-            // Never torn, and never more than one picture ahead.
-            present_mode: PresentMode::Fifo,
+            present_mode: if newest {
+                PresentMode::Mailbox
+            } else {
+                PresentMode::Fifo
+            },
             desired_maximum_frame_latency: 1,
             ..surface
                 .get_default_config(&adapter, size.width.max(1), size.height.max(1))
                 .context("the card cannot draw on this window")?
         };
-        surface.configure(&device, &config);
+        surface.configure(device, &config);
 
         let shader = device.create_shader_module(wgpu::include_wgsl!("glass.wgsl"));
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -84,11 +88,14 @@ impl Glass {
         Ok(Self {
             surface,
             config,
-            device,
-            queue,
+            card,
             pipeline,
             sampler,
         })
+    }
+
+    pub(crate) fn card(&self) -> &Card {
+        &self.card
     }
 
     pub(crate) fn size(&self) -> (u32, u32) {
@@ -99,7 +106,7 @@ impl Glass {
         // A window without a size is not seen.
         if width > 0 && height > 0 {
             (self.config.width, self.config.height) = (width, height);
-            self.surface.configure(&self.device, &self.config);
+            self.surface.configure(&self.card.device, &self.config);
         }
     }
 
@@ -121,22 +128,31 @@ impl Glass {
             texture_binding_view_dimension: None,
         };
         let order = TextureDataOrder::LayerMajor;
-        let texture = (self.device).create_texture_with_data(&self.queue, &what, order, pixels);
+        let Card { device, queue, .. } = &self.card;
+        self.hang(&device.create_texture_with_data(queue, &what, order, pixels))
+    }
+
+    /// Takes a picture that is on this card already.
+    pub(crate) fn hang(&self, texture: &wgpu::Texture) -> Sheet {
         let view = texture.create_view(&Default::default());
-        Sheet(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &self.pipeline.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-            ],
-        }))
+        Sheet(
+            self.card
+                .device
+                .create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: None,
+                    layout: &self.pipeline.get_bind_group_layout(0),
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(&view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(&self.sampler),
+                        },
+                    ],
+                }),
+        )
     }
 
     /// Shows the pictures at their places, on black. `false` means that the window could not be drawn on now,
@@ -145,7 +161,7 @@ impl Glass {
         let shown = match self.surface.get_current_texture() {
             CurrentSurfaceTexture::Success(shown) => shown,
             CurrentSurfaceTexture::Suboptimal(_) | CurrentSurfaceTexture::Outdated => {
-                self.surface.configure(&self.device, &self.config);
+                self.surface.configure(&self.card.device, &self.config);
                 return Ok(false);
             }
             CurrentSurfaceTexture::Timeout | CurrentSurfaceTexture::Occluded => return Ok(true),
@@ -154,7 +170,7 @@ impl Glass {
             }
         };
         let view = shown.texture.create_view(&Default::default());
-        let mut work = self.device.create_command_encoder(&Default::default());
+        let mut work = self.card.device.create_command_encoder(&Default::default());
         let mut pass = work.begin_render_pass(&wgpu::RenderPassDescriptor {
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &view,
@@ -176,8 +192,8 @@ impl Glass {
             pass.draw(0..3, 0..1);
         }
         drop(pass);
-        self.queue.submit([work.finish()]);
-        self.queue.present(shown);
+        self.card.queue.submit([work.finish()]);
+        self.card.queue.present(shown);
         Ok(true)
     }
 }

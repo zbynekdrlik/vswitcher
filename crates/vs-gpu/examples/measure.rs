@@ -213,7 +213,12 @@ fn draw_views(mut views: Views, slots: &Receiver<Slot>) -> anyhow::Result<Times>
         }));
         let from = Instant::now();
         let over = Arc::clone(&over);
-        views.draw(slot, &[Some(Scene { fields, over })])?;
+        let scene = Scene {
+            fields,
+            over,
+            is_read: true,
+        };
+        views.draw(slot, &[Some(scene)], vec![])?;
         let drawn = views.finish(slot, Duration::from_secs(5))?;
         whole.push(from.elapsed());
         if let Some(times) = drawn.times {

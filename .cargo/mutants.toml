@@ -1,3 +1,15 @@
 profile = "mutants"
 # Flags have distinct bits, so `^` joins them just as `|` does.
-exclude_re = ['crates/vs-gpu/.* replace \| with \^']
+exclude_re = [
+    'crates/vs-gpu/.* replace \| with \^',
+    # Sharing, see below: what an offer must fit, and a card that can do it.
+    'Views::fits',
+    'Instance::can_share .* Ok\(false\)',
+]
+# Pictures for other programs need a real card, and CI has none. The test target `card` of vs-view covers them;
+# it runs by hand (CLAUDE.md).
+exclude_globs = [
+    "crates/vs-engine/src/stand.rs",
+    "crates/vs-gpu/src/offer.rs",
+    "crates/vs-view/src/feed.rs",
+]

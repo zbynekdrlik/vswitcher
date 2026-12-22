@@ -43,6 +43,8 @@ pub struct Config {
     pub program: LinkConfig,
     /// The file for settings and layouts.
     pub store: Option<PathBuf>,
+    /// The directory in which other programs on this computer find the views. `None` offers them nothing.
+    pub share: Option<PathBuf>,
     /// The time between two reports in the log.
     pub report: Duration,
 }
@@ -90,11 +92,12 @@ impl Engine {
             .map(|(id, receiver)| Input::start(id, receiver, grid, mixing.shelf()))
             .collect::<anyhow::Result<Vec<_>>>()?;
         let output = Output::start(config.program, grid, config.size)?;
-        let gallery = Gallery::start(mixing.shelf(), VIEWS_PATIENCE)?;
+        let gallery = Gallery::start(mixing.shelf(), VIEWS_PATIENCE, config.share)?;
         let wall = gallery.wall().clone();
         let (link, requests) = Link::new();
         let stop = Arc::new(AtomicBool::new(false));
         let line = Line {
+            grid,
             cameras,
             delay,
             program: Program::new(desk, requests, mixing, config.size),
@@ -198,6 +201,7 @@ fn refused(error: &Error, width: u32, height: u32) -> Refused {
 
 /// The thread of the program: what the cameras have for each slot goes through the mix to the output.
 struct Line {
+    grid: Grid,
     cameras: Vec<Input>,
     /// From the slot of the cameras to the slot of the program that shows it.
     delay: u64,
@@ -221,7 +225,12 @@ impl Line {
             self.report.slot(tick.missed, started.elapsed());
             match made {
                 // Only now: the views would share the way to the card with the program (#4).
-                Ok(()) => self.gallery.show(|| self.program.moment(shown)),
+                Ok(()) => {
+                    let grid_ns = (self.grid.start_of(slot) * 100) as i64;
+                    if let Some(moment) = self.program.moment(grid_ns, shown) {
+                        self.gallery.show(moment);
+                    }
+                }
                 Err(e) => warn!("there is no program for a slot: {e}"),
             }
             if let Some(report) = self.report.due(Instant::now()) {

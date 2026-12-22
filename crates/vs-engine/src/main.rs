@@ -46,6 +46,9 @@ struct Args {
     /// How long the one who takes the program waits for datagrams that are sent again, in ms.
     #[arg(long, default_value_t = 800)]
     program_hold_ms: u32,
+    /// The directory in which other programs on this computer find the pictures for people.
+    #[arg(long, default_value = "/run/vstack/share")]
+    share: PathBuf,
     /// A part of the graphics card's name, or `software` for the Vulkan on the processor. Without it
     /// the best card.
     #[arg(long)]
@@ -110,6 +113,7 @@ impl Args {
                 egress_mark: false,
             },
             store: self.store,
+            share: Some(self.share),
             report: Duration::from_secs(10),
         }
     }

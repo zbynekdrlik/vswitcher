@@ -1,12 +1,14 @@
 //! The card: finding it, its memory, handing it work, and letting go of it.
 
 use std::cmp::Reverse;
+use std::ffi::CStr;
 use std::mem::ManuallyDrop;
 use std::ptr::NonNull;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use ash::vk;
+use card_share::vulkan::{CardDevice, REQUIRED_EXTENSIONS};
 
 use crate::{Error, Size};
 
@@ -60,6 +62,8 @@ pub(crate) struct Card {
     pub(crate) memory: vk::PhysicalDeviceMemoryProperties,
     program: Lane,
     views: Lane,
+    /// For pictures that other programs see. `None` when the card cannot share them.
+    pub(crate) sharing: Option<CardDevice>,
     // Outlives the device.
     instance: ManuallyDrop<Instance>,
 }
@@ -169,6 +173,19 @@ impl Instance {
     }
 }
 
+impl Instance {
+    /// Whether other programs can see pictures of this card.
+    fn can_share(&self, card: vk::PhysicalDevice) -> Result<bool, Error> {
+        // SAFETY: the card comes from this instance.
+        let all = unsafe { self.handle.enumerate_device_extension_properties(card)? };
+        let has = |name: &CStr| {
+            all.iter()
+                .any(|extension| extension.extension_name_as_c_str() == Ok(name))
+        };
+        Ok(REQUIRED_EXTENSIONS.into_iter().all(has))
+    }
+}
+
 impl Drop for Instance {
     fn drop(&mut self) {
         // SAFETY: `Card` destroys its device first, and nothing else uses the instance.
@@ -199,8 +216,11 @@ impl Card {
         // Every card with Vulkan 1.3 has these two.
         let mut features12 = vk::PhysicalDeviceVulkan12Features::default().timeline_semaphore(true);
         let mut features13 = vk::PhysicalDeviceVulkan13Features::default().synchronization2(true);
+        let shares = instance.can_share(found.card)?;
+        let extensions = REQUIRED_EXTENSIONS.map(CStr::as_ptr);
         let info = vk::DeviceCreateInfo::default()
             .queue_create_infos(&queues)
+            .enabled_extension_names(if shares { &extensions } else { &[] })
             .push_next(&mut features12)
             .push_next(&mut features13);
         // SAFETY: the card and the family come from this instance, and `info` lives through the call.
@@ -215,8 +235,22 @@ impl Card {
             // SAFETY: nothing is left of what was made on the device, and nobody uses it after this.
             unsafe { device.destroy_device(None) };
         })?;
+        let sharing = shares.then(|| {
+            // SAFETY: the device was made from this card and instance, for Vulkan 1.3, with the extensions
+            // and the feature. All of them live as long as the `Card`, and an offer holds the `Card`.
+            unsafe { CardDevice::new(&instance.handle, found.card, &device) }
+        });
+        let sharing = sharing.transpose().unwrap_or_else(|e| {
+            tracing::warn!("{} shares no pictures: {e}", found.name);
+            None
+        });
 
-        tracing::info!(card = found.name, queues = count, "the card is open");
+        tracing::info!(
+            card = found.name,
+            queues = count,
+            shares,
+            "the card is open"
+        );
         Ok(Self {
             device,
             name: found.name,
@@ -226,6 +260,7 @@ impl Card {
             memory,
             program,
             views,
+            sharing,
             instance: ManuallyDrop::new(instance),
         })
     }
@@ -260,33 +295,37 @@ impl Card {
         }
     }
 
-    /// Hands recorded commands to the card and gives the number of the submission.
+    /// Hands recorded commands to the card and gives the number of the submission. When it is done, the card
+    /// also does `signals`.
     ///
     /// # Safety
     ///
     /// The commands are recorded completely and not on the card already, and everything they use stays
-    /// untouched until the submission is done.
+    /// untouched until the submission is done. The semaphores count up, are of this card, and their values
+    /// are higher than all before.
     pub(crate) unsafe fn submit(
         &self,
         work: Work,
         commands: vk::CommandBuffer,
+        signals: &[vk::SemaphoreSubmitInfo],
     ) -> Result<u64, Error> {
         let lane = self.lane(work);
         let mut submitted = held(&lane.submitted);
         let number = *submitted + 1;
         let commands = [vk::CommandBufferSubmitInfo::default().command_buffer(commands)];
-        let signal = [vk::SemaphoreSubmitInfo::default()
-            .semaphore(lane.timeline)
-            .value(number)
-            .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)];
-        let info = vk::SubmitInfo2::default()
-            .command_buffer_infos(&commands)
-            .signal_semaphore_infos(&signal);
+        let own = [counted(lane.timeline, number)];
+        let infos = [
+            vk::SubmitInfo2::default()
+                .command_buffer_infos(&commands)
+                .signal_semaphore_infos(&own),
+            // What is signalled later waits for all that was handed over before.
+            vk::SubmitInfo2::default().signal_semaphore_infos(signals),
+        ];
         // SAFETY: the lock keeps other threads off the queue, and the number is higher than all before.
-        // The caller answers for the commands.
+        // The caller answers for the commands and the other semaphores.
         unsafe {
             self.device
-                .queue_submit2(*held(&lane.queue), &[info], vk::Fence::null())?;
+                .queue_submit2(*held(&lane.queue), &infos, vk::Fence::null())?;
         }
         *submitted = number;
         Ok(number)
@@ -451,6 +490,14 @@ pub(crate) fn timeline(device: &ash::Device) -> Result<vk::Semaphore, Error> {
     let info = vk::SemaphoreCreateInfo::default().push_next(&mut kind);
     // SAFETY: `info` lives through the call.
     Ok(unsafe { device.create_semaphore(&info, None)? })
+}
+
+/// Sets a semaphore that counts to `value`, once all work before it is done.
+pub(crate) fn counted(semaphore: vk::Semaphore, value: u64) -> vk::SemaphoreSubmitInfo<'static> {
+    vk::SemaphoreSubmitInfo::default()
+        .semaphore(semaphore)
+        .value(value)
+        .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
 }
 
 /// The number of work groups for a picture: every item does four bytes.

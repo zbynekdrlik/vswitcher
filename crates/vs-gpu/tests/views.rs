@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use vs_gpu::{
-    Choice, Error, Field, Inputs, Kept, Overlay, Plan, Renderer, Scene, Setup, Share, Size, Views,
-    ViewsSetup,
+    Choice, Error, Field, Inputs, Kept, Overlay, Plan, Renderer, Scene, Setup, Share, ShareName,
+    Size, Views, ViewsSetup,
 };
 
 const PICTURE: Size = size(64, 36);
@@ -49,6 +49,7 @@ fn scene(view: Size, fields: Vec<Field>) -> Scene {
     Scene {
         fields,
         over: nothing_over(view),
+        is_read: true,
     }
 }
 
@@ -81,7 +82,7 @@ fn cut(inputs: &Inputs, colour: [u8; 3]) -> Plan {
 
 /// Draws one slot with one view.
 fn draw(views: &mut Views, slot: u64, scene: Scene) -> Vec<u8> {
-    views.draw(slot, &[Some(scene)]).unwrap();
+    views.draw(slot, &[Some(scene)], vec![]).unwrap();
     let drawn = views.finish(slot, PATIENCE).unwrap();
     drawn.view(0).unwrap().to_vec()
 }
@@ -234,6 +235,7 @@ fn what_lies_over_the_fields_covers_them_in_part() {
         Scene {
             fields: vec![field(0, 0, size(20, 5), grey.clone())],
             over: Arc::new(Overlay::new(view, all).unwrap()),
+            is_read: true,
         }
     };
     let first = with(&[
@@ -286,14 +288,36 @@ fn a_view_nobody_takes_is_not_drawn() {
             Some(view[0])
         })
     };
-    views.draw(0, &[whole(small, 16), whole(big, 235)]).unwrap();
+    views
+        .draw(0, &[whole(small, 16), whole(big, 235)], vec![])
+        .unwrap();
     assert_eq!(seen(&views, 0), [Some(0), Some(255)]);
-    views.draw(1, &[None, whole(big, 126)]).unwrap();
+    views.draw(1, &[None, whole(big, 126)], vec![]).unwrap();
     assert_eq!(seen(&views, 1), [None, Some(128)]);
-    views.draw(2, &[whole(small, 235), None]).unwrap();
+    views.draw(2, &[whole(small, 235), None], vec![]).unwrap();
     assert_eq!(seen(&views, 2), [Some(255), None]);
-    views.draw(3, &[None, None]).unwrap();
+    views.draw(3, &[None, None], vec![]).unwrap();
     assert_eq!(seen(&views, 3), [None, None]);
+    // It is drawn, but not for the processor.
+    let mut for_others = whole(small, 235);
+    for_others.as_mut().unwrap().is_read = false;
+    let scenes = [for_others, whole(big, 126)];
+    views.draw(4, &scenes, vec![]).unwrap();
+    assert_eq!(seen(&views, 4), [None, Some(128)]);
+}
+
+#[test]
+fn the_processor_does_not_share_its_pictures() {
+    let name = ShareName::under("/nowhere", "vswitcher/multiview").unwrap();
+    let (inputs, _renderer) = open(PICTURE, 1);
+    assert!(!inputs.can_share());
+    let offer = inputs.offer(&name, PICTURE);
+    assert!(matches!(offer, Err(Error::CannotShare)));
+
+    let without_card = Inputs::without_card(PICTURE, 1).unwrap();
+    assert!(!without_card.can_share());
+    let offer = without_card.offer(&name, PICTURE);
+    assert!(matches!(offer, Err(Error::WithoutCard)));
 }
 
 #[test]
@@ -311,9 +335,10 @@ fn two_views_of_two_slots_do_not_get_mixed_up() {
             Some(Scene {
                 fields: vec![whole],
                 over: Arc::new(Overlay::new(sizes[number], over).unwrap()),
+                is_read: true,
             })
         });
-        views.draw(slot as u64, &scenes).unwrap();
+        views.draw(slot as u64, &scenes, vec![]).unwrap();
     }
     for (slot, wanted) in [[0, 63], [128, 255]].into_iter().enumerate() {
         let drawn = views.finish(slot as u64, PATIENCE).unwrap();
@@ -341,7 +366,7 @@ fn many_fields_with_the_same_picture_need_it_once() {
         Some(scene(view, fields.collect()))
     };
     views
-        .draw(0, &[row([0, 1, 0, 1]), row([1, 1, 0, 0])])
+        .draw(0, &[row([0, 1, 0, 1]), row([1, 1, 0, 0])], vec![])
         .unwrap();
     let drawn = views.finish(0, PATIENCE).unwrap();
     let levels = |number| {
@@ -351,7 +376,7 @@ fn many_fields_with_the_same_picture_need_it_once() {
     assert_eq!(levels(0), [0, 128, 0, 128]);
     assert_eq!(levels(1), [128, 128, 0, 0]);
 
-    let third = views.draw(1, &[row([0, 1, 0, 1]), row([1, 1, 0, 2])]);
+    let third = views.draw(1, &[row([0, 1, 0, 1]), row([1, 1, 0, 2])], vec![]);
     assert!(matches!(third, Err(Error::Full)));
     // What was refused changed nothing.
     assert!(views.finish(0, PATIENCE).is_ok());
@@ -365,7 +390,7 @@ fn a_scene_must_fit_its_view() {
     let plan = cut(&inputs, [16, 128, 128]);
     let mut try_field = |x, y, of| {
         let scene = scene(view, vec![field(x, y, of, plan.clone())]);
-        match views.draw(0, &[Some(scene)]) {
+        match views.draw(0, &[Some(scene)], vec![]) {
             Ok(()) => views.finish(0, PATIENCE).is_ok(),
             Err(Error::WrongScene) => false,
             Err(e) => panic!("{e}"),
@@ -380,12 +405,12 @@ fn a_scene_must_fit_its_view() {
 
     let wrong_over = scene(size(20, 40), Vec::new());
     assert!(matches!(
-        views.draw(0, &[Some(wrong_over)]),
+        views.draw(0, &[Some(wrong_over)], vec![]),
         Err(Error::WrongScene)
     ));
-    assert!(matches!(views.draw(0, &[]), Err(Error::WrongScene)));
+    assert!(matches!(views.draw(0, &[], vec![]), Err(Error::WrongScene)));
     assert!(matches!(
-        views.draw(0, &[None, None]),
+        views.draw(0, &[None, None], vec![]),
         Err(Error::WrongScene)
     ));
     assert!(matches!(
@@ -439,7 +464,7 @@ fn a_slot_is_there_until_its_place_is_needed() {
         if slot == 2 {
             views.finish(0, PATIENCE).unwrap();
         }
-        views.draw(slot as u64, &[Some(scene)]).unwrap();
+        views.draw(slot as u64, &[Some(scene)], vec![]).unwrap();
     }
     let level = |slot| {
         let drawn = views.finish(slot, PATIENCE)?;
@@ -466,7 +491,7 @@ fn pictures_of_another_card_are_refused() {
     let mut views = views(&inputs, &[view], 1, 1);
     let scene = scene(view, vec![field(0, 0, view, cut(&others, [16, 128, 128]))]);
     assert!(matches!(
-        views.draw(0, &[Some(scene)]),
+        views.draw(0, &[Some(scene)], vec![]),
         Err(Error::OtherCard)
     ));
     assert!(views.are_of(&inputs) && !views.are_of(&others));
@@ -493,7 +518,9 @@ fn the_card_says_how_long_a_view_took() {
     let kept = keep(&inputs, Size::FULL_HD, &noise(Size::FULL_HD, 3));
     let whole = field(0, 0, view, Plan::cut(kept));
     let started = std::time::Instant::now();
-    views.draw(0, &[Some(scene(view, vec![whole]))]).unwrap();
+    views
+        .draw(0, &[Some(scene(view, vec![whole]))], vec![])
+        .unwrap();
     let times = views.finish(0, PATIENCE).unwrap().times.unwrap();
     for part in [times.upload, times.draw, times.download] {
         assert!(
