@@ -1,0 +1,132 @@
+use std::collections::BTreeMap;
+
+use vs_api::{Area, FalseColor, Field, Layout, SourceId, ViewId};
+
+/// What a field can show besides a source.
+const SPECIAL: [&str; 4] = ["preview", "program", "grading", "cg"];
+const MAX_SIDE: u32 = 7680;
+const MAX_SPLIT: u32 = 8;
+
+fn area(x: u32, y: u32, size: (u32, u32), split: (u32, u32), fields: &[&str]) -> Area {
+    let mut fields: Vec<Field> = fields.iter().map(|s| Field::of(s)).collect();
+    fields.resize((split.0 * split.1) as usize, Field::default());
+    Area {
+        x,
+        y,
+        width: size.0,
+        height: size.1,
+        cols: split.0,
+        rows: split.1,
+        fields,
+    }
+}
+
+/// The layouts agreed with the owner on 22.12.2026 (`docs/mockups`).
+pub(crate) fn defaults() -> BTreeMap<ViewId, Layout> {
+    let big = (1280, 720);
+    let half = (960, 540);
+    let multiview = Layout {
+        width: 2560,
+        height: 1440,
+        areas: vec![
+            area(0, 0, big, (1, 1), &["preview"]),
+            area(1280, 0, big, (1, 1), &["program"]),
+            area(
+                0,
+                720,
+                (2560, 720),
+                (6, 3),
+                &[
+                    "cam1",
+                    "cam2",
+                    "cam3",
+                    "cam4",
+                    "camera-info",
+                    "bible", //
+                    "cam5",
+                    "cam6",
+                    "cam7",
+                    "moderatori",
+                    "ableset",
+                    "cg", //
+                    "grading",
+                ],
+            ),
+        ],
+    };
+    let crew = Layout {
+        width: 1920,
+        height: 1080,
+        areas: vec![
+            area(0, 0, half, (1, 1), &["preview"]),
+            area(960, 0, half, (1, 1), &["program"]),
+            area(0, 540, half, (1, 1), &["camera-info"]),
+            area(960, 540, half, (1, 1), &["ableset"]),
+        ],
+    };
+    let mut with_false_color = area(1280, 0, big, (1, 1), &["grading"]);
+    with_false_color.fields[0].false_color = FalseColor::RedVideo;
+    let shading = Layout {
+        width: 2560,
+        height: 1440,
+        areas: vec![
+            area(0, 0, big, (1, 1), &["grading"]),
+            with_false_color,
+            area(0, 720, big, (2, 2), &["cam1", "cam2", "cam3", "program"]),
+            area(
+                1280,
+                720,
+                big,
+                (3, 3),
+                &[
+                    "cam1", "cam2", "cam3", "cam4", "cam5", "cam6", "cam7", "program", "grading",
+                ],
+            ),
+        ],
+    };
+    BTreeMap::from([
+        (ViewId::Multiview, multiview),
+        (ViewId::Crew, crew),
+        (ViewId::Shading, shading),
+    ])
+}
+
+pub(crate) enum LayoutError {
+    Wrong(String),
+    UnknownSource(SourceId),
+}
+
+pub(crate) fn check(layout: &Layout, known: impl Fn(&SourceId) -> bool) -> Result<(), LayoutError> {
+    let wrong = |text: String| Err(LayoutError::Wrong(text));
+    let side = 1..=MAX_SIDE;
+    if !side.contains(&layout.width) || !side.contains(&layout.height) {
+        return wrong(format!("a side of the picture is not 1 to {MAX_SIDE}"));
+    }
+    for (n, a) in layout.areas.iter().enumerate() {
+        let inside = |start: u32, length: u32, whole: u32| {
+            length > 0 && start.checked_add(length).is_some_and(|end| end <= whole)
+        };
+        if !inside(a.x, a.width, layout.width) || !inside(a.y, a.height, layout.height) {
+            return wrong(format!("area {n} is empty or reaches out of the picture"));
+        }
+        let split = 1..=MAX_SPLIT;
+        if !split.contains(&a.cols) || !split.contains(&a.rows) {
+            return wrong(format!("area {n} is not split into 1 to {MAX_SPLIT}"));
+        }
+        if a.fields.len() != (a.cols * a.rows) as usize {
+            return wrong(format!(
+                "area {n} has {} fields, {} x {} needs {}",
+                a.fields.len(),
+                a.cols,
+                a.rows,
+                a.cols * a.rows
+            ));
+        }
+        for source in a.fields.iter().filter_map(|f| f.source.as_ref()) {
+            if !SPECIAL.contains(&source.as_str()) && !known(source) {
+                return Err(LayoutError::UnknownSource(source.clone()));
+            }
+        }
+    }
+    Ok(())
+}

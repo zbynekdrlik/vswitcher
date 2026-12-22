@@ -1,0 +1,7 @@
+/target
+/mutants.out*
+/.playwright-mcp
+.env
+*.env.local
+*.pem
+*.key

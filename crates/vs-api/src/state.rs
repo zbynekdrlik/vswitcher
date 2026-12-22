@@ -1,0 +1,209 @@
+use std::collections::BTreeMap;
+use std::fmt;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::{Layout, ViewId};
+
+/// The fixed id of a source, for example `cam1` or `moderatori`. It never changes; the name shown
+/// to people can.
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(transparent)]
+pub struct SourceId(pub String);
+
+impl SourceId {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&str> for SourceId {
+    fn from(id: &str) -> Self {
+        Self::new(id)
+    }
+}
+
+impl fmt::Display for SourceId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// The whole state of the mixer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct State {
+    /// The version of the API, see [`crate::API_VERSION`].
+    pub api: u32,
+    /// The version of the program.
+    pub version: String,
+    /// The box the mixer runs on, for example `strih-snv`.
+    #[serde(rename = "box")]
+    pub box_name: String,
+    /// Grows by one with every change.
+    pub rev: u64,
+    /// The source in program. During a fade it is already the new one.
+    pub program: SourceId,
+    /// The source in preview.
+    pub preview: SourceId,
+    pub transition: Transition,
+    pub tally: Tally,
+    /// The layers over the program, by their id.
+    pub cg: BTreeMap<CgLayer, CgState>,
+    pub moderatori: Moderatori,
+    pub grading: Grading,
+    pub crew: Crew,
+    pub recording: Recording,
+    pub sources: Vec<Source>,
+    /// The pictures put together from fields.
+    pub views: BTreeMap<ViewId, Layout>,
+    pub alerts: Vec<Alert>,
+}
+
+/// The change between two sources in program.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Transition {
+    /// True from the first to the last frame of a fade.
+    pub active: bool,
+    /// What the last change was, or the running one is.
+    pub kind: TransitionKind,
+    /// The length of the last or running fade.
+    pub duration_ms: u32,
+    /// The source that is fading out, only during a fade.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub from: Option<SourceId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum TransitionKind {
+    Cut,
+    Fade,
+}
+
+/// The cameras really seen. A composition counts as the camera in it, and during a fade both
+/// pictures count.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Tally {
+    pub program: Vec<SourceId>,
+    pub preview: Vec<SourceId>,
+}
+
+/// One of the two layers of CG.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum CgLayer {
+    /// The page of presenter. It lies above SP-program.
+    Presenter,
+    /// The NDI picture of Resolume.
+    SpProgram,
+}
+
+impl CgLayer {
+    pub const ALL: [CgLayer; 2] = [CgLayer::Presenter, CgLayer::SpProgram];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CgState {
+    pub state: CgPhase,
+    /// The length of a whole fade.
+    pub fade_ms: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum CgPhase {
+    Off,
+    FadingIn,
+    On,
+    FadingOut,
+}
+
+/// The composition for the moderators: a camera with a page or an NDI picture on top.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Moderatori {
+    pub camera: SourceId,
+}
+
+/// The picture shading looks at.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Grading {
+    /// A camera, or `program`.
+    pub source: SourceId,
+}
+
+/// The picture for the cameramen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Crew {
+    /// Camera 4 is shown over Ableset.
+    pub cam4: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Recording {
+    pub active: bool,
+    /// When the running recording started (RFC 3339 with the offset of the box).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub since: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub file: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Source {
+    pub id: SourceId,
+    /// The name shown to people. It can change.
+    pub name: String,
+    pub kind: SourceKind,
+    pub signal: Signal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SourceKind {
+    Camera,
+    /// A picture put together from other sources, for example Moderatori.
+    Composition,
+    /// A web page.
+    Page,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Signal {
+    Ok,
+    /// Pictures come, but too late for their place on the grid.
+    Late,
+    /// Pictures came and stopped.
+    Lost,
+    /// Nothing has come since the mixer started, so the source is not connected.
+    Off,
+}
+
+/// Something the operator should know now. It disappears by itself when it is over.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Alert {
+    pub code: AlertCode,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub source: Option<SourceId>,
+    /// A sentence for the operator, in Slovak.
+    pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AlertCode {
+    SourceLost,
+    SourceLate,
+}

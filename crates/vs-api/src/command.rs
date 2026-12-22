@@ -1,0 +1,199 @@
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::{CgLayer, SourceId, TransitionKind};
+
+/// The longest fade the mixer accepts.
+pub const MAX_FADE_MS: u32 = 10_000;
+
+/// Everything a client can ask the mixer for. Over HTTP each command has its own address with the
+/// same arguments as its body.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "name", content = "args", rename_all = "kebab-case")]
+pub enum Command {
+    /// Puts a source in preview.
+    Preview(PreviewArgs),
+    /// Changes preview to program; the former program goes to preview.
+    Take(TakeArgs),
+    /// Puts a source straight to program; the former program goes to preview.
+    Program(ProgramArgs),
+    /// Turns a layer of CG on or off with a fade.
+    Cg(CgArgs),
+    /// Chooses the camera in Moderatori.
+    Moderatori(ModeratoriArgs),
+    /// Chooses the picture for shading.
+    Grading(GradingArgs),
+    /// Sets the picture for the cameramen.
+    Crew(CrewArgs),
+    /// Starts or stops recording.
+    Recording(RecordingArgs),
+    /// Loads a web page again.
+    Reload(ReloadArgs),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PreviewArgs {
+    pub source: SourceId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TakeArgs {
+    pub kind: TransitionKind,
+    /// The length of a fade; without it the one from the settings.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub duration_ms: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProgramArgs {
+    pub source: SourceId,
+    pub kind: TransitionKind,
+    /// The length of a fade; without it the one from the settings.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub duration_ms: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CgArgs {
+    pub layer: CgLayer,
+    pub on: Switch,
+    /// The length of the fade; without it the one from the settings.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub fade_ms: Option<u32>,
+}
+
+/// The body of `POST /cg/{layer}`, where the layer is in the address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CgBody {
+    pub on: Switch,
+    /// The length of the fade; without it the one from the settings.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub fade_ms: Option<u32>,
+}
+
+/// `true`, `false` or `"toggle"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Switch {
+    Set(bool),
+    Toggle(ToggleWord),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ToggleWord {
+    Toggle,
+}
+
+impl Switch {
+    pub const TOGGLE: Switch = Switch::Toggle(ToggleWord::Toggle);
+
+    /// The wanted value, given the present one.
+    pub fn resolve(self, now: bool) -> bool {
+        match self {
+            Switch::Set(on) => on,
+            Switch::Toggle(_) => !now,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ModeratoriArgs {
+    pub camera: SourceId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GradingArgs {
+    /// A camera, or `program`.
+    pub source: SourceId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CrewArgs {
+    pub cam4: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RecordingArgs {
+    pub active: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ReloadArgs {
+    /// A source of the kind `page`.
+    pub source: SourceId,
+}
+
+/// The answer to a command.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Outcome {
+    Done(Done),
+    Failed(Failed),
+}
+
+/// The mixer has done it. A fade has started; its end comes as a change of state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Done {
+    /// Always `true`.
+    pub ok: bool,
+    /// The number of the state after the command.
+    pub rev: u64,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub warning: Option<Warning>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Warning {
+    /// The source is in program now, but it has no picture.
+    NoSignal,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Failed {
+    /// Always `false`.
+    pub ok: bool,
+    pub error: ErrorInfo,
+}
+
+impl Failed {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            ok: false,
+            error: ErrorInfo {
+                code,
+                message: message.into(),
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ErrorInfo {
+    pub code: ErrorCode,
+    /// For a person reading a log, in English.
+    pub message: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    /// The request cannot be read or has a wrong value: not JSON, an unknown command, a missing
+    /// field, a fade that is too long.
+    BadRequest,
+    /// No source has this id.
+    UnknownSource,
+    /// The source exists, but this command needs another kind of source.
+    WrongKind,
+    /// No layout has this name.
+    UnknownView,
+    /// A fade is running and another one cannot start. A cut can.
+    TransitionActive,
+    /// The mixer does not answer.
+    Unavailable,
+}
