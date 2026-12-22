@@ -228,6 +228,8 @@ pub enum AlertCode {
     SourceLate,
     /// A part of the stored settings could not be used. It ends when they are set again.
     SettingsIncomplete,
+    /// The graphics card does not work and the processor makes the pictures.
+    CardFailed,
     /// Something a newer vswitcher knows and this version of the types does not.
     #[serde(other)]
     #[schemars(skip)]

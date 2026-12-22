@@ -5,6 +5,7 @@
 //! It never waits, so it can live in the thread that makes the program.
 
 mod saves;
+mod sources;
 
 use std::path::{Path, PathBuf};
 
@@ -17,6 +18,8 @@ use vs_core::{Applied, CommandError, Effect, Now, Setup, Stored, Switcher};
 use vs_server::{Request, Watch};
 
 use saves::Saves;
+
+pub use sources::strih;
 
 pub struct Desk {
     switcher: Switcher,
@@ -70,6 +73,11 @@ impl Desk {
         let change = self.switcher.set_signal(source, signal)?;
         self.tell(change);
         Ok(())
+    }
+
+    pub fn set_card_failed(&mut self, failed: bool) {
+        let change = self.switcher.set_card_failed(failed);
+        self.tell(change);
     }
 
     /// Does what the server asks for in the frame that is made now. `act` does the part outside the logic

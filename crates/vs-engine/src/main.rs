@@ -1,0 +1,137 @@
+use std::io::IsTerminal;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::str::FromStr;
+use std::time::Duration;
+
+use anyhow::{Context, bail};
+use camera_box_jxs::jxs_recv::ReceiverConfig;
+use camera_box_jxs::jxs_send::{BppMode, LinkConfig, SenderOptions};
+use clap::Parser;
+use tracing_subscriber::EnvFilter;
+use vs_api::SourceId;
+use vs_engine::{Config, Engine};
+use vs_gpu::{Choice, Size};
+use vs_server::Identity;
+
+/// vswitcher: takes the cameras, mixes them and sends the program.
+#[derive(Parser)]
+#[command(version)]
+struct Args {
+    /// The address of the server.
+    #[arg(long, default_value = "0.0.0.0:8780")]
+    listen: SocketAddr,
+    /// The name of this box.
+    #[arg(long = "box")]
+    box_name: String,
+    /// The file for settings and layouts. Without it they are gone after a stop.
+    #[arg(long)]
+    store: Option<PathBuf>,
+    /// A camera and the address where its JPEG XS comes, as `cam1=0.0.0.0:7001`. Once for each.
+    #[arg(long = "camera", required = true)]
+    cameras: Vec<CameraAt>,
+    /// How long a camera's picture waits for datagrams that are sent again, in ms.
+    #[arg(long, default_value_t = 27)]
+    hold_ms: u32,
+    /// The program of a slot shows what the cameras captured so many slots before.
+    #[arg(long, default_value_t = 3)]
+    delay: u64,
+    /// Where the program goes, as `host:port`.
+    #[arg(long)]
+    program: String,
+    /// The number of the program's stream.
+    #[arg(long, default_value_t = 100)]
+    program_id: u8,
+    /// How long the one who takes the program waits for datagrams that are sent again, in ms.
+    #[arg(long, default_value_t = 800)]
+    program_hold_ms: u32,
+    /// A part of the graphics card's name, or `software` for the Vulkan on the processor. Without it
+    /// the best card.
+    #[arg(long)]
+    card: Option<String>,
+    /// How long a slot waits for the card before the processor makes it, in ms.
+    #[arg(long, default_value_t = 10)]
+    patience_ms: u64,
+}
+
+#[derive(Clone, Debug)]
+struct CameraAt {
+    id: SourceId,
+    listen: SocketAddr,
+}
+
+impl FromStr for CameraAt {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        let (id, listen) = text.split_once('=').ok_or("there is no `=`")?;
+        let listen = listen.parse().map_err(|e| format!("{listen}: {e}"))?;
+        Ok(Self {
+            id: id.into(),
+            listen,
+        })
+    }
+}
+
+impl Args {
+    fn config(self) -> Config {
+        let size = Size::FULL_HD;
+        let hold_ms = self.hold_ms;
+        let receiver = |camera: CameraAt| {
+            let config = ReceiverConfig {
+                hold_ms,
+                ..ReceiverConfig::new(camera.listen)
+            };
+            (camera.id, config)
+        };
+        Config {
+            setup: vs_desk::strih(&self.box_name, env!("CARGO_PKG_VERSION")),
+            cameras: self.cameras.into_iter().map(receiver).collect(),
+            size,
+            card: match self.card {
+                None => Choice::Best,
+                Some(name) if name == "software" => Choice::Software,
+                Some(name) => Choice::Named(name),
+            },
+            patience: Duration::from_millis(self.patience_ms),
+            delay: self.delay,
+            program: LinkConfig {
+                target: self.program,
+                camera_id: self.program_id,
+                // The cores of this process.
+                cores: Vec::new(),
+                // As the OBS of strih-snv sends it (22.12.2026).
+                opts: SenderOptions::new(BppMode::Auto { min: 4, max: 8 }, None)
+                    .with_resend(self.program_hold_ms, 512)
+                    .with_picture(size.width, size.height)
+                    .with_send_slice_us(300)
+                    .with_send_nice(-5),
+                egress_mark: false,
+            },
+            store: self.store,
+        }
+    }
+}
+
+#[tokio::main(worker_threads = 2)]
+async fn main() -> anyhow::Result<()> {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_ansi(std::io::stdout().is_terminal())
+        .init();
+    let args = Args::parse();
+    let listen = args.listen;
+    let config = args.config();
+    let identity = Identity {
+        version: config.setup.version.clone(),
+        box_name: config.setup.box_name.clone(),
+    };
+    let engine = Engine::start(config).context("the engine does not start")?;
+    let router = vs_server::router(identity, engine.link.clone());
+    tokio::select! {
+        served = vs_server::run(listen, router) => Ok(served?),
+        // Whoever started this process starts it again.
+        () = engine.link.closed() => bail!("the thread that makes the program ended"),
+    }
+}

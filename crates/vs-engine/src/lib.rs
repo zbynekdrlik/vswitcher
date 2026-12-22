@@ -2,11 +2,19 @@
 //! it captured, and the program of slot `k` shows what all cameras captured in slot `k - delay`.
 
 mod camera;
+mod engine;
 mod grid;
+mod mixing;
+mod output;
+mod report;
 mod ticks;
 mod track;
 
 pub use camera::{Camera, Refused};
+pub use engine::{Config, Engine};
 pub use grid::{Grid, Slot};
+pub use mixing::{Mixing, Shelf};
+pub use output::{Output, Sent};
+pub use report::Times;
 pub use ticks::{Tick, Ticks};
 pub use track::{Counts, Track};

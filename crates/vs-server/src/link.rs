@@ -66,6 +66,11 @@ impl Link {
         (Self { requests }, taken)
     }
 
+    /// Waits until the owner is gone. Nothing works any more then.
+    pub async fn closed(&self) {
+        self.requests.closed().await;
+    }
+
     pub async fn command(&self, command: Command) -> Outcome {
         self.change(|reply| Request::Command { command, reply })
             .await

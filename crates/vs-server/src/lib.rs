@@ -16,9 +16,10 @@ use std::time::{Duration, Instant};
 
 use axum::Router;
 use tokio::net::TcpListener;
+use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::oneshot;
 use tokio::time::sleep;
-use tracing::warn;
+use tracing::{info, warn};
 
 pub use link::{Link, Request, Watch};
 
@@ -44,6 +45,23 @@ pub fn router(identity: Identity, link: Link) -> Router {
         started: Instant::now(),
     });
     http::routes(app)
+}
+
+/// Listens at the address and serves until the process is asked to stop.
+pub async fn run(listen: SocketAddr, router: Router) -> std::io::Result<()> {
+    let listener = TcpListener::bind(listen)
+        .await
+        .map_err(|e| std::io::Error::new(e.kind(), format!("cannot listen at {listen}: {e}")))?;
+    info!("listening at http://{}", listener.local_addr()?);
+    let mut stop = signal(SignalKind::terminate())?;
+    let stopped = async move {
+        tokio::select! {
+            _ = stop.recv() => {}
+            _ = tokio::signal::ctrl_c() => {}
+        }
+        info!("stopping");
+    };
+    serve(listener, router, stopped).await
 }
 
 /// How long the open requests may still take after the server was asked to stop.

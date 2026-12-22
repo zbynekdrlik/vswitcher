@@ -12,6 +12,7 @@ license = "LicenseRef-Proprietary"
 vs-api = { path = "crates/vs-api" }
 vs-core = { path = "crates/vs-core" }
 vs-desk = { path = "crates/vs-desk" }
+vs-gpu = { path = "crates/vs-gpu" }
 vs-server = { path = "crates/vs-server" }
 vs-sim = { path = "crates/vs-sim" }
 aide = { version = "0.15.1", features = ["axum", "axum-json", "axum-ws", "scalar"] }

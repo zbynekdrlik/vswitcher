@@ -201,6 +201,7 @@ fn a_picture_of_another_card_is_refused() {
     let half = Share::of(1, 2);
     for foreign in [others, Inputs::without_card(SMALL, 1).unwrap()] {
         let foreign = keep(&foreign, SMALL, &picture);
+        assert_eq!(format!("{foreign:?}"), format!("Kept({SMALL} at 0)"));
         for plan in [
             Plan::cut(foreign.clone()),
             Plan::fade(own.clone(), foreign.clone(), half),

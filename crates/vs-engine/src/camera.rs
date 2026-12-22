@@ -10,6 +10,7 @@ use tracing::{info, warn};
 use vs_api::Signal;
 
 use crate::grid::{Grid, Slot};
+use crate::report::Times;
 use crate::ticks::Ticks;
 use crate::track::{Counts, Track};
 
@@ -28,9 +29,16 @@ pub enum Refused {
 /// One camera: a thread that receives and decodes its JPEG XS and puts the pictures on the grid.
 #[derive(Debug)]
 pub struct Camera<P> {
-    track: Arc<Mutex<Track<P>>>,
+    held: Arc<Mutex<Held<P>>>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+}
+
+/// What the thread of the camera and the program share.
+#[derive(Debug)]
+struct Held<P> {
+    track: Track<P>,
+    ages: Times,
 }
 
 impl<P: Clone + Send + 'static> Camera<P> {
@@ -45,12 +53,15 @@ impl<P: Clone + Send + 'static> Camera<P> {
         let receiver = JxsReceiver::bind(config)
             .map_err(|e| io::Error::new(e.kind(), format!("{name} at {}: {e}", config.listen)))?;
         info!("{name}: {}", receiver.listen_line()?);
-        let track = Arc::new(Mutex::new(Track::new(grid.rate())));
+        let held = Arc::new(Mutex::new(Held {
+            track: Track::new(grid.rate()),
+            ages: Times::default(),
+        }));
         let stop = Arc::new(AtomicBool::new(false));
         let reception = Reception {
             name: name.to_owned(),
             grid,
-            track: Arc::clone(&track),
+            held: Arc::clone(&held),
             stop: Arc::clone(&stop),
             keep,
             refused: None,
@@ -59,7 +70,7 @@ impl<P: Clone + Send + 'static> Camera<P> {
             .name(name.to_owned())
             .spawn(move || reception.run(receiver))?;
         Ok(Self {
-            track,
+            held,
             stop,
             thread: Some(thread),
         })
@@ -67,15 +78,21 @@ impl<P: Clone + Send + 'static> Camera<P> {
 
     /// The picture for a slot, see [`Track::take`].
     pub fn take(&self, wanted: Slot) -> Option<P> {
-        lock(&self.track).take(wanted).cloned()
+        lock(&self.held).track.take(wanted).cloned()
     }
 
     pub fn signal(&self) -> Signal {
-        lock(&self.track).signal()
+        lock(&self.held).track.signal()
     }
 
     pub fn counts(&self) -> Counts {
-        lock(&self.track).counts()
+        lock(&self.held).track.counts()
+    }
+
+    /// How old the pictures were when they were ready, since the last question: from the start of the slot
+    /// in which they were captured.
+    pub fn take_ages(&self) -> Times {
+        std::mem::take(&mut lock(&self.held).ages)
     }
 }
 
@@ -90,14 +107,14 @@ impl<P> Drop for Camera<P> {
 }
 
 /// A track stays whole even when a thread panics while it holds it: at worst one picture is gone.
-fn lock<P>(track: &Mutex<Track<P>>) -> MutexGuard<'_, Track<P>> {
-    track.lock().unwrap_or_else(PoisonError::into_inner)
+fn lock<P>(held: &Mutex<Held<P>>) -> MutexGuard<'_, Held<P>> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 struct Reception<P, K> {
     name: String,
     grid: Grid,
-    track: Arc<Mutex<Track<P>>>,
+    held: Arc<Mutex<Held<P>>>,
     stop: Arc<AtomicBool>,
     keep: K,
     /// Why the last picture was refused, so that the log tells it once.
@@ -128,8 +145,11 @@ impl<P, K: FnMut(&YuvPlanes) -> Result<P, Refused>> Reception<P, K> {
         let refused = match (self.keep)(planes) {
             Ok(picture) => {
                 let slot = self.grid.slot_of_stamp(stamp);
-                let now = self.grid.slot_at(Ticks::now());
-                lock(&self.track).put(slot, now, picture);
+                let now = Ticks::now();
+                let age = now.saturating_sub(stamp) * 100;
+                let mut held = lock(&self.held);
+                held.ages.push(Duration::from_nanos(age));
+                held.track.put(slot, self.grid.slot_at(now), picture);
                 None
             }
             Err(e) => Some(e),

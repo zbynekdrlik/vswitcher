@@ -101,9 +101,27 @@ impl From<CommandError> for Failed {
     }
 }
 
+/// What the program picture of a frame is made of. A source is named by the camera it shows; None is
+/// a source without one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OnAir {
+    pub program: Option<SourceId>,
+    pub fade: Option<Fading>,
+}
+
+/// The source that is just leaving the program.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fading {
+    pub from: Option<SourceId>,
+    /// Frames since the start of the fade, out of all its `frames`.
+    pub passed: u64,
+    pub frames: u64,
+}
+
 #[derive(Clone, Debug)]
 struct Fade {
     from: SourceId,
+    start: u64,
     end: u64,
 }
 
@@ -137,6 +155,8 @@ pub struct Switcher {
     views: BTreeMap<ViewId, Layout>,
     /// A part of the stored settings could not be used and nobody has set them again yet.
     settings_incomplete: bool,
+    /// The graphics card does not work and the processor makes the pictures.
+    card_failed: bool,
     frame: u64,
     rev: u64,
     /// The state as the clients know it.
@@ -172,6 +192,7 @@ impl Switcher {
             cg_fade_ms: 500,
             views: layouts::defaults(),
             settings_incomplete: false,
+            card_failed: false,
             frame: 0,
             rev: 0,
             known: Map::new(),
@@ -234,6 +255,18 @@ impl Switcher {
         Stored {
             settings: self.settings(),
             views: self.views.clone(),
+        }
+    }
+
+    /// What the program shows in the current frame.
+    pub fn on_air(&self) -> OnAir {
+        OnAir {
+            program: self.camera_in(&self.program),
+            fade: self.fade.as_ref().map(|fade| Fading {
+                from: self.camera_in(&fade.from),
+                passed: self.frame - fade.start,
+                frames: fade.end - fade.start,
+            }),
         }
     }
 
@@ -433,6 +466,12 @@ impl Switcher {
         Ok(self.commit())
     }
 
+    /// The one who makes the pictures says whether the graphics card works.
+    pub fn set_card_failed(&mut self, failed: bool) -> Option<Change> {
+        self.card_failed = failed;
+        self.commit()
+    }
+
     fn move_to(&mut self, frame: u64) {
         self.frame = self.frame.max(frame);
         if self.fade.as_ref().is_some_and(|f| self.frame >= f.end) {
@@ -456,6 +495,7 @@ impl Switcher {
         self.duration_ms = fade_ms;
         self.fade = Some(Fade {
             from,
+            start: self.frame,
             end: self.frame + frames,
         });
     }
@@ -592,6 +632,11 @@ impl Switcher {
             source: None,
             text: "Časť uložených nastavení sa nedala použiť, skontroluj ich".into(),
         });
+        let card = self.card_failed.then(|| Alert {
+            code: AlertCode::CardFailed,
+            source: None,
+            text: "Grafická karta nefunguje, obraz robí procesor".into(),
+        });
         let sources = self.sources.iter().filter_map(|s| {
             let (code, text) = match s.signal {
                 Signal::Lost => (AlertCode::SourceLost, "nemá obraz"),
@@ -604,7 +649,7 @@ impl Switcher {
                 text: format!("{} {text}", s.def.name),
             })
         });
-        settings.into_iter().chain(sources).collect()
+        card.into_iter().chain(settings).chain(sources).collect()
     }
 
     fn applied(&mut self, on_air: Option<SourceId>, effects: Vec<Effect>) -> Applied {

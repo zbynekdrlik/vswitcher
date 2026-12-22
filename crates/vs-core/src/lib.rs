@@ -9,4 +9,4 @@ mod store;
 mod switcher;
 
 pub use store::{StoreError, Stored};
-pub use switcher::{Applied, CommandError, Effect, Now, Setup, SourceDef, Switcher};
+pub use switcher::{Applied, CommandError, Effect, Fading, Now, OnAir, Setup, SourceDef, Switcher};

@@ -1891,12 +1891,20 @@ dependencies = [
 name = "vs-engine"
 version = "0.2.0"
 dependencies = [
+ "anyhow",
  "camera-box-jxs",
+ "clap",
  "rig-core",
  "svt-jpegxs-sys",
  "thiserror",
+ "tokio",
  "tracing",
+ "tracing-subscriber",
  "vs-api",
+ "vs-core",
+ "vs-desk",
+ "vs-gpu",
+ "vs-server",
 ]
 
 [[package]]

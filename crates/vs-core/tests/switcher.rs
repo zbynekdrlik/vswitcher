@@ -741,3 +741,58 @@ fn a_vswitcher_does_not_start_with_an_unknown_source() {
         assert!(Switcher::new(s).is_err());
     }
 }
+
+#[test]
+fn the_program_is_made_of_cameras() {
+    let mut m = switcher();
+    let camera = |id: &str| Some(SourceId::from(id));
+    let still = |id| OnAir {
+        program: camera(id),
+        fade: None,
+    };
+    assert_eq!(m.on_air(), still("cam5"));
+    send(&mut m, 10, "take", json!({ "kind": "cut" }));
+    assert_eq!(m.on_air(), still("cam2"));
+
+    // Moderatori shows the camera inside it.
+    let moderatori = json!({ "source": "moderatori", "kind": "cut" });
+    send(&mut m, 11, "program", moderatori);
+    assert_eq!(m.on_air(), still("cam3"));
+
+    // 200 ms are 6 frames.
+    let bible = json!({ "source": "bible", "kind": "fade", "durationMs": 200 });
+    send(&mut m, 20, "program", bible);
+    for passed in 0..6 {
+        m.step(20 + passed);
+        let fade = Some(Fading {
+            from: camera("cam3"),
+            passed,
+            frames: 6,
+        });
+        assert_eq!(
+            m.on_air(),
+            OnAir {
+                program: None,
+                fade
+            }
+        );
+    }
+    m.step(26);
+    assert_eq!(
+        m.on_air(),
+        OnAir {
+            program: None,
+            fade: None
+        }
+    );
+}
+
+#[test]
+fn a_card_that_fails_is_told_until_it_works() {
+    let mut m = switcher();
+    let change = m.set_card_failed(true).unwrap();
+    assert_eq!(change.set["alerts"][0]["code"], "card_failed");
+    assert_eq!(m.set_card_failed(true), None, "no news");
+    m.set_card_failed(false).unwrap();
+    assert_eq!(m.state().alerts, []);
+}
