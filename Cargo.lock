@@ -1946,7 +1946,6 @@ dependencies = [
  "anyhow",
  "axum",
  "clap",
- "futures-util",
  "reqwest",
  "serde",
  "serde_json",
