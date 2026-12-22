@@ -2,7 +2,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{Command, Outcome, State};
+use crate::{Command, ErrorInfo, Outcome, State};
 
 /// What a client sends over the WebSocket.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -29,10 +29,15 @@ pub enum ServerMessage {
         state: Box<State>,
     },
     Change(Change),
+    /// The answer to a command. The change it made has been sent before it.
     Result {
         id: String,
         #[serde(flatten)]
         outcome: Outcome,
+    },
+    /// A message that could not be read and had no `id` to answer to.
+    Error {
+        error: ErrorInfo,
     },
     /// Every second. Nothing for three seconds means the connection is dead.
     Alive {

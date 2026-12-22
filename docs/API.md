@@ -1,8 +1,8 @@
-# vswitcher API v1 (draft for approval, 22.12.2026)
+# vswitcher API v1
 
 For everything that controls or reads the mixer: the Companion module (made by the owner), tally, shading, autofocus, dcontroller, presenter, the release test. Nothing in it comes from obs-websocket.
 
-Once the code exists, the exact description is generated from the crate `vs-api` and served by the mixer itself at `/api/v1/docs` (OpenAPI for HTTP, JSON Schema for WebSocket messages). This file then only explains the ideas.
+The exact description is made from the code and served by the mixer itself: a page to read at `/api/v1/docs`, OpenAPI at `/api/v1/openapi.json`, and JSON Schema of the WebSocket messages at `/api/v1/messages.json`. This file explains the ideas. Its examples are sent to a real server by a test (`crates/vs-server/tests/documentation.rs`), so they are true.
 
 ## Basics
 
@@ -10,15 +10,15 @@ Once the code exists, the exact description is generated from the crate `vs-api`
 - **WebSocket** is for a module: the whole state at connect, every change at once, commands on the same connection.
 - **HTTP** has the same commands and the same state, for scripts and for Companion's generic HTTP buttons.
 - **Ids, not names.** `cam1` ... `cam7`, `moderatori`, `bible`, `camera-info`, `ableset`. An id never changes; the name shown to people (`name`) can. A module builds its lists from `sources`.
-- **Commands say the wanted result** (`"on": true`), so sending one twice does no harm. `"toggle"` exists for simple buttons.
+- **Commands say the wanted result** (`"on": true`), so sending one twice does no harm. `"toggle"` exists for simple buttons. `take` is the exception: it swaps preview and program each time.
 - **v1 only grows.** New fields and commands may come; a client ignores what it does not know. A change that would break a client becomes v2.
-- No password inside the strih's network, as with OBS today. Each client says its name, and the log keeps who sent which command.
+- No password inside the strih's network, as with OBS today. Each client says its name (`hello` over WebSocket, the header `x-client` over HTTP), and the log keeps who sent which command. A web page may use the API only from the strih itself; a page from elsewhere asks its own server to do it.
 
 ## State
 
 `GET /api/v1/state`, and the first WebSocket message:
 
-```json
+```json state
 {
   "api": 1,
   "version": "0.1.0",
@@ -26,8 +26,8 @@ Once the code exists, the exact description is generated from the crate `vs-api`
   "rev": 1842,
   "program": "cam5",
   "preview": "cam2",
-  "transition": { "active": false, "kind": "cut", "durationMs": 500, "progress": 0.0 },
-  "tally": { "program": ["cam5"], "preview": ["cam2"] },
+  "transition": { "active": true, "kind": "fade", "durationMs": 500, "from": "cam2" },
+  "tally": { "program": ["cam5", "cam2"], "preview": ["cam2"] },
   "cg": {
     "presenter":  { "state": "on",  "fadeMs": 500 },
     "sp-program": { "state": "off", "fadeMs": 500 }
@@ -42,54 +42,73 @@ Once the code exists, the exact description is generated from the crate `vs-api`
     { "id": "moderatori", "name": "Moderatori", "kind": "composition", "signal": "ok" },
     { "id": "bible", "name": "Bible", "kind": "page", "signal": "ok" }
   ],
-  "outputs": [ { "id": "stream", "state": "ok" }, { "id": "ndi-pgm", "state": "ok" } ],
+  "views": {
+    "crew": {
+      "width": 1920, "height": 1080,
+      "areas": [
+        { "x": 0, "y": 0, "width": 1920, "height": 1080, "cols": 2, "rows": 1,
+          "fields": [ { "source": "program", "falseColor": "off" }, { "source": "cam4", "falseColor": "red-video" } ] }
+      ]
+    }
+  },
   "alerts": [ { "code": "source_lost", "source": "cam6", "text": "Cam 6 nemá obraz" } ]
 }
 ```
 
+- `program` is the target from the first frame of a fade; `transition.from` is the source that is fading away, only while `active` is true.
 - `tally` lists the **cameras** really seen. With `moderatori` on air and camera 3 in it, `tally.program` is `["cam3"]`. During a fade both cameras are in it. A lamp needs nothing else.
 - `cg.*.state` is `off`, `fading-in`, `on` or `fading-out`.
-- `signal` is `ok`, `late` or `lost`.
+- `signal` is `ok`, `late`, `lost`, or `off` for a source that has not been seen since the start.
+- `views` are the layouts of the pictures put together from fields: `multiview`, `crew` (for the cameramen) and `shading`. A field shows a source, or `program`, `preview`, `grading`, `cg`.
 
 ## Commands
 
-| HTTP | WebSocket `name` | Body / `args` | Does |
-|---|---|---|---|
-| `POST /preview` | `preview` | `{"source":"cam2"}` | puts a source in preview |
-| `POST /take` | `take` | `{"kind":"cut"}` or `{"kind":"fade","durationMs":500}` | preview to program; the former program goes to preview |
-| `POST /program` | `program` | `{"source":"cam2","kind":"cut"}` | straight to program |
-| `POST /cg/presenter`, `POST /cg/sp-program` | `cg` | `{"on":true}`, `false` or `"toggle"`; `fadeMs` optional; over WebSocket also `"layer":"presenter"` | CG on or off with a fade |
-| `POST /moderatori` | `moderatori` | `{"camera":"cam3"}` | the camera in Moderatori |
-| `POST /grading` | `grading` | `{"source":"cam3"}` or `"program"` | the picture for shading |
-| `POST /crew` | `crew` | `{"cam4":true}` | camera 4 over Ableset in the cameramen's picture |
-| `POST /recording` | `recording` | `{"active":true}` | starts or stops recording |
-| `POST /sources/{id}/reload` | `reload` | `{"source":"bible"}` | loads a web page again |
-| `GET`, `PUT /views/{multiview,crew,shading}` | HTTP only | a layout | reads or changes a layout, with false colour per field |
-| `GET`, `PUT /settings` | HTTP only | settings | names, inputs, outputs, default fade |
+| Request | Body | Does |
+|---|---|---|
+| `POST /preview` | `{"source":"cam3"}` | puts a source in preview |
+| `POST /take` | `{"kind":"cut"}` or `{"kind":"fade","durationMs":500}` | preview to program; the former program goes to preview |
+| `POST /program` | `{"source":"cam3","kind":"cut"}` | straight to program |
+| `POST /cg/presenter` | `{"on":true}` or `{"on":"toggle","fadeMs":200}` | CG from Presenter, on or off with a fade |
+| `POST /cg/sp-program` | `{"on":true}` | CG from the NDI source SP-program |
+| `POST /moderatori` | `{"camera":"cam1"}` | the camera in Moderatori |
+| `POST /grading` | `{"source":"cam3"}` or `{"source":"program"}` | the picture for shading |
+| `POST /crew` | `{"cam4":true}` | camera 4 over Ableset in the cameramen's picture |
+| `POST /recording` | `{"active":true}` | starts or stops recording |
+| `POST /sources/bible/reload` | | loads a web page again |
 
-Answer:
+`GET` and `PUT /views/{multiview,crew,shading}` read and change a layout, `GET` and `PUT /settings` the names of the sources and the default lengths of fades. Both are HTTP only.
 
-```json
+The answer is one of:
+
+```json answers
 { "ok": true, "rev": 1843 }
+{ "ok": true, "rev": 1843, "warning": "no_signal" }
 { "ok": false, "error": { "code": "unknown_source", "message": "no source 'cam9'" } }
 ```
 
 - `ok` means the mixer has done it, not only received it. For a fade it means the fade has started; its end comes as a change of state.
-- HTTP uses 200, 400 (wrong request), 404 (unknown source) and 409 (not possible now).
-- A source without a picture can be put on air; the answer then carries `"warning":"no_signal"`.
+- HTTP uses 200, 400 (wrong request), 404 (no such source or address), 409 (not possible now) and 503 (the mixer does not answer).
+- A second fade during a fade is refused with `transition_active`. A cut during a fade ends it at once.
+- A source without a picture can be put on air; the answer then carries the warning.
 
 ## WebSocket
 
-```json
+The commands have the same names as the addresses, with the body in `args`. `cg` takes the layer there too, and `reload` the source.
+
+```json messages
 client: { "type": "hello", "client": "companion-snv" }
-server: { "type": "state", "state": { ... the whole state ... } }
-server: { "type": "change", "rev": 1843, "set": { "program": "cam2", "preview": "cam5", "tally": { ... } } }
+server: { "type": "change", "rev": 1843, "set": { "program": "cam2", "preview": "cam5" } }
 client: { "type": "command", "id": "17", "name": "take", "args": { "kind": "fade" } }
 server: { "type": "result", "id": "17", "ok": true, "rev": 1844 }
+client: { "type": "command", "id": "18", "name": "cg", "args": { "layer": "presenter", "on": "toggle" } }
+client: { "type": "command", "id": "19", "name": "reload", "args": { "source": "bible" } }
+client: { "type": "state" }
 server: { "type": "alive", "rev": 1844 }
 ```
 
-- `change` carries every changed top-level part whole; the client replaces that part. `rev` grows by one with each change. A gap means the client asks for `{"type":"state"}` again.
+- The first message is `{"type":"state","state":{...}}` with the whole state.
+- `change` carries every changed top-level part whole; the client replaces that part. `rev` grows by one with each change. After a gap the client asks for `state` again; a client that is too slow gets it without asking.
+- The change a command made comes before its `result`.
 - `alive` comes every second. Nothing for 3 seconds means the connection is dead: connect again and take the new whole state.
 - All clients see the same changes, whoever caused them: the Stream Deck, the mouse on the multiview, the phone.
 
@@ -102,4 +121,6 @@ server: { "type": "alive", "rev": 1844 }
 
 ## Simulator
 
-`vswitcher-sim`: the real server and the real mixing logic without pictures, one program that runs on any of our Linux boxes. Its seven cameras, CG and recording only pretend, and it can lose a camera on request. The module can be made and tested against it before the mixer runs on a strih.
+`vswitcher-sim` is the real server and the real mixing logic without pictures, so a client can be made before the mixer runs on a strih. Its cameras, CG and recording only pretend. It can lose a camera on request, at an address outside the API:
+
+`PUT /sim/sources/cam6/signal` with `{"signal":"lost"}`, and `{"signal":"ok"}` to get it back.

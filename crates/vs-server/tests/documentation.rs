@@ -1,0 +1,121 @@
+//! What the documentation says is what the server does.
+
+mod common;
+
+use common::server;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use vs_api::{ClientMessage, Outcome, ServerMessage, State};
+
+const TEXT: &str = include_str!("../../../docs/API.md");
+
+fn block(name: &str) -> &'static str {
+    let start = format!("```json {name}\n");
+    let after = TEXT.split_once(&start).expect(name).1;
+    after.split_once("```").unwrap().0
+}
+
+/// Reads an example and writes it again. A field the code does not know would be lost.
+fn check<T: DeserializeOwned + Serialize>(example: &str) {
+    let value: Value = serde_json::from_str(example).expect(example);
+    let read: T = serde_json::from_value(value.clone()).expect(example);
+    assert_eq!(serde_json::to_value(read).unwrap(), value);
+}
+
+#[tokio::test]
+async fn the_example_of_the_state_is_whole() {
+    let example = block("state");
+    check::<State>(example);
+    let example: Value = serde_json::from_str(example).unwrap();
+    let (_, real) = server().await.get("/state").await;
+    let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    assert_eq!(keys(&example), keys(&real));
+}
+
+#[test]
+fn the_messages_can_be_read() {
+    let mut seen = 0;
+    for line in block("messages").lines() {
+        match line.split_once(": ").unwrap() {
+            ("client", m) => check::<ClientMessage>(m),
+            ("server", m) => check::<ServerMessage>(m),
+            _ => panic!("{line}"),
+        }
+        seen += 1;
+    }
+    assert_eq!(seen, 8);
+    block("answers").lines().for_each(check::<Outcome>);
+}
+
+#[tokio::test]
+async fn the_requests_in_the_table_work() {
+    let mut sent = 0;
+    for row in TEXT.lines().filter(|l| l.starts_with("| `POST ")) {
+        let cells: Vec<&str> = row.split('|').map(str::trim).collect();
+        let path = cells[1].trim_matches('`').strip_prefix("POST ").unwrap();
+        let mut bodies: Vec<Option<Value>> = cells[2]
+            .split('`')
+            .filter(|part| part.starts_with('{'))
+            .map(|body| Some(serde_json::from_str(body).expect(body)))
+            .collect();
+        if bodies.is_empty() {
+            bodies.push(None);
+        }
+        for body in bodies {
+            let said = format!("{path} {body:?}");
+            let (status, answer) = server().await.send("POST", path, body).await;
+            assert_eq!(status, 200, "{said}: {answer}");
+            sent += 1;
+        }
+    }
+    assert_eq!(sent, 13);
+}
+
+#[tokio::test]
+async fn the_server_describes_itself() {
+    let s = server().await;
+    let (_, api) = s.get("/openapi.json").await;
+    assert_eq!(api["info"]["title"], "vswitcher");
+    assert_eq!(api["info"]["version"], "9.8.7");
+    let summary = "Controls and reads the vision mixer on the strih";
+    assert_eq!(api["info"]["summary"], summary);
+
+    let at = |method: &str, path: &str, rest: &str| {
+        let operation = &api["paths"][format!("/api/v1{path}")][method];
+        assert!(operation.is_object(), "{method} {path} is not described");
+        operation.pointer(rest).cloned()
+    };
+    assert!(at("get", "/ws", "/description").is_some());
+    let summary = at("post", "/take", "/summary");
+    assert_eq!(summary, Some(json!("Changes preview to program")));
+
+    const JSON: &str = "content/application~1json/schema/$ref";
+    let schema = |name: &str| Some(json!(format!("#/components/schemas/{name}")));
+    let answer = |status: &str| format!("/responses/{status}/{JSON}");
+    let body = format!("/requestBody/{JSON}");
+    assert_eq!(at("post", "/take", &body), schema("TakeArgs"));
+    assert_eq!(at("post", "/take", &answer("200")), schema("Done"));
+    assert_eq!(at("post", "/take", &answer("default")), schema("Failed"));
+    assert_eq!(at("get", "/state", &answer("200")), schema("State"));
+    assert_eq!(at("get", "/state", &answer("default")), schema("Failed"));
+    let place = at("post", "/cg/{layer}", "/parameters/0/name");
+    assert_eq!(place, Some(json!("layer")));
+
+    let (_, messages) = s.get("/messages.json").await;
+    assert!(messages["client"]["oneOf"].is_array());
+    assert!(messages["server"]["oneOf"].is_array());
+}
+
+#[tokio::test]
+async fn the_page_to_read_opens_from_the_root() {
+    let s = server().await;
+    let page = reqwest::get(format!("http://{}/", s.address)).await;
+    let page = page.unwrap();
+    assert_eq!(page.url().path(), "/api/v1/docs");
+    let text = page.text().await.unwrap();
+    assert!(text.contains("vswitcher API"));
+    // Without this the page takes its fonts from the internet, and the strih may have none.
+    assert!(text.contains("url: '/api/v1/openapi.json', withDefaultFonts: false"));
+    assert!(text.contains("rel=\"icon\" href=\"data:,\""));
+}

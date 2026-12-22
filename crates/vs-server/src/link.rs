@@ -1,0 +1,103 @@
+use std::time::Duration;
+
+use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::time::timeout;
+use vs_api::{Change, Command, ErrorCode, Failed, Layout, Outcome, Settings, State, ViewId};
+
+/// The longest wait for the owner of the mixer. It answers within a frame when it is well.
+const PATIENCE: Duration = Duration::from_secs(2);
+
+/// What the server asks the owner of the mixer for.
+#[derive(Debug)]
+pub enum Request {
+    Command {
+        command: Command,
+        reply: oneshot::Sender<Outcome>,
+    },
+    SetSettings {
+        settings: Settings,
+        reply: oneshot::Sender<Outcome>,
+    },
+    SetView {
+        view: ViewId,
+        layout: Layout,
+        reply: oneshot::Sender<Outcome>,
+    },
+    Settings {
+        reply: oneshot::Sender<Settings>,
+    },
+    Watch {
+        reply: oneshot::Sender<Watch>,
+    },
+}
+
+/// The state and every change after it. The owner makes both in one step, so nothing is missing
+/// between them.
+#[derive(Debug)]
+pub struct Watch {
+    pub state: State,
+    pub changes: broadcast::Receiver<Change>,
+}
+
+/// The server's end of the channel to the owner of the mixer.
+#[derive(Clone, Debug)]
+pub struct Link {
+    requests: mpsc::Sender<Request>,
+}
+
+impl Link {
+    /// The link and the end where the owner takes the requests.
+    pub fn new() -> (Self, mpsc::Receiver<Request>) {
+        let (requests, taken) = mpsc::channel(64);
+        (Self { requests }, taken)
+    }
+
+    pub async fn command(&self, command: Command) -> Outcome {
+        self.change(|reply| Request::Command { command, reply })
+            .await
+    }
+
+    pub async fn set_settings(&self, settings: Settings) -> Outcome {
+        self.change(|reply| Request::SetSettings { settings, reply })
+            .await
+    }
+
+    pub async fn set_view(&self, view: ViewId, layout: Layout) -> Outcome {
+        self.change(|reply| Request::SetView {
+            view,
+            layout,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn settings(&self) -> Result<Settings, Failed> {
+        self.ask(|reply| Request::Settings { reply }).await
+    }
+
+    pub async fn watch(&self) -> Result<Watch, Failed> {
+        self.ask(|reply| Request::Watch { reply }).await
+    }
+
+    async fn change(&self, request: impl FnOnce(oneshot::Sender<Outcome>) -> Request) -> Outcome {
+        self.ask(request).await.unwrap_or_else(Outcome::Failed)
+    }
+
+    async fn ask<T>(
+        &self,
+        request: impl FnOnce(oneshot::Sender<T>) -> Request,
+    ) -> Result<T, Failed> {
+        let (reply, answer) = oneshot::channel();
+        let asked = async {
+            self.requests.send(request(reply)).await.ok()?;
+            answer.await.ok()
+        };
+        match timeout(PATIENCE, asked).await {
+            Ok(Some(answer)) => Ok(answer),
+            _ => Err(Failed::new(
+                ErrorCode::Unavailable,
+                "the mixer does not answer",
+            )),
+        }
+    }
+}

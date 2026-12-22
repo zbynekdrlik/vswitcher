@@ -190,10 +190,12 @@ pub enum ErrorCode {
     UnknownSource,
     /// The source exists, but this command needs another kind of source.
     WrongKind,
-    /// No layout has this name.
-    UnknownView,
+    /// Nothing is at this address: no such command, layout or CG layer.
+    NotFound,
     /// A fade is running and another one cannot start. A cut can.
     TransitionActive,
+    /// The change is in use, but it could not be written to disk and will be gone after a restart.
+    NotStored,
     /// The mixer does not answer.
     Unavailable,
 }
