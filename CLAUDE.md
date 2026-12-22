@@ -10,11 +10,13 @@ A Rust workspace, version in the root `Cargo.toml` (`dev` must be above `main`).
 |---|---|
 | `vs-api` | The types of the API: state, commands, messages. The JSON is a promise to other projects; v1 only grows |
 | `vs-core` | The mixing logic: `Mixer` takes commands and frame numbers. No clock, network or pictures |
+| `vs-gpu` | The pictures on the graphics card: cut and fade through Vulkan, and the same on the processor. The only crate with `unsafe` |
 | `vs-server` | HTTP, WebSocket and their description, on port 8780. Reaches the mixer only through `Link` |
 | `vs-sim` | `vswitcher-sim`: the server and the logic with pretended cameras |
 
 - The approved design is one text: https://github.com/zbynekdrlik/vswitcher/issues/1#issuecomment-7948240179. The API's ideas: `docs/API.md`.
 - Check: `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`, `cargo nextest run`, `cargo deny check`, `python3 -m unittest discover -s scripts`.
+- The tests of `vs-gpu` need `mesa-vulkan-drivers` (Vulkan on the processor) and fail without it. After a change of its Vulkan calls run them also under `VK_LAYER_KHRONOS_validation` 1.4 with `validate_sync` and `syncval_shader_accesses_heuristic`: it sees a missing barrier that lavapipe forgives. The 1.3.275 of Ubuntu 24.04 reports false hazards.
 - A test reads the examples in `docs/API.md` and sends its requests to a real server, so change them together with the code.
 - The simulator runs on dev1 as the user service `vswitcher-sim` (`systemd/`), at `http://10.77.9.195:8780`. After a change of the API or the logic: `cargo build --release -p vs-sim`, copy it to `~/.local/bin`, restart the service.
 
