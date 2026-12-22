@@ -31,6 +31,20 @@ pub enum Request {
     },
 }
 
+impl Request {
+    /// Whether the one who asked has gone or has been told that the mixer does not answer. Such a
+    /// request must not be done: the operator has pressed the button again meanwhile.
+    pub fn is_abandoned(&self) -> bool {
+        match self {
+            Self::Command { reply, .. }
+            | Self::SetSettings { reply, .. }
+            | Self::SetView { reply, .. } => reply.is_closed(),
+            Self::Settings { reply } => reply.is_closed(),
+            Self::Watch { reply } => reply.is_closed(),
+        }
+    }
+}
+
 /// The state and every change after it. The owner makes both in one step, so nothing is missing
 /// between them.
 #[derive(Debug)]

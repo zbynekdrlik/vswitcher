@@ -152,6 +152,10 @@ pub struct Done {
 pub enum Warning {
     /// The source is in program now, but it has no picture.
     NoSignal,
+    /// Something a newer mixer knows and this version of the types does not.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -190,6 +194,8 @@ pub enum ErrorCode {
     UnknownSource,
     /// The source exists, but this command needs another kind of source.
     WrongKind,
+    /// A web page from another machine may not use the mixer from a browser.
+    ForeignPage,
     /// Nothing is at this address: no such command, layout or CG layer.
     NotFound,
     /// A fade is running and another one cannot start. A cut can.
@@ -198,4 +204,8 @@ pub enum ErrorCode {
     NotStored,
     /// The mixer does not answer.
     Unavailable,
+    /// Something a newer mixer knows and this version of the types does not.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }

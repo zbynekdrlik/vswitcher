@@ -15,7 +15,7 @@ A Rust workspace, version in the root `Cargo.toml` (`dev` must be above `main`).
 
 - The approved design is one text: https://github.com/zbynekdrlik/vswitcher/issues/1#issuecomment-7948240179. The API's ideas: `docs/API.md`.
 - Check: `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`, `cargo nextest run`, `cargo deny check`, `python3 -m unittest discover -s scripts`.
-- An example in `docs/API.md` is sent to a real server by a test, so change it together with the code.
+- A test reads the examples in `docs/API.md` and sends its requests to a real server, so change them together with the code.
 - The simulator runs on dev1 as the user service `vswitcher-sim` (`systemd/`), at `http://10.77.9.195:8780`. After a change of the API or the logic: `cargo build --release -p vs-sim`, copy it to `~/.local/bin`, restart the service.
 
 Technologies outside the house stack, approved by the owner on 22.12.2026:

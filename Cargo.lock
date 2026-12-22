@@ -1657,6 +1657,7 @@ dependencies = [
  "anyhow",
  "axum",
  "clap",
+ "futures-util",
  "jiff",
  "reqwest",
  "serde",

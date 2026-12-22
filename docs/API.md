@@ -2,7 +2,7 @@
 
 For everything that controls or reads the mixer: the Companion module (made by the owner), tally, shading, autofocus, dcontroller, presenter, the release test. Nothing in it comes from obs-websocket.
 
-The exact description is made from the code and served by the mixer itself: a page to read at `/api/v1/docs`, OpenAPI at `/api/v1/openapi.json`, and JSON Schema of the WebSocket messages at `/api/v1/messages.json`. This file explains the ideas. Its examples are sent to a real server by a test (`crates/vs-server/tests/documentation.rs`), so they are true.
+The exact description is made from the code and served by the mixer itself: a page to read at `/api/v1/docs`, OpenAPI at `/api/v1/openapi.json`, and JSON Schema of the WebSocket messages at `/api/v1/messages.json`. This file explains the ideas. A test (`crates/vs-server/tests/documentation.rs`) sends the requests below to a real server and reads the other examples with its types, so they are true.
 
 ## Basics
 
@@ -11,7 +11,7 @@ The exact description is made from the code and served by the mixer itself: a pa
 - **HTTP** has the same commands and the same state, for scripts and for Companion's generic HTTP buttons.
 - **Ids, not names.** `cam1` ... `cam7`, `moderatori`, `bible`, `camera-info`, `ableset`. An id never changes; the name shown to people (`name`) can. A module builds its lists from `sources`.
 - **Commands say the wanted result** (`"on": true`), so sending one twice does no harm. `"toggle"` exists for simple buttons. `take` is the exception: it swaps preview and program each time.
-- **v1 only grows.** New fields and commands may come; a client ignores what it does not know. A change that would break a client becomes v2.
+- **v1 only grows.** New fields, commands, messages and new values of the words in the state (a new `kind` of source, a new `code` of an alert) may come; a client passes over what it does not know. A change that would break a client becomes v2.
 - No password inside the strih's network, as with OBS today. Each client says its name (`hello` over WebSocket, the header `x-client` over HTTP), and the log keeps who sent which command. A web page may use the API only from the strih itself; a page from elsewhere asks its own server to do it.
 
 ## State
@@ -87,9 +87,10 @@ The answer is one of:
 ```
 
 - `ok` means the mixer has done it, not only received it. For a fade it means the fade has started; its end comes as a change of state.
-- HTTP uses 200, 400 (wrong request), 404 (no such source or address), 409 (not possible now) and 503 (the mixer does not answer).
+- HTTP uses 200, 400 (wrong request), 403 (a web page from another machine), 404 (no such source or address), 409 (not possible now), 500 (the change is in use, but could not be stored on disk) and 503 (the mixer does not answer). The mixer leaves out a command it was too late for, so after 503 it can be sent again.
 - A second fade during a fade is refused with `transition_active`. A cut during a fade ends it at once.
-- A source without a picture can be put on air; the answer then carries the warning.
+- A source without a picture can be put on air, also a camera into Moderatori that is on air; the answer then carries the warning.
+- CG asked for again while it still fades goes on; with a `fadeMs` it goes on with that length, so `"fadeMs":0` takes it off at once.
 
 ## WebSocket
 

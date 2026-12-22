@@ -10,6 +10,7 @@ use crate::store::Stored;
 
 /// The id that means the program picture itself.
 const PROGRAM: &str = "program";
+const MAX_NAME: usize = 64;
 
 /// A source the mixer knows from its start.
 #[derive(Clone, Debug)]
@@ -81,6 +82,8 @@ pub enum CommandError {
     },
     #[error("a fade is running; a cut ends it")]
     TransitionActive,
+    #[error("the mixer has no such {0}")]
+    NotFound(&'static str),
     #[error("{0}")]
     BadValue(String),
 }
@@ -91,6 +94,7 @@ impl From<CommandError> for Failed {
             CommandError::UnknownSource(_) => ErrorCode::UnknownSource,
             CommandError::WrongKind { .. } => ErrorCode::WrongKind,
             CommandError::TransitionActive => ErrorCode::TransitionActive,
+            CommandError::NotFound(_) => ErrorCode::NotFound,
             CommandError::BadValue(_) => ErrorCode::BadRequest,
         };
         Failed::new(code, e.to_string())
@@ -118,16 +122,21 @@ pub struct Mixer {
     program: SourceId,
     preview: SourceId,
     kind: TransitionKind,
-    duration_ms: u32,
+    /// The length of the last fade. None before the first.
+    duration_ms: Option<u32>,
     fade: Option<Fade>,
     cg: BTreeMap<CgLayer, Layer>,
     moderatori: SourceId,
     grading: SourceId,
     crew: Crew,
     recording: Recording,
+    /// The start of the name of the last recording, and how many recordings have it.
+    last_recording: (String, u32),
     fade_ms: u32,
     cg_fade_ms: u32,
     views: BTreeMap<ViewId, Layout>,
+    /// A part of the stored settings could not be used and nobody has set them again yet.
+    settings_incomplete: bool,
     frame: u64,
     rev: u64,
     /// The state as the clients know it.
@@ -151,16 +160,18 @@ impl Mixer {
             program: setup.program,
             preview: setup.preview,
             kind: TransitionKind::Cut,
-            duration_ms: 500,
+            duration_ms: None,
             fade: None,
             cg: CgLayer::ALL.map(|l| (l, Layer::off())).into(),
             moderatori: setup.moderatori,
             grading: setup.grading,
             crew: Crew { cam4: false },
             recording: Recording::default(),
+            last_recording: Default::default(),
             fade_ms: 500,
             cg_fade_ms: 500,
             views: layouts::defaults(),
+            settings_incomplete: false,
             frame: 0,
             rev: 0,
             known: Map::new(),
@@ -176,16 +187,47 @@ impl Mixer {
         Ok(mixer)
     }
 
-    /// Takes over what was stored before the last stop.
-    pub fn restore(&mut self, stored: Stored) -> Result<(), CommandError> {
-        for layout in stored.views.values() {
-            self.check_layout(layout)?;
+    /// Takes over what was stored before the last stop. What does not fit any more, for example the
+    /// name of a source that is gone, is left out and returned: a mixer must start.
+    pub fn restore(&mut self, stored: Stored) -> Vec<CommandError> {
+        let mut left_out = Vec::new();
+        let Settings {
+            fade_ms,
+            cg_fade_ms,
+            names,
+        } = stored.settings;
+        match check_fade(fade_ms) {
+            Ok(()) => self.fade_ms = fade_ms,
+            Err(e) => left_out.push(e),
         }
-        self.check_settings(&stored.settings)?;
-        self.use_settings(stored.settings);
-        self.views.extend(stored.views);
+        match check_fade(cg_fade_ms) {
+            Ok(()) => self.cg_fade_ms = cg_fade_ms,
+            Err(e) => left_out.push(e),
+        }
+        for name in names {
+            match self.check_name(&name) {
+                Ok(()) => self.rename(name),
+                Err(e) => left_out.push(e),
+            }
+        }
+        for (view, layout) in stored.views {
+            match self.check_view(view, &layout) {
+                Ok(()) => drop(self.views.insert(view, layout)),
+                Err(e) => left_out.push(e),
+            }
+        }
+        if left_out.is_empty() {
+            self.commit();
+        } else {
+            self.settings_lost();
+        }
+        left_out
+    }
+
+    /// Tells the operator that a part of the stored settings could not be used.
+    pub fn settings_lost(&mut self) {
+        self.settings_incomplete = true;
         self.commit();
-        Ok(())
     }
 
     pub fn stored(&self) -> Stored {
@@ -206,7 +248,7 @@ impl Mixer {
             transition: Transition {
                 active: self.fade.is_some(),
                 kind: self.kind,
-                duration_ms: self.duration_ms,
+                duration_ms: self.duration_ms.unwrap_or(self.fade_ms),
                 from: self.fade.as_ref().map(|f| f.from.clone()),
             },
             tally: self.tally(),
@@ -216,7 +258,7 @@ impl Mixer {
                 .map(|(id, layer)| {
                     let state = CgState {
                         state: layer.phase(self.frame),
-                        fade_ms: self.cg_fade_ms,
+                        fade_ms: layer.fade_ms.unwrap_or(self.cg_fade_ms),
                     };
                     (*id, state)
                 })
@@ -246,8 +288,12 @@ impl Mixer {
 
     /// Moves to a frame of the grid. A fade that has reached its end stops here.
     pub fn step(&mut self, frame: u64) -> Option<Change> {
+        // Between two commands only a fade changes the state, so an idle mixer costs nothing.
+        let moves =
+            |l: &Layer| matches!(l.phase(self.frame), CgPhase::FadingIn | CgPhase::FadingOut);
+        let moving = self.fade.is_some() || self.cg.values().any(moves);
         self.move_to(frame);
-        self.commit()
+        if moving { self.commit() } else { None }
     }
 
     pub fn apply(&mut self, command: Command, now: &Now) -> Result<Applied, CommandError> {
@@ -261,6 +307,7 @@ impl Mixer {
             }
             Command::Take(a) => {
                 match a.kind {
+                    TransitionKind::Unknown => return Err(unknown_transition()),
                     TransitionKind::Cut if self.fade.is_some() => self.fade = None,
                     TransitionKind::Cut => self.change_to(self.preview.clone(), None),
                     TransitionKind::Fade => {
@@ -273,6 +320,7 @@ impl Mixer {
             Command::Program(a) => {
                 self.find(&a.source)?;
                 match a.kind {
+                    TransitionKind::Unknown => return Err(unknown_transition()),
                     TransitionKind::Cut => {
                         self.fade = None;
                         self.change_to(a.source, None);
@@ -288,14 +336,20 @@ impl Mixer {
                 let ms = a.fade_ms.unwrap_or(self.cg_fade_ms);
                 check_fade(ms)?;
                 let frames = self.frames(ms);
-                let frame = self.frame;
-                if let Some(layer) = self.cg.get_mut(&a.layer) {
-                    layer.switch(a.on.resolve(layer.is_on()), frame, frames);
+                let layer = self.cg.get_mut(&a.layer);
+                let layer = layer.ok_or(CommandError::NotFound("layer of CG"))?;
+                let on = a.on.resolve(layer.is_on());
+                // Asked for the same again, only a length that was said changes the fade.
+                if on != layer.is_on() || a.fade_ms.is_some() {
+                    layer.switch(on, self.frame, frames, ms);
                 }
             }
             Command::Moderatori(a) => {
                 self.camera(&a.camera)?;
                 self.moderatori = a.camera;
+                if self.find(&self.program)?.def.kind == SourceKind::Composition {
+                    on_air = Some(self.program.clone());
+                }
             }
             Command::Grading(a) => {
                 self.check_grading(&a.source)?;
@@ -332,14 +386,24 @@ impl Mixer {
     }
 
     pub fn set_settings(&mut self, settings: Settings) -> Result<Applied, CommandError> {
-        self.check_settings(&settings)?;
-        self.use_settings(settings);
+        check_fade(settings.fade_ms)?;
+        check_fade(settings.cg_fade_ms)?;
+        for name in &settings.names {
+            self.check_name(name)?;
+        }
+        self.fade_ms = settings.fade_ms;
+        self.cg_fade_ms = settings.cg_fade_ms;
+        for name in settings.names {
+            self.rename(name);
+        }
+        self.settings_incomplete = false;
         Ok(self.applied(None, vec![Effect::Store]))
     }
 
     pub fn set_view(&mut self, view: ViewId, layout: Layout) -> Result<Applied, CommandError> {
-        self.check_layout(&layout)?;
+        self.check_view(view, &layout)?;
         self.views.insert(view, layout);
+        self.settings_incomplete = false;
         Ok(self.applied(None, vec![Effect::Store]))
     }
 
@@ -384,7 +448,7 @@ impl Mixer {
             return;
         }
         self.kind = TransitionKind::Fade;
-        self.duration_ms = fade_ms.unwrap_or_default();
+        self.duration_ms = fade_ms;
         self.fade = Some(Fade {
             from,
             end: self.frame + frames,
@@ -412,7 +476,16 @@ impl Mixer {
             self.recording = Recording::default();
             return Some(Effect::StopRecording);
         }
-        let file = now.clock.strftime("%Y-%m-%d_%H-%M-%S.mkv").to_string();
+        let start = now.clock.strftime("%Y-%m-%d_%H-%M-%S").to_string();
+        let count = match &self.last_recording {
+            (last, count) if *last == start => count + 1,
+            _ => 1,
+        };
+        let file = match count {
+            1 => format!("{start}.mkv"),
+            _ => format!("{start}_{count}.mkv"),
+        };
+        self.last_recording = (start, count);
         self.recording = Recording {
             active: true,
             since: Some(now.clock.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string()),
@@ -453,25 +526,28 @@ impl Mixer {
         })
     }
 
-    fn check_settings(&self, settings: &Settings) -> Result<(), CommandError> {
-        check_fade(settings.fade_ms)?;
-        check_fade(settings.cg_fade_ms)?;
-        for n in &settings.names {
-            self.find(&n.id)?;
-            if n.name.trim().is_empty() {
-                return Err(CommandError::BadValue(format!("'{}' has no name", n.id)));
-            }
+    fn check_view(&self, view: ViewId, layout: &Layout) -> Result<(), CommandError> {
+        if !self.views.contains_key(&view) {
+            return Err(CommandError::NotFound("layout"));
+        }
+        self.check_layout(layout)
+    }
+
+    fn check_name(&self, SourceName { id, name }: &SourceName) -> Result<(), CommandError> {
+        self.find(id)?;
+        if name.trim().is_empty() {
+            return Err(CommandError::BadValue(format!("'{id}' has no name")));
+        }
+        if name.chars().count() > MAX_NAME {
+            let text = format!("the name of '{id}' is longer than {MAX_NAME}");
+            return Err(CommandError::BadValue(text));
         }
         Ok(())
     }
 
-    fn use_settings(&mut self, settings: Settings) {
-        self.fade_ms = settings.fade_ms;
-        self.cg_fade_ms = settings.cg_fade_ms;
-        for n in settings.names {
-            if let Some(s) = self.sources.iter_mut().find(|s| s.def.id == n.id) {
-                s.def.name = n.name;
-            }
+    fn rename(&mut self, SourceName { id, name }: SourceName) {
+        if let Some(s) = self.sources.iter_mut().find(|s| s.def.id == id) {
+            s.def.name = name;
         }
     }
 
@@ -480,7 +556,7 @@ impl Mixer {
         match self.find(id).ok()?.def.kind {
             SourceKind::Camera => Some(id.clone()),
             SourceKind::Composition => Some(self.moderatori.clone()),
-            SourceKind::Page => None,
+            SourceKind::Page | SourceKind::Unknown => None,
         }
     }
 
@@ -506,21 +582,24 @@ impl Mixer {
     }
 
     fn alerts(&self) -> Vec<Alert> {
-        self.sources
-            .iter()
-            .filter_map(|s| {
-                let (code, text) = match s.signal {
-                    Signal::Lost => (AlertCode::SourceLost, format!("{} nemá obraz", s.def.name)),
-                    Signal::Late => (AlertCode::SourceLate, format!("{} mešká", s.def.name)),
-                    Signal::Ok | Signal::Off => return None,
-                };
-                Some(Alert {
-                    code,
-                    source: Some(s.def.id.clone()),
-                    text,
-                })
+        let settings = self.settings_incomplete.then(|| Alert {
+            code: AlertCode::SettingsIncomplete,
+            source: None,
+            text: "Časť uložených nastavení sa nedala použiť, skontroluj ich".into(),
+        });
+        let sources = self.sources.iter().filter_map(|s| {
+            let (code, text) = match s.signal {
+                Signal::Lost => (AlertCode::SourceLost, "nemá obraz"),
+                Signal::Late => (AlertCode::SourceLate, "mešká"),
+                Signal::Ok | Signal::Off | Signal::Unknown => return None,
+            };
+            Some(Alert {
+                code,
+                source: Some(s.def.id.clone()),
+                text: format!("{} {text}", s.def.name),
             })
-            .collect()
+        });
+        settings.into_iter().chain(sources).collect()
     }
 
     fn applied(&mut self, on_air: Option<SourceId>, effects: Vec<Effect>) -> Applied {
@@ -556,6 +635,10 @@ impl Mixer {
         self.rev += 1;
         Some(Change { rev: self.rev, set })
     }
+}
+
+fn unknown_transition() -> CommandError {
+    CommandError::BadValue("the kind of the change is not cut or fade".into())
 }
 
 fn check_fade(ms: u32) -> Result<(), CommandError> {

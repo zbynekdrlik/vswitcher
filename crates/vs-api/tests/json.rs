@@ -86,3 +86,63 @@ fn the_layers_of_cg_are_two() {
         json!(["presenter", "sp-program"])
     );
 }
+
+/// A mixer may be updated before its clients. A tally that cannot read the state goes dark.
+#[test]
+fn an_old_client_reads_the_state_of_a_newer_mixer() {
+    let state: State = from_value(json!({
+        "api": 1, "version": "2.0.0", "box": "strih-snv", "rev": 7,
+        "program": "cam1", "preview": "resolume", "weather": "rain",
+        "transition": {"active": true, "kind": "wipe", "durationMs": 500, "from": "cam2"},
+        "tally": {"program": ["cam1", "cam2"], "preview": []},
+        "cg": {
+            "presenter": {"state": "paused", "fadeMs": 500},
+            "clock": {"state": "on", "fadeMs": 0}
+        },
+        "moderatori": {"camera": "cam3"},
+        "grading": {"source": "cam3"},
+        "crew": {"cam4": false},
+        "recording": {"active": false},
+        "sources": [{"id": "resolume", "name": "Resolume", "kind": "ndi", "signal": "frozen"}],
+        "views": {"lobby": {"width": 16, "height": 9, "areas": [{
+            "x": 0, "y": 0, "width": 16, "height": 9, "cols": 1, "rows": 1,
+            "fields": [{"source": "cam1", "falseColor": "zebra"}]
+        }]}},
+        "alerts": [{"code": "disk_full", "text": "Disk je plný"}]
+    }))
+    .unwrap();
+    assert_eq!(state.tally.program.len(), 2);
+    assert_eq!(state.transition.kind, TransitionKind::Unknown);
+    assert_eq!(state.cg[&CgLayer::Presenter].state, CgPhase::Unknown);
+    assert_eq!(state.cg[&CgLayer::Unknown].state, CgPhase::On);
+    let source = &state.sources[0];
+    assert_eq!(
+        (source.kind, source.signal),
+        (SourceKind::Unknown, Signal::Unknown)
+    );
+    let field = &state.views[&ViewId::Unknown].areas[0].fields[0];
+    assert_eq!(field.false_color, FalseColor::Unknown);
+    assert_eq!(state.alerts[0].code, AlertCode::Unknown);
+}
+
+#[test]
+fn an_old_client_reads_the_messages_of_a_newer_mixer() {
+    let read = |v| from_value::<ServerMessage>(v).unwrap();
+    let news = json!({"type": "news", "text": "x"});
+    assert_eq!(read(news), ServerMessage::Unknown);
+    let ServerMessage::Result { outcome, .. } =
+        read(json!({"type": "result", "id": "1", "ok": true, "rev": 2, "warning": "hot"}))
+    else {
+        panic!();
+    };
+    let Outcome::Done(done) = outcome else {
+        panic!();
+    };
+    assert_eq!(done.warning, Some(Warning::Unknown));
+    let ServerMessage::Error { error } =
+        read(json!({"type": "error", "error": {"code": "tired", "message": "x"}}))
+    else {
+        panic!();
+    };
+    assert_eq!(error.code, ErrorCode::Unknown);
+}

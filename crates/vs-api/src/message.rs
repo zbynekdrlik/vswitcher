@@ -43,6 +43,10 @@ pub enum ServerMessage {
     Alive {
         rev: u64,
     },
+    /// Something a newer mixer knows and this version of the types does not.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 /// The parts of the state that changed, each of them whole.

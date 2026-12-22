@@ -295,6 +295,93 @@ fn asking_twice_for_cg_does_not_start_the_fade_again() {
 }
 
 #[test]
+fn a_running_cg_fade_can_be_cut_short() {
+    let mut m = mixer();
+    let slowly = |on: bool| json!({"layer": "presenter", "on": on, "fadeMs": 10_000});
+    let at_once = |on: bool| json!({"layer": "presenter", "on": on, "fadeMs": 0});
+    send(&mut m, 100, "cg", slowly(true));
+    send(&mut m, 130, "cg", at_once(true));
+    assert_eq!(cg(&m, CgLayer::Presenter), CgPhase::On);
+    send(&mut m, 200, "cg", slowly(false));
+    send(&mut m, 230, "cg", at_once(false));
+    assert_eq!(cg(&m, CgLayer::Presenter), CgPhase::Off);
+}
+
+#[test]
+fn the_same_cg_fade_asked_twice_ends_at_the_same_frame() {
+    let mut m = mixer();
+    let on = json!({"layer": "presenter", "on": true, "fadeMs": 1000});
+    send(&mut m, 100, "cg", on.clone());
+    send(&mut m, 110, "cg", on);
+    m.step(129);
+    assert_eq!(cg(&m, CgLayer::Presenter), CgPhase::FadingIn);
+    m.step(130);
+    assert_eq!(cg(&m, CgLayer::Presenter), CgPhase::On);
+}
+
+#[test]
+fn the_state_says_the_length_of_the_running_fade() {
+    let mut m = mixer();
+    let mut s = m.settings();
+    (s.fade_ms, s.cg_fade_ms) = (700, 300);
+    m.set_settings(s).unwrap();
+    let lengths = |m: &Mixer| {
+        let s = m.state();
+        let cg = CgLayer::ALL.map(|l| s.cg[&l].fade_ms);
+        (s.transition.duration_ms, cg)
+    };
+    assert_eq!(lengths(&m), (700, [300, 300]), "the usual ones before any");
+    let slow = json!({"layer": "presenter", "on": true, "fadeMs": 4000});
+    send(&mut m, 1, "cg", slow);
+    send(
+        &mut m,
+        1,
+        "take",
+        json!({"kind": "fade", "durationMs": 2000}),
+    );
+    assert_eq!(lengths(&m), (2000, [4000, 300]));
+    m.step(500);
+    send(
+        &mut m,
+        500,
+        "cg",
+        json!({"layer": "presenter", "on": false}),
+    );
+    send(&mut m, 500, "take", json!({"kind": "fade"}));
+    assert_eq!(lengths(&m), (700, [300, 300]));
+}
+
+#[test]
+fn two_recordings_in_one_second_have_two_files() {
+    let mut m = mixer();
+    let mut files = Vec::new();
+    for frame in 0..3 {
+        let a = send(&mut m, frame, "recording", json!({"active": true}));
+        let [Effect::StartRecording { file }] = &a.effects[..] else {
+            panic!("{a:?}");
+        };
+        assert_eq!(m.state().recording.file.as_ref(), Some(file));
+        files.push(file.clone());
+        send(&mut m, frame, "recording", json!({"active": false}));
+    }
+    let wanted = [
+        "2026-12-22_10-00-05.mkv",
+        "2026-12-22_10-00-05_2.mkv",
+        "2026-12-22_10-00-05_3.mkv",
+    ];
+    assert_eq!(files, wanted);
+
+    let mut later = at(9);
+    later.clock = later
+        .clock
+        .saturating_add(jiff::SignedDuration::from_secs(1));
+    let start = Command::Recording(RecordingArgs { active: true });
+    m.apply(start, &later).unwrap();
+    let file = m.state().recording.file.unwrap();
+    assert_eq!(file, "2026-12-22_10-00-06.mkv");
+}
+
+#[test]
 fn recording_has_a_start_and_a_file() {
     let mut m = mixer();
     let a = send(&mut m, 1, "recording", json!({"active": true}));
@@ -373,6 +460,17 @@ fn wrong_requests_change_nothing() {
             json!({"layer": "presenter", "on": true, "fadeMs": 10_001}),
             ErrorCode::BadRequest,
         ),
+        (
+            "cg",
+            json!({"layer": "clock", "on": true}),
+            ErrorCode::NotFound,
+        ),
+        ("take", json!({"kind": "wipe"}), ErrorCode::BadRequest),
+        (
+            "program",
+            json!({"source": "cam1", "kind": "wipe"}),
+            ErrorCode::BadRequest,
+        ),
     ];
     for (name, args, code) in cases {
         let failed = Failed::from(try_send(&mut m, 1, name, args).unwrap_err());
@@ -404,6 +502,20 @@ fn a_source_without_a_picture_goes_on_air_with_a_warning() {
         "program",
         json!({"source": "moderatori", "kind": "cut"}),
     );
+    assert_eq!(a.done.warning, Some(Warning::NoSignal));
+}
+
+#[test]
+fn a_dead_camera_put_into_moderatori_on_air_comes_with_a_warning() {
+    let mut m = mixer();
+    m.set_signal(&"cam6".into(), Signal::Lost).unwrap();
+    let dead = json!({"camera": "cam6"});
+    let a = send(&mut m, 1, "moderatori", dead.clone());
+    assert_eq!(a.done.warning, None, "not on air yet");
+    send(&mut m, 2, "moderatori", json!({"camera": "cam1"}));
+    let on_air = json!({"source": "moderatori", "kind": "cut"});
+    send(&mut m, 3, "program", on_air);
+    let a = send(&mut m, 4, "moderatori", dead);
     assert_eq!(a.done.warning, Some(Warning::NoSignal));
 }
 
@@ -495,6 +607,9 @@ fn settings_change_names_and_lengths() {
     assert_eq!(s.names.len(), 11);
     s.names.retain(|n| n.id.as_str() == "cam1");
     s.names[0].name = "Pravá".into();
+    let mut longest = s.clone();
+    longest.names[0].name = "x".repeat(64);
+    m.set_settings(longest).unwrap();
     s.fade_ms = 1000;
     s.cg_fade_ms = 200;
     let a = m.set_settings(s).unwrap();
@@ -516,11 +631,13 @@ fn wrong_settings_are_refused() {
     unknown.names[0].id = "cam9".into();
     let mut empty = good.clone();
     empty.names[0].name = " ".into();
+    let mut long_name = good.clone();
+    long_name.names[0].name = "x".repeat(65);
     let mut long = good.clone();
     long.cg_fade_ms = 10_001;
     let mut long_too = good.clone();
     long_too.fade_ms = 10_001;
-    for s in [unknown, empty, long, long_too] {
+    for s in [unknown, empty, long_name, long, long_too] {
         assert!(m.set_settings(s).is_err());
     }
     assert_eq!(m.settings(), good);
@@ -586,10 +703,28 @@ fn a_wrong_layout_says_what_is_wrong() {
     check(|l| l.areas[3].rows = 9, "area 3 is not split");
     check(|l| drop(l.areas[2].fields.pop()), "3 fields, 2 x 2 needs 4");
     check(
+        |l| l.areas = vec![l.areas[0].clone(); 257],
+        "257 fields are more than 256",
+    );
+    check(
+        |l| l.areas[0].fields[0].false_color = FalseColor::Unknown,
+        "false colour",
+    );
+    check(
         |l| l.areas[0].fields[0].source = Some("cam9".into()),
         "no source 'cam9'",
     );
     assert_eq!(m.state().views[&ViewId::Shading], good);
+}
+
+#[test]
+fn a_layout_may_have_256_fields() {
+    let mut m = mixer();
+    let mut l = m.state().views[&ViewId::Shading].clone();
+    l.areas = vec![l.areas[0].clone(); 256];
+    m.set_view(ViewId::Shading, l.clone()).unwrap();
+    let e = m.set_view(ViewId::Unknown, l).unwrap_err();
+    assert_eq!(Failed::from(e).error.code, ErrorCode::NotFound);
 }
 
 #[test]

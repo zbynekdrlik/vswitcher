@@ -17,7 +17,7 @@ pub struct Stored {
 pub enum StoreError {
     #[error("cannot read or write {path}: {source}")]
     Io { path: PathBuf, source: io::Error },
-    #[error("{path} is damaged: {source}")]
+    #[error("{path} is damaged and was put aside: {source}")]
     Damaged {
         path: PathBuf,
         source: serde_json::Error,
@@ -25,8 +25,8 @@ pub enum StoreError {
 }
 
 impl Stored {
-    /// `None` when nothing has been stored yet. A damaged file is an error, never a silent return
-    /// to the defaults.
+    /// `None` when nothing has been stored yet. A damaged file is an error, and it is kept as
+    /// `*.damaged`, so the next save does not write over what may still be rescued.
     pub fn load(path: &Path) -> Result<Option<Self>, StoreError> {
         let text = match fs::read_to_string(path) {
             Ok(text) => text,
@@ -38,12 +38,15 @@ impl Stored {
                 });
             }
         };
-        serde_json::from_str(&text)
-            .map(Some)
-            .map_err(|source| StoreError::Damaged {
-                path: path.into(),
-                source,
-            })
+        let source = match serde_json::from_str(&text) {
+            Ok(stored) => return Ok(Some(stored)),
+            Err(source) => source,
+        };
+        let path = path.to_path_buf();
+        Err(match fs::rename(&path, path.with_extension("damaged")) {
+            Ok(()) => StoreError::Damaged { path, source },
+            Err(source) => StoreError::Io { path, source },
+        })
     }
 
     /// Writes a new file and puts it in place of the old one, so a power cut leaves one of the two

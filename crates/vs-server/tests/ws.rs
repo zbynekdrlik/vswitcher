@@ -79,6 +79,12 @@ async fn wrong_messages_get_an_answer_and_the_connection_stays() {
     assert_eq!((&r["type"], &r["id"]), (&json!("result"), &json!("2")));
     assert_eq!(r["error"]["code"], "bad_request");
 
+    c.say(json!({"type": "command", "id": 3, "name": "take", "args": {"kind": "cut"}}))
+        .await;
+    let r = c.next().await;
+    assert_eq!((&r["type"], &r["id"]), (&json!("result"), &json!("3")));
+    assert_eq!(r["error"]["code"], "bad_request");
+
     c.say_text("take!").await;
     let r = c.next().await;
     assert_eq!(r["type"], "error");
@@ -144,12 +150,13 @@ async fn a_slow_client_gets_the_whole_state_again() {
     assert!(states > 1, "nothing was missed, so the test shows nothing");
 }
 
-async fn connect_from(s: &common::Server, origin: &str) -> Result<(), StatusCode> {
+/// Connects as a browser does: with the page in `origin` and the name it used in `host`.
+async fn connect_from(s: &common::Server, origin: &str, host: &str) -> Result<(), StatusCode> {
     let url = format!("ws://{}/api/v1/ws", s.address);
     let mut request = url.into_client_request().unwrap();
-    request
-        .headers_mut()
-        .insert("origin", origin.parse().unwrap());
+    let headers = request.headers_mut();
+    headers.insert("origin", origin.parse().unwrap());
+    headers.insert("host", host.parse().unwrap());
     match tokio_tungstenite::connect_async(request).await {
         Ok(_) => Ok(()),
         Err(Error::Http(answer)) => Err(answer.status()),
@@ -158,11 +165,34 @@ async fn connect_from(s: &common::Server, origin: &str) -> Result<(), StatusCode
 }
 
 #[tokio::test]
+async fn a_web_page_from_the_strih_may_connect() {
+    let s = server().await;
+    for host in [
+        "10.77.9.204",
+        "[fd00::1]",
+        "strih-snv",
+        "Strih-SNV.lan",
+        "strih.newlevel.media",
+    ] {
+        // The page may be another service of the strih, so the port does not matter.
+        let origin = format!("http://{host}:8770");
+        let host = format!("{host}:8780");
+        assert_eq!(connect_from(&s, &origin, &host).await, Ok(()), "{host}");
+    }
+}
+
+#[tokio::test]
 async fn a_web_page_from_elsewhere_is_refused() {
     let s = server().await;
-    assert_eq!(connect_from(&s, "http://127.0.0.1:8770").await, Ok(()));
-    for origin in ["https://example.com", "http://127.0.0.2", "null"] {
-        let refused = connect_from(&s, origin).await;
+    for (origin, host) in [
+        ("https://example.com", "10.77.9.204:8780"),
+        ("http://10.77.9.205", "10.77.9.204:8780"),
+        ("null", "10.77.9.204:8780"),
+        // A name of the attacker that was moved to the address of the strih.
+        ("http://evil.example:8780", "evil.example:8780"),
+        ("http://evilnewlevel.media", "evilnewlevel.media"),
+    ] {
+        let refused = connect_from(&s, origin, host).await;
         assert_eq!(refused, Err(StatusCode::FORBIDDEN), "{origin}");
     }
 }

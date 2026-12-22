@@ -1,9 +1,8 @@
 use std::time::Duration;
 
 use axum::extract::State as Shared;
+use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::http::header::{HOST, ORIGIN};
-use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use serde_json::Value;
 use tokio::sync::broadcast::error::RecvError;
@@ -12,7 +11,7 @@ use tracing::{info, warn};
 use vs_api::{Change, ClientMessage, ErrorCode, Failed, Outcome, ServerMessage};
 
 use crate::link::Watch;
-use crate::reply::Who;
+use crate::reply::{Answer, OneLine, Who};
 use crate::{App, http};
 
 const ALIVE: Duration = Duration::from_secs(1);
@@ -23,13 +22,15 @@ const LARGEST: usize = 256 * 1024;
 pub(crate) async fn upgrade(
     Shared(app): Shared<App>,
     who: Who,
-    headers: HeaderMap,
-    socket: WebSocketUpgrade,
+    socket: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
-    if !same_host(&headers) {
-        warn!(client = %who, origin = ?headers.get(ORIGIN), "refused a page from elsewhere");
-        return StatusCode::FORBIDDEN.into_response();
-    }
+    let socket = match socket {
+        Ok(socket) => socket,
+        Err(e) => {
+            let failed = Failed::new(ErrorCode::BadRequest, e.body_text());
+            return Answer::from(failed).into_response();
+        }
+    };
     socket
         .max_message_size(LARGEST)
         .on_upgrade(move |socket| async move {
@@ -38,23 +39,6 @@ pub(crate) async fn upgrade(
             let end = session.run().await;
             info!(client = %session.who, "disconnected: {end}");
         })
-}
-
-/// A browser says which page opens the connection. Only a page from the same machine may, so a
-/// page from the internet opened on the venue's network cannot cut the program. A client that is
-/// not a browser says nothing and may.
-fn same_host(headers: &HeaderMap) -> bool {
-    let Some(origin) = headers.get(ORIGIN) else {
-        return true;
-    };
-    let host_of = |uri: Uri| uri.host().map(str::to_ascii_lowercase);
-    let origin = origin.to_str().ok().and_then(|o| o.parse().ok());
-    let host = headers.get(HOST).and_then(|h| h.to_str().ok());
-    let host = host.and_then(|h| h.parse().ok());
-    match (origin.and_then(host_of), host.and_then(host_of)) {
-        (Some(origin), Some(host)) => origin == host,
-        _ => false,
-    }
 }
 
 struct Session {
@@ -145,11 +129,15 @@ impl Session {
                 self.send(&ServerMessage::Result { id, outcome }).await
             }
             Err(e) => {
-                warn!(client = %self.who, "unreadable message: {e}");
-                let failed = Failed::new(ErrorCode::BadRequest, e.to_string());
+                let why = e.to_string();
+                warn!(client = %self.who, "unreadable message: {}", OneLine(&why));
+                let failed = Failed::new(ErrorCode::BadRequest, why);
                 let id = serde_json::from_str::<Value>(text)
                     .ok()
-                    .and_then(|v| Some(v.get("id")?.as_str()?.to_string()));
+                    .and_then(|mut message| match message.get_mut("id")?.take() {
+                        Value::String(id) => Some(id),
+                        other => Some(other.to_string()),
+                    });
                 let message = match id {
                     Some(id) => ServerMessage::Result {
                         id,

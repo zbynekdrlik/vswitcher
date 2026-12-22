@@ -2,6 +2,8 @@ use aide::axum::ApiRouter;
 use aide::axum::routing::{get_with, post_with};
 use aide::transform::TransformOperation;
 use axum::extract::State as Shared;
+use axum::http::StatusCode;
+use axum::middleware::from_fn;
 use axum::response::Redirect;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -10,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 use vs_api::*;
 
-use crate::reply::{Answer, Body, Place, Read, Who};
-use crate::{App, docs, ws};
+use crate::reply::{Answer, Body, OneLine, Place, Read, Who};
+use crate::{App, docs, origin, ws};
 
 /// What runs here and since when.
 #[derive(Serialize, JsonSchema)]
@@ -125,11 +127,19 @@ pub(crate) fn routes(app: App) -> Router {
     api.merge(docs::routes(&description))
         .route("/", get(|| async { Redirect::temporary(docs::PAGE) }))
         .fallback(nothing)
+        .method_not_allowed_fallback(wrong_method)
+        .layer(from_fn(origin::guard))
         .with_state(app)
 }
 
 async fn nothing() -> Answer {
     Failed::new(ErrorCode::NotFound, "nothing is at this address").into()
+}
+
+async fn wrong_method() -> (StatusCode, Json<Failed>) {
+    let text = "this address is asked with another method";
+    let failed = Failed::new(ErrorCode::BadRequest, text);
+    (StatusCode::METHOD_NOT_ALLOWED, Json(failed))
 }
 
 async fn status(Shared(app): Shared<App>) -> Json<Status> {
@@ -148,16 +158,32 @@ async fn state(Shared(app): Shared<App>) -> Read<State> {
 /// Passes a command on and keeps who sent it in the log.
 pub(crate) async fn run(app: &App, who: &Who, command: Command) -> Outcome {
     let said = format!("{command:?}");
-    let outcome = app.link.command(command).await;
-    note(who, &said, &outcome);
-    outcome
+    let link = app.link.clone();
+    to_the_end(who, said, async move { link.command(command).await }).await
+}
+
+/// Waits for the mixer and keeps who asked in the log, also when the client leaves before that.
+async fn to_the_end(
+    who: &Who,
+    said: String,
+    asked: impl Future<Output = Outcome> + Send + 'static,
+) -> Outcome {
+    let who = who.clone();
+    let work = tokio::spawn(async move {
+        let outcome = asked.await;
+        note(&who, &said, &outcome);
+        outcome
+    });
+    let broken = |e| Outcome::Failed(Failed::new(ErrorCode::Unavailable, format!("{e}")));
+    work.await.unwrap_or_else(broken)
 }
 
 fn note(who: &Who, what: &str, outcome: &Outcome) {
     match outcome {
         Outcome::Done(done) => info!(client = %who, rev = done.rev, "{what}"),
         Outcome::Failed(f) => {
-            warn!(client = %who, code = ?f.error.code, "{what}: {}", f.error.message);
+            let message = OneLine(&f.error.message);
+            warn!(client = %who, code = ?f.error.code, "{what}: {message}");
         }
     }
 }
@@ -225,9 +251,9 @@ async fn set_view(
     Place(ViewPlace { view }): Place<ViewPlace>,
     Body(layout): Body<Layout>,
 ) -> Answer {
-    let outcome = app.link.set_view(view, layout).await;
-    note(&who, &format!("layout of {view:?}"), &outcome);
-    Answer(outcome)
+    let said = format!("layout of {view:?}");
+    let asked = async move { app.link.set_view(view, layout).await };
+    Answer(to_the_end(&who, said, asked).await)
 }
 
 async fn settings(Shared(app): Shared<App>) -> Read<Settings> {
@@ -236,7 +262,6 @@ async fn settings(Shared(app): Shared<App>) -> Read<Settings> {
 
 async fn set_settings(Shared(app): Shared<App>, who: Who, Body(s): Body<Settings>) -> Answer {
     let said = format!("{s:?}");
-    let outcome = app.link.set_settings(s).await;
-    note(&who, &said, &outcome);
-    Answer(outcome)
+    let asked = async move { app.link.set_settings(s).await };
+    Answer(to_the_end(&who, said, asked).await)
 }

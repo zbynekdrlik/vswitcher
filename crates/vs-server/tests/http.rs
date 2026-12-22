@@ -2,8 +2,12 @@
 
 mod common;
 
+use std::time::Duration;
+
 use common::{ask, listen, server};
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::time::timeout;
 use vs_api::{Signal, SourceId};
 use vs_server::Link;
 
@@ -145,6 +149,21 @@ async fn every_failure_has_the_same_shape() {
 }
 
 #[tokio::test]
+async fn an_address_asked_the_wrong_way_answers_in_the_same_shape() {
+    let s = server().await;
+    let (status, answer) = s.send("DELETE", "/state", None).await;
+    assert_eq!((status, &answer["ok"]), (405, &json!(false)));
+    let (status, answer) = s.get("/ws").await;
+    assert_eq!((status, &answer["ok"]), (400, &json!(false)));
+    let unknown = s.get("/views/multiview").await.1;
+    let (status, answer) = s.send("PUT", "/views/other", Some(unknown)).await;
+    assert_eq!(
+        (status, &answer["error"]["code"]),
+        (404, &json!("not_found"))
+    );
+}
+
+#[tokio::test]
 async fn a_second_fade_gets_409() {
     let s = server().await;
     let fade = json!({"kind": "fade", "durationMs": 10_000});
@@ -166,6 +185,40 @@ async fn a_body_that_is_not_json_is_refused() {
     let answer: Value = plain.json().await.unwrap();
     assert_eq!(answer["error"]["code"], "bad_request");
     assert_eq!(s.get("/state").await.1["program"], "cam1");
+}
+
+/// What a page opened in a browser can send without the browser asking the server first.
+#[tokio::test]
+async fn a_web_page_from_elsewhere_changes_nothing() {
+    let s = server().await;
+    let url = format!("http://{}/api/v1/sources/bible/reload", s.address);
+    let own = format!("http://{}", s.address);
+    for (origin, status) in [
+        ("https://example.com", 403),
+        ("null", 403),
+        (own.as_str(), 200),
+    ] {
+        let request = reqwest::Client::new().post(&url).header("origin", origin);
+        let answer = request.send().await.unwrap();
+        assert_eq!(answer.status(), status, "{origin}");
+        if status == 403 {
+            let answer: Value = answer.json().await.unwrap();
+            assert_eq!(answer["error"]["code"], "foreign_page");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_body_that_does_not_end_is_given_up() {
+    let s = server().await;
+    let mut c = tokio::net::TcpStream::connect(s.address).await.unwrap();
+    let head = "POST /api/v1/take HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\n\
+                content-length: 50\r\n\r\n{\"kind\"";
+    c.write_all(head.as_bytes()).await.unwrap();
+    let mut answer = [0; 12];
+    let read = timeout(Duration::from_secs(8), c.read_exact(&mut answer));
+    read.await.expect("it still waits").unwrap();
+    assert_eq!(&answer, b"HTTP/1.1 400");
 }
 
 #[tokio::test]
@@ -243,7 +296,12 @@ async fn a_mixer_that_is_gone_gives_503() {
 
 #[tokio::test(start_paused = true)]
 async fn a_mixer_that_hangs_is_given_up() {
-    let (link, _requests) = Link::new();
-    let failed = link.settings().await.unwrap_err();
+    let (link, mut requests) = Link::new();
+    let ask = |link: Link| tokio::spawn(async move { link.settings().await });
+    let failed = ask(link.clone()).await.unwrap().unwrap_err();
     assert_eq!(failed.error.message, "the mixer does not answer");
+    let waiting = ask(link);
+    assert!(requests.recv().await.unwrap().is_abandoned());
+    assert!(!requests.recv().await.unwrap().is_abandoned());
+    waiting.abort();
 }

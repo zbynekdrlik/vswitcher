@@ -9,6 +9,8 @@ pub(crate) struct Layer {
     start: u64,
     /// The length of a whole fade in frames.
     frames: u64,
+    /// The same as it was asked for. None before the first fade.
+    pub fade_ms: Option<u32>,
 }
 
 impl Layer {
@@ -18,6 +20,7 @@ impl Layer {
             level: 0.0,
             start: 0,
             frames: 0,
+            fade_ms: None,
         }
     }
 
@@ -39,16 +42,14 @@ impl Layer {
         }
     }
 
-    /// Starts moving to the other end from where the layer is now.
-    pub fn switch(&mut self, on: bool, frame: u64, frames: u64) {
-        if on == self.on {
-            return;
-        }
+    /// Moves on or off from where the layer is now. The length is the one of a whole fade.
+    pub fn switch(&mut self, on: bool, frame: u64, frames: u64, fade_ms: u32) {
         *self = Self {
             on,
             level: self.level(frame),
             start: frame,
             frames,
+            fade_ms: Some(fade_ms),
         };
     }
 

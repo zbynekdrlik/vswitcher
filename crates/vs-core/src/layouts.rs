@@ -6,6 +6,8 @@ use vs_api::{Area, FalseColor, Field, Layout, SourceId, ViewId};
 const SPECIAL: [&str; 4] = ["preview", "program", "grading", "cg"];
 const MAX_SIDE: u32 = 7680;
 const MAX_SPLIT: u32 = 8;
+/// In a whole layout. The layouts are a part of the state that goes to every client.
+const MAX_FIELDS: usize = 256;
 
 fn area(x: u32, y: u32, size: (u32, u32), split: (u32, u32), fields: &[&str]) -> Area {
     let mut fields: Vec<Field> = fields.iter().map(|s| Field::of(s)).collect();
@@ -102,6 +104,10 @@ pub(crate) fn check(layout: &Layout, known: impl Fn(&SourceId) -> bool) -> Resul
     if !side.contains(&layout.width) || !side.contains(&layout.height) {
         return wrong(format!("a side of the picture is not 1 to {MAX_SIDE}"));
     }
+    let fields: usize = layout.areas.iter().map(|a| a.fields.len()).sum();
+    if fields.max(layout.areas.len()) > MAX_FIELDS {
+        return wrong(format!("{fields} fields are more than {MAX_FIELDS}"));
+    }
     for (n, a) in layout.areas.iter().enumerate() {
         let inside = |start: u32, length: u32, whole: u32| {
             length > 0 && start.checked_add(length).is_some_and(|end| end <= whole)
@@ -121,6 +127,12 @@ pub(crate) fn check(layout: &Layout, known: impl Fn(&SourceId) -> bool) -> Resul
                 a.rows,
                 a.cols * a.rows
             ));
+        }
+        if a.fields
+            .iter()
+            .any(|f| f.false_color == FalseColor::Unknown)
+        {
+            return wrong(format!("area {n} has an unknown type of false colour"));
         }
         for source in a.fields.iter().filter_map(|f| f.source.as_ref()) {
             if !SPECIAL.contains(&source.as_str()) && !known(source) {

@@ -12,6 +12,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::fmt;
 use std::net::SocketAddr;
+use std::time::Duration;
+use tokio::time::timeout;
 use vs_api::{Done, ErrorCode, Failed, Outcome};
 
 /// The answer to a command or a change.
@@ -26,9 +28,10 @@ impl From<Failed> for Answer {
 pub(crate) fn status(code: ErrorCode) -> StatusCode {
     match code {
         ErrorCode::BadRequest | ErrorCode::WrongKind => StatusCode::BAD_REQUEST,
+        ErrorCode::ForeignPage => StatusCode::FORBIDDEN,
         ErrorCode::UnknownSource | ErrorCode::NotFound => StatusCode::NOT_FOUND,
         ErrorCode::TransitionActive => StatusCode::CONFLICT,
-        ErrorCode::NotStored => StatusCode::INTERNAL_SERVER_ERROR,
+        ErrorCode::NotStored | ErrorCode::Unknown => StatusCode::INTERNAL_SERVER_ERROR,
         ErrorCode::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
     }
 }
@@ -83,6 +86,9 @@ fn failures(ctx: &mut GenContext, operation: &mut Operation) -> Option<(Option<u
     Json::<Failed>::operation_response(ctx, operation).map(|r| (None, r))
 }
 
+/// The longest wait for the rest of a request. The bodies are small and the clients are near.
+const PATIENCE: Duration = Duration::from_secs(3);
+
 /// A JSON body. What cannot be read is answered in the same shape as every other failure.
 pub(crate) struct Body<T>(pub T);
 
@@ -90,9 +96,13 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
     type Rejection = Answer;
 
     async fn from_request(request: Request, state: &S) -> Result<Self, Answer> {
-        let read: Result<Json<T>, JsonRejection> = Json::from_request(request, state).await;
-        read.map(|Json(body)| Self(body))
-            .map_err(|e| Failed::new(ErrorCode::BadRequest, e.body_text()).into())
+        let read = timeout(PATIENCE, Json::from_request(request, state)).await;
+        let text = match read {
+            Ok(Ok(Json(body))) => return Ok(Self(body)),
+            Ok(Err(e)) => JsonRejection::body_text(&e),
+            Err(_) => "the rest of the request did not come".into(),
+        };
+        Err(Failed::new(ErrorCode::BadRequest, text).into())
     }
 }
 
@@ -123,6 +133,18 @@ impl<T: JsonSchema> OperationInput for Place<T> {
     }
 }
 
+/// Text from a client for the log. It cannot start a line of its own there.
+pub(crate) struct OneLine<'a>(pub &'a str);
+
+impl fmt::Display for OneLine<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.chars().try_for_each(|c| match c.is_control() {
+            true => write!(f, "{}", c.escape_default()),
+            false => write!(f, "{c}"),
+        })
+    }
+}
+
 /// Who asks, for the log: the name from the header `x-client`, and the address.
 #[derive(Clone, Debug)]
 pub(crate) struct Who {
@@ -140,7 +162,7 @@ impl Who {
 impl fmt::Display for Who {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let Some(name) = &self.name {
-            write!(f, "{} ", name.escape_debug())?;
+            write!(f, "{} ", OneLine(name))?;
         }
         match self.address {
             Some(address) => write!(f, "{address}"),

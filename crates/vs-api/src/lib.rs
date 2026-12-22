@@ -3,6 +3,9 @@
 //! Every program that talks to the mixer compiles against these types, and the published
 //! description (`/api/v1/openapi.json`) is generated from them. The ideas behind them are in
 //! `docs/API.md`.
+//!
+//! v1 only grows, and a client may be older or newer than the mixer. So a value an enum does not
+//! know is read as `Unknown`, and a field added later needs `#[serde(default)]`.
 
 mod command;
 mod layout;

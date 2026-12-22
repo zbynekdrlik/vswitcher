@@ -75,7 +75,7 @@ pub struct Transition {
     pub active: bool,
     /// What the last change was, or the running one is.
     pub kind: TransitionKind,
-    /// The length of the last or running fade.
+    /// The length of the running fade or the last one; before the first, the usual length.
     pub duration_ms: u32,
     /// The source that is fading out, only during a fade.
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -87,6 +87,10 @@ pub struct Transition {
 pub enum TransitionKind {
     Cut,
     Fade,
+    /// Something a newer mixer knows and this version of the types does not.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 /// The cameras really seen. A composition counts as the camera in it, and during a fade both
@@ -107,6 +111,10 @@ pub enum CgLayer {
     Presenter,
     /// The NDI picture of Resolume.
     SpProgram,
+    /// Something a newer mixer knows and this version of the types does not.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 impl CgLayer {
@@ -117,7 +125,7 @@ impl CgLayer {
 #[serde(rename_all = "camelCase")]
 pub struct CgState {
     pub state: CgPhase,
-    /// The length of a whole fade.
+    /// The length of the running fade or the last one; before the first, the usual length.
     pub fade_ms: u32,
 }
 
@@ -128,6 +136,10 @@ pub enum CgPhase {
     FadingIn,
     On,
     FadingOut,
+    /// Something a newer mixer knows and this version of the types does not.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 /// The composition for the moderators: a camera with a page or an NDI picture on top.
@@ -177,6 +189,10 @@ pub enum SourceKind {
     Composition,
     /// A web page.
     Page,
+    /// Something a newer mixer knows and this version of the types does not.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -189,6 +205,10 @@ pub enum Signal {
     Lost,
     /// Nothing has come since the mixer started, so the source is not connected.
     Off,
+    /// Something a newer mixer knows and this version of the types does not.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 /// Something the operator should know now. It disappears by itself when it is over.
@@ -206,4 +226,10 @@ pub struct Alert {
 pub enum AlertCode {
     SourceLost,
     SourceLate,
+    /// A part of the stored settings could not be used. It ends when they are set again.
+    SettingsIncomplete,
+    /// Something a newer mixer knows and this version of the types does not.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }

@@ -6,15 +6,19 @@
 mod docs;
 mod http;
 mod link;
+mod origin;
 mod reply;
 mod ws;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+use tokio::time::sleep;
+use tracing::warn;
 
 pub use link::{Link, Request, Watch};
 
@@ -42,6 +46,9 @@ pub fn router(identity: Identity, link: Link) -> Router {
     http::routes(app)
 }
 
+/// How long the open requests may still take after the server was asked to stop.
+const LAST_REQUESTS: Duration = Duration::from_secs(2);
+
 /// Serves until `stop` is ready.
 pub async fn serve(
     listener: TcpListener,
@@ -49,7 +56,20 @@ pub async fn serve(
     stop: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
     let service = router.into_make_service_with_connect_info::<SocketAddr>();
-    axum::serve(listener, service)
-        .with_graceful_shutdown(stop)
-        .await
+    let (stopping, stopped) = oneshot::channel();
+    let server = axum::serve(listener, service).with_graceful_shutdown(async move {
+        stop.await;
+        let _ = stopping.send(());
+    });
+    let too_long = async {
+        let _ = stopped.await;
+        sleep(LAST_REQUESTS).await;
+    };
+    tokio::select! {
+        ended = server.into_future() => ended,
+        () = too_long => {
+            warn!("a client did not finish its request in time");
+            Ok(())
+        }
+    }
 }

@@ -1,6 +1,6 @@
 //! The simulator as it is started on a box: a process of its own.
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -112,6 +112,19 @@ async fn settings_are_there_after_a_restart() {
     assert_eq!(state["cg"]["presenter"]["fadeMs"], 300);
 }
 
+#[test]
+fn a_client_that_never_finishes_does_not_hold_the_end() {
+    let store = Store::new("held");
+    let p = Process::start(&store.0);
+    let address = p.url.strip_prefix("http://").unwrap();
+    let mut client = std::net::TcpStream::connect(address).unwrap();
+    client
+        .write_all(b"POST /api/v1/take HTTP/1.1\r\nhost: x\r\n")
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    p.stop();
+}
+
 #[tokio::test]
 async fn a_change_that_cannot_be_stored_is_not_called_done() {
     let p = Process::start(Path::new("/proc/vswitcher/none.json"));
@@ -119,15 +132,14 @@ async fn a_change_that_cannot_be_stored_is_not_called_done() {
     assert_eq!(p.put("/api/v1/settings", settings).await, 500);
 }
 
-#[test]
-fn a_damaged_store_stops_the_start() {
+#[tokio::test]
+async fn a_damaged_store_does_not_stop_the_start() {
     let store = Store::new("damaged");
     std::fs::write(&store.0, "{").unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_vswitcher-sim"))
-        .args(["--listen", "127.0.0.1:0", "--store"])
-        .arg(&store.0)
-        .output()
-        .unwrap();
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("is damaged"));
+    let p = Process::start(&store.0);
+    let state = p.state().await;
+    assert_eq!(state["alerts"][0]["code"], "settings_incomplete");
+    let aside = store.0.with_extension("damaged");
+    assert_eq!(std::fs::read_to_string(&aside).unwrap(), "{");
+    std::fs::remove_file(aside).unwrap();
 }

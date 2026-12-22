@@ -60,7 +60,8 @@ fn what_was_set_comes_back() {
 
     let mut again = Mixer::new(setup()).unwrap();
     let stored = Stored::load(&dir.file()).unwrap().unwrap();
-    again.restore(stored).unwrap();
+    assert_eq!(again.restore(stored), []);
+    assert_eq!(again.state().alerts, []);
     assert_eq!(again.stored(), m.stored());
     assert_eq!(again.state().sources[0].name, "Ľavá");
     assert!(!dir.file().with_extension("new").exists());
@@ -72,13 +73,16 @@ fn nothing_stored_is_no_error() {
 }
 
 #[test]
-fn a_damaged_file_is_named() {
+fn a_damaged_file_is_named_and_put_aside() {
     let dir = Dir::new("damaged");
     fs::create_dir_all(dir.file().parent().unwrap()).unwrap();
     fs::write(dir.file(), "{").unwrap();
     let e = Stored::load(&dir.file()).unwrap_err();
     assert!(matches!(e, StoreError::Damaged { .. }));
     assert!(e.to_string().contains("mixer.json"));
+    let aside = fs::read_to_string(dir.file().with_extension("damaged"));
+    assert_eq!(aside.unwrap(), "{");
+    assert_eq!(Stored::load(&dir.file()).unwrap(), None);
 }
 
 #[test]
@@ -96,17 +100,45 @@ fn a_place_that_cannot_be_written_or_read_is_named() {
     ));
 }
 
+/// A mixer that does not start is worse than one with a part of the settings.
 #[test]
-fn stored_things_that_no_longer_fit_are_refused() {
+fn what_no_longer_fits_is_left_out_and_the_operator_is_told() {
+    let mut old = Mixer::new(setup()).unwrap();
+    let mut s = old.settings();
+    s.names[0].name = "Ľavá".into();
+    s.fade_ms = 700;
+    old.set_settings(s).unwrap();
+    let mut stored = old.stored();
+    let start = Mixer::new(setup()).unwrap().stored();
+    stored.settings.names[1].id = "cam9".into();
+    let crew = stored.views.get_mut(&ViewId::Crew).unwrap();
+    crew.areas[0].fields[0] = Field::of("cam9");
+    let shading = stored.views.get_mut(&ViewId::Shading).unwrap();
+    shading.areas[0].fields[0] = Field::of("cam7");
+    let shading = shading.clone();
+
     let mut m = Mixer::new(setup()).unwrap();
-    let before = m.stored();
-    let mut wrong_view = before.clone();
-    let views = wrong_view.views.get_mut(&ViewId::Crew).unwrap();
-    views.areas[0].fields[0] = Field::of("cam9");
-    let mut wrong_name = before.clone();
-    wrong_name.settings.names[0].id = "cam9".into();
-    for wrong in [wrong_view, wrong_name] {
-        assert!(m.restore(wrong).is_err());
-    }
-    assert_eq!(m.stored(), before);
+    let unknown = || CommandError::UnknownSource("cam9".into());
+    assert_eq!(m.restore(stored), [unknown(), unknown()]);
+    let state = m.state();
+    assert_eq!(state.sources[0].name, "Ľavá");
+    assert_eq!(state.views[&ViewId::Shading], shading);
+    assert_eq!(state.views[&ViewId::Crew], start.views[&ViewId::Crew]);
+    assert_eq!(m.settings().fade_ms, 700);
+    assert_eq!(state.alerts.len(), 1);
+    assert_eq!(state.alerts[0].code, AlertCode::SettingsIncomplete);
+
+    m.set_view(ViewId::Crew, shading).unwrap();
+    assert_eq!(m.state().alerts, [], "the operator has set them again");
+}
+
+#[test]
+fn a_length_that_no_longer_fits_is_left_out() {
+    let mut m = Mixer::new(setup()).unwrap();
+    let mut stored = m.stored();
+    (stored.settings.fade_ms, stored.settings.cg_fade_ms) = (99_999, 200);
+    assert_eq!(m.restore(stored).len(), 1);
+    assert_eq!((m.settings().fade_ms, m.settings().cg_fade_ms), (500, 200));
+    m.set_settings(m.settings()).unwrap();
+    assert_eq!(m.state().alerts, []);
 }
