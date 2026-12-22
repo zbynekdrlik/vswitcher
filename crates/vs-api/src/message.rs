@@ -20,7 +20,7 @@ pub enum ClientMessage {
     },
 }
 
-/// What the mixer sends over the WebSocket.
+/// What vswitcher sends over the WebSocket.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum ServerMessage {
@@ -43,7 +43,7 @@ pub enum ServerMessage {
     Alive {
         rev: u64,
     },
-    /// Something a newer mixer knows and this version of the types does not.
+    /// Something a newer vswitcher knows and this version of the types does not.
     #[serde(other)]
     #[schemars(skip)]
     Unknown,

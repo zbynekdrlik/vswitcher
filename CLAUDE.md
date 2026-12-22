@@ -1,6 +1,6 @@
 # vswitcher
 
-Our own vision mixer. It replaces OBS on the strih, the box that cuts the cameras (owner, 22.12.2026, zbynekdrlik/airuleset#1508). Until the takeover the `obs` project keeps the strih running.
+Our own application that cuts the cameras. It replaces OBS on the strih, the box that cuts the cameras (owner, 22.12.2026, zbynekdrlik/airuleset#1508). Until the takeover the `obs` project keeps the strih running.
 
 ## The code
 
@@ -9,8 +9,8 @@ A Rust workspace, version in the root `Cargo.toml` (`dev` must be above `main`).
 | Crate | What |
 |---|---|
 | `vs-api` | The types of the API: state, commands, messages. The JSON is a promise to other projects; v1 only grows |
-| `vs-core` | The mixing logic: `Mixer` takes commands and frame numbers. No clock, network or pictures |
-| `vs-server` | HTTP, WebSocket and their description, on port 8780. Reaches the mixer only through `Link` |
+| `vs-core` | The mixing logic: `Switcher` takes commands and frame numbers. No clock, network or pictures |
+| `vs-server` | HTTP, WebSocket and their description, on port 8780. Reaches vswitcher only through `Link` |
 | `vs-sim` | `vswitcher-sim`: the server and the logic with pretended cameras |
 
 - The approved design is one text: https://github.com/zbynekdrlik/vswitcher/issues/1#issuecomment-7948240179. The API's ideas: `docs/API.md`.

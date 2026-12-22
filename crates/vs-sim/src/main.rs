@@ -10,7 +10,7 @@ use tracing::info;
 use tracing_subscriber::EnvFilter;
 use vs_server::Identity;
 
-/// The vision mixer without pictures: its real API and mixing logic, for making clients.
+/// vswitcher without pictures: its real API and mixing logic, for making clients.
 #[derive(Parser)]
 #[command(version)]
 struct Args {

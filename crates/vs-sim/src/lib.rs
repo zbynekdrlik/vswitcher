@@ -1,4 +1,4 @@
-//! A mixer without pictures: the real server and the real mixing logic, and sources that only
+//! A vswitcher without pictures: the real server and the real mixing logic, and sources that only
 //! pretend. The Companion module and the other clients are made against it.
 
 mod control;

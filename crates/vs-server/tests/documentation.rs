@@ -78,7 +78,7 @@ async fn the_server_describes_itself() {
     let (_, api) = s.get("/openapi.json").await;
     assert_eq!(api["info"]["title"], "vswitcher");
     assert_eq!(api["info"]["version"], "9.8.7");
-    let summary = "Controls and reads the vision mixer on the strih";
+    let summary = "Controls and reads vswitcher on the strih";
     assert_eq!(api["info"]["summary"], summary);
 
     let at = |method: &str, path: &str, rest: &str| {

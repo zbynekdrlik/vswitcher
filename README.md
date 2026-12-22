@@ -1,2 +1,2 @@
 # vswitcher
-Our own vision mixer: replaces OBS on the strih boxes
+Our own application that cuts the cameras: replaces OBS on the strih boxes

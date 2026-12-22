@@ -1,4 +1,4 @@
-//! The simulator keeps the time of a real mixer. The clock of these tests is pretended too, so
+//! The simulator keeps the time of a real vswitcher. The clock of these tests is pretended too, so
 //! they measure exactly and take no time.
 
 use std::time::Duration;
@@ -72,7 +72,7 @@ async fn a_command_nobody_waits_for_any_more_is_not_done() {
         duration_ms: None,
     });
     let asked = simulator.link.command(cut);
-    // The request is sent, but its sender goes away before the mixer takes it.
+    // The request is sent, but its sender goes away before vswitcher takes it.
     assert!(asked.now_or_never().is_none());
     let after = simulator.link.watch().await.unwrap().state;
     assert_eq!(after, before);
@@ -83,11 +83,11 @@ async fn a_disk_that_hangs_does_not_hold_a_cut() {
     let dir = std::env::temp_dir().join(format!("vs-sim-hang-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     // Opening a pipe for writing waits until somebody reads it.
-    let pipe = dir.join("mixer.new");
+    let pipe = dir.join("vswitcher.new");
     let made = std::process::Command::new("mkfifo").arg(&pipe).status();
     assert!(made.unwrap().success());
 
-    let simulator = start(strih("test"), Some(dir.join("mixer.json")))
+    let simulator = start(strih("test"), Some(dir.join("vswitcher.json")))
         .await
         .unwrap();
     let link = simulator.link.clone();

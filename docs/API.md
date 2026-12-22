@@ -1,8 +1,8 @@
 # vswitcher API v1
 
-For everything that controls or reads the mixer: the Companion module (made by the owner), tally, shading, autofocus, dcontroller, presenter, the release test. Nothing in it comes from obs-websocket.
+For everything that controls or reads vswitcher: the Companion module (made by the owner), tally, shading, autofocus, dcontroller, presenter, the release test. Nothing in it comes from obs-websocket.
 
-The exact description is made from the code and served by the mixer itself: a page to read at `/api/v1/docs`, OpenAPI at `/api/v1/openapi.json`, and JSON Schema of the WebSocket messages at `/api/v1/messages.json`. This file explains the ideas. A test (`crates/vs-server/tests/documentation.rs`) sends the requests below to a real server and reads the other examples with its types, so they are true.
+The exact description is made from the code and served by vswitcher itself: a page to read at `/api/v1/docs`, OpenAPI at `/api/v1/openapi.json`, and JSON Schema of the WebSocket messages at `/api/v1/messages.json`. This file explains the ideas. A test (`crates/vs-server/tests/documentation.rs`) sends the requests below to a real server and reads the other examples with its types, so they are true.
 
 ## Basics
 
@@ -86,8 +86,8 @@ The answer is one of:
 { "ok": false, "error": { "code": "unknown_source", "message": "no source 'cam9'" } }
 ```
 
-- `ok` means the mixer has done it, not only received it. For a fade it means the fade has started; its end comes as a change of state.
-- HTTP uses 200, 400 (wrong request), 403 (a web page from another machine), 404 (no such source or address), 409 (not possible now), 500 (the change is in use, but could not be stored on disk) and 503 (the mixer does not answer). The mixer leaves out a command it was too late for, so after 503 it can be sent again.
+- `ok` means vswitcher has done it, not only received it. For a fade it means the fade has started; its end comes as a change of state.
+- HTTP uses 200, 400 (wrong request), 403 (a web page from another machine), 404 (no such source or address), 409 (not possible now), 500 (the change is in use, but could not be stored on disk) and 503 (vswitcher does not answer). vswitcher leaves out a command it was too late for, so after 503 it can be sent again.
 - A second fade during a fade is refused with `transition_active`. A cut during a fade ends it at once.
 - A source without a picture can be put on air, also a camera into Moderatori that is on air; the answer then carries the warning.
 - CG asked for again while it still fades goes on; with a `fadeMs` it goes on with that length, so `"fadeMs":0` takes it off at once.
@@ -122,6 +122,6 @@ server: { "type": "alive", "rev": 1844 }
 
 ## Simulator
 
-`vswitcher-sim` is the real server and the real mixing logic without pictures, so a client can be made before the mixer runs on a strih. Its cameras, CG and recording only pretend. It can lose a camera on request, at an address outside the API:
+`vswitcher-sim` is the real server and the real mixing logic without pictures, so a client can be made before vswitcher runs on a strih. Its cameras, CG and recording only pretend. It can lose a camera on request, at an address outside the API:
 
 `PUT /sim/sources/cam6/signal` with `{"signal":"lost"}`, and `{"signal":"ok"}` to get it back.

@@ -12,7 +12,7 @@ use crate::store::Stored;
 const PROGRAM: &str = "program";
 const MAX_NAME: usize = 64;
 
-/// A source the mixer knows from its start.
+/// A source vswitcher knows from its start.
 #[derive(Clone, Debug)]
 pub struct SourceDef {
     pub id: SourceId,
@@ -30,7 +30,7 @@ impl SourceDef {
     }
 }
 
-/// What the mixer starts with.
+/// What vswitcher starts with.
 #[derive(Clone, Debug)]
 pub struct Setup {
     pub box_name: String,
@@ -82,7 +82,7 @@ pub enum CommandError {
     },
     #[error("a fade is running; a cut ends it")]
     TransitionActive,
-    #[error("the mixer has no such {0}")]
+    #[error("vswitcher has no such {0}")]
     NotFound(&'static str),
     #[error("{0}")]
     BadValue(String),
@@ -113,8 +113,8 @@ struct Entry {
     signal: Signal,
 }
 
-/// The mixer: what is in program and preview, which layers lie over it, who is seen.
-pub struct Mixer {
+/// The switcher: what is in program and preview, which layers lie over it, who is seen.
+pub struct Switcher {
     box_name: String,
     version: String,
     rate: u32,
@@ -143,9 +143,9 @@ pub struct Mixer {
     known: Map<String, Value>,
 }
 
-impl Mixer {
+impl Switcher {
     pub fn new(setup: Setup) -> Result<Self, CommandError> {
-        let mut mixer = Self {
+        let mut switcher = Self {
             box_name: setup.box_name,
             version: setup.version,
             rate: setup.rate,
@@ -176,19 +176,19 @@ impl Mixer {
             rev: 0,
             known: Map::new(),
         };
-        mixer.find(&mixer.program)?;
-        mixer.find(&mixer.preview)?;
-        mixer.camera(&mixer.moderatori)?;
-        mixer.check_grading(&mixer.grading)?;
-        for layout in mixer.views.values() {
-            mixer.check_layout(layout)?;
+        switcher.find(&switcher.program)?;
+        switcher.find(&switcher.preview)?;
+        switcher.camera(&switcher.moderatori)?;
+        switcher.check_grading(&switcher.grading)?;
+        for layout in switcher.views.values() {
+            switcher.check_layout(layout)?;
         }
-        mixer.known = parts(&mixer.state());
-        Ok(mixer)
+        switcher.known = parts(&switcher.state());
+        Ok(switcher)
     }
 
     /// Takes over what was stored before the last stop. What does not fit any more, for example the
-    /// name of a source that is gone, is left out and returned: a mixer must start.
+    /// name of a source that is gone, is left out and returned: a vswitcher must start.
     pub fn restore(&mut self, stored: Stored) -> Vec<CommandError> {
         let mut left_out = Vec::new();
         let Settings {
@@ -288,7 +288,7 @@ impl Mixer {
 
     /// Moves to a frame of the grid. A fade that has reached its end stops here.
     pub fn step(&mut self, frame: u64) -> Option<Change> {
-        // Between two commands only a fade changes the state, so an idle mixer costs nothing.
+        // Between two commands only a fade changes the state, so an idle vswitcher costs nothing.
         let moves =
             |l: &Layer| matches!(l.phase(self.frame), CgPhase::FadingIn | CgPhase::FadingOut);
         let moving = self.fade.is_some() || self.cg.values().any(moves);

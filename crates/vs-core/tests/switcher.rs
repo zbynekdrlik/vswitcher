@@ -33,8 +33,8 @@ fn setup() -> Setup {
     }
 }
 
-fn mixer() -> Mixer {
-    let mut m = Mixer::new(setup()).unwrap();
+fn switcher() -> Switcher {
+    let mut m = Switcher::new(setup()).unwrap();
     for n in 1..=7 {
         m.set_signal(&SourceId::new(format!("cam{n}")), Signal::Ok)
             .unwrap();
@@ -49,12 +49,12 @@ fn at(frame: u64) -> Now {
     Now { frame, clock }
 }
 
-fn send(m: &mut Mixer, frame: u64, name: &str, args: serde_json::Value) -> Applied {
+fn send(m: &mut Switcher, frame: u64, name: &str, args: serde_json::Value) -> Applied {
     try_send(m, frame, name, args).unwrap()
 }
 
 fn try_send(
-    m: &mut Mixer,
+    m: &mut Switcher,
     frame: u64,
     name: &str,
     args: serde_json::Value,
@@ -63,7 +63,7 @@ fn try_send(
     m.apply(command, &at(frame))
 }
 
-fn on_air(m: &Mixer) -> (String, String) {
+fn on_air(m: &Switcher) -> (String, String) {
     let s = m.state();
     (s.program.0, s.preview.0)
 }
@@ -78,7 +78,7 @@ fn pair(program: &str, preview: &str) -> (String, String) {
 
 #[test]
 fn a_cut_swaps_program_and_preview() {
-    let mut m = mixer();
+    let mut m = switcher();
     send(&mut m, 1, "take", json!({"kind": "cut"}));
     assert_eq!(on_air(&m), pair("cam2", "cam5"));
     let t = m.state().transition;
@@ -89,7 +89,7 @@ fn a_cut_swaps_program_and_preview() {
 
 #[test]
 fn a_fade_lasts_exactly_its_frames() {
-    let mut m = mixer();
+    let mut m = switcher();
     send(&mut m, 100, "take", json!({"kind": "fade"}));
     assert_eq!(on_air(&m), pair("cam2", "cam5"));
     let t = m.state().transition;
@@ -109,7 +109,7 @@ fn a_fade_lasts_exactly_its_frames() {
 
 #[test]
 fn a_fade_takes_the_length_it_is_given() {
-    let mut m = mixer();
+    let mut m = switcher();
     send(
         &mut m,
         0,
@@ -125,7 +125,7 @@ fn a_fade_takes_the_length_it_is_given() {
 
 #[test]
 fn a_fade_of_no_length_is_a_cut() {
-    let mut m = mixer();
+    let mut m = switcher();
     send(&mut m, 1, "take", json!({"kind": "fade", "durationMs": 0}));
     assert_eq!(on_air(&m), pair("cam2", "cam5"));
     let t = m.state().transition;
@@ -134,7 +134,7 @@ fn a_fade_of_no_length_is_a_cut() {
 
 #[test]
 fn a_second_fade_waits_and_a_cut_ends_the_first() {
-    let mut m = mixer();
+    let mut m = switcher();
     send(&mut m, 1, "take", json!({"kind": "fade"}));
     for (name, args) in [
         ("take", json!({"kind": "fade"})),
@@ -156,7 +156,7 @@ fn a_second_fade_waits_and_a_cut_ends_the_first() {
 
 #[test]
 fn a_cut_straight_to_program_works_during_a_fade() {
-    let mut m = mixer();
+    let mut m = switcher();
     send(&mut m, 1, "take", json!({"kind": "fade"}));
     send(
         &mut m,
@@ -171,7 +171,7 @@ fn a_cut_straight_to_program_works_during_a_fade() {
 
 #[test]
 fn a_preview_chosen_during_a_fade_stays() {
-    let mut m = mixer();
+    let mut m = switcher();
     send(&mut m, 1, "take", json!({"kind": "fade"}));
     send(&mut m, 5, "preview", json!({"source": "cam7"}));
     m.step(50);
@@ -180,7 +180,7 @@ fn a_preview_chosen_during_a_fade_stays() {
 
 #[test]
 fn straight_to_program_can_fade() {
-    let mut m = mixer();
+    let mut m = switcher();
     send(
         &mut m,
         1,
@@ -193,7 +193,7 @@ fn straight_to_program_can_fade() {
 
 #[test]
 fn the_same_command_twice_does_no_harm() {
-    let mut m = mixer();
+    let mut m = switcher();
     let args = json!({"source": "cam1", "kind": "cut"});
     let first = send(&mut m, 1, "program", args.clone());
     let second = send(&mut m, 2, "program", args);
@@ -204,7 +204,7 @@ fn the_same_command_twice_does_no_harm() {
 
 #[test]
 fn moderatori_counts_as_the_camera_in_it() {
-    let mut m = mixer();
+    let mut m = switcher();
     send(&mut m, 1, "preview", json!({"source": "moderatori"}));
     assert_eq!(ids(&m.state().tally.preview), ["cam3"]);
     send(&mut m, 2, "take", json!({"kind": "cut"}));
@@ -215,7 +215,7 @@ fn moderatori_counts_as_the_camera_in_it() {
 
 #[test]
 fn the_same_camera_twice_in_a_fade_is_listed_once() {
-    let mut m = mixer();
+    let mut m = switcher();
     send(
         &mut m,
         1,
@@ -234,7 +234,7 @@ fn the_same_camera_twice_in_a_fade_is_listed_once() {
 
 #[test]
 fn a_page_lights_no_lamp() {
-    let mut m = mixer();
+    let mut m = switcher();
     send(
         &mut m,
         1,
@@ -244,13 +244,13 @@ fn a_page_lights_no_lamp() {
     assert!(m.state().tally.program.is_empty());
 }
 
-fn cg(m: &Mixer, layer: CgLayer) -> CgPhase {
+fn cg(m: &Switcher, layer: CgLayer) -> CgPhase {
     m.state().cg[&layer].state
 }
 
 #[test]
 fn cg_layers_fade_on_their_own() {
-    let mut m = mixer();
+    let mut m = switcher();
     send(&mut m, 10, "cg", json!({"layer": "presenter", "on": true}));
     assert_eq!(cg(&m, CgLayer::Presenter), CgPhase::FadingIn);
     assert_eq!(cg(&m, CgLayer::SpProgram), CgPhase::Off);
@@ -272,7 +272,7 @@ fn cg_layers_fade_on_their_own() {
 
 #[test]
 fn cg_turned_round_goes_back_from_where_it_is() {
-    let mut m = mixer();
+    let mut m = switcher();
     let toggle = json!({"layer": "presenter", "on": "toggle"});
     send(&mut m, 100, "cg", toggle.clone());
     // After 5 of 15 frames a third is seen, so going back takes 5 frames.
@@ -286,7 +286,7 @@ fn cg_turned_round_goes_back_from_where_it_is() {
 
 #[test]
 fn asking_twice_for_cg_does_not_start_the_fade_again() {
-    let mut m = mixer();
+    let mut m = switcher();
     let on = json!({"layer": "presenter", "on": true});
     send(&mut m, 100, "cg", on.clone());
     send(&mut m, 110, "cg", on);
@@ -296,7 +296,7 @@ fn asking_twice_for_cg_does_not_start_the_fade_again() {
 
 #[test]
 fn a_running_cg_fade_can_be_cut_short() {
-    let mut m = mixer();
+    let mut m = switcher();
     let slowly = |on: bool| json!({"layer": "presenter", "on": on, "fadeMs": 10_000});
     let at_once = |on: bool| json!({"layer": "presenter", "on": on, "fadeMs": 0});
     send(&mut m, 100, "cg", slowly(true));
@@ -309,7 +309,7 @@ fn a_running_cg_fade_can_be_cut_short() {
 
 #[test]
 fn the_same_cg_fade_asked_twice_ends_at_the_same_frame() {
-    let mut m = mixer();
+    let mut m = switcher();
     let on = json!({"layer": "presenter", "on": true, "fadeMs": 1000});
     send(&mut m, 100, "cg", on.clone());
     send(&mut m, 110, "cg", on);
@@ -321,11 +321,11 @@ fn the_same_cg_fade_asked_twice_ends_at_the_same_frame() {
 
 #[test]
 fn the_state_says_the_length_of_the_running_fade() {
-    let mut m = mixer();
+    let mut m = switcher();
     let mut s = m.settings();
     (s.fade_ms, s.cg_fade_ms) = (700, 300);
     m.set_settings(s).unwrap();
-    let lengths = |m: &Mixer| {
+    let lengths = |m: &Switcher| {
         let s = m.state();
         let cg = CgLayer::ALL.map(|l| s.cg[&l].fade_ms);
         (s.transition.duration_ms, cg)
@@ -353,7 +353,7 @@ fn the_state_says_the_length_of_the_running_fade() {
 
 #[test]
 fn two_recordings_in_one_second_have_two_files() {
-    let mut m = mixer();
+    let mut m = switcher();
     let mut files = Vec::new();
     for frame in 0..3 {
         let a = send(&mut m, frame, "recording", json!({"active": true}));
@@ -383,7 +383,7 @@ fn two_recordings_in_one_second_have_two_files() {
 
 #[test]
 fn recording_has_a_start_and_a_file() {
-    let mut m = mixer();
+    let mut m = switcher();
     let a = send(&mut m, 1, "recording", json!({"active": true}));
     let file = "2026-12-22_10-00-05.mkv".to_string();
     assert_eq!(a.effects, [Effect::StartRecording { file: file.clone() }]);
@@ -407,7 +407,7 @@ fn recording_has_a_start_and_a_file() {
 
 #[test]
 fn crew_and_grading_change() {
-    let mut m = mixer();
+    let mut m = switcher();
     send(&mut m, 1, "crew", json!({"cam4": true}));
     assert!(m.state().crew.cam4);
     send(&mut m, 2, "grading", json!({"source": "program"}));
@@ -418,7 +418,7 @@ fn crew_and_grading_change() {
 
 #[test]
 fn only_a_page_can_be_loaded_again() {
-    let mut m = mixer();
+    let mut m = switcher();
     let a = send(&mut m, 1, "reload", json!({"source": "bible"}));
     assert_eq!(a.effects, [Effect::ReloadPage("bible".into())]);
     let e = try_send(&mut m, 2, "reload", json!({"source": "cam1"})).unwrap_err();
@@ -427,7 +427,7 @@ fn only_a_page_can_be_loaded_again() {
 
 #[test]
 fn wrong_requests_change_nothing() {
-    let mut m = mixer();
+    let mut m = switcher();
     let before = m.state();
     let cases = [
         (
@@ -488,7 +488,7 @@ fn wrong_requests_change_nothing() {
 
 #[test]
 fn a_source_without_a_picture_goes_on_air_with_a_warning() {
-    let mut m = mixer();
+    let mut m = switcher();
     m.set_signal(&"cam2".into(), Signal::Lost).unwrap();
     let a = send(&mut m, 1, "take", json!({"kind": "cut"}));
     assert_eq!(a.done.warning, Some(Warning::NoSignal));
@@ -507,7 +507,7 @@ fn a_source_without_a_picture_goes_on_air_with_a_warning() {
 
 #[test]
 fn a_dead_camera_put_into_moderatori_on_air_comes_with_a_warning() {
-    let mut m = mixer();
+    let mut m = switcher();
     m.set_signal(&"cam6".into(), Signal::Lost).unwrap();
     let dead = json!({"camera": "cam6"});
     let a = send(&mut m, 1, "moderatori", dead.clone());
@@ -521,7 +521,7 @@ fn a_dead_camera_put_into_moderatori_on_air_comes_with_a_warning() {
 
 #[test]
 fn alerts_name_the_source_and_go_away() {
-    let mut m = Mixer::new(setup()).unwrap();
+    let mut m = Switcher::new(setup()).unwrap();
     assert!(m.state().alerts.is_empty(), "nothing connected, no alert");
     m.set_signal(&"cam6".into(), Signal::Ok).unwrap();
     m.set_signal(&"cam6".into(), Signal::Lost).unwrap();
@@ -544,8 +544,8 @@ fn alerts_name_the_source_and_go_away() {
 
 #[test]
 fn a_composition_has_the_signal_of_its_camera() {
-    let mut m = mixer();
-    let signal = |m: &Mixer| {
+    let mut m = switcher();
+    let signal = |m: &Switcher| {
         let s = m.state().sources;
         s.iter()
             .find(|s| s.id.as_str() == "moderatori")
@@ -562,7 +562,7 @@ fn a_composition_has_the_signal_of_its_camera() {
 
 #[test]
 fn changes_rebuild_the_state_and_are_numbered_without_a_gap() {
-    let mut m = mixer();
+    let mut m = switcher();
     let mut client = serde_json::to_value(m.state()).unwrap();
     let mut rev = m.state().rev;
     let mut take_in = |change: Option<Change>| {
@@ -587,7 +587,7 @@ fn changes_rebuild_the_state_and_are_numbered_without_a_gap() {
 
 #[test]
 fn a_frame_number_from_the_past_does_not_turn_time_back() {
-    let mut m = mixer();
+    let mut m = switcher();
     send(&mut m, 100, "take", json!({"kind": "fade"}));
     m.step(115);
     m.step(105);
@@ -602,7 +602,7 @@ fn a_frame_number_from_the_past_does_not_turn_time_back() {
 
 #[test]
 fn settings_change_names_and_lengths() {
-    let mut m = mixer();
+    let mut m = switcher();
     let mut s = m.settings();
     assert_eq!(s.names.len(), 11);
     s.names.retain(|n| n.id.as_str() == "cam1");
@@ -625,7 +625,7 @@ fn settings_change_names_and_lengths() {
 
 #[test]
 fn wrong_settings_are_refused() {
-    let mut m = mixer();
+    let mut m = switcher();
     let good = m.settings();
     let mut unknown = good.clone();
     unknown.names[0].id = "cam9".into();
@@ -645,7 +645,7 @@ fn wrong_settings_are_refused() {
 
 #[test]
 fn layouts_start_as_agreed_with_the_owner() {
-    let v = mixer().state().views;
+    let v = switcher().state().views;
     let grid = &v[&ViewId::Multiview].areas[2];
     let shown: Vec<Option<&str>> = grid
         .fields
@@ -666,7 +666,7 @@ fn layouts_start_as_agreed_with_the_owner() {
 
 #[test]
 fn a_layout_can_be_split_again() {
-    let mut m = mixer();
+    let mut m = switcher();
     let mut l = m.state().views[&ViewId::Shading].clone();
     let a = &mut l.areas[2];
     (a.cols, a.rows) = (1, 1);
@@ -682,7 +682,7 @@ fn a_layout_can_be_split_again() {
 
 #[test]
 fn a_wrong_layout_says_what_is_wrong() {
-    let mut m = mixer();
+    let mut m = switcher();
     let good = m.state().views[&ViewId::Shading].clone();
     let mut check = |change: fn(&mut Layout), text: &str| {
         let mut l = good.clone();
@@ -719,7 +719,7 @@ fn a_wrong_layout_says_what_is_wrong() {
 
 #[test]
 fn a_layout_may_have_256_fields() {
-    let mut m = mixer();
+    let mut m = switcher();
     let mut l = m.state().views[&ViewId::Shading].clone();
     l.areas = vec![l.areas[0].clone(); 256];
     m.set_view(ViewId::Shading, l.clone()).unwrap();
@@ -728,7 +728,7 @@ fn a_layout_may_have_256_fields() {
 }
 
 #[test]
-fn a_mixer_does_not_start_with_an_unknown_source() {
+fn a_vswitcher_does_not_start_with_an_unknown_source() {
     let wrong: [fn(&mut Setup); 4] = [
         |s| s.program = "cam9".into(),
         |s| s.preview = "cam9".into(),
@@ -738,6 +738,6 @@ fn a_mixer_does_not_start_with_an_unknown_source() {
     for change in wrong {
         let mut s = setup();
         change(&mut s);
-        assert!(Mixer::new(s).is_err());
+        assert!(Switcher::new(s).is_err());
     }
 }

@@ -198,7 +198,7 @@ async fn a_web_page_from_elsewhere_is_refused() {
 }
 
 #[tokio::test]
-async fn a_client_of_a_dead_mixer_is_let_go() {
+async fn a_client_of_a_dead_vswitcher_is_let_go() {
     let (link, requests) = Link::new();
     drop(requests);
     let mut c = Client::connect(listen(link).await).await;

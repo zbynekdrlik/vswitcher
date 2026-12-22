@@ -1,4 +1,4 @@
-//! The API over real HTTP, with a real mixer behind it.
+//! The API over real HTTP, with a real vswitcher behind it.
 
 mod common;
 
@@ -278,7 +278,7 @@ async fn status_says_the_version_and_the_time_it_runs() {
 }
 
 #[tokio::test]
-async fn a_mixer_that_is_gone_gives_503() {
+async fn a_vswitcher_that_is_gone_gives_503() {
     let (link, requests) = Link::new();
     drop(requests);
     let address = listen(link).await;
@@ -295,11 +295,11 @@ async fn a_mixer_that_is_gone_gives_503() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_mixer_that_hangs_is_given_up() {
+async fn a_vswitcher_that_hangs_is_given_up() {
     let (link, mut requests) = Link::new();
     let ask = |link: Link| tokio::spawn(async move { link.settings().await });
     let failed = ask(link.clone()).await.unwrap().unwrap_err();
-    assert_eq!(failed.error.message, "the mixer does not answer");
+    assert_eq!(failed.error.message, "vswitcher does not answer");
     let waiting = ask(link);
     assert!(requests.recv().await.unwrap().is_abandoned());
     assert!(!requests.recv().await.unwrap().is_abandoned());

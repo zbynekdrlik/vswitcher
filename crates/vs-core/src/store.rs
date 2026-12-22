@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use vs_api::{Layout, Settings, ViewId};
 
-/// What the mixer keeps on disk between two starts.
+/// What vswitcher keeps on disk between two starts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stored {
     pub settings: Settings,

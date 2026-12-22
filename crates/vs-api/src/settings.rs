@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::SourceId;
 
-/// What stays the same between two starts of the mixer.
+/// What stays the same between two starts of vswitcher.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {

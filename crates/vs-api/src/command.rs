@@ -3,10 +3,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{CgLayer, SourceId, TransitionKind};
 
-/// The longest fade the mixer accepts.
+/// The longest fade vswitcher accepts.
 pub const MAX_FADE_MS: u32 = 10_000;
 
-/// Everything a client can ask the mixer for. Over HTTP each command has its own address with the
+/// Everything a client can ask vswitcher for. Over HTTP each command has its own address with the
 /// same arguments as its body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "name", content = "args", rename_all = "kebab-case")]
@@ -136,7 +136,7 @@ pub enum Outcome {
     Failed(Failed),
 }
 
-/// The mixer has done it. A fade has started; its end comes as a change of state.
+/// vswitcher has done it. A fade has started; its end comes as a change of state.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Done {
     /// Always `true`.
@@ -152,7 +152,7 @@ pub struct Done {
 pub enum Warning {
     /// The source is in program now, but it has no picture.
     NoSignal,
-    /// Something a newer mixer knows and this version of the types does not.
+    /// Something a newer vswitcher knows and this version of the types does not.
     #[serde(other)]
     #[schemars(skip)]
     Unknown,
@@ -194,7 +194,7 @@ pub enum ErrorCode {
     UnknownSource,
     /// The source exists, but this command needs another kind of source.
     WrongKind,
-    /// A web page from another machine may not use the mixer from a browser.
+    /// A web page from another machine may not use vswitcher from a browser.
     ForeignPage,
     /// Nothing is at this address: no such command, layout or CG layer.
     NotFound,
@@ -202,9 +202,9 @@ pub enum ErrorCode {
     TransitionActive,
     /// The change is in use, but it could not be written to disk and will be gone after a restart.
     NotStored,
-    /// The mixer does not answer.
+    /// vswitcher does not answer.
     Unavailable,
-    /// Something a newer mixer knows and this version of the types does not.
+    /// Something a newer vswitcher knows and this version of the types does not.
     #[serde(other)]
     #[schemars(skip)]
     Unknown,

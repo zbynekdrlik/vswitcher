@@ -42,7 +42,7 @@ impl From<&Simulator> for Control {
     }
 }
 
-/// What only the simulator has, apart from the API of the mixer.
+/// What only the simulator has, apart from the API of vswitcher.
 pub fn router(control: Control) -> Router {
     Router::new()
         .route("/sim/sources/{id}/signal", put(set_signal))

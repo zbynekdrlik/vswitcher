@@ -1,7 +1,7 @@
-//! The door to the mixer for everybody else: HTTP, WebSocket and the description of both.
+//! The door to vswitcher for everybody else: HTTP, WebSocket and the description of both.
 //!
 //! The server owns nothing of the state. It passes requests through a [`Link`] to whoever owns
-//! the mixer: the simulator now, the engine later.
+//! vswitcher: the simulator now, the engine later.
 
 mod docs;
 mod http;

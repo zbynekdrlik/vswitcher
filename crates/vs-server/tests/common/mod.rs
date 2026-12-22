@@ -1,4 +1,4 @@
-//! A real server with a real mixer behind it, and clients that talk to it over the network.
+//! A real server with a real vswitcher behind it, and clients that talk to it over the network.
 
 #![allow(dead_code, reason = "each test file uses a part of this")]
 

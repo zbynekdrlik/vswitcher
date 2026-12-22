@@ -36,7 +36,7 @@ impl fmt::Display for SourceId {
     }
 }
 
-/// The whole state of the mixer.
+/// The whole state of vswitcher.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct State {
@@ -44,7 +44,7 @@ pub struct State {
     pub api: u32,
     /// The version of the program.
     pub version: String,
-    /// The box the mixer runs on, for example `strih-snv`.
+    /// The box vswitcher runs on, for example `strih-snv`.
     #[serde(rename = "box")]
     pub box_name: String,
     /// Grows by one with every change.
@@ -87,7 +87,7 @@ pub struct Transition {
 pub enum TransitionKind {
     Cut,
     Fade,
-    /// Something a newer mixer knows and this version of the types does not.
+    /// Something a newer vswitcher knows and this version of the types does not.
     #[serde(other)]
     #[schemars(skip)]
     Unknown,
@@ -111,7 +111,7 @@ pub enum CgLayer {
     Presenter,
     /// The NDI picture of Resolume.
     SpProgram,
-    /// Something a newer mixer knows and this version of the types does not.
+    /// Something a newer vswitcher knows and this version of the types does not.
     #[serde(other)]
     #[schemars(skip)]
     Unknown,
@@ -136,7 +136,7 @@ pub enum CgPhase {
     FadingIn,
     On,
     FadingOut,
-    /// Something a newer mixer knows and this version of the types does not.
+    /// Something a newer vswitcher knows and this version of the types does not.
     #[serde(other)]
     #[schemars(skip)]
     Unknown,
@@ -189,7 +189,7 @@ pub enum SourceKind {
     Composition,
     /// A web page.
     Page,
-    /// Something a newer mixer knows and this version of the types does not.
+    /// Something a newer vswitcher knows and this version of the types does not.
     #[serde(other)]
     #[schemars(skip)]
     Unknown,
@@ -203,9 +203,9 @@ pub enum Signal {
     Late,
     /// Pictures came and stopped.
     Lost,
-    /// Nothing has come since the mixer started, so the source is not connected.
+    /// Nothing has come since vswitcher started, so the source is not connected.
     Off,
-    /// Something a newer mixer knows and this version of the types does not.
+    /// Something a newer vswitcher knows and this version of the types does not.
     #[serde(other)]
     #[schemars(skip)]
     Unknown,
@@ -228,7 +228,7 @@ pub enum AlertCode {
     SourceLate,
     /// A part of the stored settings could not be used. It ends when they are set again.
     SettingsIncomplete,
-    /// Something a newer mixer knows and this version of the types does not.
+    /// Something a newer vswitcher knows and this version of the types does not.
     #[serde(other)]
     #[schemars(skip)]
     Unknown,
