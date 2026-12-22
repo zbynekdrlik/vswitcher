@@ -7,6 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use camera_box_jxs::jxs_recv::ReceiverConfig;
+use camera_box_jxs::jxs_send::JxsHandoff;
 use svt_jpegxs_sys::YuvPlanes;
 use vs_api::Signal;
 use vs_engine::{Camera, Refused, Slot, Ticks};
@@ -102,4 +103,49 @@ fn a_camera_stops_soon() {
     let start = Instant::now();
     drop(camera);
     assert!(start.elapsed() < Duration::from_secs(2));
+}
+
+/// Sends the pictures of a camera until `done`.
+fn send_until(sender: &JxsHandoff, mut done: impl FnMut(Slot) -> bool) {
+    let mut ticks = Ticks::new(grid());
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let slot = ticks.wait().slot;
+        send(sender, slot, 128);
+        if done(slot) {
+            return;
+        }
+        assert!(Instant::now() < end, "it did not come");
+    }
+}
+
+#[test]
+fn a_spare_camera_with_another_number_is_taken() {
+    let port = free_port();
+    let keep = |_: &YuvPlanes| Ok(());
+    let camera = Camera::start("cam1", ReceiverConfig::new(port), grid(), keep).unwrap();
+    let works = |slot: Slot| {
+        camera.take(slot.back(DELAY));
+        matches!(camera.signal(), Signal::Ok | Signal::Late)
+    };
+    send_until(&sender(port, 5), works);
+    // The box broke, and this one took its place.
+    let mut ticks = Ticks::new(grid());
+    while works(ticks.wait().slot) {}
+    send_until(&sender(port, 6), works);
+}
+
+#[test]
+fn a_picture_that_breaks_the_receiver_costs_only_a_moment() {
+    let port = free_port();
+    let mut seen = 0;
+    let keep = move |_: &YuvPlanes| {
+        seen += 1;
+        assert_ne!(seen, 5, "this one breaks it");
+        Ok(seen)
+    };
+    let camera = Camera::start("cam1", ReceiverConfig::new(port), grid(), keep).unwrap();
+    send_until(&sender(port, 1), |slot| {
+        camera.take(slot.back(DELAY)).is_some_and(|seen| seen > 10)
+    });
 }

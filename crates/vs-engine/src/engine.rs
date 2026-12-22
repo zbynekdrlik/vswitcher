@@ -4,12 +4,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, ensure};
+use anyhow::{Context, bail, ensure};
 use camera_box_jxs::jxs_recv::ReceiverConfig;
 use camera_box_jxs::jxs_send::LinkConfig;
 use svt_jpegxs_sys::YuvPlanes;
 use tracing::{info, warn};
-use vs_api::{Signal, SourceId};
+use vs_api::{Signal, SourceId, SourceKind};
 use vs_desk::Desk;
 use vs_gpu::{Choice, Error, Kept, Picture, Size};
 use vs_server::Link;
@@ -73,14 +73,18 @@ impl Engine {
         )?;
         let desk = Desk::open(config.setup, config.store)?;
         let sources = desk.switcher().state().sources;
+        for (n, (id, _)) in config.cameras.iter().enumerate() {
+            match sources.iter().find(|source| source.id == *id) {
+                Some(source) if source.kind == SourceKind::Camera => {}
+                _ => bail!("there is no camera {id} among the sources"),
+            }
+            let twice = config.cameras[..n].iter().any(|(other, _)| other == id);
+            ensure!(!twice, "camera {id} is given twice");
+        }
         let cameras = config
             .cameras
             .into_iter()
-            .map(|(id, receiver)| {
-                let known = sources.iter().any(|source| source.id == id);
-                ensure!(known, "camera {id} is not among the sources");
-                Input::start(id, receiver, grid, mixing.shelf())
-            })
+            .map(|(id, receiver)| Input::start(id, receiver, grid, mixing.shelf()))
             .collect::<anyhow::Result<Vec<_>>>()?;
         let output = Output::start(config.program, grid, config.size)?;
         let (link, requests) = Link::new();
@@ -200,6 +204,7 @@ impl Line {
             if let Err(e) = self.program.make(tick.missed, &shown, send) {
                 warn!("there is no program for a slot: {e}");
             }
+            self.program.set_not_sent(self.output.is_lost());
             self.report.slot(tick.missed, started.elapsed());
             if let Some(report) = self.report.due(Instant::now()) {
                 self.log(&report);

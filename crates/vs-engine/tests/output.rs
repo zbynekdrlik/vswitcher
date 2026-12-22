@@ -48,6 +48,7 @@ fn every_picture_is_taken_dropped_or_has_no_link() {
         no_link,
     };
     assert_eq!(output.sent(), sent(1, 0));
+    assert!(!output.is_lost());
     output.send(slot.next(), &wrong);
     output.send(slot.next(), &wrong);
     assert_eq!(output.sent(), sent(1, 2));
@@ -57,6 +58,46 @@ fn every_picture_is_taken_dropped_or_has_no_link() {
     // The stamp is the start of the slot.
     let frame = viewer.poll(LONG).unwrap().expect("no program");
     assert_eq!(frame.timecode_100ns, grid().start_of(first));
+}
+
+#[test]
+fn a_link_that_takes_nothing_is_told_and_started_anew() {
+    let target = free_port();
+    let _viewer = JxsReceiver::bind(ReceiverConfig::new(target)).unwrap();
+    let mut output = Output::start(link(target, 100), grid(), SIZE).unwrap();
+    let bytes = vec![128; SIZE.bytes()];
+    let picture = SIZE.split(&bytes).unwrap();
+    let half = Size {
+        height: HEIGHT / 2,
+        ..SIZE
+    };
+    let wrong = half.split(&bytes[..half.bytes()]).unwrap();
+    let mut slot = grid().slot_at(Ticks::now());
+    let mut send_until_taken = |output: &mut Output| {
+        let taken = output.sent().taken;
+        let end = Instant::now() + LONG;
+        while output.sent().taken == taken {
+            assert!(Instant::now() < end, "{:?}", output.sent());
+            slot = slot.next();
+            output.send(slot, &picture);
+        }
+    };
+    send_until_taken(&mut output);
+    let before = output.sent();
+    // Three seconds, in which no picture is taken.
+    for _ in 0..89 {
+        output.send(Slot(1), &wrong);
+    }
+    assert!(!output.is_lost());
+    output.send(Slot(1), &wrong);
+    assert!(output.is_lost());
+    let now = output.sent();
+    assert_eq!((now.dropped, now.no_link), (90, before.no_link));
+
+    // The next pictures wait for the new link.
+    send_until_taken(&mut output);
+    assert!(!output.is_lost());
+    assert!(output.sent().no_link > before.no_link, "it is the old link");
 }
 
 #[test]

@@ -238,3 +238,24 @@ fn a_clock_set_back_keeps_the_picture_and_goes_on() {
     rig.silent(1);
     assert_eq!(rig.slot(&[]), Some(captured));
 }
+
+#[test]
+fn a_camera_whose_clock_is_set_back_a_little_goes_on() {
+    // Its stamps are then a part of a second old, which alone is no wrong clock.
+    for back in [1, 6, 15, 28] {
+        let mut rig = Rig::new();
+        rig.good(40);
+        let mut last = rig.now - 1 - DELAY;
+        let mut repeated = 0;
+        for _ in 0..40 {
+            let shown = rig.slot(&[rig.now - back]).unwrap();
+            repeated += u64::from(shown == last);
+            last = shown;
+        }
+        assert!(repeated <= 2, "set back by {back}: {repeated} repeated");
+        assert!(
+            last + back + DELAY + 1 >= rig.now,
+            "set back by {back}: {last}"
+        );
+    }
+}

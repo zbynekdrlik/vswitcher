@@ -10,7 +10,6 @@ mod sources;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use jiff::ZonedDateTime;
 use tokio::sync::{broadcast, oneshot};
 use tracing::{error, info, warn};
 use vs_api::{Change, Done, Failed, Outcome, Signal, SourceId};
@@ -80,6 +79,11 @@ impl Desk {
         self.tell(change);
     }
 
+    pub fn set_program_not_sent(&mut self, not_sent: bool) {
+        let change = self.switcher.set_program_not_sent(not_sent);
+        self.tell(change);
+    }
+
     /// Does what the server asks for in the frame that is made now. `act` does the part outside the logic
     /// (never [`Effect::Store`]), and says when that changed the signal of a source at once.
     pub fn serve(
@@ -94,11 +98,12 @@ impl Desk {
         }
         // An answer nobody waits for any more is no failure, so the results of `send` are left.
         match request {
-            Request::Command { command, reply } => {
-                let now = Now {
-                    frame,
-                    clock: ZonedDateTime::now(),
-                };
+            Request::Command {
+                command,
+                clock,
+                reply,
+            } => {
+                let now = Now { frame, clock };
                 let applied = self.switcher.apply(command, &now);
                 self.finish(applied, reply, act);
             }

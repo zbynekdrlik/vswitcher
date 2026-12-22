@@ -68,6 +68,7 @@ fn the_log_says_how_the_cameras_and_the_program_do() {
     // Only a change is told.
     assert_eq!(log.lines_with("cam1: Ok, was Off").len(), 1);
     assert!(log.lines_with("cam2: Off, was").is_empty());
+    assert!(log.lines_with("cam1: no free place").is_empty());
     let program = log.lines_with("program: ").pop().unwrap();
     assert!(program.contains(" 0 made by the processor"), "{program}");
 

@@ -19,6 +19,7 @@ svt-jpegxs-sys.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+tracing-appender.workspace = true
 tracing-subscriber.workspace = true
 vs-api.workspace = true
 vs-core.workspace = true
@@ -29,6 +30,7 @@ vs-server.workspace = true
 [dev-dependencies]
 futures-util.workspace = true
 quinn-udp.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

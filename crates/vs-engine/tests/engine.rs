@@ -194,3 +194,24 @@ fn without_a_card_the_program_goes_on_and_the_operator_knows() {
     let alerts = state(&engine).alerts;
     assert_eq!(alerts[0].code, AlertCode::CardFailed, "{alerts:?}");
 }
+
+#[test]
+fn a_program_that_reaches_nobody_is_an_alert() {
+    let mut config = config(&[free_port()], free_port(), Choice::Software);
+    config.program.target = "no-such-box.invalid:7100".into();
+    let engine = Engine::start(config).unwrap();
+    let end = Instant::now() + LONG;
+    while state(&engine).alerts.first().map(|a| a.code) != Some(AlertCode::ProgramNotSent) {
+        assert!(Instant::now() < end, "{:?}", state(&engine).alerts);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn a_camera_given_twice_is_refused() {
+    let ports = [free_port(), free_port()];
+    let mut config = config(&ports, free_port(), Choice::Software);
+    config.cameras[1].0 = "cam1".into();
+    let error = Engine::start(config).err().unwrap().to_string();
+    assert_eq!(error, "camera cam1 is given twice");
+}

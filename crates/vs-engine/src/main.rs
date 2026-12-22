@@ -118,7 +118,11 @@ impl Args {
 #[tokio::main(worker_threads = 2)]
 async fn main() -> anyhow::Result<()> {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    // A log that nobody reads must not hold up the program: lines are lost instead.
+    let (log, _writes_the_rest_at_the_end) = tracing_appender::non_blocking(std::io::stdout());
     tracing_subscriber::fmt()
+        .with_writer(log)
+        .log_internal_errors(false)
         .with_env_filter(filter)
         .with_ansi(std::io::stdout().is_terminal())
         .init();

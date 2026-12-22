@@ -1,3 +1,4 @@
+use std::io;
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::Duration;
@@ -21,42 +22,63 @@ pub struct Sent {
     pub no_link: u64,
 }
 
+/// So many seconds without a picture taken mean that the program goes nowhere.
+const LOST_S: u64 = 3;
+
 /// The program as JPEG XS. It never waits: the encoder and the network have their own threads.
 pub struct Output {
+    config: LinkConfig,
     grid: Grid,
     size: Size,
     link: Option<JxsHandoff>,
     starting: Receiver<JxsHandoff>,
+    /// Slots since the last picture that was taken.
+    lost: u64,
     sent: Sent,
 }
 
-impl Output {
-    /// Starts the link in the background, again and again until it works: after a start of the whole box
-    /// the name of the target may not be known yet.
-    pub fn start(config: LinkConfig, grid: Grid, size: Size) -> std::io::Result<Self> {
-        let (started, starting) = channel();
-        thread::Builder::new()
-            .name("program-link".into())
-            .spawn(move || {
-                loop {
-                    match JxsSender::start_link(config.clone()) {
-                        Ok(link) => {
-                            info!("the program goes to {}", config.target);
-                            // Nobody waits for the link after a stop.
-                            return drop(started.send(link));
-                        }
-                        Err(e) => warn!("the program does not go to {}: {e}", config.target),
+/// Starts the link in the background, again and again until it works: after a start of the whole box the
+/// name of the target may not be known yet.
+fn start_link(config: LinkConfig) -> io::Result<Receiver<JxsHandoff>> {
+    let (started, starting) = channel();
+    thread::Builder::new()
+        .name("program-link".into())
+        .spawn(move || {
+            loop {
+                match JxsSender::start_link(config.clone()) {
+                    Ok(link) => {
+                        info!("the program goes to {}", config.target);
+                        // Nobody waits for the link after a stop.
+                        return drop(started.send(link));
                     }
-                    thread::sleep(AGAIN);
+                    Err(e) => warn!("the program does not go to {}: {e}", config.target),
                 }
-            })?;
+                thread::sleep(AGAIN);
+            }
+        })?;
+    Ok(starting)
+}
+
+impl Output {
+    pub fn start(config: LinkConfig, grid: Grid, size: Size) -> io::Result<Self> {
         Ok(Self {
+            starting: start_link(config.clone())?,
+            config,
             grid,
             size,
             link: None,
-            starting,
+            lost: 0,
             sent: Sent::default(),
         })
+    }
+
+    /// Whether the program has gone nowhere for some seconds.
+    pub fn is_lost(&self) -> bool {
+        self.lost >= self.limit()
+    }
+
+    fn limit(&self) -> u64 {
+        LOST_S * self.grid.rate()
     }
 
     /// Hands over the program of a slot. Its stamp is the start of the slot.
@@ -64,6 +86,7 @@ impl Output {
         if self.link.is_none() {
             self.link = self.starting.try_recv().ok();
         }
+        self.lost += 1;
         let Some(link) = &self.link else {
             self.sent.no_link += 1;
             return;
@@ -79,8 +102,28 @@ impl Output {
             emit_fps: self.grid.rate() as u32,
         });
         match offered {
-            Offered::Taken => self.sent.taken += 1,
-            Offered::OffGrid | Offered::Busy | Offered::Refused => self.sent.dropped += 1,
+            Offered::Taken => {
+                self.sent.taken += 1;
+                self.lost = 0;
+            }
+            Offered::OffGrid | Offered::Busy | Offered::Refused => {
+                self.sent.dropped += 1;
+                if self.lost.is_multiple_of(self.limit()) {
+                    self.start_again();
+                }
+            }
+        }
+    }
+
+    /// The link takes nothing any more, so a new one takes its place.
+    fn start_again(&mut self) {
+        warn!("the link of the program takes no pictures and starts anew");
+        let old = self.link.take();
+        // Its threads may need a while to end.
+        thread::spawn(move || drop(old));
+        match start_link(self.config.clone()) {
+            Ok(starting) => self.starting = starting,
+            Err(e) => warn!("the link of the program does not start: {e}"),
         }
     }
 

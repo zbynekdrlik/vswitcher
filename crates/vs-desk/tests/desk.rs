@@ -38,7 +38,15 @@ fn set_settings(desk: &mut Desk, settings: Settings) -> Receiver<Outcome> {
 
 fn command(command: Command) -> (Request, Receiver<Outcome>) {
     let (reply, answer) = oneshot::channel();
-    (Request::Command { command, reply }, answer)
+    let clock = "2026-12-20T10:00:00+01:00[Europe/Bratislava]"
+        .parse()
+        .unwrap();
+    let request = Request::Command {
+        command,
+        clock,
+        reply,
+    };
+    (request, answer)
 }
 
 fn cut() -> Command {
@@ -205,4 +213,21 @@ fn a_disk_that_hangs_does_not_hold_a_cut() {
         panic!("a pipe is no disk");
     };
     assert_eq!(failed.error.code, ErrorCode::NotStored);
+}
+
+#[test]
+fn a_recording_starts_when_it_was_asked_for() {
+    let mut desk = desk(None);
+    let (request, answer) = command(Command::Recording(RecordingArgs { active: true }));
+    let mut file = String::new();
+    desk.serve(request, 1, |effect| {
+        if let Effect::StartRecording { file: name } = effect {
+            file = name;
+        }
+        None
+    });
+    done(answer);
+    assert_eq!(file, "2026-12-20_10-00-00.mkv");
+    let since = desk.switcher().state().recording.since;
+    assert_eq!(since.unwrap(), "2026-12-20T10:00:00+01:00");
 }

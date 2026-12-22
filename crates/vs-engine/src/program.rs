@@ -1,12 +1,15 @@
 use tokio::sync::mpsc::Receiver;
-use tracing::{info, warn};
-use vs_api::{Signal, SourceId};
+use tracing::warn;
+use vs_api::{Command, ErrorCode, Failed, Outcome, Signal, SourceId};
 use vs_core::OnAir;
 use vs_desk::Desk;
 use vs_gpu::{Error, Kept, Picture, Plan, Share, Size};
 use vs_server::Request;
 
 use crate::mixing::Mixing;
+
+/// The most requests served in one slot. The others wait for the next one.
+const REQUESTS: usize = 64;
 
 /// What a camera has for the slot that is made now.
 #[derive(Clone, Debug)]
@@ -54,12 +57,11 @@ impl Program {
         send: impl FnOnce(&Picture),
     ) -> Result<(), Error> {
         self.frame += 1 + missed;
-        while let Ok(request) = self.requests.try_recv() {
-            self.desk.serve(request, self.frame, |effect| {
-                // The recorder and the pages come later (#6 and #5).
-                info!("nobody does this yet: {effect:?}");
-                None
-            });
+        for _ in 0..REQUESTS {
+            let Ok(request) = self.requests.try_recv() else {
+                break;
+            };
+            self.serve(request);
         }
         self.desk.step(self.frame);
         for camera in shown {
@@ -81,6 +83,26 @@ impl Program {
         Ok(())
     }
 
+    fn serve(&mut self, request: Request) {
+        let missing = match &request {
+            Request::Command { command, .. } => missing(command),
+            _ => None,
+        };
+        match (request, missing) {
+            (Request::Command { reply, .. }, Some(what)) => {
+                let text = format!("this vswitcher has no {what} yet");
+                // An answer nobody waits for any more is no failure.
+                let _ = reply.send(Outcome::Failed(Failed::new(ErrorCode::Unavailable, text)));
+            }
+            (request, _) => self.desk.serve(request, self.frame, |_| None),
+        }
+    }
+
+    /// Whether the program goes nowhere, for the alerts.
+    pub fn set_not_sent(&mut self, not_sent: bool) {
+        self.desk.set_program_not_sent(not_sent);
+    }
+
     fn tell_about_the_card(&mut self) {
         self.desk.set_card_failed(!self.mixing.has_card());
     }
@@ -95,6 +117,17 @@ impl Program {
                 self.mixing.shelf().keep(&black)
             }
         }
+    }
+}
+
+/// What a command needs that the engine does not have yet (#5 and #6). Without this the state would show a
+/// recording that nobody makes.
+fn missing(command: &Command) -> Option<&'static str> {
+    match command {
+        Command::Cg(_) => Some("CG"),
+        Command::Reload(_) => Some("web pages"),
+        Command::Recording(_) => Some("recording"),
+        _ => None,
     }
 }
 

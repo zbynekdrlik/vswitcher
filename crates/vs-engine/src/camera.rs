@@ -1,8 +1,9 @@
 use std::io;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 use svt_jpegxs_sys::YuvPlanes;
@@ -16,6 +17,12 @@ use crate::track::{Counts, Track};
 
 /// How long the receiver waits for a picture before it looks whether it should stop.
 const PATIENCE: Duration = Duration::from_millis(100);
+
+/// How long datagrams may come without a picture before the receiver starts anew.
+const NO_USE: Duration = Duration::from_secs(2);
+
+/// The time between two attempts to open the receiver again.
+const AGAIN: Duration = Duration::from_secs(1);
 
 /// Why a decoded picture was not kept.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -60,6 +67,7 @@ impl<P: Clone + Send + 'static> Camera<P> {
         let stop = Arc::new(AtomicBool::new(false));
         let reception = Reception {
             name: name.to_owned(),
+            config,
             grid,
             held: Arc::clone(&held),
             stop: Arc::clone(&stop),
@@ -113,6 +121,7 @@ fn lock<P>(held: &Mutex<Held<P>>) -> MutexGuard<'_, Held<P>> {
 
 struct Reception<P, K> {
     name: String,
+    config: ReceiverConfig,
     grid: Grid,
     held: Arc<Mutex<Held<P>>>,
     stop: Arc<AtomicBool>,
@@ -122,15 +131,45 @@ struct Reception<P, K> {
 }
 
 impl<P, K: FnMut(&YuvPlanes) -> Result<P, Refused>> Reception<P, K> {
-    fn run(mut self, mut receiver: JxsReceiver) {
+    /// Receives until the camera is stopped, whatever happens to one receiver.
+    fn run(mut self, receiver: JxsReceiver) {
+        let mut receiver = Some(receiver);
         while !self.stop.load(Ordering::Relaxed) {
-            match receiver.poll(PATIENCE) {
-                Ok(Some(frame)) => self.put(frame.timecode_100ns, &frame.planes),
-                Ok(None) => {}
+            let Some(receiver) = receiver.take() else {
+                match JxsReceiver::bind(self.config) {
+                    Ok(new) => receiver = Some(new),
+                    Err(e) => {
+                        warn!("{}: cannot listen: {e}", self.name);
+                        thread::sleep(AGAIN);
+                    }
+                }
+                continue;
+            };
+            // The panic itself is in the log already. What it may have left half done is the receiver, and
+            // that is gone with it.
+            if catch_unwind(AssertUnwindSafe(|| self.receive(receiver))).is_err() {
+                warn!("{}: the receiver broke and starts anew", self.name);
+            }
+        }
+    }
+
+    /// Receives until the camera is stopped or the receiver is of no use any more. A receiver takes only
+    /// the first camera it hears, so a spare one with another number needs a new receiver.
+    fn receive(&mut self, mut receiver: JxsReceiver) {
+        let mut useful = Instant::now();
+        while !self.stop.load(Ordering::Relaxed) {
+            let came = match receiver.poll(PATIENCE) {
+                Ok(frame) => frame.map(|f| self.put(f.timecode_100ns, &f.planes)),
                 Err(e) => {
                     warn!("{}: cannot receive: {e}", self.name);
-                    thread::sleep(PATIENCE);
+                    return thread::sleep(AGAIN);
                 }
+            };
+            // Where nothing came at all, nothing is wrong with the receiver.
+            if came.is_some() || receiver.totals().datagrams == 0 {
+                useful = Instant::now();
+            } else if useful.elapsed() >= NO_USE {
+                return info!("{}: no more pictures, the receiver starts anew", self.name);
             }
             if let Some(line) = receiver.take_window_line() {
                 info!("{}: {line}", self.name);

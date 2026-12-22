@@ -4,7 +4,7 @@ use std::pin::pin;
 use std::time::Duration;
 
 use futures_util::FutureExt;
-use vs_api::{AlertCode, Command, Outcome, ProgramArgs, Signal, TransitionKind};
+use vs_api::{AlertCode, Command, ErrorCode, Outcome, ProgramArgs, Signal, TransitionKind};
 use vs_desk::Desk;
 use vs_engine::{Mixing, Program, Shown};
 use vs_gpu::{Choice, Setup, Size};
@@ -158,4 +158,31 @@ async fn signals_and_the_card_are_in_the_state() {
     let alerts: Vec<_> = state.alerts.iter().map(|alert| alert.code).collect();
     assert_eq!(alerts, [AlertCode::CardFailed, AlertCode::SourceLost]);
     assert_eq!(state.sources[3].signal, Signal::Lost);
+}
+
+#[tokio::test]
+async fn what_it_cannot_do_yet_is_refused() {
+    let (mut program, link) = program(Choice::Software);
+    let watch = |link: Link| async move { link.watch().await.unwrap().state };
+    let mut ask = async |command: &str| {
+        let command = serde_json::from_str(command).unwrap();
+        let mut asked = pin!(link.command(command));
+        assert!(asked.as_mut().now_or_never().is_none());
+        program.make(0, &[], |_| ()).unwrap();
+        asked.await
+    };
+    for command in [
+        r#"{"name":"recording","args":{"active":true}}"#,
+        r#"{"name":"cg","args":{"layer":"presenter","on":true}}"#,
+        r#"{"name":"reload","args":{"source":"bible"}}"#,
+    ] {
+        let Outcome::Failed(failed) = ask(command).await else {
+            panic!("{command} is not refused");
+        };
+        assert_eq!(failed.error.code, ErrorCode::Unavailable, "{failed:?}");
+    }
+    let mut state = pin!(watch(link.clone()));
+    assert!(state.as_mut().now_or_never().is_none());
+    program.make(0, &[], |_| ()).unwrap();
+    assert!(!state.await.recording.active);
 }

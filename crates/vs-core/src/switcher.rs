@@ -157,6 +157,8 @@ pub struct Switcher {
     settings_incomplete: bool,
     /// The graphics card does not work and the processor makes the pictures.
     card_failed: bool,
+    /// The program does not leave vswitcher.
+    program_not_sent: bool,
     frame: u64,
     rev: u64,
     /// The state as the clients know it.
@@ -193,6 +195,7 @@ impl Switcher {
             views: layouts::defaults(),
             settings_incomplete: false,
             card_failed: false,
+            program_not_sent: false,
             frame: 0,
             rev: 0,
             known: Map::new(),
@@ -462,13 +465,29 @@ impl Switcher {
                 wanted: "a camera or a page",
             });
         }
+        // This comes for every source in every frame, and comparing the whole state is not free.
+        if entry.signal == signal {
+            return Ok(None);
+        }
         entry.signal = signal;
         Ok(self.commit())
     }
 
     /// The one who makes the pictures says whether the graphics card works.
     pub fn set_card_failed(&mut self, failed: bool) -> Option<Change> {
+        if self.card_failed == failed {
+            return None;
+        }
         self.card_failed = failed;
+        self.commit()
+    }
+
+    /// The one who sends the program says whether anybody takes it.
+    pub fn set_program_not_sent(&mut self, not_sent: bool) -> Option<Change> {
+        if self.program_not_sent == not_sent {
+            return None;
+        }
+        self.program_not_sent = not_sent;
         self.commit()
     }
 
@@ -637,6 +656,11 @@ impl Switcher {
             source: None,
             text: "Grafická karta nefunguje, obraz robí procesor".into(),
         });
+        let not_sent = self.program_not_sent.then(|| Alert {
+            code: AlertCode::ProgramNotSent,
+            source: None,
+            text: "Program sa neodosiela".into(),
+        });
         let sources = self.sources.iter().filter_map(|s| {
             let (code, text) = match s.signal {
                 Signal::Lost => (AlertCode::SourceLost, "nemá obraz"),
@@ -649,7 +673,8 @@ impl Switcher {
                 text: format!("{} {text}", s.def.name),
             })
         });
-        card.into_iter().chain(settings).chain(sources).collect()
+        let ours = [not_sent, card, settings].into_iter().flatten();
+        ours.chain(sources).collect()
     }
 
     fn applied(&mut self, on_air: Option<SourceId>, effects: Vec<Effect>) -> Applied {

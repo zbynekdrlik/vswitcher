@@ -35,6 +35,8 @@ pub struct Track<P> {
     late: bool,
     /// A picture off our clock came since the last slot.
     off_clock: bool,
+    /// The last picture was older than the one on air.
+    older: bool,
     counts: Counts,
 }
 
@@ -51,6 +53,7 @@ impl<P> Track<P> {
             misses: 0,
             late: false,
             off_clock: false,
+            older: false,
             counts: Counts::default(),
         }
     }
@@ -67,9 +70,15 @@ impl<P> Track<P> {
             self.off_clock = true;
             self.wanted.map_or(now, Slot::next)
         };
-        if self.shown.as_ref().is_some_and(|(shown, _)| slot <= *shown) {
+        let older = self.shown.as_ref().is_some_and(|(shown, _)| slot <= *shown);
+        let again = std::mem::replace(&mut self.older, older);
+        if older && !again {
             self.counts.dropped += 1;
             return;
+        }
+        if older {
+            // One can be a straggler. Two in a row mean that the clock of the camera was set back.
+            self.set_back(slot);
         }
         let at = self.waiting.partition_point(|(s, _)| *s < slot);
         match self.waiting.get_mut(at) {
@@ -85,7 +94,7 @@ impl<P> Track<P> {
     /// picture comes.
     pub fn take(&mut self, wanted: Slot) -> Option<&P> {
         if self.wanted.is_some_and(|last| wanted < last) {
-            self.clock_set_back(wanted);
+            self.set_back(wanted);
         }
         self.wanted = Some(wanted);
         let due = self.waiting.partition_point(|(s, _)| *s <= wanted);
@@ -137,12 +146,13 @@ impl<P> Track<P> {
         self.late = missed >= self.rate.div_ceil(10) || (self.late && missed > 0);
     }
 
-    /// The places given by the old time mean nothing now; the picture on air stays.
-    fn clock_set_back(&mut self, wanted: Slot) {
+    /// A clock was set back, and the next picture belongs to `next`. The places given by the old time mean
+    /// nothing now; the picture on air stays.
+    fn set_back(&mut self, next: Slot) {
         self.counts.dropped += self.waiting.len() as u64;
         self.waiting.clear();
         if let Some((slot, _)) = &mut self.shown {
-            *slot = wanted.back(1);
+            *slot = next.back(1);
         }
     }
 }
