@@ -1950,7 +1950,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vs-api"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "schemars",
  "serde",
@@ -1959,7 +1959,7 @@ dependencies = [
 
 [[package]]
 name = "vs-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "jiff",
  "serde",
@@ -1970,7 +1970,7 @@ dependencies = [
 
 [[package]]
 name = "vs-desk"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "tokio",
@@ -1982,7 +1982,7 @@ dependencies = [
 
 [[package]]
 name = "vs-engine"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "camera-box-jxs",
@@ -2006,7 +2006,7 @@ dependencies = [
 
 [[package]]
 name = "vs-gpu"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -2018,7 +2018,7 @@ dependencies = [
 
 [[package]]
 name = "vs-server"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aide",
  "axum",
@@ -2038,7 +2038,7 @@ dependencies = [
 
 [[package]]
 name = "vs-sim"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "axum",
