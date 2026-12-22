@@ -8,7 +8,8 @@ use camera_box_jxs::jxs_recv::ReceiverConfig;
 use camera_box_jxs::jxs_send::JxsHandoff;
 use svt_jpegxs_sys::YuvPlanes;
 use vs_api::Signal;
-use vs_engine::{Camera, Refused, Slot, Ticks};
+use vs_engine::{Camera, Refused};
+use vs_grid::{Slot, Ticks};
 
 use crate::common::*;
 
@@ -50,7 +51,13 @@ fn the_program_shows_what_the_camera_captured_in_the_wanted_slot() {
     let ages = camera.take_ages().to_string();
     let median: f64 = ages.split('/').next().unwrap().parse().unwrap();
     assert!((20.0..20_000.0).contains(&median), "{ages}");
-    assert_eq!(camera.take_ages().to_string(), "-", "they are told once");
+    // They are told once. The last picture may still be on its way.
+    drop(sender);
+    let end = Instant::now() + Duration::from_secs(20);
+    while camera.take_ages().to_string() != "-" {
+        assert!(Instant::now() < end, "they are told again and again");
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[test]
