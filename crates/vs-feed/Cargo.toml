@@ -1,0 +1,15 @@
+[package]
+name = "vs-feed"
+description = "Taking a picture that vswitcher offers on the graphics card, for the programs that show it"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+card-share.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

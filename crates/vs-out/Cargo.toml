@@ -1,0 +1,26 @@
+[package]
+name = "vs-out"
+description = "One picture of vswitcher on one connector of the graphics card, outside of the desktop"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vswitcher-output"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+ash.workspace = true
+card-share.workspace = true
+clap.workspace = true
+sd-notify.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+vs-feed.workspace = true
+x11-dl.workspace = true
+x11rb.workspace = true
+
+[lints]
+workspace = true
