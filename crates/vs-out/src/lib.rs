@@ -17,6 +17,7 @@ mod stage;
 mod vulkan;
 
 use std::convert::Infallible;
+use std::process::exit;
 use std::thread::sleep;
 use std::time::{Duration, SystemTime};
 
@@ -24,7 +25,7 @@ use anyhow::{Context, bail};
 use card_share::ShareName;
 use card_share::vulkan::CardDevice;
 use sd_notify::NotifyState;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 use vs_feed::{Ages, Follower, Turn};
 
 pub use mode::Mode;
@@ -62,6 +63,11 @@ pub fn run(setup: &Setup) -> ! {
     }
 }
 
+/// The card may still work with a picture of the engine. Then nothing can be closed any more.
+#[derive(Debug, thiserror::Error)]
+#[error("a picture cannot be drawn")]
+struct Stuck;
+
 /// Everything is made anew each time: a connector that was given back can be taken only by a new instance of
 /// Vulkan (NVIDIA).
 fn show(setup: &Setup, it_works: impl FnOnce()) -> anyhow::Result<Infallible> {
@@ -74,7 +80,17 @@ fn show(setup: &Setup, it_works: impl FnOnce()) -> anyhow::Result<Infallible> {
     it_works();
     loop {
         is_alive();
-        match next(&mut stage, &card, &mut follower, TURN)? {
+        let turn = next(&mut stage, &card, &mut follower, TURN).map_err(|why| {
+            if why.is::<Stuck>() {
+                error!(
+                    "{}: {why:#}, so a new process has to go on",
+                    setup.connector
+                );
+                exit(1);
+            }
+            why
+        });
+        match turn? {
             Turn::New(grid_ns) => ages.shown(grid_ns, SystemTime::now()),
             Turn::Same => {}
             Turn::Gone => info!("{} is black", setup.connector),
@@ -100,7 +116,7 @@ fn next(
     });
     // It is the output that is in trouble then, not the way of the picture.
     if let Some(why) = broken {
-        return Err(why);
+        return Err(why.context(Stuck));
     }
     match turn {
         Turn::New(_) => stage.present()?,
