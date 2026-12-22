@@ -131,10 +131,6 @@ fn main() -> anyhow::Result<()> {
         let from = Instant::now();
         renderer.render(slot, plan.clone())?;
         render.push(from.elapsed());
-        if args.views {
-            let newest = (0..args.inputs).map(newest).collect::<Result<_, _>>()?;
-            left_out += u64::from(to_views.try_send((slot, plan.clone(), newest)).is_err());
-        }
         let program = match renderer.finish(slot, patience) {
             Ok(program) => program,
             Err(Error::TimedOut { .. }) => {
@@ -144,6 +140,11 @@ fn main() -> anyhow::Result<()> {
             Err(error) => return Err(error).context(format!("slot {slot}")),
         };
         whole.push(from.elapsed());
+        // Only now, or both would share the way to the card.
+        if args.views {
+            let newest = (0..args.inputs).map(newest).collect::<Result<_, _>>()?;
+            left_out += u64::from(to_views.try_send((slot, plan.clone(), newest)).is_err());
+        }
         if let Some(times) = program.times {
             for (all, time) in card
                 .iter_mut()
