@@ -5,6 +5,9 @@
 //! starts a slot from a [`Plan`] and [`Renderer::finish`] waits for its picture, never longer than it is
 //! told to.
 //!
+//! [`Views`] puts the same pictures together into the pictures for people: the operator's multiview and the
+//! like. It has a thread of its own, and the card does the program first.
+//!
 //! When the card fails, [`cpu::mix`] makes the same bytes from the same plan without it.
 //!
 //! This is the only crate of the workspace with `unsafe`.
@@ -12,11 +15,17 @@
 mod card;
 pub mod cpu;
 mod error;
+#[cfg(test)]
+mod gate;
+mod in_use;
+mod job;
 mod kept;
+mod kit;
 mod pass;
 mod picture;
 mod plan;
 mod renderer;
+mod views;
 
 pub use card::Choice;
 pub use error::Error;
@@ -24,6 +33,7 @@ pub use kept::{Inputs, Kept};
 pub use picture::{Picture, PictureMut, Size};
 pub use plan::{Plan, Share};
 pub use renderer::{CardTimes, Program, Renderer};
+pub use views::{Drawn, Field, Overlay, Scene, Views, ViewsSetup};
 
 /// What to open.
 #[derive(Debug, Clone)]

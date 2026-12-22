@@ -3,7 +3,7 @@
 use std::cmp::Reverse;
 use std::mem::ManuallyDrop;
 use std::ptr::NonNull;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use ash::vk;
@@ -42,44 +42,41 @@ impl Choice {
 /// Work items of one group, as written in the shaders.
 const GROUP: u32 = 64;
 
-/// An open card. Everything made on it lives as long as it does.
+/// The two kinds of work on the card. Neither waits for the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Work {
+    Program,
+    /// Everything else. The card does it when the program leaves it time.
+    Views,
+}
+
+/// An open card. What is made on it is in a [`Kit`](crate::kit::Kit).
 pub(crate) struct Card {
     pub(crate) device: ash::Device,
     pub(crate) name: String,
     pub(crate) family: u32,
     pub(crate) clock: Option<Clock>,
     limits: vk::PhysicalDeviceLimits,
-    memory: vk::PhysicalDeviceMemoryProperties,
-    /// Counts the finished submissions.
-    pub(crate) timeline: vk::Semaphore,
-    queue: Mutex<Queue>,
-    objects: Vec<Object>,
+    pub(crate) memory: vk::PhysicalDeviceMemoryProperties,
+    program: Lane,
+    views: Lane,
     // Outlives the device.
     instance: ManuallyDrop<Instance>,
 }
 
-pub(crate) struct Queue {
-    pub(crate) handle: vk::Queue,
+/// One kind of work: where it is handed to the card, and how far the card is with it.
+pub(crate) struct Lane {
+    /// Both lanes have the same one when the card has only one.
+    pub(crate) queue: Arc<Mutex<vk::Queue>>,
+    /// Counts the finished submissions.
+    pub(crate) timeline: vk::Semaphore,
     /// The number of the last submission.
-    pub(crate) submitted: u64,
-}
-
-/// What has to be destroyed before the device.
-pub(crate) enum Object {
-    Buffer(vk::Buffer),
-    Memory(vk::DeviceMemory),
-    Semaphore(vk::Semaphore),
-    CommandPool(vk::CommandPool),
-    QueryPool(vk::QueryPool),
-    DescriptorPool(vk::DescriptorPool),
-    DescriptorSetLayout(vk::DescriptorSetLayout),
-    PipelineLayout(vk::PipelineLayout),
-    Pipeline(vk::Pipeline),
+    pub(crate) submitted: Mutex<u64>,
 }
 
 /// Where a buffer lives.
 #[derive(Clone, Copy)]
-enum Place {
+pub(crate) enum Place {
     Card,
     /// Ordinary memory with the processor's cache, which the card reads and writes over the bus.
     System,
@@ -156,6 +153,7 @@ impl Instance {
                         card,
                         name,
                         family: family as u32,
+                        queues: families[family].queue_count,
                         clock,
                         limits: properties.limits,
                     },
@@ -182,6 +180,7 @@ struct Found {
     card: vk::PhysicalDevice,
     name: String,
     family: u32,
+    queues: u32,
     clock: Option<Clock>,
     limits: vk::PhysicalDeviceLimits,
 }
@@ -191,9 +190,12 @@ impl Card {
         let instance = Instance::load()?;
         let found = instance.find(choice)?;
 
+        // The program first, the views when there is time.
+        let priorities = [1.0, 0.0];
+        let count = priorities.len().min(found.queues as usize);
         let queues = [vk::DeviceQueueCreateInfo::default()
             .queue_family_index(found.family)
-            .queue_priorities(&[1.0])];
+            .queue_priorities(&priorities[..count])];
         // Every card with Vulkan 1.3 has these two.
         let mut features12 = vk::PhysicalDeviceVulkan12Features::default().timeline_semaphore(true);
         let mut features13 = vk::PhysicalDeviceVulkan13Features::default().synchronization2(true);
@@ -209,14 +211,12 @@ impl Card {
                 handle.create_device(found.card, &info, None)?,
             )
         };
-        // SAFETY: the family was asked for with one queue.
-        let queue = unsafe { device.get_device_queue(found.family, 0) };
-        let timeline = timeline(&device).inspect_err(|_| {
-            // SAFETY: nothing else was made on the device, and nobody uses it after this.
+        let (program, views) = lanes(&device, found.family, count).inspect_err(|_| {
+            // SAFETY: nothing is left of what was made on the device, and nobody uses it after this.
             unsafe { device.destroy_device(None) };
         })?;
 
-        tracing::info!(card = found.name, "the card is open");
+        tracing::info!(card = found.name, queues = count, "the card is open");
         Ok(Self {
             device,
             name: found.name,
@@ -224,19 +224,17 @@ impl Card {
             clock: found.clock,
             limits: found.limits,
             memory,
-            timeline,
-            queue: Mutex::new(Queue {
-                handle: queue,
-                submitted: 0,
-            }),
-            objects: vec![Object::Semaphore(timeline)],
+            program,
+            views,
             instance: ManuallyDrop::new(instance),
         })
     }
 
-    /// Hands over something made on this card, to be destroyed with it.
-    pub(crate) fn keep(&mut self, object: Object) {
-        self.objects.push(object);
+    pub(crate) fn lane(&self, work: Work) -> &Lane {
+        match work {
+            Work::Program => &self.program,
+            Work::Views => &self.views,
+        }
     }
 
     /// Whether the shaders can work on pictures of this size.
@@ -248,64 +246,18 @@ impl Card {
         }
     }
 
-    /// Memory of the card itself.
-    pub(crate) fn card_buffer(
-        &mut self,
-        bytes: usize,
-        usage: vk::BufferUsageFlags,
-    ) -> Result<vk::Buffer, Error> {
-        let (buffer, _) = self.buffer(bytes, usage, Place::Card)?;
-        Ok(buffer)
+    /// Whether a shader can work with this many bytes at once.
+    pub(crate) fn can_bind(&self, bytes: usize) -> bool {
+        bytes as u64 <= u64::from(self.limits.max_storage_buffer_range)
     }
 
-    /// Memory that the processor and the card both see.
-    pub(crate) fn system_buffer(
-        &mut self,
-        bytes: usize,
-        usage: vk::BufferUsageFlags,
-    ) -> Result<(vk::Buffer, Mapped), Error> {
-        let (buffer, memory) = self.buffer(bytes, usage, Place::System)?;
-        // SAFETY: the memory is visible to the processor, at least `bytes` long and not mapped yet. It
-        // stays mapped until it is freed with the card.
-        let start = unsafe {
-            self.device
-                .map_memory(memory, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty())?
-        };
-        let start = NonNull::new(start.cast()).ok_or(vk::Result::ERROR_MEMORY_MAP_FAILED)?;
-        Ok((buffer, Mapped { start, len: bytes }))
-    }
-
-    fn buffer(
-        &mut self,
-        bytes: usize,
-        usage: vk::BufferUsageFlags,
-        place: Place,
-    ) -> Result<(vk::Buffer, vk::DeviceMemory), Error> {
-        let info = vk::BufferCreateInfo::default()
-            .size(bytes as u64)
-            .usage(usage)
-            .sharing_mode(vk::SharingMode::EXCLUSIVE);
-        // SAFETY: `info` lives through the call.
-        let buffer = unsafe { self.device.create_buffer(&info, None)? };
-        self.keep(Object::Buffer(buffer));
-
-        // SAFETY: the buffer was made on this device.
-        let needs = unsafe { self.device.get_buffer_memory_requirements(buffer) };
-        let kind = memory_type(
-            self.memory.memory_types_as_slice(),
-            needs.memory_type_bits,
-            place,
-        )
-        .ok_or(Error::NoMemoryType)?;
-        let info = vk::MemoryAllocateInfo::default()
-            .allocation_size(needs.size)
-            .memory_type_index(kind);
-        // SAFETY: `info` lives through the call.
-        let memory = unsafe { self.device.allocate_memory(&info, None)? };
-        self.keep(Object::Memory(memory));
-        // SAFETY: the memory was made for this buffer, which has none yet.
-        unsafe { self.device.bind_buffer_memory(buffer, memory, 0)? };
-        Ok((buffer, memory))
+    /// Whether the shaders can make a view of this size, in groups of `group` x `group` pixels.
+    pub(crate) fn check_view(&self, size: Size, group: u32) -> Result<(), Error> {
+        if view_usable(size, group, &self.limits) {
+            Ok(())
+        } else {
+            Err(Error::UnusableSize(size))
+        }
     }
 
     /// Hands recorded commands to the card and gives the number of the submission.
@@ -314,12 +266,17 @@ impl Card {
     ///
     /// The commands are recorded completely and not on the card already, and everything they use stays
     /// untouched until the submission is done.
-    pub(crate) unsafe fn submit(&self, commands: vk::CommandBuffer) -> Result<u64, Error> {
-        let mut queue = self.queue();
-        let number = queue.submitted + 1;
+    pub(crate) unsafe fn submit(
+        &self,
+        work: Work,
+        commands: vk::CommandBuffer,
+    ) -> Result<u64, Error> {
+        let lane = self.lane(work);
+        let mut submitted = held(&lane.submitted);
+        let number = *submitted + 1;
         let commands = [vk::CommandBufferSubmitInfo::default().command_buffer(commands)];
         let signal = [vk::SemaphoreSubmitInfo::default()
-            .semaphore(self.timeline)
+            .semaphore(lane.timeline)
             .value(number)
             .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)];
         let info = vk::SubmitInfo2::default()
@@ -329,21 +286,27 @@ impl Card {
         // The caller answers for the commands.
         unsafe {
             self.device
-                .queue_submit2(queue.handle, &[info], vk::Fence::null())?;
+                .queue_submit2(*held(&lane.queue), &[info], vk::Fence::null())?;
         }
-        queue.submitted = number;
+        *submitted = number;
         Ok(number)
     }
 
-    pub(crate) fn is_done(&self, submission: u64) -> Result<bool, Error> {
+    pub(crate) fn is_done(&self, work: Work, submission: u64) -> Result<bool, Error> {
+        let timeline = self.lane(work).timeline;
         // SAFETY: the semaphore lives as long as the card.
-        let done = unsafe { self.device.get_semaphore_counter_value(self.timeline)? };
+        let done = unsafe { self.device.get_semaphore_counter_value(timeline)? };
         Ok(done >= submission)
     }
 
     /// Waits until a submission is done. False when the time ran out first.
-    pub(crate) fn wait(&self, submission: u64, timeout: Duration) -> Result<bool, Error> {
-        let (semaphores, values) = ([self.timeline], [submission]);
+    pub(crate) fn wait(
+        &self,
+        work: Work,
+        submission: u64,
+        timeout: Duration,
+    ) -> Result<bool, Error> {
+        let (semaphores, values) = ([self.lane(work).timeline], [submission]);
         let info = vk::SemaphoreWaitInfo::default()
             .semaphores(&semaphores)
             .values(&values);
@@ -356,26 +319,54 @@ impl Card {
         }
     }
 
-    /// Whether the card finishes all its work within `patience`. What a lost card was doing counts as
-    /// done.
-    pub(crate) fn finished(&self, patience: Duration) -> bool {
-        let last = self.queue().submitted;
-        matches!(self.wait(last, patience), Ok(true) | Err(Error::Lost))
+    /// Whether the card finishes all work of this kind within `patience`. What a lost card was doing
+    /// counts as done.
+    pub(crate) fn finished(&self, work: Work, patience: Duration) -> bool {
+        let last = *held(&self.lane(work).submitted);
+        matches!(self.wait(work, last, patience), Ok(true) | Err(Error::Lost))
     }
+}
 
-    pub(crate) fn queue(&self) -> MutexGuard<'_, Queue> {
-        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
-    }
+/// Takes a lock whose content is whole at any moment, also when somebody panicked with it.
+pub(crate) fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The lanes of the program and of the views on a device that was made with `queues` queues.
+fn lanes(device: &ash::Device, family: u32, queues: usize) -> Result<(Lane, Lane), Error> {
+    let lane = |queue: &Arc<Mutex<vk::Queue>>| {
+        Ok::<_, Error>(Lane {
+            queue: Arc::clone(queue),
+            timeline: timeline(device)?,
+            submitted: Mutex::new(0),
+        })
+    };
+    let queue = |index| {
+        // SAFETY: the device has as many queues of this family.
+        let queue = unsafe { device.get_device_queue(family, index) };
+        Arc::new(Mutex::new(queue))
+    };
+    let first = queue(0);
+    let second = if queues > 1 {
+        queue(1)
+    } else {
+        Arc::clone(&first)
+    };
+    let program = lane(&first)?;
+    let views = lane(&second).inspect_err(|_| {
+        // SAFETY: nobody has used the semaphore, and nobody will.
+        unsafe { device.destroy_semaphore(program.timeline, None) };
+    })?;
+    Ok((program, views))
 }
 
 impl Drop for Card {
     fn drop(&mut self) {
-        // SAFETY: only a renderer hands work to the card, and it waits for the end of it before it lets
-        // go. Nobody else has the objects. They go in the opposite order of their making, then the
-        // device, then the instance, each once.
+        // SAFETY: every kit holds the card, so all that was made on it is gone, and whoever handed it work
+        // waited for the end of it first. The semaphores go, then the device, then the instance, each once.
         unsafe {
-            while let Some(object) = self.objects.pop() {
-                object.destroy(&self.device);
+            for lane in [&self.program, &self.views] {
+                self.device.destroy_semaphore(lane.timeline, None);
             }
             self.device.destroy_device(None);
             ManuallyDrop::drop(&mut self.instance);
@@ -383,32 +374,10 @@ impl Drop for Card {
     }
 }
 
-impl Object {
-    /// # Safety
-    ///
-    /// The object was made on this device, the card does not use it, and nobody will again.
-    unsafe fn destroy(self, device: &ash::Device) {
-        // SAFETY: the caller answers for it.
-        unsafe {
-            match self {
-                Self::Buffer(it) => device.destroy_buffer(it, None),
-                Self::Memory(it) => device.free_memory(it, None),
-                Self::Semaphore(it) => device.destroy_semaphore(it, None),
-                Self::CommandPool(it) => device.destroy_command_pool(it, None),
-                Self::QueryPool(it) => device.destroy_query_pool(it, None),
-                Self::DescriptorPool(it) => device.destroy_descriptor_pool(it, None),
-                Self::DescriptorSetLayout(it) => device.destroy_descriptor_set_layout(it, None),
-                Self::PipelineLayout(it) => device.destroy_pipeline_layout(it, None),
-                Self::Pipeline(it) => device.destroy_pipeline(it, None),
-            }
-        }
-    }
-}
-
 /// A piece of memory that the card sees too. Nobody else has the same piece.
 pub(crate) struct Mapped {
-    start: NonNull<u8>,
-    len: usize,
+    pub(crate) start: NonNull<u8>,
+    pub(crate) len: usize,
 }
 
 // SAFETY: the memory belongs to the process, not to a thread, and only this value leads to it.
@@ -499,6 +468,15 @@ fn usable(size: Size, limits: &vk::PhysicalDeviceLimits) -> bool {
         && groups(size) <= limits.max_compute_work_group_count[0]
 }
 
+fn view_usable(size: Size, group: u32, limits: &vk::PhysicalDeviceLimits) -> bool {
+    let bytes = (u64::from(size.width) * u64::from(size.height)).saturating_mul(4);
+    let most = limits.max_compute_work_group_count;
+    bytes > 0
+        && bytes <= u64::from(limits.max_storage_buffer_range)
+        && size.width.div_ceil(group) <= most[0]
+        && size.height.div_ceil(group) <= most[1]
+}
+
 /// The queue family for a card, `None` when the card cannot do what is needed. A family that only computes
 /// comes first: it does not share its time with drawing.
 fn compute_family(version: u32, families: &[vk::QueueFamilyProperties]) -> Option<usize> {
@@ -514,7 +492,7 @@ fn compute_family(version: u32, families: &[vk::QueueFamilyProperties]) -> Optio
         .or_else(|| with(vk::QueueFlags::COMPUTE, vk::QueueFlags::empty()))
 }
 
-fn memory_type(types: &[vk::MemoryType], allowed: u32, place: Place) -> Option<u32> {
+pub(crate) fn memory_type(types: &[vk::MemoryType], allowed: u32, place: Place) -> Option<u32> {
     let (wanted, unwanted) = place.flags();
     let with = |unwanted| {
         types.iter().enumerate().position(|(i, memory)| {
@@ -631,5 +609,24 @@ mod tests {
         let usable = |width, height| super::usable(Size { width, height }, &limits);
         assert!(usable(100, 1));
         assert!(!usable(102, 1));
+    }
+
+    #[test]
+    fn a_view_must_fit_the_card() {
+        let limits = vk::PhysicalDeviceLimits {
+            max_storage_buffer_range: 4 * 1000,
+            max_compute_work_group_count: [10, 20, 1],
+            ..Default::default()
+        };
+        let usable = |width, height| view_usable(Size { width, height }, 8, &limits);
+        assert!(usable(10, 100));
+        assert!(!usable(10, 101));
+        assert!(usable(80, 1));
+        assert!(!usable(81, 1));
+        assert!(usable(1, 160));
+        assert!(!usable(1, 161));
+        assert!(!usable(0, 5));
+        assert!(!usable(5, 0));
+        assert!(!usable(u32::MAX, u32::MAX));
     }
 }

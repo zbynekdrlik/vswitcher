@@ -1,0 +1,458 @@
+//! The views from the card, on the Vulkan that computes on the processor. Without that driver
+//! (Ubuntu: `mesa-vulkan-drivers`) these tests fail.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use vs_gpu::{
+    Choice, Error, Field, Inputs, Kept, Overlay, Plan, Renderer, Scene, Setup, Share, Size, Views,
+    ViewsSetup,
+};
+
+const PICTURE: Size = size(64, 36);
+/// Long enough for a busy computer; a test that needs it all fails.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+const fn size(width: u32, height: u32) -> Size {
+    Size { width, height }
+}
+
+fn open(picture: Size, pictures: usize) -> (Inputs, Renderer) {
+    vs_gpu::open(&Setup {
+        choice: Choice::Software,
+        size: picture,
+        pictures,
+        slots: 1,
+    })
+    .expect("Vulkan on the processor")
+}
+
+fn views(renderer: &Renderer, views: &[Size], pictures: usize, slots: usize) -> Views {
+    let setup = ViewsSetup {
+        views: views.to_vec(),
+        pictures,
+        slots,
+    };
+    renderer.views(&setup).unwrap()
+}
+
+fn field(x: u32, y: u32, size: Size, plan: Plan) -> Field {
+    Field { x, y, size, plan }
+}
+
+fn nothing_over(view: Size) -> Arc<Overlay> {
+    let pixels = vec![0; (view.width * view.height * 4) as usize];
+    Arc::new(Overlay::new(view, pixels).unwrap())
+}
+
+fn scene(view: Size, fields: Vec<Field>) -> Scene {
+    Scene {
+        fields,
+        over: nothing_over(view),
+    }
+}
+
+/// A picture of one colour.
+fn plain(size: Size, [y, u, v]: [u8; 3]) -> Vec<u8> {
+    let luma = size.bytes() / 2;
+    [vec![y; luma], vec![u; luma / 2], vec![v; luma / 2]].concat()
+}
+
+/// A picture without a pattern, another one for every number.
+fn noise(size: Size, number: u64) -> Vec<u8> {
+    let mut state = number.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    (0..size.bytes())
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 32) as u8
+        })
+        .collect()
+}
+
+fn keep(inputs: &Inputs, size: Size, bytes: &[u8]) -> Kept {
+    inputs.keep(&size.split(bytes).unwrap()).unwrap()
+}
+
+fn cut(inputs: &Inputs, colour: [u8; 3]) -> Plan {
+    Plan::cut(keep(inputs, PICTURE, &plain(PICTURE, colour)))
+}
+
+/// Draws one slot with one view.
+fn draw(views: &mut Views, slot: u64, scene: Scene) -> Vec<u8> {
+    views.draw(slot, &[Some(scene)]).unwrap();
+    let drawn = views.finish(slot, PATIENCE).unwrap();
+    drawn.view(0).unwrap().to_vec()
+}
+
+fn pixel(view: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
+    let at = ((y * width + x) * 4) as usize;
+    view[at..at + 4].try_into().unwrap()
+}
+
+/// The average of a plane under the rectangle from `(x, y)`, everything measured in its pixels, as a whole
+/// number. A half goes up, also when the sum came out a hair below it.
+fn average(plane: &[u8], width: u32, (x, y): (f64, f64), (w, h): (f64, f64)) -> f64 {
+    let covered = |i: u32, from: f64, length: f64| {
+        (f64::from(i + 1).min(from + length) - f64::from(i).max(from)).max(0.0)
+    };
+    let mut sum = 0.0;
+    for line in y.floor() as u32..(y + h).ceil() as u32 {
+        for i in x.floor() as u32..(x + w).ceil() as u32 {
+            let part = covered(i, x, w) * covered(line, y, h);
+            if part > 1e-9 {
+                sum += part * f64::from(plane[(line * width + i) as usize]);
+            }
+        }
+    }
+    (sum / (w * h) + 1e-7).round()
+}
+
+/// BT.709 in the limited range, as the standard writes it.
+fn rgb(y: f64, u: f64, v: f64) -> [f64; 3] {
+    let y = (y - 16.0) / 219.0;
+    let (u, v) = ((u - 128.0) / 224.0, (v - 128.0) / 224.0);
+    let (red, blue) = (0.2126, 0.0722);
+    let r = y + 2.0 * (1.0 - red) * v;
+    let b = y + 2.0 * (1.0 - blue) * u;
+    let g = (y - red * r - blue * b) / (1.0 - red - blue);
+    [r, g, b].map(|c| (c * 255.0).clamp(0.0, 255.0))
+}
+
+#[test]
+fn a_field_is_the_picture_in_its_size() {
+    let bytes = noise(PICTURE, 7);
+    let (inputs, renderer) = open(PICTURE, 1);
+    let kept = keep(&inputs, PICTURE, &bytes);
+    let planes = PICTURE.split(&bytes).unwrap();
+    // Smaller in both directions by parts of a pixel, as big as the picture, and bigger.
+    for of in [size(27, 13), PICTURE, size(150, 40), size(1, 1)] {
+        let view = size(of.width + 5, of.height + 3);
+        let mut views = views(&renderer, &[view], 1, 1);
+        let plan = Plan::cut(kept.clone());
+        let drawn = draw(&mut views, 0, scene(view, vec![field(3, 2, of, plan)]));
+        let (w, h) = (
+            f64::from(PICTURE.width) / f64::from(of.width),
+            f64::from(PICTURE.height) / f64::from(of.height),
+        );
+        for y in 0..view.height {
+            for x in 0..view.width {
+                let [r, g, b, a] = pixel(&drawn, view.width, x, y);
+                assert_eq!(a, 255);
+                let inside = (3..3 + of.width).contains(&x) && (2..2 + of.height).contains(&y);
+                if !inside {
+                    assert_eq!([r, g, b], [0; 3], "{of} at {x} {y}");
+                    continue;
+                }
+                let (column, row) = (f64::from(x - 3), f64::from(y - 2));
+                let luma = average(planes.y, PICTURE.width, (column * w, row * h), (w, h));
+                let half = (w / 2.0, h);
+                let at = (column * half.0, row * h);
+                let chroma = |plane| average(plane, PICTURE.width / 2, at, half);
+                let wanted = rgb(luma, chroma(planes.u), chroma(planes.v));
+                for (got, wanted) in [r, g, b].into_iter().zip(wanted) {
+                    assert!(
+                        (f64::from(got) - wanted).abs() <= 0.51,
+                        "{of} at {x} {y}: {got}, not {wanted}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_colours_are_those_of_the_standard() {
+    let (inputs, renderer) = open(PICTURE, 2);
+    let view = size(8, 8);
+    let mut views = views(&renderer, &[view], 1, 1);
+    let mut slot = 0;
+    let mut colour = |yuv| {
+        let whole = field(0, 0, view, cut(&inputs, yuv));
+        slot += 1;
+        pixel(&draw(&mut views, slot, scene(view, vec![whole])), 8, 5, 5)
+    };
+    assert_eq!(colour([16, 128, 128]), [0, 0, 0, 255]);
+    assert_eq!(colour([235, 128, 128]), [255, 255, 255, 255]);
+    assert_eq!(colour([126, 128, 128]), [128, 128, 128, 255]);
+    // Blacker than black and whiter than white.
+    assert_eq!(colour([0, 128, 128]), [0, 0, 0, 255]);
+    assert_eq!(colour([255, 128, 128]), [255, 255, 255, 255]);
+    // The colour bars of BT.709.
+    assert_eq!(colour([63, 102, 240]), [255, 1, 0, 255]);
+    assert_eq!(colour([173, 42, 26]), [0, 255, 1, 255]);
+    assert_eq!(colour([32, 240, 118]), [1, 0, 255, 255]);
+}
+
+#[test]
+fn a_fade_looks_like_the_program() {
+    let (inputs, renderer) = open(PICTURE, 2);
+    let mut views = views(&renderer, &[PICTURE], 2, 1);
+    let kept = |level| keep(&inputs, PICTURE, &plain(PICTURE, [level, 128, 128]));
+    let (dark, bright) = (kept(16), kept(235));
+    for (part, wanted) in [(0, 0), (1, 64), (2, 128), (4, 255)] {
+        let share = Share::of(part, 4);
+        let plan = Plan::fade(dark.clone(), bright.clone(), share);
+        let fields = vec![field(0, 0, PICTURE, plan)];
+        let drawn = draw(&mut views, part, scene(PICTURE, fields));
+        let [r, g, b, _] = pixel(&drawn, PICTURE.width, 40, 20);
+        assert_eq!([r, g, b], [wanted; 3], "{part} of 4");
+    }
+}
+
+#[test]
+fn a_later_field_lies_over_an_earlier_one() {
+    let (inputs, renderer) = open(PICTURE, 3);
+    let view = size(300, 200);
+    let mut views = views(&renderer, &[view], 3, 1);
+    let plan = |level| cut(&inputs, [level, 128, 128]);
+    let fields = vec![
+        field(0, 0, size(300, 200), plan(235)),
+        field(10, 20, size(200, 100), plan(126)),
+        field(50, 60, size(200, 100), plan(16)),
+    ];
+    let drawn = draw(&mut views, 0, scene(view, fields));
+    let level = |x, y| pixel(&drawn, view.width, x, y)[1];
+    assert_eq!([level(9, 20), level(10, 19), level(210, 20)], [255; 3]);
+    assert_eq!([level(10, 20), level(209, 59), level(49, 119)], [128; 3]);
+    assert_eq!([level(50, 60), level(209, 119), level(249, 159)], [0; 3]);
+    assert_eq!([level(250, 159), level(249, 160)], [255; 2]);
+}
+
+#[test]
+fn what_lies_over_the_fields_covers_them_in_part() {
+    let (inputs, renderer) = open(PICTURE, 1);
+    let view = size(20, 10);
+    let mut views = views(&renderer, &[view], 1, 2);
+    let grey = cut(&inputs, [126, 128, 128]);
+    let with = |pixels: &[(usize, [u8; 4])]| {
+        let mut all = vec![0; 20 * 10 * 4];
+        for (at, pixel) in pixels {
+            all[at * 4..at * 4 + 4].copy_from_slice(pixel);
+        }
+        Scene {
+            fields: vec![field(0, 0, size(20, 5), grey.clone())],
+            over: Arc::new(Overlay::new(view, all).unwrap()),
+        }
+    };
+    let first = with(&[
+        (0, [255, 0, 7, 255]),
+        (1, [100, 0, 0, 128]),
+        (2, [200, 0, 0, 0]),
+        (3, [250, 255, 0, 1]),
+        (199, [0, 60, 0, 60]),
+    ]);
+    let second = with(&[(2, [9, 9, 9, 255])]);
+    // Each of the two places on the card gets the overlay it needs, also when it changes and comes back.
+    for (slot, scene) in [&first, &first, &second, &first, &first, &second]
+        .into_iter()
+        .enumerate()
+    {
+        let drawn = draw(&mut views, slot as u64, scene.clone());
+        let at = |x, y| pixel(&drawn, view.width, x, y);
+        assert_eq!(at(4, 4), [128, 128, 128, 255]);
+        assert_eq!(at(4, 5), [0, 0, 0, 255]);
+        if Arc::ptr_eq(&scene.over, &second.over) {
+            assert_eq!(at(0, 0), [128, 128, 128, 255]);
+            assert_eq!(at(2, 0), [9, 9, 9, 255]);
+            assert_eq!(at(19, 9), [0, 0, 0, 255]);
+        } else {
+            assert_eq!(at(0, 0), [255, 0, 7, 255]);
+            assert_eq!(at(1, 0), [164, 64, 64, 255]);
+            assert_eq!(at(2, 0), [128, 128, 128, 255]);
+            assert_eq!(at(3, 0), [255, 255, 127, 255]);
+            assert_eq!(at(19, 9), [0, 60, 0, 255]);
+        }
+    }
+}
+
+#[test]
+fn a_view_nobody_takes_is_not_drawn() {
+    let (inputs, renderer) = open(PICTURE, 4);
+    let (small, big) = (size(16, 9), size(100, 50));
+    let mut views = views(&renderer, &[small, big], 2, 1);
+    let whole = |view, level| {
+        let plan = cut(&inputs, [level, 128, 128]);
+        Some(scene(view, vec![field(0, 0, view, plan)]))
+    };
+    let seen = |views: &Views, slot| {
+        let drawn = views.finish(slot, PATIENCE).unwrap();
+        assert!(drawn.view(2).is_none());
+        [0, 1].map(|number| {
+            let view = drawn.view(number)?;
+            assert_eq!(view.len(), [16 * 9 * 4, 100 * 50 * 4][number]);
+            assert!(view.chunks(4).all(|pixel| pixel == &view[..4]));
+            Some(view[0])
+        })
+    };
+    views.draw(0, &[whole(small, 16), whole(big, 235)]).unwrap();
+    assert_eq!(seen(&views, 0), [Some(0), Some(255)]);
+    views.draw(1, &[None, whole(big, 126)]).unwrap();
+    assert_eq!(seen(&views, 1), [None, Some(128)]);
+    views.draw(2, &[whole(small, 235), None]).unwrap();
+    assert_eq!(seen(&views, 2), [Some(255), None]);
+    views.draw(3, &[None, None]).unwrap();
+    assert_eq!(seen(&views, 3), [None, None]);
+}
+
+#[test]
+fn many_fields_with_the_same_picture_need_it_once() {
+    let (inputs, renderer) = open(PICTURE, 3);
+    let view = size(40, 10);
+    let mut views = views(&renderer, &[view, view], 2, 1);
+    let plans = [16, 126, 235].map(|level| cut(&inputs, [level, 128, 128]));
+    let row = |numbers: [usize; 4]| {
+        let fields = numbers.iter().enumerate();
+        let fields = fields.map(|(i, n)| field(i as u32 * 10, 0, size(10, 10), plans[*n].clone()));
+        Some(scene(view, fields.collect()))
+    };
+    views
+        .draw(0, &[row([0, 1, 0, 1]), row([1, 1, 0, 0])])
+        .unwrap();
+    let drawn = views.finish(0, PATIENCE).unwrap();
+    let levels = |number| {
+        let view = drawn.view(number).unwrap();
+        [5, 15, 25, 35].map(|x| pixel(view, 40, x, 5)[0])
+    };
+    assert_eq!(levels(0), [0, 128, 0, 128]);
+    assert_eq!(levels(1), [128, 128, 0, 0]);
+
+    let third = views.draw(1, &[row([0, 1, 0, 1]), row([1, 1, 0, 2])]);
+    assert!(matches!(third, Err(Error::Full)));
+    // What was refused changed nothing.
+    assert!(views.finish(0, PATIENCE).is_ok());
+}
+
+#[test]
+fn a_scene_must_fit_its_view() {
+    let (inputs, renderer) = open(PICTURE, 1);
+    let view = size(40, 20);
+    let mut views = views(&renderer, &[view], 1, 1);
+    let plan = cut(&inputs, [16, 128, 128]);
+    let mut try_field = |x, y, of| {
+        let scene = scene(view, vec![field(x, y, of, plan.clone())]);
+        match views.draw(0, &[Some(scene)]) {
+            Ok(()) => views.finish(0, PATIENCE).is_ok(),
+            Err(Error::WrongScene) => false,
+            Err(e) => panic!("{e}"),
+        }
+    };
+    assert!(try_field(30, 10, size(10, 10)));
+    assert!(!try_field(31, 10, size(10, 10)));
+    assert!(!try_field(30, 11, size(10, 10)));
+    assert!(!try_field(0, 0, size(0, 10)));
+    assert!(!try_field(0, 0, size(10, 0)));
+    assert!(!try_field(u32::MAX, 0, size(10, 10)));
+
+    let wrong_over = scene(size(20, 40), Vec::new());
+    assert!(matches!(
+        views.draw(0, &[Some(wrong_over)]),
+        Err(Error::WrongScene)
+    ));
+    assert!(matches!(views.draw(0, &[]), Err(Error::WrongScene)));
+    assert!(matches!(
+        views.draw(0, &[None, None]),
+        Err(Error::WrongScene)
+    ));
+    assert!(matches!(
+        Overlay::new(view, vec![0; 40 * 20 * 4 - 1]),
+        Err(Error::WrongPixels(wrong)) if wrong == view
+    ));
+}
+
+#[test]
+fn views_that_make_no_sense_are_not_opened() {
+    let (_inputs, renderer) = open(PICTURE, 1);
+    let open = |views: &[Size], pictures, slots| {
+        renderer.views(&ViewsSetup {
+            views: views.to_vec(),
+            pictures,
+            slots,
+        })
+    };
+    let good = size(40, 20);
+    assert!(open(&[good], 1, 1).is_ok());
+    assert!(matches!(open(&[], 1, 1), Err(Error::NothingToOpen)));
+    assert!(matches!(open(&[good], 0, 1), Err(Error::NothingToOpen)));
+    assert!(matches!(open(&[good], 1, 0), Err(Error::NothingToOpen)));
+    let empty = size(40, 0);
+    assert!(matches!(open(&[good, empty], 1, 1), Err(Error::UnusableSize(s)) if s == empty));
+    assert!(matches!(
+        open(&[good], usize::MAX, 1),
+        Err(Error::UnusableSize(PICTURE))
+    ));
+}
+
+#[test]
+fn a_slot_is_there_until_its_place_is_needed() {
+    let (inputs, renderer) = open(PICTURE, 3);
+    let view = size(16, 9);
+    let mut views = views(&renderer, &[view], 1, 2);
+    let levels = [16, 126, 235];
+    for (slot, level) in levels.into_iter().enumerate() {
+        let plan = cut(&inputs, [level, 128, 128]);
+        let scene = scene(view, vec![field(0, 0, view, plan)]);
+        if slot == 2 {
+            views.finish(0, PATIENCE).unwrap();
+        }
+        views.draw(slot as u64, &[Some(scene)]).unwrap();
+    }
+    let level = |slot| {
+        let drawn = views.finish(slot, PATIENCE)?;
+        Ok::<_, Error>(drawn.view(0).unwrap()[0])
+    };
+    assert!(matches!(level(0), Err(Error::NotRendered { slot: 0 })));
+    assert_eq!(level(1).unwrap(), 128);
+    assert_eq!(level(2).unwrap(), 255);
+    assert!(matches!(level(3), Err(Error::NotRendered { slot: 3 })));
+    // The card holds the pictures of the two slots, and nobody that of the first.
+    let grey = plain(PICTURE, [1, 128, 128]);
+    let picture = PICTURE.split(&grey).unwrap();
+    let _free = inputs.keep(&picture).unwrap();
+    assert!(matches!(inputs.keep(&picture), Err(Error::Full)));
+    drop(views);
+    assert!(inputs.keep(&picture).is_ok());
+}
+
+#[test]
+fn pictures_of_another_card_are_refused() {
+    let (_inputs, renderer) = open(PICTURE, 1);
+    let (others, _other_renderer) = open(PICTURE, 1);
+    let view = size(16, 9);
+    let mut views = views(&renderer, &[view], 1, 1);
+    let scene = scene(view, vec![field(0, 0, view, cut(&others, [16, 128, 128]))]);
+    assert!(matches!(
+        views.draw(0, &[Some(scene)]),
+        Err(Error::OtherCard)
+    ));
+}
+
+#[test]
+fn the_views_live_on_without_the_renderer() {
+    let (inputs, renderer) = open(PICTURE, 1);
+    let view = size(16, 9);
+    let mut views = views(&renderer, &[view], 1, 1);
+    drop(renderer);
+    let scene = scene(view, vec![field(0, 0, view, cut(&inputs, [235, 128, 128]))]);
+    drop(inputs);
+    assert_eq!(draw(&mut views, 0, scene)[..4], [255; 4]);
+}
+
+#[test]
+fn the_card_says_how_long_a_view_took() {
+    let (inputs, renderer) = open(Size::FULL_HD, 1);
+    let view = size(640, 360);
+    let mut views = views(&renderer, &[view], 1, 1);
+    let kept = keep(&inputs, Size::FULL_HD, &noise(Size::FULL_HD, 3));
+    let whole = field(0, 0, view, Plan::cut(kept));
+    let started = std::time::Instant::now();
+    views.draw(0, &[Some(scene(view, vec![whole]))]).unwrap();
+    let times = views.finish(0, PATIENCE).unwrap().times.unwrap();
+    for part in [times.upload, times.draw, times.download] {
+        assert!(
+            part > Duration::ZERO && part < started.elapsed(),
+            "{times:?}"
+        );
+    }
+}

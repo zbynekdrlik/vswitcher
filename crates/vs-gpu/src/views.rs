@@ -1,0 +1,641 @@
+//! Pictures made of fields: the operator's multiview, the picture for the cameramen, the one for shading.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use ash::vk;
+
+use crate::card::{Mapped, Work};
+use crate::in_use::InUse;
+use crate::job::{Access, Job, STAMPS, Stamps};
+use crate::kept::Home;
+use crate::kit::Kit;
+use crate::pass::Pass;
+use crate::renderer::place;
+use crate::{CardTimes, Error, Kept, Plan, Renderer, Size};
+
+const FIELD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/field.spv"));
+const OVER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/over.spv"));
+
+/// Pixels of a view that one work group makes, in each direction, as written in the shaders.
+const GROUP: u32 = 8;
+/// Black that covers everything, as the card stores it.
+const BLACK: u32 = 0xFF00_0000;
+
+/// The settings of the shader for one field, in the order in which it has them.
+type FieldSettings = [u32; 10];
+type OverSettings = [u32; 2];
+
+const UPLOADED: Access = (
+    vk::PipelineStageFlags2::ALL_TRANSFER,
+    vk::AccessFlags2::TRANSFER_WRITE,
+);
+const DRAWN: Access = (
+    vk::PipelineStageFlags2::COMPUTE_SHADER,
+    vk::AccessFlags2::SHADER_STORAGE_WRITE,
+);
+const DRAWING: Access = (
+    vk::PipelineStageFlags2::COMPUTE_SHADER,
+    vk::AccessFlags2::from_raw(
+        vk::AccessFlags2::SHADER_STORAGE_READ.as_raw()
+            | vk::AccessFlags2::SHADER_STORAGE_WRITE.as_raw(),
+    ),
+);
+const DOWNLOADING: Access = (
+    vk::PipelineStageFlags2::ALL_TRANSFER,
+    vk::AccessFlags2::TRANSFER_READ,
+);
+const READING: Access = (vk::PipelineStageFlags2::HOST, vk::AccessFlags2::HOST_READ);
+
+/// What the views need room for.
+#[derive(Debug, Clone)]
+pub struct ViewsSetup {
+    /// The size of each view.
+    pub views: Vec<Size>,
+    /// How many different pictures all views of one slot can show together.
+    pub pictures: usize,
+    /// How many slots can be on the card at once.
+    pub slots: usize,
+}
+
+/// What one view shows.
+#[derive(Debug, Clone)]
+pub struct Scene {
+    /// A later one lies over an earlier one. Where there is none, the view is black.
+    pub fields: Vec<Field>,
+    pub over: Arc<Overlay>,
+}
+
+/// A picture somewhere in a view.
+#[derive(Debug, Clone)]
+pub struct Field {
+    pub x: u32,
+    pub y: u32,
+    pub size: Size,
+    /// The picture or the two of a fade, as in the program.
+    pub plan: Plan,
+}
+
+/// What lies over the fields of a view. It goes to the card once and stays there for as long as the scenes
+/// have the same one.
+#[derive(Debug)]
+pub struct Overlay {
+    size: Size,
+    pixels: Box<[u8]>,
+}
+
+/// Draws the views. It belongs to one thread, and the card lets the program go first.
+pub struct Views {
+    home: Arc<Home>,
+    kit: Kit,
+    sizes: Vec<Size>,
+    /// The size of the pictures in the fields.
+    picture: Size,
+    /// How many of them the views of a slot can show.
+    pictures: usize,
+    places: Vec<Place>,
+    field: Pass,
+    over: Pass,
+    stamps: Option<vk::QueryPool>,
+}
+
+/// The finished views of a slot.
+#[derive(Debug)]
+pub struct Drawn<'a> {
+    views: Vec<Option<&'a [u8]>>,
+    /// `None` when the card cannot tell.
+    pub times: Option<CardTimes>,
+}
+
+/// What one slot needs on the card. The slots take turns in the places.
+struct Place {
+    /// The slot that was drawn here last.
+    slot: Option<u64>,
+    /// Its pictures. The card may read them until it is done with the slot.
+    plans: Vec<Plan>,
+    submission: u64,
+    commands: vk::CommandBuffer,
+    /// Its pictures on the card, one after another.
+    pictures: vk::Buffer,
+    canvases: Vec<Canvas>,
+}
+
+/// One view of one slot.
+struct Canvas {
+    /// The one that is on the card.
+    over: Option<Arc<Overlay>>,
+    over_bytes: Mapped,
+    over_system: vk::Buffer,
+    over_card: vk::Buffer,
+    view: vk::Buffer,
+    result: vk::Buffer,
+    bytes: Mapped,
+    drawn: bool,
+}
+
+impl Overlay {
+    /// `pixels` are red, green, blue and how much the pixel covers, row by row. The colours are already
+    /// multiplied by how much it covers.
+    pub fn new(size: Size, pixels: Vec<u8>) -> Result<Self, Error> {
+        if pixels.len() != self::pixels(size) {
+            return Err(Error::WrongPixels(size));
+        }
+        Ok(Self {
+            size,
+            pixels: pixels.into(),
+        })
+    }
+}
+
+impl Drawn<'_> {
+    /// The pixels of a view: red, green, blue and 255, row by row. `None` when the slot had no scene for
+    /// it.
+    pub fn view(&self, number: usize) -> Option<&[u8]> {
+        self.views.get(number).copied().flatten()
+    }
+}
+
+impl Renderer {
+    /// Prepares views of the pictures that are kept for the card of this renderer.
+    pub fn views(&self, setup: &ViewsSetup) -> Result<Views, Error> {
+        Views::new(&self.home, self.size, setup)
+    }
+}
+
+impl Views {
+    fn new(home: &Arc<Home>, picture: Size, setup: &ViewsSetup) -> Result<Self, Error> {
+        if setup.views.is_empty() || setup.pictures == 0 || setup.slots == 0 {
+            return Err(Error::NothingToOpen);
+        }
+        let card = &home.card;
+        let pictures = picture.bytes().saturating_mul(setup.pictures);
+        if !summable(picture) || !card.can_bind(pictures) {
+            return Err(Error::UnusableSize(picture));
+        }
+        for size in &setup.views {
+            card.check_view(*size, GROUP)?;
+        }
+
+        let mut kit = Kit::new(card);
+        let stamps = kit.stamp_pool(setup.slots * STAMPS)?;
+        let places = kit
+            .command_buffers(setup.slots)?
+            .into_iter()
+            .map(|commands| Place::new(&mut kit, commands, pictures, &setup.views))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut of_fields = Vec::new();
+        let mut of_overs = Vec::new();
+        for place in &places {
+            for canvas in &place.canvases {
+                of_fields.push([place.pictures, canvas.view]);
+                of_overs.push([canvas.over_card, canvas.view]);
+            }
+        }
+        let settings = size_of::<FieldSettings>() as u32;
+        let field = Pass::new(&mut kit, FIELD, settings, &of_fields)?;
+        let settings = size_of::<OverSettings>() as u32;
+        let over = Pass::new(&mut kit, OVER, settings, &of_overs)?;
+        Ok(Self {
+            home: Arc::clone(home),
+            kit,
+            sizes: setup.views.clone(),
+            picture,
+            pictures: setup.pictures,
+            places,
+            field,
+            over,
+            stamps,
+        })
+    }
+
+    /// Starts the views of a slot and does not wait for them. There is a scene or none for each view. The
+    /// card holds the pictures until the place of the slot is used again.
+    pub fn draw(&mut self, slot: u64, scenes: &[Option<Scene>]) -> Result<(), Error> {
+        let index = place(slot, self.places.len());
+        let card = &self.home.card;
+        if !card.is_done(Work::Views, self.places[index].submission)? {
+            return Err(Error::Busy { slot });
+        }
+        let recipe = self.recipe(scenes)?;
+
+        let place = &mut self.places[index];
+        place.slot = None;
+        let commands = place.commands;
+        let device = &card.device;
+        let job = Job {
+            card,
+            commands,
+            stamps: self.stamps.map(|pool| Stamps::of(pool, index)),
+        };
+        // SAFETY: the card is done with this place, so its commands and buffers are free. All handles are of
+        // this card, and `recipe` made sure that all copies and fields stay inside the buffers. The place
+        // holds the pictures until the submission is done, so nobody writes there.
+        let submission = unsafe {
+            job.begin()?;
+            for (n, from) in recipe.pictures.iter().enumerate() {
+                let bytes = self.picture.bytes();
+                let copy = vk::BufferCopy::default()
+                    .src_offset(*from)
+                    .dst_offset((n * bytes) as u64)
+                    .size(bytes as u64);
+                device.cmd_copy_buffer(commands, self.home.buffer, place.pictures, &[copy]);
+            }
+            for (canvas, scene) in place.shown(scenes) {
+                canvas.lay(&scene.over);
+                if canvas.over.is_none() {
+                    let whole = [canvas.whole()];
+                    device.cmd_copy_buffer(commands, canvas.over_system, canvas.over_card, &whole);
+                }
+                device.cmd_fill_buffer(commands, canvas.view, 0, vk::WHOLE_SIZE, BLACK);
+            }
+            job.stamp(1);
+
+            job.barrier(UPLOADED, DRAWING);
+            for field in &recipe.fields {
+                if field.lies_over {
+                    job.barrier(DRAWN, DRAWING);
+                }
+                let set = index * self.sizes.len() + field.view;
+                let settings = field.settings.map(u32::to_ne_bytes);
+                let settings = settings.as_flattened();
+                self.field
+                    .record(card, commands, set, settings, groups(field.size));
+            }
+            job.barrier(DRAWN, DRAWING);
+            for (view, size) in self.sizes.iter().enumerate() {
+                if scenes[view].is_some() {
+                    let set = index * self.sizes.len() + view;
+                    let settings: OverSettings = [size.width, size.height];
+                    let settings = settings.map(u32::to_ne_bytes);
+                    let settings = settings.as_flattened();
+                    self.over
+                        .record(card, commands, set, settings, groups(*size));
+                }
+            }
+            job.stamp(2);
+
+            job.barrier(DRAWN, DOWNLOADING);
+            for (canvas, _) in place.shown(scenes) {
+                let whole = [canvas.whole()];
+                device.cmd_copy_buffer(commands, canvas.view, canvas.result, &whole);
+            }
+            job.barrier(UPLOADED, READING);
+            job.stamp(3);
+            device.end_command_buffer(commands)?;
+            card.submit(Work::Views, commands)?
+        };
+        for (canvas, scene) in place.shown(scenes) {
+            canvas.over = Some(Arc::clone(&scene.over));
+        }
+        for (canvas, scene) in place.canvases.iter_mut().zip(scenes) {
+            canvas.drawn = scene.is_some();
+        }
+        place.plans = recipe.plans;
+        place.submission = submission;
+        place.slot = Some(slot);
+        Ok(())
+    }
+
+    /// Waits for the views of a slot, at most for `timeout`. They can be read until the next
+    /// [`draw`](Self::draw).
+    pub fn finish(&self, slot: u64, timeout: Duration) -> Result<Drawn<'_>, Error> {
+        let index = place(slot, self.places.len());
+        let place = &self.places[index];
+        if place.slot != Some(slot) {
+            return Err(Error::NotRendered { slot });
+        }
+        let card = &self.home.card;
+        if !card.wait(Work::Views, place.submission, timeout)? {
+            return Err(Error::TimedOut { slot });
+        }
+        let times = match self.stamps {
+            Some(pool) => Stamps::of(pool, index).read(card)?,
+            None => None,
+        };
+        Ok(Drawn {
+            views: place.canvases.iter().map(Canvas::finished).collect(),
+            times: times.map(CardTimes::new),
+        })
+    }
+
+    /// Checks the scenes and says what the card has to do for them.
+    fn recipe(&self, scenes: &[Option<Scene>]) -> Result<Recipe, Error> {
+        if scenes.len() != self.sizes.len() {
+            return Err(Error::WrongScene);
+        }
+        let mut recipe = Recipe::default();
+        for (view, (scene, size)) in scenes.iter().zip(&self.sizes).enumerate() {
+            let Some(scene) = scene else { continue };
+            if scene.over.size != *size || !scene.fields.iter().all(|f| f.is_inside(*size)) {
+                return Err(Error::WrongScene);
+            }
+            for (n, field) in scene.fields.iter().enumerate() {
+                let (first, second, share) = match &field.plan.fade {
+                    None => (&field.plan.picture, &field.plan.picture, 0),
+                    Some((second, share)) => (&field.plan.picture, second, share.raw()),
+                };
+                let mut start = |kept: &Kept| -> Result<u32, Error> {
+                    let number = recipe.picture(kept.offset_on(&self.home)?, self.pictures)?;
+                    Ok((number * self.picture.bytes()) as u32)
+                };
+                let settings = [
+                    start(first)?,
+                    start(second)?,
+                    share,
+                    self.picture.width,
+                    self.picture.height,
+                    field.x,
+                    field.y,
+                    field.size.width,
+                    field.size.height,
+                    size.width,
+                ];
+                recipe.plans.push(field.plan.clone());
+                recipe.fields.push(FieldWork {
+                    view,
+                    size: field.size,
+                    settings,
+                    lies_over: scene.fields[..n].iter().any(|under| field.touches(under)),
+                });
+            }
+        }
+        Ok(recipe)
+    }
+}
+
+impl Drop for Views {
+    fn drop(&mut self) {
+        let plans = self.places.iter_mut().flat_map(|p| p.plans.drain(..));
+        InUse::new(Work::Views, self.kit.take(), plans.collect(), &self.home).let_go();
+    }
+}
+
+/// What the card has to do for the views of one slot.
+#[derive(Default)]
+struct Recipe {
+    /// Where the pictures are in the buffer of the kept ones, each of them once.
+    pictures: Vec<u64>,
+    fields: Vec<FieldWork>,
+    /// Those whose pictures are used.
+    plans: Vec<Plan>,
+}
+
+struct FieldWork {
+    view: usize,
+    size: Size,
+    settings: FieldSettings,
+    /// A field before it in the same view must be finished first.
+    lies_over: bool,
+}
+
+impl Recipe {
+    /// The number of a picture on the card.
+    fn picture(&mut self, at: u64, places: usize) -> Result<usize, Error> {
+        if let Some(number) = self.pictures.iter().position(|other| *other == at) {
+            return Ok(number);
+        }
+        if self.pictures.len() == places {
+            return Err(Error::Full);
+        }
+        self.pictures.push(at);
+        Ok(self.pictures.len() - 1)
+    }
+}
+
+impl Field {
+    fn is_inside(&self, view: Size) -> bool {
+        let fits = |start: u32, length: u32, whole: u32| {
+            length > 0 && start.checked_add(length).is_some_and(|end| end <= whole)
+        };
+        fits(self.x, self.size.width, view.width) && fits(self.y, self.size.height, view.height)
+    }
+
+    /// Whether the two have a pixel in common. Both are inside a view.
+    fn touches(&self, other: &Self) -> bool {
+        let meet =
+            |a: u32, a_length: u32, b: u32, b_length: u32| a < b + b_length && b < a + a_length;
+        meet(self.x, self.size.width, other.x, other.size.width)
+            && meet(self.y, self.size.height, other.y, other.size.height)
+    }
+}
+
+/// The bytes of a view.
+fn pixels(size: Size) -> usize {
+    (size.width as usize)
+        .saturating_mul(size.height as usize)
+        .saturating_mul(4)
+}
+
+fn groups(size: Size) -> [u32; 2] {
+    [size.width.div_ceil(GROUP), size.height.div_ceil(GROUP)]
+}
+
+/// Whether the sum of a whole picture fits the 32 bits of the shader.
+fn summable(picture: Size) -> bool {
+    u64::from(picture.width) * u64::from(picture.height) <= u64::from(u32::MAX / 256)
+}
+
+impl Place {
+    fn new(
+        kit: &mut Kit,
+        commands: vk::CommandBuffer,
+        pictures: usize,
+        views: &[Size],
+    ) -> Result<Self, Error> {
+        use vk::BufferUsageFlags as Usage;
+        let input = Usage::STORAGE_BUFFER | Usage::TRANSFER_DST;
+        Ok(Self {
+            slot: None,
+            plans: Vec::new(),
+            submission: 0,
+            commands,
+            pictures: kit.card_buffer(pictures, input)?,
+            canvases: views
+                .iter()
+                .map(|size| Canvas::new(kit, pixels(*size)))
+                .collect::<Result<_, _>>()?,
+        })
+    }
+
+    /// The canvases that have a scene, with it.
+    fn shown<'a>(
+        &'a mut self,
+        scenes: &'a [Option<Scene>],
+    ) -> impl Iterator<Item = (&'a mut Canvas, &'a Scene)> {
+        let all = self.canvases.iter_mut().zip(scenes);
+        all.filter_map(|(canvas, scene)| Some((canvas, scene.as_ref()?)))
+    }
+}
+
+impl Canvas {
+    fn new(kit: &mut Kit, bytes: usize) -> Result<Self, Error> {
+        use vk::BufferUsageFlags as Usage;
+        let input = Usage::STORAGE_BUFFER | Usage::TRANSFER_DST;
+        let (over_system, over_bytes) = kit.system_buffer(bytes, Usage::TRANSFER_SRC)?;
+        let (result, mapped) = kit.system_buffer(bytes, Usage::TRANSFER_DST)?;
+        Ok(Self {
+            over: None,
+            over_bytes,
+            over_system,
+            over_card: kit.card_buffer(bytes, input)?,
+            view: kit.card_buffer(bytes, input | Usage::TRANSFER_SRC)?,
+            result,
+            bytes: mapped,
+            drawn: false,
+        })
+    }
+
+    /// Writes the overlay for the card, unless the card has it already.
+    ///
+    /// # Safety
+    ///
+    /// The card is open and does not use this canvas.
+    unsafe fn lay(&mut self, over: &Arc<Overlay>) {
+        if self.over.as_ref().is_some_and(|own| Arc::ptr_eq(own, over)) {
+            return;
+        }
+        // Until the card has the new one.
+        self.over = None;
+        // SAFETY: the caller answers for it.
+        let bytes = unsafe { self.over_bytes.bytes_mut() };
+        bytes.copy_from_slice(&over.pixels);
+    }
+
+    /// The pixels, once the card is done with the slot.
+    fn finished(&self) -> Option<&[u8]> {
+        // SAFETY: the card is open, and `finish` waited for it. The next work for this place needs the
+        // views for itself.
+        self.drawn.then(|| unsafe { self.bytes.bytes() })
+    }
+
+    fn whole(&self) -> vk::BufferCopy {
+        vk::BufferCopy::default().size(self.bytes.len as u64)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::thread;
+    use std::time::Instant;
+
+    use super::*;
+    use crate::gate::Gate;
+    use crate::{Choice, Inputs, Setup};
+
+    const SIZE: Size = Size {
+        width: 16,
+        height: 8,
+    };
+    const SHORT: Duration = Duration::from_millis(30);
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    fn opened(pictures: usize) -> (Inputs, Renderer, Views) {
+        let (inputs, renderer) = crate::open(&Setup {
+            choice: Choice::Software,
+            size: SIZE,
+            pictures,
+            slots: 1,
+        })
+        .expect("Vulkan on the processor");
+        let views = renderer
+            .views(&ViewsSetup {
+                views: vec![SIZE],
+                pictures: 1,
+                slots: 1,
+            })
+            .unwrap();
+        (inputs, renderer, views)
+    }
+
+    fn grey(inputs: &Inputs) -> Result<Kept, Error> {
+        inputs.keep(&SIZE.split(&vec![128; SIZE.bytes()]).unwrap())
+    }
+
+    fn scene(picture: Kept) -> [Option<Scene>; 1] {
+        let whole = Field {
+            x: 0,
+            y: 0,
+            size: SIZE,
+            plan: Plan::cut(picture),
+        };
+        [Some(Scene {
+            fields: vec![whole],
+            over: Arc::new(Overlay::new(SIZE, vec![0; pixels(SIZE)]).unwrap()),
+        })]
+    }
+
+    #[test]
+    fn views_that_are_late_are_told_and_hold_their_pictures() {
+        let (inputs, renderer, mut views) = opened(2);
+        let gate = Gate::close(&renderer.home, Work::Views);
+        views.draw(0, &scene(grey(&inputs).unwrap())).unwrap();
+        let late = views.finish(0, SHORT);
+        assert!(matches!(late, Err(Error::TimedOut { slot: 0 })));
+        let last = grey(&inputs).unwrap();
+        assert!(matches!(grey(&inputs), Err(Error::Full)));
+        let next = views.draw(1, &scene(last.clone()));
+        assert!(matches!(next, Err(Error::Busy { slot: 1 })));
+
+        drop(gate);
+        let level = |views: &Views, slot| {
+            let drawn = views.finish(slot, PATIENCE).unwrap();
+            drawn.view(0).unwrap()[0]
+        };
+        assert_eq!(level(&views, 0), 130);
+        views.draw(1, &scene(last)).unwrap();
+        assert_eq!(level(&views, 1), 130);
+        assert!(grey(&inputs).is_ok());
+    }
+
+    #[test]
+    fn a_card_that_hangs_keeps_the_pictures_of_the_views() {
+        let (inputs, renderer, mut views) = opened(1);
+        let gate = Gate::close(&renderer.home, Work::Views);
+        views.draw(0, &scene(grey(&inputs).unwrap())).unwrap();
+        let started = Instant::now();
+        drop(views);
+        assert!(started.elapsed() < PATIENCE);
+        assert!(matches!(grey(&inputs), Err(Error::Full)));
+
+        drop(gate);
+        while grey(&inputs).is_err() {
+            assert!(started.elapsed() < PATIENCE, "the picture is lost for ever");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn fields_touch_when_they_share_a_pixel() {
+        let (inputs, _renderer, _views) = opened(1);
+        let plan = Plan::cut(grey(&inputs).unwrap());
+        let field = |x, y, width, height| Field {
+            x,
+            y,
+            size: Size { width, height },
+            plan: plan.clone(),
+        };
+        let middle = field(10, 20, 30, 40);
+        for (other, touches) in [
+            (field(39, 59, 5, 5), true),
+            (field(40, 59, 5, 5), false),
+            (field(39, 60, 5, 5), false),
+            (field(5, 15, 6, 6), true),
+            (field(5, 15, 5, 6), false),
+            (field(5, 15, 6, 5), false),
+            (field(15, 25, 1, 1), true),
+            (field(0, 0, 100, 100), true),
+            (field(0, 30, 100, 1), true),
+        ] {
+            assert_eq!(middle.touches(&other), touches, "{other:?}");
+            assert_eq!(other.touches(&middle), touches, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn a_picture_must_fit_the_sums_of_the_shader() {
+        let summable = |width, height| summable(Size { width, height });
+        assert!(summable(4096, 4095));
+        assert!(!summable(4096, 4096));
+        assert!(!summable(u32::MAX, u32::MAX));
+    }
+}

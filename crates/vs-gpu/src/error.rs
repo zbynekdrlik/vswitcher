@@ -19,6 +19,10 @@ pub enum Error {
 
     #[error("the planes are not those of a picture of {0}")]
     WrongPlanes(Size),
+    #[error("the pixels are not those of a view of {0}")]
+    WrongPixels(Size),
+    #[error("a scene does not fit its view")]
+    WrongScene,
     /// More pictures wait or are shown than was planned for.
     #[error("all places for pictures are taken")]
     Full,

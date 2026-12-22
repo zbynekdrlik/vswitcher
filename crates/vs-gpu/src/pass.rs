@@ -3,10 +3,10 @@ use std::io::Cursor;
 use ash::vk;
 
 use crate::Error;
-use crate::card::{Card, Object};
+use crate::card::Card;
+use crate::kit::{Kit, Object};
 
-/// One compute shader with a set of buffers for every place a slot can have. The next kinds of work
-/// (layers, the multiview) are further passes.
+/// One compute shader with a set of buffers for every place a slot can have.
 pub(crate) struct Pass {
     layout: vk::PipelineLayout,
     pipeline: vk::Pipeline,
@@ -17,7 +17,7 @@ impl Pass {
     /// `buffers` holds the buffers of every place, in the order of the shader's bindings. `settings` is
     /// the size of the shader's settings in bytes.
     pub(crate) fn new<const N: usize>(
-        card: &mut Card,
+        kit: &mut Kit,
         spirv: &[u8],
         settings: u32,
         buffers: &[[vk::Buffer; N]],
@@ -36,8 +36,8 @@ impl Pass {
         let info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
         // SAFETY: `info` and what it points to live through the call; the same holds for every `info`
         // below.
-        let set_layout = unsafe { card.device.create_descriptor_set_layout(&info, None)? };
-        card.keep(Object::DescriptorSetLayout(set_layout));
+        let set_layout = unsafe { kit.card.device.create_descriptor_set_layout(&info, None)? };
+        kit.keep(Object::DescriptorSetLayout(set_layout));
 
         let set_layouts = [set_layout];
         let ranges = [vk::PushConstantRange::default()
@@ -47,11 +47,11 @@ impl Pass {
             .set_layouts(&set_layouts)
             .push_constant_ranges(&ranges);
         // SAFETY: as above; the set layout is of this device.
-        let layout = unsafe { card.device.create_pipeline_layout(&info, None)? };
-        card.keep(Object::PipelineLayout(layout));
+        let layout = unsafe { kit.card.device.create_pipeline_layout(&info, None)? };
+        kit.keep(Object::PipelineLayout(layout));
 
-        let pipeline = pipeline(card, &words, layout)?;
-        card.keep(Object::Pipeline(pipeline));
+        let pipeline = pipeline(&kit.card, &words, layout)?;
+        kit.keep(Object::Pipeline(pipeline));
 
         let sizes = [vk::DescriptorPoolSize::default()
             .ty(vk::DescriptorType::STORAGE_BUFFER)
@@ -60,15 +60,15 @@ impl Pass {
             .max_sets(places)
             .pool_sizes(&sizes);
         // SAFETY: as above.
-        let pool = unsafe { card.device.create_descriptor_pool(&info, None)? };
-        card.keep(Object::DescriptorPool(pool));
+        let pool = unsafe { kit.card.device.create_descriptor_pool(&info, None)? };
+        kit.keep(Object::DescriptorPool(pool));
 
         let set_layouts = vec![set_layout; buffers.len()];
         let info = vk::DescriptorSetAllocateInfo::default()
             .descriptor_pool(pool)
             .set_layouts(&set_layouts);
         // SAFETY: as above; only this thread knows the pool.
-        let sets = unsafe { card.device.allocate_descriptor_sets(&info)? };
+        let sets = unsafe { kit.card.device.allocate_descriptor_sets(&info)? };
         for (set, buffers) in sets.iter().zip(buffers) {
             let buffers = buffers.map(|buffer| {
                 [vk::DescriptorBufferInfo::default()
@@ -83,7 +83,7 @@ impl Pass {
                     .buffer_info(&buffers[i])
             });
             // SAFETY: the sets and buffers are of this device, and no commands use the sets yet.
-            unsafe { card.device.update_descriptor_sets(&writes, &[]) };
+            unsafe { kit.card.device.update_descriptor_sets(&writes, &[]) };
         }
         Ok(Self {
             layout,
@@ -104,7 +104,7 @@ impl Pass {
         commands: vk::CommandBuffer,
         place: usize,
         settings: &[u8],
-        groups: u32,
+        groups: [u32; 2],
     ) {
         let compute = vk::PipelineBindPoint::COMPUTE;
         let device = &card.device;
@@ -116,7 +116,7 @@ impl Pass {
             device.cmd_bind_descriptor_sets(commands, compute, self.layout, 0, &sets, &[]);
             let stage = vk::ShaderStageFlags::COMPUTE;
             device.cmd_push_constants(commands, self.layout, stage, 0, settings);
-            device.cmd_dispatch(commands, groups, 1, 1);
+            device.cmd_dispatch(commands, groups[0], groups[1], 1);
         }
     }
 }
