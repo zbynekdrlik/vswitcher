@@ -55,6 +55,14 @@ fn until<T>(what: &str, mut look: impl FnMut() -> Option<T>) -> T {
 /// Ends the process with the test.
 struct Process(Child);
 
+impl Process {
+    fn signal(&self, name: &str) {
+        let process = self.0.id().to_string();
+        let sent = Command::new("kill").args(["-s", name, &process]).status();
+        assert!(sent.unwrap().success());
+    }
+}
+
 impl Drop for Process {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -258,9 +266,17 @@ fn the_operator_cuts_with_the_mouse_and_the_keyboard() {
     on_air("cam1", "cam3");
     see("cam3", "is in preview", colour::PREVIEW);
 
-    let both = middle(place("cam5"));
-    screen.click(both);
-    screen.click(both);
+    // Clicks that wait while a slow computer draws are not taken for a double click, so it may need more.
+    let twice = middle(place("cam5"));
+    until("a double click", || {
+        screen.click(twice);
+        screen.click(twice);
+        let end = Instant::now() + Duration::from_secs(1);
+        while strih.state().program.as_str() != "cam5" && Instant::now() < end {
+            sleep(Duration::from_millis(20));
+        }
+        (strih.state().program.as_str() == "cam5").then_some(())
+    });
     on_air("cam5", "cam1");
     see("cam5", "is on air", colour::PROGRAM);
     see("cam1", "is in preview", colour::PREVIEW);
@@ -352,10 +368,23 @@ fn only_keys_that_are_pressed_for_it_do_something() {
     preview(4, "cam4");
     assert_eq!(strih.state().rev, before + 1);
     // And now it is meant.
+    let cut_to = |name: &str| {
+        until(&format!("a cut to {name}"), || {
+            (strih.state().program.as_str() == name).then_some(())
+        });
+    };
     screen.key(SPACE);
-    until("a cut", || {
-        (strih.state().program.as_str() == "cam4").then_some(())
-    });
+    cut_to("cam4");
+    // Another window gets the release, before this one knows that it has lost the keyboard.
+    screen.fake(KEY[0], SPACE, 0, 0);
+    cut_to("cam1");
+    program.signal("STOP");
+    screen.focus(screen.root);
+    screen.fake(KEY[1], SPACE, 0, 0);
+    screen.focus(window);
+    program.signal("CONT");
+    screen.key(SPACE);
+    cut_to("cam4");
     screen.end(program, window);
 }
 
@@ -392,7 +421,7 @@ fn it_shows_nothing_that_may_not_be_true() {
         (strih.state().program.as_str() == "cam2").then_some(())
     });
     // Too small for anything, and back again.
-    for (width, height) in [(12, 100), (100, 3), (640, 400)] {
+    for (width, height) in [(12, 100), (100, 3), (1280, 40), (640, 400)] {
         let size = ConfigureWindowAux::new().width(width).height(height);
         screen.x.configure_window(window, &size).unwrap();
         screen.x.flush().unwrap();

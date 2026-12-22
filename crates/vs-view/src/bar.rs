@@ -241,7 +241,7 @@ impl Bar {
         };
         let no_view = (!shown.has_view).then_some("Multiview sa nedá zobraziť");
         let texts = state.alerts.iter().map(|alert| alert.text.as_str());
-        let mut alerts = no_view.into_iter().chain(texts);
+        let mut alerts = texts.chain(no_view);
         let news = match (shown.notice, alerts.next()) {
             (Some(notice), _) => Line::big(notice, WARNING),
             (None, None) => Line::big("V poriadku", PREVIEW),

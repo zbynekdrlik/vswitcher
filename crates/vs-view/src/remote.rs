@@ -168,3 +168,23 @@ fn changed(before: &State, change: Change) -> serde_json::Result<State> {
     state["rev"] = change.rev.into();
     serde_json::from_value(state)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+
+    #[test]
+    fn it_is_known_when_nothing_comes_any_more() {
+        let nobody = || "127.0.0.1:9".to_string();
+        let goes_on = Remote::start(nobody(), |_| true).unwrap();
+        let ends = Remote::start(nobody(), |_| false).unwrap();
+        let start = Instant::now();
+        while !ends.has_ended() {
+            assert!(start.elapsed() < Duration::from_secs(20), "it never ends");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!goes_on.has_ended());
+    }
+}

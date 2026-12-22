@@ -31,9 +31,9 @@ impl Keyboard {
             return None;
         }
         let is_new = self.down.insert(code) && !was_down;
-        // These belong to the desktop.
-        let others = ModifiersState::CONTROL | ModifiersState::ALT | ModifiersState::SUPER;
-        if is_new && !self.held.intersects(others) {
+        // With Ctrl, Alt or Super it belongs to the desktop.
+        let is_ours = self.held.difference(ModifiersState::SHIFT).is_empty();
+        if is_new && is_ours {
             key(code, self.held.shift_key())
         } else {
             None
