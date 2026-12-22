@@ -1,17 +1,20 @@
 use std::time::Duration;
 
+use jiff::ZonedDateTime;
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::timeout;
 use vs_api::{Change, Command, ErrorCode, Failed, Layout, Outcome, Settings, State, ViewId};
 
-/// The longest wait for the owner of the mixer. It answers within a frame when it is well.
+/// The longest wait for the owner of the switcher. It answers within a frame when it is well.
 const PATIENCE: Duration = Duration::from_secs(2);
 
-/// What the server asks the owner of the mixer for.
+/// What the server asks the owner of the switcher for.
 #[derive(Debug)]
 pub enum Request {
     Command {
         command: Command,
+        /// When it came. The local time needs files from the disk, and the owner must not wait for those.
+        clock: ZonedDateTime,
         reply: oneshot::Sender<Outcome>,
     },
     SetSettings {
@@ -32,7 +35,7 @@ pub enum Request {
 }
 
 impl Request {
-    /// Whether the one who asked has gone or has been told that the mixer does not answer. Such a
+    /// Whether the one who asked has gone or has been told that vswitcher does not answer. Such a
     /// request must not be done: the operator has pressed the button again meanwhile.
     pub fn is_abandoned(&self) -> bool {
         match self {
@@ -53,7 +56,7 @@ pub struct Watch {
     pub changes: broadcast::Receiver<Change>,
 }
 
-/// The server's end of the channel to the owner of the mixer.
+/// The server's end of the channel to the owner of the switcher.
 #[derive(Clone, Debug)]
 pub struct Link {
     requests: mpsc::Sender<Request>,
@@ -66,9 +69,19 @@ impl Link {
         (Self { requests }, taken)
     }
 
+    /// Waits until the owner is gone. Nothing works any more then.
+    pub async fn closed(&self) {
+        self.requests.closed().await;
+    }
+
     pub async fn command(&self, command: Command) -> Outcome {
-        self.change(|reply| Request::Command { command, reply })
-            .await
+        let clock = ZonedDateTime::now();
+        self.change(|reply| Request::Command {
+            command,
+            clock,
+            reply,
+        })
+        .await
     }
 
     pub async fn set_settings(&self, settings: Settings) -> Outcome {
@@ -110,7 +123,7 @@ impl Link {
             Ok(Some(answer)) => Ok(answer),
             _ => Err(Failed::new(
                 ErrorCode::Unavailable,
-                "the mixer does not answer",
+                "vswitcher does not answer",
             )),
         }
     }

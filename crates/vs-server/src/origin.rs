@@ -1,4 +1,4 @@
-//! Which web pages may use the mixer.
+//! Which web pages may use vswitcher.
 //!
 //! Everybody on the strih's network may, without a password. A browser on that network also runs
 //! pages from the internet, and those must not reach the program. A browser says which page a
@@ -26,7 +26,7 @@ pub(crate) async fn guard(request: Request, next: Next) -> Response {
     }
     let (method, path) = (request.method(), request.uri().path());
     warn!(origin = ?request.headers().get(ORIGIN), "refused a page from elsewhere: {method} {path}");
-    let text = "a web page from another machine may not use the mixer";
+    let text = "a web page from another machine may not use vswitcher";
     Answer::from(Failed::new(ErrorCode::ForeignPage, text)).into_response()
 }
 

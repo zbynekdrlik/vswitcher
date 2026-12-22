@@ -1,0 +1,55 @@
+//! Takes the program as the stream box does, and says how old it is and what is missing.
+//!
+//! `cargo run --release -p vs-engine --example watch -- --listen 0.0.0.0:7100 --seconds 30`
+
+use std::fs;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use anyhow::Context;
+use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
+use clap::Parser;
+use vs_engine::{Grid, Ticks, Times};
+
+#[derive(Parser)]
+struct Args {
+    #[arg(long)]
+    listen: SocketAddr,
+    #[arg(long, default_value_t = 30)]
+    seconds: u64,
+    /// Writes the last picture here, as planar 4:2:2.
+    #[arg(long)]
+    save: Option<PathBuf>,
+}
+
+fn main() -> anyhow::Result<()> {
+    let args = Args::parse();
+    let grid = Grid::new(30.try_into()?);
+    let mut receiver = JxsReceiver::bind(ReceiverConfig::new(args.listen))?;
+    let end = Instant::now() + Duration::from_secs(args.seconds);
+    let (mut pictures, mut missing) = (0_u64, 0);
+    let mut ages = Times::default();
+    let mut last = None;
+    let mut bytes = Vec::new();
+    while Instant::now() < end {
+        let Some(frame) = receiver.poll(Duration::from_millis(100))? else {
+            continue;
+        };
+        let age = Ticks::now().saturating_sub(frame.timecode_100ns);
+        ages.push(Duration::from_nanos(age * 100));
+        let slot = grid.slot_of_stamp(frame.timecode_100ns);
+        if let Some(last) = last.replace(slot) {
+            missing += slot.0.saturating_sub(last.0 + 1);
+        }
+        pictures += 1;
+        if args.save.is_some() {
+            bytes = [frame.planes.y(), frame.planes.u(), frame.planes.v()].concat();
+        }
+    }
+    println!("{pictures} pictures, {missing} slots missing, decoded {ages} ms after their slot");
+    if let Some(path) = args.save {
+        fs::write(&path, bytes).with_context(|| path.display().to_string())?;
+    }
+    Ok(())
+}

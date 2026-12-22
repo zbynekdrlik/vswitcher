@@ -15,7 +15,7 @@ pub enum ViewId {
     Crew,
     /// The picture for the shading operator.
     Shading,
-    /// Something a newer mixer knows and this version of the types does not.
+    /// Something a newer vswitcher knows and this version of the types does not.
     #[serde(other)]
     #[schemars(skip)]
     Unknown,
@@ -73,7 +73,7 @@ pub enum FalseColor {
     Arri,
     /// A continuous scale from purple (black) to red (white).
     Spectrum,
-    /// Something a newer mixer knows and this version of the types does not.
+    /// Something a newer vswitcher knows and this version of the types does not.
     #[serde(other)]
     #[schemars(skip)]
     Unknown,

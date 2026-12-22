@@ -34,7 +34,7 @@ impl Dir {
     }
 
     fn file(&self) -> PathBuf {
-        self.0.join("deeper").join("mixer.json")
+        self.0.join("deeper").join("vswitcher.json")
     }
 }
 
@@ -47,7 +47,7 @@ impl Drop for Dir {
 #[test]
 fn what_was_set_comes_back() {
     let dir = Dir::new("back");
-    let mut m = Mixer::new(setup()).unwrap();
+    let mut m = Switcher::new(setup()).unwrap();
     let mut s = m.settings();
     s.fade_ms = 700;
     s.names[0].name = "Ľavá".into();
@@ -58,7 +58,7 @@ fn what_was_set_comes_back() {
     m.stored().save(&dir.file()).unwrap();
     m.stored().save(&dir.file()).unwrap();
 
-    let mut again = Mixer::new(setup()).unwrap();
+    let mut again = Switcher::new(setup()).unwrap();
     let stored = Stored::load(&dir.file()).unwrap().unwrap();
     assert_eq!(again.restore(stored), []);
     assert_eq!(again.state().alerts, []);
@@ -79,7 +79,7 @@ fn a_damaged_file_is_named_and_put_aside() {
     fs::write(dir.file(), "{").unwrap();
     let e = Stored::load(&dir.file()).unwrap_err();
     assert!(matches!(e, StoreError::Damaged { .. }));
-    assert!(e.to_string().contains("mixer.json"));
+    assert!(e.to_string().contains("vswitcher.json"));
     let aside = fs::read_to_string(dir.file().with_extension("damaged"));
     assert_eq!(aside.unwrap(), "{");
     assert_eq!(Stored::load(&dir.file()).unwrap(), None);
@@ -89,7 +89,7 @@ fn a_damaged_file_is_named_and_put_aside() {
 fn a_place_that_cannot_be_written_or_read_is_named() {
     let dir = Dir::new("place");
     fs::create_dir_all(dir.file()).unwrap();
-    let stored = Mixer::new(setup()).unwrap().stored();
+    let stored = Switcher::new(setup()).unwrap().stored();
     assert!(matches!(
         stored.save(&dir.file()),
         Err(StoreError::Io { .. })
@@ -100,16 +100,16 @@ fn a_place_that_cannot_be_written_or_read_is_named() {
     ));
 }
 
-/// A mixer that does not start is worse than one with a part of the settings.
+/// A vswitcher that does not start is worse than one with a part of the settings.
 #[test]
 fn what_no_longer_fits_is_left_out_and_the_operator_is_told() {
-    let mut old = Mixer::new(setup()).unwrap();
+    let mut old = Switcher::new(setup()).unwrap();
     let mut s = old.settings();
     s.names[0].name = "Ľavá".into();
     s.fade_ms = 700;
     old.set_settings(s).unwrap();
     let mut stored = old.stored();
-    let start = Mixer::new(setup()).unwrap().stored();
+    let start = Switcher::new(setup()).unwrap().stored();
     stored.settings.names[1].id = "cam9".into();
     let crew = stored.views.get_mut(&ViewId::Crew).unwrap();
     crew.areas[0].fields[0] = Field::of("cam9");
@@ -117,7 +117,7 @@ fn what_no_longer_fits_is_left_out_and_the_operator_is_told() {
     shading.areas[0].fields[0] = Field::of("cam7");
     let shading = shading.clone();
 
-    let mut m = Mixer::new(setup()).unwrap();
+    let mut m = Switcher::new(setup()).unwrap();
     let unknown = || CommandError::UnknownSource("cam9".into());
     assert_eq!(m.restore(stored), [unknown(), unknown()]);
     let state = m.state();
@@ -134,7 +134,7 @@ fn what_no_longer_fits_is_left_out_and_the_operator_is_told() {
 
 #[test]
 fn a_length_that_no_longer_fits_is_left_out() {
-    let mut m = Mixer::new(setup()).unwrap();
+    let mut m = Switcher::new(setup()).unwrap();
     let mut stored = m.stored();
     (stored.settings.fade_ms, stored.settings.cg_fade_ms) = (99_999, 200);
     assert_eq!(m.restore(stored).len(), 1);

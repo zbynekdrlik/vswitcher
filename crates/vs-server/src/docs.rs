@@ -23,7 +23,7 @@ pub(crate) fn description(version: &str) -> OpenApi {
         info: Info {
             title: "vswitcher".into(),
             version: version.into(),
-            summary: Some("Controls and reads the vision mixer on the strih".into()),
+            summary: Some("Controls and reads vswitcher on the strih".into()),
             ..Info::default()
         },
         ..OpenApi::default()

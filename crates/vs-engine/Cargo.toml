@@ -1,0 +1,36 @@
+[package]
+name = "vs-engine"
+description = "The engine: takes the cameras, mixes them on the genlock grid and sends the program"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vswitcher-engine"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+camera-box-jxs.workspace = true
+clap.workspace = true
+rig-core.workspace = true
+svt-jpegxs-sys.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-appender.workspace = true
+tracing-subscriber.workspace = true
+vs-api.workspace = true
+vs-core.workspace = true
+vs-desk.workspace = true
+vs-gpu.workspace = true
+vs-server.workspace = true
+
+[dev-dependencies]
+futures-util.workspace = true
+quinn-udp.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

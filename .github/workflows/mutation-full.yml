@@ -23,6 +23,11 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-mutants,cargo-nextest
+      - name: What JPEG XS is built with, and Vulkan on the processor for the tests
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends nasm libvulkan1 mesa-vulkan-drivers
       # 0 = all caught, 2 = some survived, 3 = some timed out: all three are a result to read, not a
       # failure of the sweep. Any other code means that the tool could not work.
       - name: Sweep

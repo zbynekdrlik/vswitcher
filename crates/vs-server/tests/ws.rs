@@ -4,12 +4,12 @@ mod common;
 
 use std::time::Duration;
 
-use common::{Client, listen, server};
+use common::{Client, listen, listen_narrow, server};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Error;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::StatusCode;
-use vs_api::ViewId;
+use vs_api::{Outcome, ViewId};
 use vs_server::Link;
 
 #[tokio::test]
@@ -127,12 +127,14 @@ async fn a_sign_of_life_comes_every_second() {
 #[tokio::test]
 async fn a_slow_client_gets_the_whole_state_again() {
     let s = server().await;
-    let mut c = s.connect().await;
+    let mut c = Client::connect_narrow(listen_narrow(s.link.clone())).await;
     let mut layout = s.link.watch().await.unwrap().state.views[&ViewId::Multiview].clone();
-    // The client reads nothing while more changes come than the network and the queue hold.
-    for n in 0..6000 {
+    // The client reads nothing while more changes come than the queue (256) and the network hold.
+    // They must all come before the server gives the client up, also on a busy computer.
+    for n in 0..350 {
         layout.areas[2].fields[17].source = [None, Some("cam1".into())][n % 2].clone();
-        s.link.set_view(ViewId::Multiview, layout.clone()).await;
+        let outcome = s.link.set_view(ViewId::Multiview, layout.clone()).await;
+        assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
     }
     let last = s.link.watch().await.unwrap().state.rev;
 
@@ -198,7 +200,7 @@ async fn a_web_page_from_elsewhere_is_refused() {
 }
 
 #[tokio::test]
-async fn a_client_of_a_dead_mixer_is_let_go() {
+async fn a_client_of_a_dead_vswitcher_is_let_go() {
     let (link, requests) = Link::new();
     drop(requests);
     let mut c = Client::connect(listen(link).await).await;

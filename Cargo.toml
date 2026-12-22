@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 publish = false
 license = "LicenseRef-Proprietary"
@@ -11,14 +11,23 @@ license = "LicenseRef-Proprietary"
 [workspace.dependencies]
 vs-api = { path = "crates/vs-api" }
 vs-core = { path = "crates/vs-core" }
+vs-desk = { path = "crates/vs-desk" }
+vs-gpu = { path = "crates/vs-gpu" }
 vs-server = { path = "crates/vs-server" }
 vs-sim = { path = "crates/vs-sim" }
 aide = { version = "0.15.1", features = ["axum", "axum-json", "axum-ws", "scalar"] }
 anyhow = "1"
+ash = "0.38"
 axum = { version = "0.8.9", features = ["ws"] }
 clap = { version = "4.6", features = ["derive"] }
 futures-util = "0.3"
 jiff = "1.1"
+# All crates of vstack move together, by its tag.
+camera-box-jxs = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.26", features = ["jxs"] }
+rig-core = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.26" }
+svt-jpegxs-sys = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.26" }
+naga = { version = "31", features = ["spv-out", "wgsl-in"] }
+quinn-udp = { version = "0.6.3", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 schemars = "0.9"
 serde = { version = "1", features = ["derive"] }
@@ -27,6 +36,7 @@ thiserror = "2"
 tokio = { version = "1.55", features = ["fs", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-tungstenite = "0.30"
 tracing = "0.1"
+tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [workspace.lints.rust]

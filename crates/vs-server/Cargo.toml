@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 aide.workspace = true
 axum.workspace = true
+jiff.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -21,7 +22,7 @@ reqwest.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tokio-tungstenite.workspace = true
 tracing-subscriber.workspace = true
-# The tests talk to a real mixer. The circle is only in the tests.
+# The tests talk to a real vswitcher. The circle is only in the tests.
 vs-sim.workspace = true
 
 [lints]

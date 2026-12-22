@@ -87,9 +87,9 @@ fn the_layers_of_cg_are_two() {
     );
 }
 
-/// A mixer may be updated before its clients. A tally that cannot read the state goes dark.
+/// A vswitcher may be updated before its clients. A tally that cannot read the state goes dark.
 #[test]
-fn an_old_client_reads_the_state_of_a_newer_mixer() {
+fn an_old_client_reads_the_state_of_a_newer_vswitcher() {
     let state: State = from_value(json!({
         "api": 1, "version": "2.0.0", "box": "strih-snv", "rev": 7,
         "program": "cam1", "preview": "resolume", "weather": "rain",
@@ -126,7 +126,7 @@ fn an_old_client_reads_the_state_of_a_newer_mixer() {
 }
 
 #[test]
-fn an_old_client_reads_the_messages_of_a_newer_mixer() {
+fn an_old_client_reads_the_messages_of_a_newer_vswitcher() {
     let read = |v| from_value::<ServerMessage>(v).unwrap();
     let news = json!({"type": "news", "text": "x"});
     assert_eq!(read(news), ServerMessage::Unknown);

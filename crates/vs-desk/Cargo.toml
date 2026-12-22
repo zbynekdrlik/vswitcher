@@ -1,0 +1,18 @@
+[package]
+name = "vs-desk"
+description = "The owner of the mixing logic: serves the requests of the server and stores the settings"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+vs-api.workspace = true
+vs-core.workspace = true
+vs-server.workspace = true
+
+[lints]
+workspace = true

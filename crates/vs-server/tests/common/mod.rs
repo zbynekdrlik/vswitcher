@@ -1,4 +1,4 @@
-//! A real server with a real mixer behind it, and clients that talk to it over the network.
+//! A real server with a real vswitcher behind it, and clients that talk to it over the network.
 
 #![allow(dead_code, reason = "each test file uses a part of this")]
 
@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
@@ -21,11 +21,22 @@ pub struct Server {
 }
 
 pub async fn listen(link: Link) -> SocketAddr {
+    serve(link, TcpListener::bind("127.0.0.1:0").await.unwrap())
+}
+
+/// A server for which the network holds only a few messages, see [`Client::connect_narrow`].
+pub fn listen_narrow(link: Link) -> SocketAddr {
+    let socket = TcpSocket::new_v4().unwrap();
+    socket.set_send_buffer_size(4096).unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    serve(link, socket.listen(8).unwrap())
+}
+
+fn serve(link: Link, listener: TcpListener) -> SocketAddr {
     let identity = Identity {
         version: "9.8.7".into(),
         box_name: "test-box".into(),
     };
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let router = vs_server::router(identity, link);
     tokio::spawn(vs_server::serve(listener, router, std::future::pending()));
@@ -83,6 +94,16 @@ impl Client {
     pub async fn connect(address: SocketAddr) -> Self {
         let url = format!("ws://{address}/api/v1/ws");
         Self(tokio_tungstenite::connect_async(url).await.unwrap().0)
+    }
+
+    /// A client for which the network holds only a few messages.
+    pub async fn connect_narrow(address: SocketAddr) -> Self {
+        let socket = TcpSocket::new_v4().unwrap();
+        socket.set_recv_buffer_size(4096).unwrap();
+        let stream = MaybeTlsStream::Plain(socket.connect(address).await.unwrap());
+        let url = format!("ws://{address}/api/v1/ws");
+        let connected = tokio_tungstenite::client_async(url, stream).await;
+        Self(connected.unwrap().0)
     }
 
     pub async fn say(&mut self, message: Value) {

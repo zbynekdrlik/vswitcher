@@ -5,7 +5,7 @@
 Description=vswitcher simulator: the real API and mixing logic without pictures
 
 [Service]
-ExecStart=%h/.local/bin/vswitcher-sim --listen 0.0.0.0:8780 --store %h/.local/state/vswitcher-sim/mixer.json
+ExecStart=%h/.local/bin/vswitcher-sim --listen 0.0.0.0:8780 --store %h/.local/state/vswitcher-sim/vswitcher.json
 Restart=always
 RestartSec=2
 

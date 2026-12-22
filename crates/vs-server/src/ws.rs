@@ -81,7 +81,7 @@ impl Session {
     /// afterwards.
     async fn start(&mut self) -> Result<Watch, End> {
         let watch = self.app.link.watch().await;
-        let watch = watch.map_err(|_| "the mixer does not answer")?;
+        let watch = watch.map_err(|_| "vswitcher does not answer")?;
         let state = Box::new(watch.state.clone());
         self.send(&ServerMessage::State { state }).await?;
         Ok(watch)
@@ -102,7 +102,7 @@ impl Session {
                 *watch = self.start().await?;
                 Ok(())
             }
-            Err(RecvError::Closed) => Err("the mixer ended"),
+            Err(RecvError::Closed) => Err("vswitcher ended"),
         }
     }
 

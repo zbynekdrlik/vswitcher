@@ -1,0 +1,191 @@
+use std::io::IsTerminal;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::str::FromStr;
+use std::time::Duration;
+
+use anyhow::{Context, bail};
+use camera_box_jxs::jxs_recv::ReceiverConfig;
+use camera_box_jxs::jxs_send::{BppMode, LinkConfig, SenderOptions};
+use clap::Parser;
+use tracing_subscriber::EnvFilter;
+use vs_api::SourceId;
+use vs_engine::{Config, Engine};
+use vs_gpu::{Choice, Size};
+use vs_server::Identity;
+
+/// vswitcher: takes the cameras, mixes them and sends the program.
+#[derive(Parser)]
+#[command(version)]
+struct Args {
+    /// The address of the server.
+    #[arg(long, default_value = "0.0.0.0:8780")]
+    listen: SocketAddr,
+    /// The name of this box.
+    #[arg(long = "box")]
+    box_name: String,
+    /// The file for settings and layouts. Without it they are gone after a stop.
+    #[arg(long)]
+    store: Option<PathBuf>,
+    /// A camera and the address where its JPEG XS comes, as `cam1=0.0.0.0:7001`. Once for each.
+    #[arg(long = "camera", required = true)]
+    cameras: Vec<CameraAt>,
+    /// How long a camera's picture waits for datagrams that are sent again, in ms.
+    #[arg(long, default_value_t = 27)]
+    hold_ms: u32,
+    /// How long after the cameras captured it a slot is mixed, in ms. With seven cameras on strih-snv the
+    /// last picture was decoded after 72 ms (22.12.2026).
+    #[arg(long, default_value_t = 80)]
+    delay_ms: u64,
+    /// Where the program goes, as `host:port`.
+    #[arg(long)]
+    program: String,
+    /// The number of the program's stream.
+    #[arg(long, default_value_t = 100)]
+    program_id: u8,
+    /// How long the one who takes the program waits for datagrams that are sent again, in ms.
+    #[arg(long, default_value_t = 800)]
+    program_hold_ms: u32,
+    /// A part of the graphics card's name, or `software` for the Vulkan on the processor. Without it
+    /// the best card.
+    #[arg(long)]
+    card: Option<String>,
+    /// How long a slot waits for the card before the processor makes it, in ms.
+    #[arg(long, default_value_t = 10)]
+    patience_ms: u64,
+}
+
+#[derive(Clone, Debug)]
+struct CameraAt {
+    id: SourceId,
+    listen: SocketAddr,
+}
+
+impl FromStr for CameraAt {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        let (id, listen) = text.split_once('=').ok_or("there is no `=`")?;
+        let listen = listen.parse().map_err(|e| format!("{listen}: {e}"))?;
+        Ok(Self {
+            id: id.into(),
+            listen,
+        })
+    }
+}
+
+impl Args {
+    fn config(self) -> Config {
+        let size = Size::FULL_HD;
+        let hold_ms = self.hold_ms;
+        let receiver = |camera: CameraAt| {
+            let config = ReceiverConfig {
+                hold_ms,
+                ..ReceiverConfig::new(camera.listen)
+            };
+            (camera.id, config)
+        };
+        Config {
+            setup: vs_desk::strih(&self.box_name, env!("CARGO_PKG_VERSION")),
+            cameras: self.cameras.into_iter().map(receiver).collect(),
+            size,
+            card: match self.card {
+                None => Choice::Best,
+                Some(name) if name == "software" => Choice::Software,
+                Some(name) => Choice::Named(name),
+            },
+            patience: Duration::from_millis(self.patience_ms),
+            delay: Duration::from_millis(self.delay_ms),
+            program: LinkConfig {
+                target: self.program,
+                camera_id: self.program_id,
+                // The cores of this process.
+                cores: Vec::new(),
+                // As the OBS of strih-snv sends it (22.12.2026).
+                opts: SenderOptions::new(BppMode::Auto { min: 4, max: 8 }, None)
+                    .with_resend(self.program_hold_ms, 512)
+                    .with_picture(size.width, size.height)
+                    .with_send_slice_us(300)
+                    .with_send_nice(-5),
+                egress_mark: false,
+            },
+            store: self.store,
+            report: Duration::from_secs(10),
+        }
+    }
+}
+
+#[tokio::main(worker_threads = 2)]
+async fn main() -> anyhow::Result<()> {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    // A log that nobody reads must not hold up the program: lines are lost instead.
+    let (log, _writes_the_rest_at_the_end) = tracing_appender::non_blocking(std::io::stdout());
+    tracing_subscriber::fmt()
+        .with_writer(log)
+        .log_internal_errors(false)
+        .with_env_filter(filter)
+        .with_ansi(std::io::stdout().is_terminal())
+        .init();
+    let args = Args::parse();
+    let listen = args.listen;
+    let config = args.config();
+    let identity = Identity {
+        version: config.setup.version.clone(),
+        box_name: config.setup.box_name.clone(),
+    };
+    let engine = Engine::start(config).context("the engine does not start")?;
+    let router = vs_server::router(identity, engine.link.clone());
+    tokio::select! {
+        served = vs_server::run(listen, router) => Ok(served?),
+        // Whoever started this process starts it again.
+        () = engine.link.closed() => bail!("the thread that makes the program ended"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(more: &[&str]) -> Config {
+        let needed = [
+            "vswitcher-engine",
+            "--box=test",
+            "--camera=cam1=0.0.0.0:7001",
+            "--camera=cam5=127.0.0.1:7000",
+            "--program=stream:7100",
+        ];
+        Args::parse_from(needed.iter().chain(more)).config()
+    }
+
+    #[test]
+    fn a_strih_needs_only_its_cameras_and_the_target() {
+        let config = config(&[]);
+        let cameras: Vec<_> = config.cameras.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(cameras, ["cam1", "cam5"]);
+        let receiver = &config.cameras[1].1;
+        assert_eq!(receiver.listen, "127.0.0.1:7000".parse().unwrap());
+        assert_eq!(receiver.hold_ms, 27);
+        assert!(matches!(config.card, Choice::Best));
+        assert_eq!(config.patience, Duration::from_millis(10));
+        assert_eq!(config.delay, Duration::from_millis(80));
+        let program = config.program;
+        assert_eq!(
+            (program.target.as_str(), program.camera_id),
+            ("stream:7100", 100)
+        );
+        // The program is sent as OBS sends it today.
+        let options = program.opts;
+        assert_eq!(options.bpp, BppMode::Auto { min: 4, max: 8 });
+        // 800 ms are 24 pictures.
+        assert!(options.resend_frames > 24, "{}", options.resend_frames);
+        assert_eq!(options.resend_cap, 512);
+        assert_eq!((options.send_nice, options.send_slice_us), (-5, 300));
+    }
+
+    #[test]
+    fn the_card_can_be_chosen() {
+        let card = |name| config(&["--card", name]).card;
+        assert!(matches!(card("software"), Choice::Software));
+        assert!(matches!(card("RTX"), Choice::Named(name) if name == "RTX"));
+    }
+}

@@ -52,7 +52,7 @@ pub(crate) fn routes(app: App) -> Router {
     let v1 = ApiRouter::new()
         .api_route(
             "/state",
-            get_with(state, about("State", "The whole state of the mixer")),
+            get_with(state, about("State", "The whole state of vswitcher")),
         )
         .api_route(
             "/ws",
@@ -162,7 +162,7 @@ pub(crate) async fn run(app: &App, who: &Who, command: Command) -> Outcome {
     to_the_end(who, said, async move { link.command(command).await }).await
 }
 
-/// Waits for the mixer and keeps who asked in the log, also when the client leaves before that.
+/// Waits for vswitcher and keeps who asked in the log, also when the client leaves before that.
 async fn to_the_end(
     who: &Who,
     said: String,
@@ -239,7 +239,7 @@ async fn view(
     Place(ViewPlace { view }): Place<ViewPlace>,
 ) -> Read<Layout> {
     let found = app.link.watch().await.and_then(|mut w| {
-        let none = || Failed::new(ErrorCode::NotFound, "the mixer has no such layout");
+        let none = || Failed::new(ErrorCode::NotFound, "vswitcher has no such layout");
         w.state.views.remove(&view).ok_or_else(none)
     });
     Read(found)

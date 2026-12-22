@@ -12,7 +12,7 @@ use crate::store::Stored;
 const PROGRAM: &str = "program";
 const MAX_NAME: usize = 64;
 
-/// A source the mixer knows from its start.
+/// A source vswitcher knows from its start.
 #[derive(Clone, Debug)]
 pub struct SourceDef {
     pub id: SourceId,
@@ -30,7 +30,7 @@ impl SourceDef {
     }
 }
 
-/// What the mixer starts with.
+/// What vswitcher starts with.
 #[derive(Clone, Debug)]
 pub struct Setup {
     pub box_name: String,
@@ -82,7 +82,7 @@ pub enum CommandError {
     },
     #[error("a fade is running; a cut ends it")]
     TransitionActive,
-    #[error("the mixer has no such {0}")]
+    #[error("vswitcher has no such {0}")]
     NotFound(&'static str),
     #[error("{0}")]
     BadValue(String),
@@ -101,9 +101,27 @@ impl From<CommandError> for Failed {
     }
 }
 
+/// What the program picture of a frame is made of. A source is named by the camera it shows; None is
+/// a source without one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OnAir {
+    pub program: Option<SourceId>,
+    pub fade: Option<Fading>,
+}
+
+/// The source that is just leaving the program.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fading {
+    pub from: Option<SourceId>,
+    /// Frames since the start of the fade, out of all its `frames`.
+    pub passed: u64,
+    pub frames: u64,
+}
+
 #[derive(Clone, Debug)]
 struct Fade {
     from: SourceId,
+    start: u64,
     end: u64,
 }
 
@@ -113,8 +131,8 @@ struct Entry {
     signal: Signal,
 }
 
-/// The mixer: what is in program and preview, which layers lie over it, who is seen.
-pub struct Mixer {
+/// The switcher: what is in program and preview, which layers lie over it, who is seen.
+pub struct Switcher {
     box_name: String,
     version: String,
     rate: u32,
@@ -137,15 +155,19 @@ pub struct Mixer {
     views: BTreeMap<ViewId, Layout>,
     /// A part of the stored settings could not be used and nobody has set them again yet.
     settings_incomplete: bool,
+    /// The graphics card does not work and the processor makes the pictures.
+    card_failed: bool,
+    /// Nobody takes the program.
+    program_unheard: bool,
     frame: u64,
     rev: u64,
     /// The state as the clients know it.
     known: Map<String, Value>,
 }
 
-impl Mixer {
+impl Switcher {
     pub fn new(setup: Setup) -> Result<Self, CommandError> {
-        let mut mixer = Self {
+        let mut switcher = Self {
             box_name: setup.box_name,
             version: setup.version,
             rate: setup.rate,
@@ -172,23 +194,25 @@ impl Mixer {
             cg_fade_ms: 500,
             views: layouts::defaults(),
             settings_incomplete: false,
+            card_failed: false,
+            program_unheard: false,
             frame: 0,
             rev: 0,
             known: Map::new(),
         };
-        mixer.find(&mixer.program)?;
-        mixer.find(&mixer.preview)?;
-        mixer.camera(&mixer.moderatori)?;
-        mixer.check_grading(&mixer.grading)?;
-        for layout in mixer.views.values() {
-            mixer.check_layout(layout)?;
+        switcher.find(&switcher.program)?;
+        switcher.find(&switcher.preview)?;
+        switcher.camera(&switcher.moderatori)?;
+        switcher.check_grading(&switcher.grading)?;
+        for layout in switcher.views.values() {
+            switcher.check_layout(layout)?;
         }
-        mixer.known = parts(&mixer.state());
-        Ok(mixer)
+        switcher.known = parts(&switcher.state());
+        Ok(switcher)
     }
 
     /// Takes over what was stored before the last stop. What does not fit any more, for example the
-    /// name of a source that is gone, is left out and returned: a mixer must start.
+    /// name of a source that is gone, is left out and returned: a vswitcher must start.
     pub fn restore(&mut self, stored: Stored) -> Vec<CommandError> {
         let mut left_out = Vec::new();
         let Settings {
@@ -235,6 +259,23 @@ impl Mixer {
             settings: self.settings(),
             views: self.views.clone(),
         }
+    }
+
+    /// What the program shows in the current frame.
+    pub fn on_air(&self) -> OnAir {
+        OnAir {
+            program: self.camera_in(&self.program),
+            fade: self.fade.as_ref().map(|fade| Fading {
+                from: self.camera_in(&fade.from),
+                passed: self.frame - fade.start,
+                frames: fade.end - fade.start,
+            }),
+        }
+    }
+
+    /// The number of the state.
+    pub fn rev(&self) -> u64 {
+        self.rev
     }
 
     pub fn state(&self) -> State {
@@ -288,7 +329,7 @@ impl Mixer {
 
     /// Moves to a frame of the grid. A fade that has reached its end stops here.
     pub fn step(&mut self, frame: u64) -> Option<Change> {
-        // Between two commands only a fade changes the state, so an idle mixer costs nothing.
+        // Between two commands only a fade changes the state, so an idle vswitcher costs nothing.
         let moves =
             |l: &Layer| matches!(l.phase(self.frame), CgPhase::FadingIn | CgPhase::FadingOut);
         let moving = self.fade.is_some() || self.cg.values().any(moves);
@@ -424,8 +465,30 @@ impl Mixer {
                 wanted: "a camera or a page",
             });
         }
+        // This comes for every source in every frame, and comparing the whole state is not free.
+        if entry.signal == signal {
+            return Ok(None);
+        }
         entry.signal = signal;
         Ok(self.commit())
+    }
+
+    /// The one who makes the pictures says whether the graphics card works.
+    pub fn set_card_failed(&mut self, failed: bool) -> Option<Change> {
+        if self.card_failed == failed {
+            return None;
+        }
+        self.card_failed = failed;
+        self.commit()
+    }
+
+    /// The one who sends the program says whether anybody takes it.
+    pub fn set_program_unheard(&mut self, unheard: bool) -> Option<Change> {
+        if self.program_unheard == unheard {
+            return None;
+        }
+        self.program_unheard = unheard;
+        self.commit()
     }
 
     fn move_to(&mut self, frame: u64) {
@@ -451,6 +514,7 @@ impl Mixer {
         self.duration_ms = fade_ms;
         self.fade = Some(Fade {
             from,
+            start: self.frame,
             end: self.frame + frames,
         });
     }
@@ -587,6 +651,16 @@ impl Mixer {
             source: None,
             text: "Časť uložených nastavení sa nedala použiť, skontroluj ich".into(),
         });
+        let card = self.card_failed.then(|| Alert {
+            code: AlertCode::CardFailed,
+            source: None,
+            text: "Grafická karta nefunguje, obraz robí procesor".into(),
+        });
+        let unheard = self.program_unheard.then(|| Alert {
+            code: AlertCode::ProgramUnheard,
+            source: None,
+            text: "Program nikto neprijíma".into(),
+        });
         let sources = self.sources.iter().filter_map(|s| {
             let (code, text) = match s.signal {
                 Signal::Lost => (AlertCode::SourceLost, "nemá obraz"),
@@ -599,7 +673,8 @@ impl Mixer {
                 text: format!("{} {text}", s.def.name),
             })
         });
-        settings.into_iter().chain(sources).collect()
+        let ours = [unheard, card, settings].into_iter().flatten();
+        ours.chain(sources).collect()
     }
 
     fn applied(&mut self, on_air: Option<SourceId>, effects: Vec<Effect>) -> Applied {

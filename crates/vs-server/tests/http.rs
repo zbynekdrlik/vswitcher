@@ -1,4 +1,4 @@
-//! The API over real HTTP, with a real mixer behind it.
+//! The API over real HTTP, with a real vswitcher behind it.
 
 mod common;
 
@@ -7,9 +7,10 @@ use std::time::Duration;
 use common::{ask, listen, server};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::time::timeout;
+use tokio::net::TcpListener;
+use tokio::time::{Instant, sleep, timeout};
 use vs_api::{Signal, SourceId};
-use vs_server::Link;
+use vs_server::{Identity, Link};
 
 #[tokio::test]
 async fn a_command_changes_the_state_everybody_reads() {
@@ -278,7 +279,7 @@ async fn status_says_the_version_and_the_time_it_runs() {
 }
 
 #[tokio::test]
-async fn a_mixer_that_is_gone_gives_503() {
+async fn a_vswitcher_that_is_gone_gives_503() {
     let (link, requests) = Link::new();
     drop(requests);
     let address = listen(link).await;
@@ -295,13 +296,53 @@ async fn a_mixer_that_is_gone_gives_503() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_mixer_that_hangs_is_given_up() {
+async fn a_vswitcher_that_hangs_is_given_up() {
     let (link, mut requests) = Link::new();
     let ask = |link: Link| tokio::spawn(async move { link.settings().await });
     let failed = ask(link.clone()).await.unwrap().unwrap_err();
-    assert_eq!(failed.error.message, "the mixer does not answer");
+    assert_eq!(failed.error.message, "vswitcher does not answer");
     let waiting = ask(link);
     assert!(requests.recv().await.unwrap().is_abandoned());
     assert!(!requests.recv().await.unwrap().is_abandoned());
     waiting.abort();
+}
+
+#[tokio::test]
+async fn it_runs_until_the_process_is_asked_to_stop() {
+    let at = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = at.local_addr().unwrap();
+    let identity = Identity {
+        version: "9.8.7".into(),
+        box_name: "test-box".into(),
+    };
+    let router = vs_server::router(identity, Link::new().0);
+    let taken = vs_server::run(address, router.clone()).await.unwrap_err();
+    assert!(
+        taken
+            .to_string()
+            .starts_with(&format!("cannot listen at {address}: "))
+    );
+
+    drop(at);
+    let running = tokio::spawn(vs_server::run(address, router));
+    let status = async || reqwest::get(format!("http://{address}/api/status")).await;
+    let end = Instant::now() + Duration::from_secs(10);
+    while status().await.is_err() {
+        assert!(Instant::now() < end, "it does not listen");
+        sleep(Duration::from_millis(20)).await;
+    }
+    let me = std::process::id().to_string();
+    let asked = std::process::Command::new("kill").arg(me).status();
+    assert!(asked.unwrap().success());
+    running.await.unwrap().unwrap();
+    assert!(status().await.is_err());
+}
+
+#[tokio::test]
+async fn the_server_knows_that_the_owner_is_gone() {
+    let (link, requests) = Link::new();
+    let waiting = timeout(Duration::from_millis(50), link.closed()).await;
+    assert!(waiting.is_err(), "the owner is still there");
+    drop(requests);
+    link.closed().await;
 }

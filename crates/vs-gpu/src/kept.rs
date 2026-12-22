@@ -1,0 +1,175 @@
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Duration;
+
+use ash::vk;
+
+use crate::card::{Card, Mapped};
+use crate::{Error, Picture, Size};
+
+/// The way in for the decoded pictures. Clones lead to the same places, one for every thread that has
+/// pictures.
+#[derive(Clone)]
+pub struct Inputs {
+    places: Arc<Places>,
+}
+
+/// A decoded picture in a place where the card can read it. It stays there until the last clone is
+/// dropped, however long that takes: a camera that stopped shows its last picture.
+#[derive(Clone)]
+pub struct Kept(Arc<Lease>);
+
+struct Places {
+    size: Size,
+    free: Mutex<Vec<Place>>,
+    /// The card that sees the places. None when there is no card.
+    home: Option<Arc<Home>>,
+}
+
+/// An open card with its buffer for the decoded pictures.
+pub(crate) struct Home {
+    pub(crate) card: Card,
+    pub(crate) buffer: vk::Buffer,
+}
+
+struct Lease {
+    /// None only while the lease is dropped.
+    place: Option<Place>,
+    places: Arc<Places>,
+}
+
+struct Place {
+    /// Where it is in the card's buffer.
+    offset: u64,
+    bytes: Bytes,
+}
+
+enum Bytes {
+    Card(Mapped),
+    Own(Box<[u8]>),
+}
+
+impl Inputs {
+    /// Places without a card, for [`cpu::mix`](crate::cpu::mix) alone.
+    pub fn without_card(size: Size, pictures: usize) -> Result<Self, Error> {
+        if pictures == 0 {
+            return Err(Error::NothingToOpen);
+        }
+        size.check(size.bytes())?;
+        let own = || Bytes::Own(vec![0; size.bytes()].into());
+        Ok(Self::new(size, (0..pictures).map(|_| own()), None))
+    }
+
+    pub(crate) fn on_card(
+        mut card: Card,
+        size: Size,
+        pictures: usize,
+    ) -> Result<(Self, Arc<Home>), Error> {
+        let bytes = size.bytes();
+        let usage = vk::BufferUsageFlags::TRANSFER_SRC;
+        let (buffer, mapped) = card.system_buffer(bytes * pictures, usage)?;
+        // SAFETY: the card is open and has no work yet.
+        let pieces = unsafe { mapped.pieces(bytes) };
+        let home = Arc::new(Home { card, buffer });
+        let places = pieces.into_iter().map(Bytes::Card);
+        Ok((Self::new(size, places, Some(Arc::clone(&home))), home))
+    }
+
+    fn new(size: Size, places: impl Iterator<Item = Bytes>, home: Option<Arc<Home>>) -> Self {
+        let places = places.enumerate().map(|(i, bytes)| Place {
+            offset: (i * size.bytes()) as u64,
+            bytes,
+        });
+        Self {
+            places: Arc::new(Places {
+                size,
+                free: Mutex::new(places.collect()),
+                home,
+            }),
+        }
+    }
+
+    /// Closes the places, and with them the card, when nobody else has a picture in them any more. Whoever
+    /// drops the last one closes the card, which takes a while, so a thread with time should wait here.
+    /// It looks again and again after `every`.
+    pub fn close_when_last(self, every: Duration) {
+        while Arc::strong_count(&self.places) > 1 {
+            thread::sleep(every);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn home(&self) -> Option<&Arc<Home>> {
+        self.places.home.as_ref()
+    }
+
+    /// Copies a picture into a free place.
+    pub fn keep(&self, picture: &Picture) -> Result<Kept, Error> {
+        let places = &self.places;
+        if !places.size.fits(picture) {
+            return Err(Error::WrongPlanes(places.size));
+        }
+        let mut place = places.free().pop().ok_or(Error::Full)?;
+        let bytes = match &mut place.bytes {
+            Bytes::Own(bytes) => bytes,
+            // SAFETY: the card is open as long as the places are. It reads only leased places, and holds
+            // their leases until it is done, so it does not read a free one.
+            Bytes::Card(mapped) => unsafe { mapped.bytes_mut() },
+        };
+        places.size.split_mut(bytes)?.copy_from(picture);
+        Ok(Kept(Arc::new(Lease {
+            place: Some(place),
+            places: Arc::clone(places),
+        })))
+    }
+}
+
+impl Places {
+    fn free(&self) -> MutexGuard<'_, Vec<Place>> {
+        // Nothing panics while the list is held, and a list is whole at any moment anyway.
+        self.free.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        self.places.free().extend(self.place.take());
+    }
+}
+
+impl Kept {
+    pub fn picture(&self) -> Picture<'_> {
+        let bytes = match &self.place().bytes {
+            Bytes::Own(bytes) => bytes,
+            // SAFETY: the card is open as long as the places are, and it only reads here.
+            Bytes::Card(mapped) => unsafe { mapped.bytes() },
+        };
+        self.size().split(bytes).expect("a place fits a picture")
+    }
+
+    pub fn size(&self) -> Size {
+        self.0.places.size
+    }
+
+    /// Where the picture is in the buffer of `home`, if it was kept for that card.
+    pub(crate) fn offset_on(&self, home: &Arc<Home>) -> Result<u64, Error> {
+        match &self.0.places.home {
+            Some(own) if Arc::ptr_eq(own, home) => Ok(self.place().offset),
+            _ => Err(Error::OtherCard),
+        }
+    }
+
+    fn place(&self) -> &Place {
+        self.0
+            .place
+            .as_ref()
+            .expect("only a dropped lease has none")
+    }
+}
+
+impl fmt::Debug for Kept {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "Kept({} at {})", self.size(), self.place().offset)
+    }
+}
