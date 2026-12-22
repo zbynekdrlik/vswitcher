@@ -37,8 +37,8 @@ pub struct Config {
     pub card: Choice,
     /// How long a slot waits for the card before the processor makes it.
     pub patience: Duration,
-    /// The program of a slot shows what the cameras captured so many slots before.
-    pub delay: u64,
+    /// How long after its start a slot of the cameras is mixed. Their pictures must be decoded by then.
+    pub delay: Duration,
     pub program: LinkConfig,
     /// The file for settings and layouts.
     pub store: Option<PathBuf>,
@@ -56,11 +56,14 @@ impl Engine {
     pub fn start(config: Config) -> anyhow::Result<Self> {
         let rate = config.setup.rate.try_into().context("the rate is zero")?;
         let grid = Grid::new(rate);
+        let slot = Duration::from_nanos(grid.slot_length() * 100);
+        let delay = config.delay.as_nanos() / slot.as_nanos();
+        let delay = u64::try_from(delay).context("the delay is too long")?;
         let mixing = Mixing::start(
             vs_gpu::Setup {
                 choice: config.card,
                 size: config.size,
-                pictures: places(config.cameras.len(), config.delay),
+                pictures: places(config.cameras.len(), delay),
                 slots: SLOTS,
             },
             config.patience,
@@ -82,14 +85,14 @@ impl Engine {
         let stop = Arc::new(AtomicBool::new(false));
         let line = Line {
             cameras,
-            delay: config.delay,
+            delay,
             program: Program::new(desk, requests, mixing, config.size),
             output,
             report: Report::new(Instant::now()),
         };
         let thread = thread::Builder::new().name("program".into()).spawn({
             let stop = Arc::clone(&stop);
-            move || line.run(Ticks::new(grid), &stop)
+            move || line.run(Ticks::delayed(grid, config.delay), &stop)
         })?;
         Ok(Self {
             link,
@@ -110,8 +113,8 @@ impl Drop for Engine {
 }
 
 /// How many pictures have a place at once. Of every camera there are those that wait for their slot
-/// (one may come a slot early), the one on air and the one just being written; then the two pictures
-/// of each slot on the card, and black.
+/// (the whole slots of the delay and the one that has begun, and one may come a slot early), the one on
+/// air and the one just being written; then the two pictures of each slot on the card, and black.
 fn places(cameras: usize, delay: u64) -> usize {
     cameras * (delay as usize + 4) + 2 * SLOTS + 1
 }
@@ -170,6 +173,7 @@ impl Input {
 /// The thread of the program: what the cameras have for each slot goes through the mix to the output.
 struct Line {
     cameras: Vec<Input>,
+    /// From the slot of the cameras to the slot of the program that shows it.
     delay: u64,
     program: Program,
     output: Output,
@@ -181,10 +185,10 @@ impl Line {
         while !stop.load(Ordering::Relaxed) {
             let tick = ticks.wait();
             let started = Instant::now();
-            let wanted = tick.slot.back(self.delay);
-            let shown: Vec<_> = self.cameras.iter_mut().map(|c| c.take(wanted)).collect();
+            let shown: Vec<_> = self.cameras.iter_mut().map(|c| c.take(tick.slot)).collect();
+            let slot = tick.slot.later(self.delay);
             let output = &mut self.output;
-            let send = |picture: &Picture| output.send(tick.slot, picture);
+            let send = |picture: &Picture| output.send(slot, picture);
             if let Err(e) = self.program.make(tick.missed, &shown, send) {
                 warn!("there is no program for a slot: {e}");
             }

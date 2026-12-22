@@ -108,7 +108,8 @@ fn start(patience: Duration, card: Choice) -> (Engine, Cameras, Viewer) {
         },
         card,
         patience,
-        delay: DELAY,
+        // The slots of DELAY and a part of the next one.
+        delay: Duration::from_millis(DELAY * 1000 / 30 + 10),
         program: link(target, 100),
         store: None,
     })

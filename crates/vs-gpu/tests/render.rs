@@ -314,7 +314,8 @@ fn letting_go_gives_everything_back() {
     const PICTURES: usize = 32;
     const SLOTS: usize = 4;
     let size = Size::FULL_HD;
-    // The address space in bytes, the threads and the open files of this process.
+    // The memory that can be used, in bytes, the threads and the open files of this process. The whole
+    // address space is no measure: malloc reserves 64 MB of it at a time, whenever it likes.
     let held = || {
         let status = fs::read_to_string("/proc/self/status").unwrap();
         let value = |key: &str| -> usize {
@@ -322,7 +323,14 @@ fn letting_go_gives_everything_back() {
             line.split_whitespace().nth(1).unwrap().parse().unwrap()
         };
         let files = fs::read_dir("/proc/self/fd").unwrap().count();
-        (value("VmSize:") * 1024, value("Threads:"), files)
+        let maps = fs::read_to_string("/proc/self/maps").unwrap();
+        let usable = maps.lines().filter_map(|line| {
+            let (range, rest) = line.split_once(' ')?;
+            let (start, end) = range.split_once('-')?;
+            let at = |hex| usize::from_str_radix(hex, 16).unwrap();
+            rest.starts_with("rw").then(|| at(end) - at(start))
+        });
+        (usable.sum::<usize>(), value("Threads:"), files)
     };
     // What the driver keeps for the next time is there after the first.
     drop(open(size, PICTURES, SLOTS));
@@ -330,14 +338,28 @@ fn letting_go_gives_everything_back() {
     for _ in 0..3 {
         drop(open(size, PICTURES, SLOTS));
     }
-    let places = PICTURES * size.bytes();
     let started = Instant::now();
     // A thread that ended is counted for a moment longer, also in the first count.
     while held().1 > threads && started.elapsed() < PATIENCE {
         thread::sleep(Duration::from_millis(10));
     }
     let now = held();
-    assert!(now.0 < memory + places, "{now:?}, before {memory}");
+    // Less than a single picture of the three rounds.
+    assert!(now.0 < memory + size.bytes(), "{now:?}, before {memory}");
     assert!(now.1 <= threads, "{now:?}, before {threads} threads");
     assert_eq!(now.2, files);
+}
+
+#[test]
+fn the_places_know_who_is_the_last() {
+    let inputs = Inputs::without_card(SMALL, 2).unwrap();
+    assert!(inputs.is_last());
+    let kept = keep(&inputs, SMALL, &noise(SMALL, 1));
+    assert!(!inputs.is_last(), "a picture is there");
+    drop(kept);
+    assert!(inputs.is_last());
+    let other = inputs.clone();
+    assert!(!inputs.is_last());
+    drop(other);
+    assert!(inputs.is_last());
 }

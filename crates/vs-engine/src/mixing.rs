@@ -65,7 +65,7 @@ impl Mixing {
             setup,
         };
         if mixing.renderer.is_none() {
-            mixing.open_again();
+            mixing.open_again(None);
         }
         Ok(mixing)
     }
@@ -125,16 +125,19 @@ impl Mixing {
     fn give_up(&mut self) {
         error!("the graphics card is given up until it is opened again");
         self.misses = 0;
-        // Letting go of a card that hangs takes a second, and the program must go on.
-        let renderer = self.renderer.take();
-        thread::spawn(move || drop(renderer));
-        self.open_again();
+        let hanging = self.renderer.take();
+        self.open_again(hanging);
     }
 
-    fn open_again(&mut self) {
+    /// Opens the card on another thread, because the program must go on. A card that hangs is closed
+    /// first: opening it again and again would only take more of its memory.
+    fn open_again(&mut self, hanging: Option<Renderer>) {
         let (opened, opening) = channel();
         let (setup, again) = (self.setup.clone(), self.again);
         thread::spawn(move || {
+            if let Some(hanging) = hanging {
+                hanging.close();
+            }
             loop {
                 thread::sleep(again);
                 match vs_gpu::open(&setup) {
@@ -157,18 +160,19 @@ impl Mixing {
                 let old = std::mem::replace(&mut *self.shelf.inputs(), inputs);
                 self.renderer = Some(renderer);
                 self.opening = None;
-                // The last one who has a picture of the old card closes it, which takes a while. By then
-                // it is no longer the thread of the program.
+                // Whoever has the last picture of the old card closes it, which takes a while. A camera that
+                // is off keeps one, so this thread stays until it is the last and not the program's.
                 let again = self.again;
                 thread::spawn(move || {
-                    thread::sleep(again);
-                    drop(old);
+                    while !old.is_last() {
+                        thread::sleep(again);
+                    }
                 });
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {
                 error!("the thread that opens the graphics card ended, it is started again");
-                self.open_again();
+                self.open_again(None);
             }
         }
     }

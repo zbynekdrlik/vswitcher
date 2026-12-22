@@ -1,5 +1,5 @@
 //! The engine. Every picture has its place on the genlock grid: a camera stamps the slot in which
-//! it captured, and the program of slot `k` shows what all cameras captured in slot `k - delay`.
+//! it captured, and one program picture shows what all cameras captured in one slot.
 
 mod camera;
 mod engine;

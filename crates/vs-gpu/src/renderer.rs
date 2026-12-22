@@ -1,4 +1,6 @@
+use std::mem::ManuallyDrop;
 use std::sync::Arc;
+use std::thread;
 use std::time::Duration;
 
 use ash::vk;
@@ -216,6 +218,12 @@ impl Renderer {
         })
     }
 
+    /// Lets go of the card when it is done with its last work, however long that takes. Dropping does not
+    /// wait for a card that hangs.
+    pub fn close(self) {
+        self.home.wait_for_the_end();
+    }
+
     /// The times of a place whose work is done.
     fn times(&self, index: usize) -> Result<Option<CardTimes>, Error> {
         let card = &self.home.card;
@@ -245,12 +253,42 @@ impl Drop for Renderer {
     fn drop(&mut self) {
         if !self.home.card.finished(LAST_WORK) {
             // Destroying what the card may still use is not allowed, and waiting longer would hold up the
-            // one who lets go. So the card and the pictures it may read are never given back.
+            // one who lets go.
             tracing::error!(card = self.card(), "the card hangs, its memory stays taken");
-            std::mem::forget(Arc::clone(&self.home));
-            for place in &mut self.places {
-                std::mem::forget(place.plan.take());
+            let in_use = InUse(ManuallyDrop::new((
+                self.places
+                    .iter_mut()
+                    .filter_map(|p| p.plan.take())
+                    .collect(),
+                Arc::clone(&self.home),
+            )));
+            let waiting = thread::Builder::new()
+                .name("hanging-card".into())
+                .spawn(move || in_use.give_back());
+            if let Err(e) = waiting {
+                tracing::error!("nobody waits for the card, its memory is lost: {e}");
             }
+        }
+    }
+}
+
+/// What a hanging card may still use. Dropping it gives nothing back.
+struct InUse(ManuallyDrop<(Vec<Plan>, Arc<Home>)>);
+
+impl InUse {
+    /// Waits for the card, for ever if it must be, and only then gives everything back.
+    fn give_back(self) {
+        self.0.1.wait_for_the_end();
+        tracing::info!("the card that hung is done");
+        drop(ManuallyDrop::into_inner(self.0));
+    }
+}
+
+impl Home {
+    fn wait_for_the_end(&self) {
+        while !self.card.finished(LAST_WORK) {
+            // Not every failure of the wait takes its time.
+            thread::sleep(Duration::from_millis(100));
         }
     }
 }
@@ -514,8 +552,7 @@ mod tests {
     #[test]
     fn a_card_that_hangs_is_let_go_but_keeps_what_it_reads() {
         let (inputs, mut renderer) = opened(2, 1);
-        // Nobody opens this one.
-        std::mem::forget(Gate::close(&renderer));
+        let gate = Gate::close(&renderer);
         let plan = Plan::cut(grey(&inputs, 1).unwrap());
         renderer.render(0, plan).unwrap();
 
@@ -527,5 +564,30 @@ mod tests {
         wait.recv_timeout(PATIENCE).expect("letting go has an end");
         let _last = grey(&inputs, 2).unwrap();
         assert!(matches!(grey(&inputs, 3), Err(Error::Full)));
+
+        // It comes to itself after all, and nothing stays taken.
+        drop(gate);
+        let started = Instant::now();
+        while grey(&inputs, 3).is_err() {
+            assert!(started.elapsed() < PATIENCE, "the picture is lost for ever");
+            thread::sleep(Duration::from_millis(5));
+        }
+        let home = Arc::downgrade(inputs.home().unwrap());
+        drop((inputs, _last));
+        while home.strong_count() > 0 {
+            assert!(started.elapsed() < PATIENCE, "the card is never closed");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn closing_waits_for_the_last_work() {
+        let (_inputs, renderer) = opened(1, 1);
+        let gate = Gate::close(&renderer);
+        let closing = thread::spawn(move || renderer.close());
+        thread::sleep(2 * LAST_WORK);
+        assert!(!closing.is_finished());
+        drop(gate);
+        closing.join().unwrap();
     }
 }

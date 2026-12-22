@@ -11,6 +11,10 @@ impl Slot {
         Self(self.0 + 1)
     }
 
+    pub fn later(self, slots: u64) -> Self {
+        Self(self.0 + slots)
+    }
+
     pub fn back(self, slots: u64) -> Self {
         Self(self.0.saturating_sub(slots))
     }

@@ -88,6 +88,17 @@ impl Inputs {
         }
     }
 
+    /// Whether nobody else has these places any more, or a picture in them. The one who asks can then drop
+    /// them, and with them closes the card, at a time that suits it.
+    pub fn is_last(&self) -> bool {
+        Arc::strong_count(&self.places) == 1
+    }
+
+    #[cfg(test)]
+    pub(crate) fn home(&self) -> Option<&Arc<Home>> {
+        self.places.home.as_ref()
+    }
+
     /// Copies a picture into a free place.
     pub fn keep(&self, picture: &Picture) -> Result<Kept, Error> {
         let places = &self.places;

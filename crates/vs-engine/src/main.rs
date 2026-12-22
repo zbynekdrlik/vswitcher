@@ -33,9 +33,10 @@ struct Args {
     /// How long a camera's picture waits for datagrams that are sent again, in ms.
     #[arg(long, default_value_t = 27)]
     hold_ms: u32,
-    /// The program of a slot shows what the cameras captured so many slots before.
-    #[arg(long, default_value_t = 3)]
-    delay: u64,
+    /// How long after the cameras captured it a slot is mixed, in ms. With seven cameras on strih-snv the
+    /// last picture was decoded after 72 ms (22.12.2026).
+    #[arg(long, default_value_t = 80)]
+    delay_ms: u64,
     /// Where the program goes, as `host:port`.
     #[arg(long)]
     program: String,
@@ -94,7 +95,7 @@ impl Args {
                 Some(name) => Choice::Named(name),
             },
             patience: Duration::from_millis(self.patience_ms),
-            delay: self.delay,
+            delay: Duration::from_millis(self.delay_ms),
             program: LinkConfig {
                 target: self.program,
                 camera_id: self.program_id,
@@ -161,7 +162,7 @@ mod tests {
         assert_eq!(receiver.hold_ms, 27);
         assert!(matches!(config.card, Choice::Best));
         assert_eq!(config.patience, Duration::from_millis(10));
-        assert_eq!(config.delay, 3);
+        assert_eq!(config.delay, Duration::from_millis(80));
         let program = config.program;
         assert_eq!(
             (program.target.as_str(), program.camera_id),

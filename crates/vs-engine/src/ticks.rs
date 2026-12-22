@@ -3,7 +3,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::grid::{Grid, Slot};
 
-/// The start of a slot.
+/// The moment when a slot is to be served.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tick {
     pub slot: Slot,
@@ -11,16 +11,27 @@ pub struct Tick {
     pub missed: u64,
 }
 
-/// Wakes the mixing at the start of every slot of the box's clock.
+/// Wakes its thread once for every slot of the box's clock, always as long after the start of the slot.
 #[derive(Debug)]
 pub struct Ticks {
     grid: Grid,
+    /// After the start of the slot, in 100 ns.
+    delay: u64,
     last: Option<Slot>,
 }
 
 impl Ticks {
     pub fn new(grid: Grid) -> Self {
-        Self { grid, last: None }
+        Self::delayed(grid, Duration::ZERO)
+    }
+
+    /// Ticks so long after the start of their slot. It may be more than one slot.
+    pub fn delayed(grid: Grid, by: Duration) -> Self {
+        Self {
+            grid,
+            delay: (by.as_nanos() / 100) as u64,
+            last: None,
+        }
     }
 
     /// The box's clock, in 100 ns since the Unix epoch.
@@ -30,10 +41,11 @@ impl Ticks {
         since.map_or(0, |t| (t.as_nanos() / 100) as u64)
     }
 
-    /// Sleeps until the next slot starts.
+    /// Sleeps until the next slot is to be served.
     pub fn wait(&mut self) -> Tick {
-        let tick = self.after(self.grid.slot_at(Self::now()));
-        thread::sleep(self.until(tick.slot, Self::now()));
+        let now = || Self::now().saturating_sub(self.delay);
+        let tick = self.after(self.grid.slot_at(now()));
+        thread::sleep(self.until(tick.slot, now()));
         self.last = Some(tick.slot);
         tick
     }
@@ -75,8 +87,8 @@ mod tests {
 
     fn after(last: Option<u64>, now: u64) -> (u64, u64) {
         let ticks = Ticks {
-            grid: Grid::new(NonZeroU32::new(30).unwrap()),
             last: last.map(Slot),
+            ..Ticks::new(Grid::new(NonZeroU32::new(30).unwrap()))
         };
         let tick = ticks.after(Slot(now));
         (tick.slot.0, tick.missed)
@@ -129,14 +141,18 @@ mod tests {
     #[test]
     fn ticks_come_one_after_another_and_not_before_their_slot() {
         let grid = Grid::new(NonZeroU32::new(30).unwrap());
-        let mut ticks = Ticks::new(grid);
-        let mut last = ticks.wait();
-        for _ in 0..6 {
-            let tick = ticks.wait();
-            // A sleep is measured by another clock, so allow it 1 ms.
-            assert!(Ticks::now() + 10_000 >= grid.start_of(tick.slot));
-            assert_eq!(tick.slot.0, last.slot.0 + 1 + tick.missed);
-            last = tick;
+        // 80 ms are two slots and 13 ms.
+        for delay in [0, 80] {
+            let mut ticks = Ticks::delayed(grid, Duration::from_millis(delay));
+            let mut last = ticks.wait();
+            for _ in 0..6 {
+                let tick = ticks.wait();
+                // A sleep is measured by another clock, so allow it 1 ms.
+                let served = grid.start_of(tick.slot) + delay * 10_000;
+                assert!(Ticks::now() + 10_000 >= served);
+                assert_eq!(tick.slot.0, last.slot.0 + 1 + tick.missed);
+                last = tick;
+            }
         }
     }
 }
