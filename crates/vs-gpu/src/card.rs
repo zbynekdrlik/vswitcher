@@ -216,7 +216,10 @@ impl Card {
         // Every card with Vulkan 1.3 has these two.
         let mut features12 = vk::PhysicalDeviceVulkan12Features::default().timeline_semaphore(true);
         let mut features13 = vk::PhysicalDeviceVulkan13Features::default().synchronization2(true);
-        let shares = instance.can_share(found.card)?;
+        let shares = instance.can_share(found.card).unwrap_or_else(|e| {
+            tracing::warn!("{} does not say what it can do: {e}", found.name);
+            false
+        });
         let extensions = REQUIRED_EXTENSIONS.map(CStr::as_ptr);
         let info = vk::DeviceCreateInfo::default()
             .queue_create_infos(&queues)

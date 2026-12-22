@@ -169,6 +169,7 @@ impl Drawn<'_> {
 
 impl Inputs {
     /// Prepares views of the pictures that are kept here. It takes a while, and may be done on any thread.
+    /// The card must be done with all views that were drawn before.
     pub fn views(&self, setup: &ViewsSetup) -> Result<Views, Error> {
         let home = self.home().ok_or(Error::WithoutCard)?;
         Views::new(home, self.size(), setup)
@@ -181,6 +182,11 @@ impl Views {
             return Err(Error::NothingToOpen);
         }
         let card = &home.card;
+        // What was let go before the card was done with it still has its memory and its pictures. On a card
+        // that hangs, more and more of that would be gone.
+        if !card.finished(Work::Views, Duration::ZERO) {
+            return Err(Error::Hanging);
+        }
         let pictures = picture.bytes().saturating_mul(setup.pictures);
         if !summable(picture) || !card.can_bind(pictures) {
             return Err(Error::UnusableSize(picture));

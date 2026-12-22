@@ -1,6 +1,7 @@
 //! The views: the operator's multiview, the picture for the cameramen and the one for shading.
 
 use std::collections::BTreeMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -84,8 +85,9 @@ impl Gallery {
         patience: Duration,
         share: Option<PathBuf>,
     ) -> std::io::Result<Self> {
-        // One moment may wait. Whoever is later than that leaves one out.
-        let (moments, waiting) = sync_channel(1);
+        // No moment waits: it would be drawn at any time, also together with the next program. The thread
+        // gets one only while it has nothing else to do, right after a program.
+        let (moments, waiting) = sync_channel(0);
         let wall = Wall::default();
         let painting = Painting {
             shelf,
@@ -218,7 +220,8 @@ struct Canvas {
     over: Option<(Vec<Face>, Arc<Overlay>)>,
 }
 
-/// A view that is drawn for this slot.
+/// A view and who takes it. All of them are prepared, so that nobody's picture stands still when somebody
+/// begins to take another one.
 struct Wanted<'a> {
     view: ViewId,
     layout: &'a Layout,
@@ -228,10 +231,19 @@ struct Wanted<'a> {
     is_shared: bool,
 }
 
+impl Wanted<'_> {
+    fn is_drawn(&self) -> bool {
+        self.is_read || self.is_shared
+    }
+}
+
 impl Painting {
     fn run(mut self, moments: &Receiver<Moment>) {
         while let Ok(moment) = moments.recv() {
-            self.paint(&moment);
+            // The panic itself is in the log already. What it may have left half done goes with `open`.
+            if catch_unwind(AssertUnwindSafe(|| self.paint(&moment))).is_err() {
+                self.give_up("they broke");
+            }
         }
     }
 
@@ -244,7 +256,7 @@ impl Painting {
         let inputs = self.shelf.now();
         self.stand.set_up(&inputs, &moment.state.views);
         let wanted = self.wanted(&moment.state.views);
-        if wanted.is_empty() {
+        if !wanted.iter().any(Wanted::is_drawn) {
             self.open = None;
             return;
         }
@@ -257,12 +269,14 @@ impl Painting {
                     info!("the views are drawn again");
                 }
             }
-            Err(e) => {
-                warn!("the views are not drawn: {e}");
-                self.open = None;
-                self.not_before = Some(Instant::now() + AGAIN);
-            }
+            Err(e) => self.give_up(&e.to_string()),
         }
+    }
+
+    fn give_up(&mut self, why: &str) {
+        warn!("the views are not drawn: {why}");
+        self.open = None;
+        self.not_before = Some(Instant::now() + AGAIN);
     }
 
     fn wanted<'a>(&self, views: &'a BTreeMap<ViewId, Layout>) -> Vec<Wanted<'a>> {
@@ -273,7 +287,7 @@ impl Painting {
             is_read: taken.contains(view),
             is_shared: self.stand.is_taken(*view),
         });
-        wanted.filter(|w| w.is_read || w.is_shared).collect()
+        wanted.collect()
     }
 
     fn draw(
@@ -351,6 +365,9 @@ impl Canvas {
         moment: &Moment,
         pictures: &Pictures,
     ) -> Result<Option<Scene>, Error> {
+        if !wanted.is_drawn() {
+            return Ok(None);
+        }
         let spots = spots(wanted.layout);
         let faces = faces(&spots, &moment.state, |source| {
             pictures.of(source).is_some()
