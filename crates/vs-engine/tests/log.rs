@@ -11,8 +11,9 @@ use std::time::{Duration, Instant};
 
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 use tracing_subscriber::fmt::MakeWriter;
-use vs_engine::{Engine, Ticks};
+use vs_engine::Engine;
 use vs_gpu::Choice;
+use vs_grid::Ticks;
 
 use common::*;
 

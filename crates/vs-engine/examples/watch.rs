@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 use clap::Parser;
-use vs_engine::{Grid, Ticks, Times};
+use vs_engine::Times;
+use vs_grid::{Grid, Ticks};
 
 #[derive(Parser)]
 struct Args {

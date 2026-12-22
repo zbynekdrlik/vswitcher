@@ -1,7 +1,8 @@
 use std::rc::Rc;
 
 use vs_api::Signal;
-use vs_engine::{Counts, Slot, Track};
+use vs_engine::{Counts, Track};
+use vs_grid::Slot;
 
 /// The cameras' slot shown now is this many slots old.
 const DELAY: u64 = 3;

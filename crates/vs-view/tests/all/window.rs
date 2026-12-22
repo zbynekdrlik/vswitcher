@@ -7,10 +7,10 @@ use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use crate::strih::Strih;
 use jiff::ZonedDateTime;
 use vs_api::{CgLayer, CgPhase, State, ViewId};
 use vs_look::{Rect, colour, spots};
+use vs_sim::Strih;
 use vs_view::{Action, Bar, Shown};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{

@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::bail;
 use vs_api::Signal;
-use vs_engine::{Came, Feed, Guest, Mixing, Slot, Ticks};
+use vs_engine::{Came, Feed, Guest, Mixing};
 use vs_gpu::{Choice, Form, Layer, Layers, Plan, Setup, Size};
+use vs_grid::{Slot, Ticks};
 
 use crate::common::grid;
 

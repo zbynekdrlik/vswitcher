@@ -10,10 +10,12 @@ license = "LicenseRef-Proprietary"
 
 [workspace.dependencies]
 vs-api = { path = "crates/vs-api" }
+vs-client = { path = "crates/vs-client" }
 vs-core = { path = "crates/vs-core" }
 vs-desk = { path = "crates/vs-desk" }
 vs-feed = { path = "crates/vs-feed" }
 vs-gpu = { path = "crates/vs-gpu" }
+vs-grid = { path = "crates/vs-grid" }
 vs-look = { path = "crates/vs-look" }
 vs-server = { path = "crates/vs-server" }
 vs-sim = { path = "crates/vs-sim" }

@@ -1,8 +1,7 @@
 use std::collections::VecDeque;
 
 use vs_api::Signal;
-
-use crate::grid::Slot;
+use vs_grid::Slot;
 
 /// What happened to the pictures of one camera since the start.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

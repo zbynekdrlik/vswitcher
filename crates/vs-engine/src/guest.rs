@@ -14,11 +14,10 @@ use anyhow::anyhow;
 use tracing::{info, warn};
 use vs_api::{Signal, SourceId};
 use vs_gpu::{Layer, Layers};
+use vs_grid::{Grid, Slot, Ticks};
 
-use crate::grid::{Grid, Slot};
 use crate::mixing::Shelf;
 use crate::program::Came;
-use crate::ticks::Ticks;
 use crate::track::Track;
 
 /// The longest wait for a picture, before the thread looks whether something changed.

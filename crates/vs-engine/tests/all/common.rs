@@ -8,8 +8,9 @@ use camera_box_jxs::jxs_recv::ReceiverConfig;
 use camera_box_jxs::jxs_send::{
     BppMode, JxsHandoff, JxsSender, LinkConfig, Offered, RawFrame, RawLayout, SenderOptions,
 };
-use vs_engine::{Config, Grid, Slot};
+use vs_engine::Config;
 use vs_gpu::{Choice, Size};
+use vs_grid::{Grid, Slot};
 
 pub const WIDTH: u32 = 256;
 pub const HEIGHT: u32 = 64;

@@ -12,11 +12,11 @@ use tracing::{info, warn};
 use vs_api::{Signal, SourceId, SourceKind, State};
 use vs_desk::Desk;
 use vs_gpu::{Choice, Error, Kept, Picture, Size};
+use vs_grid::{Grid, Slot, Ticks};
 use vs_server::Link;
 
 use crate::camera::{Camera, Refused};
 use crate::gallery::{Gallery, Wall};
-use crate::grid::{Grid, Slot};
 use crate::guest::ndi::Ndi;
 use crate::guest::page::Page;
 use crate::guest::{Feed, Guest};
@@ -24,7 +24,6 @@ use crate::mixing::{Mixing, Shelf};
 use crate::output::Output;
 use crate::program::{Came, Program, Shown};
 use crate::report::Report;
-use crate::ticks::Ticks;
 
 /// How many slots can be on the card at once. The engine waits for each before the next one, so the
 /// second place is for a slot that the card did not finish in time.

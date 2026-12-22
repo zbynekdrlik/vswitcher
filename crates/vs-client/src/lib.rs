@@ -1,3 +1,5 @@
+//! The connection of our own programs to vswitcher. They are clients of API v1 like any other.
+
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -33,18 +35,21 @@ pub enum News {
 pub struct Remote(UnboundedSender<Command>);
 
 impl Remote {
-    /// `address` is a host with a port. `news` gives `false` when nobody wants them any more.
+    /// `client` is the name under which vswitcher has it in its log. `address` is a host with a port. `news`
+    /// gives `false` when nobody wants them any more.
     pub fn start(
+        client: &str,
         address: String,
         news: impl Fn(News) -> bool + Send + 'static,
     ) -> std::io::Result<Self> {
+        let client = format!("{client} {}", env!("CARGO_PKG_VERSION"));
         let (sender, commands) = unbounded_channel();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
         thread::Builder::new()
             .name("remote".into())
-            .spawn(move || runtime.block_on(keep(address, commands, news)))?;
+            .spawn(move || runtime.block_on(keep(client, address, commands, news)))?;
         Ok(Self(sender))
     }
 
@@ -55,13 +60,14 @@ impl Remote {
     }
 
     /// Whether its thread is gone, so that nothing comes any more.
-    pub(crate) fn has_ended(&self) -> bool {
+    pub fn has_ended(&self) -> bool {
         self.0.is_closed()
     }
 }
 
 /// Connects again and again until nobody wants the news.
 async fn keep(
+    client: String,
     address: String,
     mut commands: UnboundedReceiver<Command>,
     news: impl Fn(News) -> bool,
@@ -69,7 +75,7 @@ async fn keep(
     let url = format!("ws://{address}/api/v1/ws");
     let mut last = String::new();
     loop {
-        let why = match talk(&url, &mut commands, &news).await {
+        let why = match talk(&client, &url, &mut commands, &news).await {
             Ok(()) => return,
             Err(why) => format!("{why:#}"),
         };
@@ -88,6 +94,7 @@ type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// One connection. It ends well only when nobody wants the news.
 async fn talk(
+    client: &str,
     url: &str,
     commands: &mut UnboundedReceiver<Command>,
     news: &impl Fn(News) -> bool,
@@ -95,7 +102,7 @@ async fn talk(
     let (mut socket, _) = timeout(SILENCE, connect_async(url))
         .await
         .context("no answer")??;
-    let client = format!("vswitcher-view {}", env!("CARGO_PKG_VERSION"));
+    let client = client.to_owned();
     say(&mut socket, &ClientMessage::Hello { client }).await?;
     while commands.try_recv().is_ok() {}
     info!("connected to {url}");
@@ -109,7 +116,7 @@ async fn talk(
                 message.context("nothing comes")?
             }
             command = commands.recv() => {
-                // The window is gone.
+                // The program does not want it any more.
                 let Some(command) = command else { return Ok(()) };
                 number += 1;
                 info!("command {number}: {command:?}");
@@ -178,8 +185,8 @@ mod tests {
     #[test]
     fn it_is_known_when_nothing_comes_any_more() {
         let nobody = || "127.0.0.1:9".to_string();
-        let goes_on = Remote::start(nobody(), |_| true).unwrap();
-        let ends = Remote::start(nobody(), |_| false).unwrap();
+        let goes_on = Remote::start("test", nobody(), |_| true).unwrap();
+        let ends = Remote::start("test", nobody(), |_| false).unwrap();
         let start = Instant::now();
         while !ends.has_ended() {
             assert!(start.elapsed() < Duration::from_secs(20), "it never ends");

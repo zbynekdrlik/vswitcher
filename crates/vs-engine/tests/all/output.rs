@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 use camera_box_jxs::jxs_send::LinkConfig;
-use vs_engine::{Output, Sent, Slot, Ticks};
+use vs_engine::{Output, Sent};
 use vs_gpu::Size;
+use vs_grid::{Slot, Ticks};
 
 use crate::common::*;
 

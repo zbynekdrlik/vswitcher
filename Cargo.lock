@@ -3179,6 +3179,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "vs-client"
+version = "0.5.0"
+dependencies = [
+ "anyhow",
+ "futures-util",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+ "tracing",
+ "vs-api",
+ "vs-core",
+ "vs-desk",
+ "vs-sim",
+]
+
+[[package]]
 name = "vs-core"
 version = "0.5.0"
 dependencies = [
@@ -3212,7 +3228,6 @@ dependencies = [
  "clap",
  "futures-util",
  "quinn-udp",
- "rig-core",
  "serde_json",
  "svt-jpegxs-sys",
  "thiserror 2.0.21",
@@ -3225,6 +3240,7 @@ dependencies = [
  "vs-desk",
  "vs-feed",
  "vs-gpu",
+ "vs-grid",
  "vs-look",
  "vs-server",
 ]
@@ -3249,6 +3265,13 @@ dependencies = [
  "naga",
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "vs-grid"
+version = "0.5.0"
+dependencies = [
+ "rig-core",
 ]
 
 [[package]]
@@ -3330,23 +3353,20 @@ dependencies = [
  "anyhow",
  "card-share",
  "clap",
- "futures-util",
  "jiff",
  "pollster",
  "serde_json",
  "tempfile",
- "tokio",
- "tokio-tungstenite 0.30.0",
  "tracing",
  "tracing-subscriber",
  "vs-api",
+ "vs-client",
  "vs-core",
  "vs-desk",
  "vs-engine",
  "vs-feed",
  "vs-gpu",
  "vs-look",
- "vs-server",
  "vs-sim",
  "wgpu",
  "winit",

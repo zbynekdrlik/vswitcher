@@ -21,7 +21,8 @@ use crate::feed::Feed;
 use crate::frame::Frame;
 use crate::glass::{Glass, Sheet};
 use crate::keyboard::Keyboard;
-use crate::{Bar, Hand, Key, News, Remote, Shown, notice};
+use crate::{Bar, Hand, Key, Shown, notice};
+use vs_client::{News, Remote};
 
 /// How long the answer to a command stays on the bar.
 const NOTICE: Duration = Duration::from_secs(4);
@@ -61,7 +62,7 @@ pub fn run(setup: Setup) -> anyhow::Result<()> {
         let proxy = proxy.clone();
         move |news| proxy.send_event(Wake::News(news)).is_ok()
     };
-    let remote = Remote::start(setup.server.clone(), news)?;
+    let remote = Remote::start("vswitcher-view", setup.server.clone(), news)?;
     let mut app = App {
         setup,
         proxy,

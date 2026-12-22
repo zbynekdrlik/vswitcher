@@ -3,12 +3,14 @@
 
 mod control;
 mod owner;
+mod strih;
 
 use vs_api::{Show, SourceKind};
 use vs_core::Setup;
 
 pub use control::{Control, SetSignal, router as control_router};
 pub use owner::{Simulator, start};
+pub use strih::Strih;
 
 /// The simulator's own set-up: the sources of a strih under the simulator's version, and one output.
 pub fn strih(box_name: &str) -> Setup {
