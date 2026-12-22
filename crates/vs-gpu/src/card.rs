@@ -54,7 +54,7 @@ pub(crate) struct Card {
     limits: vk::PhysicalDeviceLimits,
     memory: vk::PhysicalDeviceMemoryProperties,
     /// Counts the finished submissions.
-    timeline: vk::Semaphore,
+    pub(crate) timeline: vk::Semaphore,
     queue: Mutex<Queue>,
     objects: Vec<Object>,
     // Outlives the device, or stays with it when the card hangs.
@@ -64,7 +64,7 @@ pub(crate) struct Card {
 pub(crate) struct Queue {
     pub(crate) handle: vk::Queue,
     /// The number of the last submission.
-    submitted: u64,
+    pub(crate) submitted: u64,
 }
 
 /// What has to be destroyed before the device.
@@ -147,11 +147,8 @@ impl Instance {
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 names.push(name.clone());
-                if properties.api_version < vk::API_VERSION_1_3 {
-                    return None;
-                }
                 let rank = choice.rank(&name, properties.device_type)?;
-                let family = compute_family(&families)?;
+                let family = compute_family(properties.api_version, &families)?;
                 let clock = Clock::new(
                     families[family].timestamp_valid_bits,
                     properties.limits.timestamp_period,
@@ -217,26 +214,27 @@ impl Card {
         };
         // SAFETY: the family was asked for with one queue.
         let queue = unsafe { device.get_device_queue(found.family, 0) };
+        let timeline = timeline(&device).inspect_err(|_| {
+            // SAFETY: nothing else was made on the device, and nobody uses it after this.
+            unsafe { device.destroy_device(None) };
+        })?;
 
-        let mut card = Self {
+        tracing::info!(card = found.name, "the card is open");
+        Ok(Self {
             device,
             name: found.name,
             family: found.family,
             clock: found.clock,
             limits: found.limits,
             memory,
-            timeline: vk::Semaphore::null(),
+            timeline,
             queue: Mutex::new(Queue {
                 handle: queue,
                 submitted: 0,
             }),
-            objects: Vec::new(),
+            objects: vec![Object::Semaphore(timeline)],
             instance: ManuallyDrop::new(instance),
-        };
-        card.timeline = timeline(&card.device)?;
-        card.keep(Object::Semaphore(card.timeline));
-        tracing::info!(card = card.name, "the card is open");
-        Ok(card)
+        })
     }
 
     /// Hands over something made on this card, to be destroyed with it.
@@ -361,6 +359,13 @@ impl Card {
         }
     }
 
+    /// Whether the card finishes all its work within `patience`. What a lost card was doing counts as
+    /// done.
+    pub(crate) fn finished(&self, patience: Duration) -> bool {
+        let last = self.queue().submitted;
+        matches!(self.wait(last, patience), Ok(true) | Err(Error::Lost))
+    }
+
     pub(crate) fn queue(&self) -> MutexGuard<'_, Queue> {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -368,16 +373,11 @@ impl Card {
 
 impl Drop for Card {
     fn drop(&mut self) {
-        let last = self.queue().submitted;
-        match self.wait(last, PATIENCE) {
-            // What a lost card was doing counts as done.
-            Ok(true) | Err(Error::Lost) => {}
+        if !self.finished(PATIENCE) {
             // Destroying what the card may still use is not allowed, and waiting longer would hold up the
             // one who lets go.
-            Ok(false) | Err(_) => {
-                tracing::error!(card = self.name, "the card hangs, its memory stays taken");
-                return;
-            }
+            tracing::error!(card = self.name, "the card hangs, its memory stays taken");
+            return;
         }
         // SAFETY: the card is done with everything, and nobody else has the objects. They go in the
         // opposite order of their making, then the device, then the instance, each once.
@@ -499,8 +499,12 @@ fn usable(size: Size, limits: &vk::PhysicalDeviceLimits) -> bool {
         && groups(size) <= limits.max_compute_work_group_count[0]
 }
 
-/// The family that only computes when there is one: it does not share its time with drawing.
-fn compute_family(families: &[vk::QueueFamilyProperties]) -> Option<usize> {
+/// The queue family for a card, `None` when the card cannot do what is needed. A family that only computes
+/// comes first: it does not share its time with drawing.
+fn compute_family(version: u32, families: &[vk::QueueFamilyProperties]) -> Option<usize> {
+    if version < vk::API_VERSION_1_3 {
+        return None;
+    }
     let with = |wanted, unwanted| {
         families.iter().position(|family| {
             family.queue_flags.contains(wanted) && !family.queue_flags.intersects(unwanted)
@@ -563,9 +567,15 @@ mod tests {
             family(transfer),
             family(compute),
         ];
-        assert_eq!(compute_family(&all), Some(2));
-        assert_eq!(compute_family(&all[..2]), Some(0));
-        assert_eq!(compute_family(&all[1..2]), None);
+        let version = vk::API_VERSION_1_3;
+        assert_eq!(compute_family(version, &all), Some(2));
+        assert_eq!(compute_family(version, &all[..2]), Some(0));
+        assert_eq!(compute_family(version, &all[1..2]), None);
+        assert_eq!(
+            compute_family(vk::make_api_version(0, 1, 4, 0), &all),
+            Some(2)
+        );
+        assert_eq!(compute_family(vk::API_VERSION_1_2, &all), None);
     }
 
     #[test]

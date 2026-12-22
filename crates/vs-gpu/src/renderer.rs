@@ -372,7 +372,7 @@ mod tests {
     const SHORT: Duration = Duration::from_millis(30);
     const PATIENCE: Duration = Duration::from_secs(20);
 
-    /// Holds up everything that is handed to the card after it.
+    /// Holds up everything that is handed to the card after it, until it is dropped.
     struct Gate {
         shared: Arc<Shared>,
         semaphore: vk::Semaphore,
@@ -383,33 +383,43 @@ mod tests {
             let shared = Arc::clone(&renderer.shared);
             let card = &shared.card;
             let semaphore = timeline(&card.device).unwrap();
-            let wait = [vk::SemaphoreSubmitInfo::default()
-                .semaphore(semaphore)
-                .value(1)
-                .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)];
-            let info = vk::SubmitInfo2::default().wait_semaphore_infos(&wait);
-            let queue = card.queue();
-            // SAFETY: the lock keeps others off the queue, and the semaphore lives until `open`.
+            let mut queue = card.queue();
+            let number = queue.submitted + 1;
+            let on = |semaphore, value| {
+                [vk::SemaphoreSubmitInfo::default()
+                    .semaphore(semaphore)
+                    .value(value)
+                    .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)]
+            };
+            let (wait, signal) = (on(semaphore, 1), on(card.timeline, number));
+            let info = vk::SubmitInfo2::default()
+                .wait_semaphore_infos(&wait)
+                .signal_semaphore_infos(&signal);
+            // SAFETY: the lock keeps others off the queue, the number is the next one, and the semaphore
+            // lives until the queue no longer waits for it.
             unsafe {
                 card.device
                     .queue_submit2(queue.handle, &[info], vk::Fence::null())
                     .unwrap();
             }
+            queue.submitted = number;
             drop(queue);
             Self { shared, semaphore }
         }
+    }
 
-        fn open(self) {
+    impl Drop for Gate {
+        fn drop(&mut self) {
             let device = &self.shared.card.device;
             let info = vk::SemaphoreSignalInfo::default()
                 .semaphore(self.semaphore)
                 .value(1);
-            // SAFETY: the semaphore is destroyed only when the queue no longer waits for it.
+            // SAFETY: the semaphore is destroyed when the queue no longer waits for it, and the lock keeps
+            // others off the queue.
             unsafe {
                 device.signal_semaphore(&info).unwrap();
-                device
-                    .queue_wait_idle(self.shared.card.queue().handle)
-                    .unwrap();
+                let queue = self.shared.card.queue();
+                device.queue_wait_idle(queue.handle).unwrap();
                 device.destroy_semaphore(self.semaphore, None);
             }
         }
@@ -454,6 +464,7 @@ mod tests {
         }
         assert!(started.elapsed() >= 2 * SHORT);
         assert!(started.elapsed() < PATIENCE);
+        assert!(!renderer.shared.card.finished(SHORT));
 
         // The card may still read the two pictures of the fade, and only those.
         assert!(matches!(write(2, 0, 1), Err(Error::Busy { slot: 2 })));
@@ -464,7 +475,7 @@ mod tests {
             Err(Error::Busy { slot: 2 })
         ));
 
-        gate.open();
+        drop(gate);
         let level = |renderer: &Renderer, slot| {
             let program = renderer.finish(slot, PATIENCE).unwrap();
             assert!(program.picture.y.iter().all(|y| *y == program.picture.y[0]));
@@ -472,6 +483,7 @@ mod tests {
         };
         assert_eq!(level(&renderer, 0), 5);
         assert_eq!(level(&renderer, 1), 102);
+        assert!(renderer.shared.card.finished(PATIENCE));
         write(2, 0, 1).unwrap();
         renderer.render(2, &Plan::cut(2)).unwrap();
         assert_eq!(level(&renderer, 2), 77);
@@ -495,11 +507,19 @@ mod tests {
         let (inputs, mut renderer) = opened(1, 1);
         let picture = grey(1);
         inputs.write(0, 0, &SIZE.split(&picture).unwrap()).unwrap();
-        let gate = Gate::close(&renderer);
+        // Nobody opens this one.
+        std::mem::forget(Gate::close(&renderer));
         renderer.render(0, &Plan::cut(0)).unwrap();
+        // The gate has a share in the card, so the last one has to go by hand.
+        let shared = Arc::as_ptr(&renderer.shared);
+        // SAFETY: this is the share of the forgotten gate.
+        unsafe { Arc::decrement_strong_count(shared) };
 
-        let started = Instant::now();
-        drop((gate, inputs, renderer));
-        assert!(started.elapsed() < PATIENCE);
+        let (done, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            drop((inputs, renderer));
+            done.send(()).unwrap();
+        });
+        wait.recv_timeout(PATIENCE).expect("letting go has an end");
     }
 }

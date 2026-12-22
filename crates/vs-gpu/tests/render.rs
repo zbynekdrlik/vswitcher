@@ -1,8 +1,9 @@
 //! The program from the card, on the Vulkan that computes on the processor. Without that driver
 //! (Ubuntu: `mesa-vulkan-drivers`) these tests fail.
 
+use std::fs;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use vs_gpu::{Choice, Error, Inputs, Picture, Plan, Renderer, Setup, Share, Size, cpu};
 
@@ -290,7 +291,7 @@ fn the_card_says_what_it_did() {
             .write(0, input, &size.split(&camera).unwrap())
             .unwrap();
     }
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     renderer
         .render(0, &Plan::fade(0, 1, Share::of(1, 2)))
         .unwrap();
@@ -303,4 +304,36 @@ fn the_card_says_what_it_did() {
         times.upload + times.mix + times.download <= whole,
         "{times:?} of {whole:?}"
     );
+}
+
+#[test]
+fn letting_go_gives_everything_back() {
+    const INPUTS: usize = 8;
+    const SLOTS: usize = 4;
+    let size = Size::FULL_HD;
+    // The address space in bytes, the threads and the open files of this process.
+    let held = || {
+        let status = fs::read_to_string("/proc/self/status").unwrap();
+        let value = |key: &str| -> usize {
+            let line = status.lines().find(|line| line.starts_with(key)).unwrap();
+            line.split_whitespace().nth(1).unwrap().parse().unwrap()
+        };
+        let files = fs::read_dir("/proc/self/fd").unwrap().count();
+        (value("VmSize:") * 1024, value("Threads:"), files)
+    };
+    // What the driver keeps for the next time is there after the first.
+    drop(open(size, INPUTS, SLOTS));
+    let (memory, threads, files) = held();
+    for _ in 0..3 {
+        drop(open(size, INPUTS, SLOTS));
+    }
+    let ring = INPUTS * SLOTS * size.bytes();
+    let started = Instant::now();
+    // A thread that ended is counted for a moment longer.
+    while held().1 > threads && started.elapsed() < PATIENCE {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let now = held();
+    assert!(now.0 < memory + ring, "{now:?}, before {memory}");
+    assert_eq!((now.1, now.2), (threads, files));
 }

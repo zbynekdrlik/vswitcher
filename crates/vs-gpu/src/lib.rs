@@ -36,6 +36,9 @@ pub struct Setup {
 }
 
 /// Opens a card and prepares everything that a slot needs, so that a slot allocates nothing.
+///
+/// The card is let go with the last of the two halves and their clones. When it hangs, that takes up to
+/// a second and its memory stays taken.
 pub fn open(setup: &Setup) -> Result<(Inputs, Renderer), Error> {
     renderer::open(setup)
 }
