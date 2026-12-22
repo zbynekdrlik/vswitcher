@@ -1,0 +1,40 @@
+# vswitcher
+
+Our own vision mixer. It replaces OBS on the strih, the box that cuts the cameras (owner, 22.12.2026, zbynekdrlik/airuleset#1508). Until the takeover the `obs` project keeps the strih running.
+
+## The code
+
+A Rust workspace, version in the root `Cargo.toml` (`dev` must be above `main`).
+
+| Crate | What |
+|---|---|
+| `vs-api` | The types of the API: state, commands, messages. The JSON is a promise to other projects; v1 only grows |
+| `vs-core` | The mixing logic: `Mixer` takes commands and frame numbers. No clock, network or pictures |
+| `vs-server` | HTTP, WebSocket and their description, on port 8780. Reaches the mixer only through `Link` |
+| `vs-sim` | `vswitcher-sim`: the server and the logic with pretended cameras |
+
+- The approved design is one text: https://github.com/zbynekdrlik/vswitcher/issues/1#issuecomment-7948240179. The API's ideas: `docs/API.md`.
+- Check: `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`, `cargo nextest run`, `cargo deny check`, `python3 -m unittest discover -s scripts`.
+- A test reads the examples in `docs/API.md` and sends its requests to a real server, so change them together with the code.
+- The simulator runs on dev1 as the user service `vswitcher-sim` (`systemd/`), at `http://10.77.9.195:8780`. After a change of the API or the logic: `cargo build --release -p vs-sim`, copy it to `~/.local/bin`, restart the service.
+
+Technologies outside the house stack, approved by the owner on 22.12.2026:
+
+<!-- airuleset:stack-exception Vulkan through ash — https://github.com/zbynekdrlik/vswitcher/issues/1#issuecomment-7947449095 -->
+<!-- airuleset:stack-exception wgpu with winit — https://github.com/zbynekdrlik/vswitcher/issues/1#issuecomment-7947449095 -->
+<!-- airuleset:stack-exception CEF — https://github.com/zbynekdrlik/vswitcher/issues/1#issuecomment-7947449095 -->
+
+Vulkan (`ash`) mixes the pictures in the engine, `wgpu` with `winit` draws the operator's screen, CEF renders the web pages that go on air.
+
+## Where the current state is described
+
+- What the strih's OBS does today: `docs/HANDOVER.md` and `.claude/rules/` in zbynekdrlik/obs, and its open tickets.
+- The strih boxes, their install and the release E2E: zbynekdrlik/camera-box.
+- The rig test, the lease and the map: zbynekdrlik/dcontroller.
+- Shared video code (JPEG XS, capture): zbynekdrlik/vstack. Dante code: zbynekdrlik/dstack. A need or a bug in them goes there as a ticket.
+
+Ask the linked projects with `peer_send`; `peers` lists them with the topic of each link.
+
+## Access
+
+Through the `fleet` MCP server: `linux-strih-snv` and `linux-strih-pp` (owner, 22.12.2026), no other machine. Both cut live productions with OBS today, and the `obs` and `camera-box` projects work on them too. Ask airuleset over peer when the work needs another machine.

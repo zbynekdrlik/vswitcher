@@ -1,0 +1,124 @@
+//! The log keeps who sent which command.
+
+mod common;
+
+use std::io::Write;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use common::{listen, server};
+use serde_json::json;
+use tokio::io::AsyncWriteExt;
+use tokio::net::TcpStream;
+use tokio::time::sleep;
+use tracing_subscriber::fmt::MakeWriter;
+use vs_api::{Done, Outcome};
+use vs_server::{Link, Request};
+
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl Log {
+    fn line_with(&self, part: &str) -> String {
+        let text = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
+        let line = text.lines().find(|l| l.contains(part));
+        line.unwrap_or_else(|| panic!("no '{part}' in:\n{text}"))
+            .to_string()
+    }
+}
+
+impl Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> MakeWriter<'a> for Log {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self {
+        self.clone()
+    }
+}
+
+impl Log {
+    /// Catches the log of this thread. The server of a test runs on the thread of the test, so it
+    /// writes here and no other test does.
+    fn catch() -> (Self, tracing::subscriber::DefaultGuard) {
+        let log = Self::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(log.clone())
+            .finish();
+        (log, tracing::subscriber::set_default(subscriber))
+    }
+}
+
+#[tokio::test]
+async fn every_command_is_there_with_its_client() {
+    let (log, _guard) = Log::catch();
+    let s = server().await;
+
+    let url = format!("http://{}/api/v1", s.address);
+    let http = reqwest::Client::new();
+    let post = |path: &str| {
+        http.post(format!("{url}{path}"))
+            .header("x-client", "script")
+    };
+    let preview = post("/preview").json(&json!({"source": "cam6"}));
+    assert_eq!(preview.send().await.unwrap().status(), 200);
+
+    let mut c = s.connect().await;
+    c.next().await;
+    c.say(json!({"type": "hello", "client": "companion\nsnv"}))
+        .await;
+    c.command("1", "crew", json!({"cam4": true})).await;
+    c.command("2", "preview", json!({"source": "cam9\nINFO forged"}))
+        .await;
+    c.say(json!({"type": "\nINFO forged"})).await;
+    for _ in 0..4 {
+        c.next().await;
+    }
+
+    let line = log.line_with("cam6");
+    assert!(line.contains("Preview"), "{line}");
+    assert!(line.contains("client=script 127.0.0.1:"), "{line}");
+    let line = log.line_with("Crew");
+    // A client cannot write a line of its own into the log.
+    assert!(line.contains(r"client=companion\nsnv 127.0.0.1:"), "{line}");
+    let line = log.line_with("cam9");
+    assert!(line.contains("WARN"), "{line}");
+    assert!(line.contains(r"no source 'cam9\nINFO forged'"), "{line}");
+    assert!(log.line_with("unreadable").contains(r"\nINFO forged"));
+}
+
+#[tokio::test]
+async fn a_client_that_left_before_the_answer_is_there_too() {
+    let (log, _guard) = Log::catch();
+    let (link, mut requests) = Link::new();
+    let address = listen(link).await;
+    let mut client = TcpStream::connect(address).await.unwrap();
+    let request = "POST /api/v1/take HTTP/1.1\r\nhost: x\r\nx-client: gone\r\n\
+                   content-type: application/json\r\ncontent-length: 14\r\n\r\n{\"kind\":\"cut\"}";
+    client.write_all(request.as_bytes()).await.unwrap();
+    let Some(Request::Command { reply, .. }) = requests.recv().await else {
+        panic!("no command came");
+    };
+    drop(client);
+    sleep(Duration::from_millis(100)).await;
+    let done = Done {
+        ok: true,
+        rev: 77,
+        warning: None,
+    };
+    assert!(reply.send(Outcome::Done(done)).is_ok(), "it was given up");
+    sleep(Duration::from_millis(100)).await;
+    let line = log.line_with("Take");
+    assert!(line.contains("client=gone 127.0.0.1:"), "{line}");
+    assert!(line.contains("rev=77"), "{line}");
+}

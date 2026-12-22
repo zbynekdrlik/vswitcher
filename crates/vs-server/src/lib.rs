@@ -1,0 +1,75 @@
+//! The door to the mixer for everybody else: HTTP, WebSocket and the description of both.
+//!
+//! The server owns nothing of the state. It passes requests through a [`Link`] to whoever owns
+//! the mixer: the simulator now, the engine later.
+
+mod docs;
+mod http;
+mod link;
+mod origin;
+mod reply;
+mod ws;
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use axum::Router;
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+use tokio::time::sleep;
+use tracing::warn;
+
+pub use link::{Link, Request, Watch};
+
+/// Who the server says it is at `/api/status`.
+#[derive(Clone, Debug)]
+pub struct Identity {
+    pub version: String,
+    pub box_name: String,
+}
+
+pub(crate) struct Shared {
+    link: Link,
+    identity: Identity,
+    started: Instant,
+}
+
+pub(crate) type App = Arc<Shared>;
+
+pub fn router(identity: Identity, link: Link) -> Router {
+    let app: App = Arc::new(Shared {
+        link,
+        identity,
+        started: Instant::now(),
+    });
+    http::routes(app)
+}
+
+/// How long the open requests may still take after the server was asked to stop.
+const LAST_REQUESTS: Duration = Duration::from_secs(2);
+
+/// Serves until `stop` is ready.
+pub async fn serve(
+    listener: TcpListener,
+    router: Router,
+    stop: impl Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
+    let service = router.into_make_service_with_connect_info::<SocketAddr>();
+    let (stopping, stopped) = oneshot::channel();
+    let server = axum::serve(listener, service).with_graceful_shutdown(async move {
+        stop.await;
+        let _ = stopping.send(());
+    });
+    let too_long = async {
+        let _ = stopped.await;
+        sleep(LAST_REQUESTS).await;
+    };
+    tokio::select! {
+        ended = server.into_future() => ended,
+        () = too_long => {
+            warn!("a client did not finish its request in time");
+            Ok(())
+        }
+    }
+}

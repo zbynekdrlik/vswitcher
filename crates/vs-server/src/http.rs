@@ -1,0 +1,267 @@
+use aide::axum::ApiRouter;
+use aide::axum::routing::{get_with, post_with};
+use aide::transform::TransformOperation;
+use axum::extract::State as Shared;
+use axum::http::StatusCode;
+use axum::middleware::from_fn;
+use axum::response::Redirect;
+use axum::routing::get;
+use axum::{Json, Router};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use tracing::{info, warn};
+use vs_api::*;
+
+use crate::reply::{Answer, Body, OneLine, Place, Read, Who};
+use crate::{App, docs, origin, ws};
+
+/// What runs here and since when.
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct Status {
+    name: &'static str,
+    version: String,
+    #[serde(rename = "box")]
+    box_name: String,
+    uptime_s: u64,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct LayerPlace {
+    layer: CgLayer,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct SourcePlace {
+    id: SourceId,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ViewPlace {
+    view: ViewId,
+}
+
+type Op<'a> = TransformOperation<'a>;
+
+fn about(tag: &'static str, summary: &'static str) -> impl FnOnce(Op<'_>) -> Op<'_> {
+    move |op| op.tag(tag).summary(summary)
+}
+
+pub(crate) fn routes(app: App) -> Router {
+    let mut description = docs::description(&app.identity.version);
+    let v1 = ApiRouter::new()
+        .api_route(
+            "/state",
+            get_with(state, about("State", "The whole state of the mixer")),
+        )
+        .api_route(
+            "/ws",
+            get_with(ws::upgrade, |op| {
+                about("State", "WebSocket: the state, every change, commands")(op)
+                    .description(docs::WEBSOCKET)
+            }),
+        )
+        .api_route(
+            "/preview",
+            post_with(preview, about("Commands", "Puts a source in preview")),
+        )
+        .api_route(
+            "/take",
+            post_with(take, about("Commands", "Changes preview to program")),
+        )
+        .api_route(
+            "/program",
+            post_with(
+                program,
+                about("Commands", "Puts a source straight to program"),
+            ),
+        )
+        .api_route(
+            "/cg/{layer}",
+            post_with(cg, about("Commands", "Turns a layer of CG on or off")),
+        )
+        .api_route(
+            "/moderatori",
+            post_with(
+                moderatori,
+                about("Commands", "Chooses the camera in Moderatori"),
+            ),
+        )
+        .api_route(
+            "/grading",
+            post_with(
+                grading,
+                about("Commands", "Chooses the picture for shading"),
+            ),
+        )
+        .api_route(
+            "/crew",
+            post_with(
+                crew,
+                about("Commands", "Sets the picture for the cameramen"),
+            ),
+        )
+        .api_route(
+            "/recording",
+            post_with(recording, about("Commands", "Starts or stops recording")),
+        )
+        .api_route(
+            "/sources/{id}/reload",
+            post_with(reload, about("Commands", "Loads a web page again")),
+        )
+        .api_route(
+            "/views/{view}",
+            get_with(view, about("Settings", "How a view is put together"))
+                .put_with(set_view, about("Settings", "Changes a view")),
+        )
+        .api_route(
+            "/settings",
+            get_with(settings, about("Settings", "Names and lengths of fades"))
+                .put_with(set_settings, about("Settings", "Changes the settings")),
+        );
+    let api = ApiRouter::new().nest("/api/v1", v1).api_route(
+        "/api/status",
+        get_with(status, about("State", "What runs here and since when")),
+    );
+    let api = api.finish_api_with(&mut description, docs::finish);
+    api.merge(docs::routes(&description))
+        .route("/", get(|| async { Redirect::temporary(docs::PAGE) }))
+        .fallback(nothing)
+        .method_not_allowed_fallback(wrong_method)
+        .layer(from_fn(origin::guard))
+        .with_state(app)
+}
+
+async fn nothing() -> Answer {
+    Failed::new(ErrorCode::NotFound, "nothing is at this address").into()
+}
+
+async fn wrong_method() -> (StatusCode, Json<Failed>) {
+    let text = "this address is asked with another method";
+    let failed = Failed::new(ErrorCode::BadRequest, text);
+    (StatusCode::METHOD_NOT_ALLOWED, Json(failed))
+}
+
+async fn status(Shared(app): Shared<App>) -> Json<Status> {
+    Json(Status {
+        name: "vswitcher",
+        version: app.identity.version.clone(),
+        box_name: app.identity.box_name.clone(),
+        uptime_s: app.started.elapsed().as_secs(),
+    })
+}
+
+async fn state(Shared(app): Shared<App>) -> Read<State> {
+    Read(app.link.watch().await.map(|w| w.state))
+}
+
+/// Passes a command on and keeps who sent it in the log.
+pub(crate) async fn run(app: &App, who: &Who, command: Command) -> Outcome {
+    let said = format!("{command:?}");
+    let link = app.link.clone();
+    to_the_end(who, said, async move { link.command(command).await }).await
+}
+
+/// Waits for the mixer and keeps who asked in the log, also when the client leaves before that.
+async fn to_the_end(
+    who: &Who,
+    said: String,
+    asked: impl Future<Output = Outcome> + Send + 'static,
+) -> Outcome {
+    let who = who.clone();
+    let work = tokio::spawn(async move {
+        let outcome = asked.await;
+        note(&who, &said, &outcome);
+        outcome
+    });
+    let broken = |e| Outcome::Failed(Failed::new(ErrorCode::Unavailable, format!("{e}")));
+    work.await.unwrap_or_else(broken)
+}
+
+fn note(who: &Who, what: &str, outcome: &Outcome) {
+    match outcome {
+        Outcome::Done(done) => info!(client = %who, rev = done.rev, "{what}"),
+        Outcome::Failed(f) => {
+            let message = OneLine(&f.error.message);
+            warn!(client = %who, code = ?f.error.code, "{what}: {message}");
+        }
+    }
+}
+
+async fn preview(Shared(app): Shared<App>, who: Who, Body(a): Body<PreviewArgs>) -> Answer {
+    Answer(run(&app, &who, Command::Preview(a)).await)
+}
+
+async fn take(Shared(app): Shared<App>, who: Who, Body(a): Body<TakeArgs>) -> Answer {
+    Answer(run(&app, &who, Command::Take(a)).await)
+}
+
+async fn program(Shared(app): Shared<App>, who: Who, Body(a): Body<ProgramArgs>) -> Answer {
+    Answer(run(&app, &who, Command::Program(a)).await)
+}
+
+async fn cg(
+    Shared(app): Shared<App>,
+    who: Who,
+    Place(LayerPlace { layer }): Place<LayerPlace>,
+    Body(CgBody { on, fade_ms }): Body<CgBody>,
+) -> Answer {
+    let command = Command::Cg(CgArgs { layer, on, fade_ms });
+    Answer(run(&app, &who, command).await)
+}
+
+async fn moderatori(Shared(app): Shared<App>, who: Who, Body(a): Body<ModeratoriArgs>) -> Answer {
+    Answer(run(&app, &who, Command::Moderatori(a)).await)
+}
+
+async fn grading(Shared(app): Shared<App>, who: Who, Body(a): Body<GradingArgs>) -> Answer {
+    Answer(run(&app, &who, Command::Grading(a)).await)
+}
+
+async fn crew(Shared(app): Shared<App>, who: Who, Body(a): Body<CrewArgs>) -> Answer {
+    Answer(run(&app, &who, Command::Crew(a)).await)
+}
+
+async fn recording(Shared(app): Shared<App>, who: Who, Body(a): Body<RecordingArgs>) -> Answer {
+    Answer(run(&app, &who, Command::Recording(a)).await)
+}
+
+async fn reload(
+    Shared(app): Shared<App>,
+    who: Who,
+    Place(SourcePlace { id }): Place<SourcePlace>,
+) -> Answer {
+    Answer(run(&app, &who, Command::Reload(ReloadArgs { source: id })).await)
+}
+
+async fn view(
+    Shared(app): Shared<App>,
+    Place(ViewPlace { view }): Place<ViewPlace>,
+) -> Read<Layout> {
+    let found = app.link.watch().await.and_then(|mut w| {
+        let none = || Failed::new(ErrorCode::NotFound, "the mixer has no such layout");
+        w.state.views.remove(&view).ok_or_else(none)
+    });
+    Read(found)
+}
+
+async fn set_view(
+    Shared(app): Shared<App>,
+    who: Who,
+    Place(ViewPlace { view }): Place<ViewPlace>,
+    Body(layout): Body<Layout>,
+) -> Answer {
+    let said = format!("layout of {view:?}");
+    let asked = async move { app.link.set_view(view, layout).await };
+    Answer(to_the_end(&who, said, asked).await)
+}
+
+async fn settings(Shared(app): Shared<App>) -> Read<Settings> {
+    Read(app.link.settings().await)
+}
+
+async fn set_settings(Shared(app): Shared<App>, who: Who, Body(s): Body<Settings>) -> Answer {
+    let said = format!("{s:?}");
+    let asked = async move { app.link.set_settings(s).await };
+    Answer(to_the_end(&who, said, asked).await)
+}

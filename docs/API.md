@@ -1,0 +1,127 @@
+# vswitcher API v1
+
+For everything that controls or reads the mixer: the Companion module (made by the owner), tally, shading, autofocus, dcontroller, presenter, the release test. Nothing in it comes from obs-websocket.
+
+The exact description is made from the code and served by the mixer itself: a page to read at `/api/v1/docs`, OpenAPI at `/api/v1/openapi.json`, and JSON Schema of the WebSocket messages at `/api/v1/messages.json`. This file explains the ideas. A test (`crates/vs-server/tests/documentation.rs`) sends the requests below to a real server and reads the other examples with its types, so they are true.
+
+## Basics
+
+- HTTP `http://<strih>:8780/api/v1/...`, WebSocket `ws://<strih>:8780/api/v1/ws`. JSON everywhere.
+- **WebSocket** is for a module: the whole state at connect, every change at once, commands on the same connection.
+- **HTTP** has the same commands and the same state, for scripts and for Companion's generic HTTP buttons.
+- **Ids, not names.** `cam1` ... `cam7`, `moderatori`, `bible`, `camera-info`, `ableset`. An id never changes; the name shown to people (`name`) can. A module builds its lists from `sources`.
+- **Commands say the wanted result** (`"on": true`), so sending one twice does no harm. `"toggle"` exists for simple buttons. `take` is the exception: it swaps preview and program each time.
+- **v1 only grows.** New fields, commands, messages and new values of the words in the state (a new `kind` of source, a new `code` of an alert) may come; a client passes over what it does not know. A change that would break a client becomes v2.
+- No password inside the strih's network, as with OBS today. Each client says its name (`hello` over WebSocket, the header `x-client` over HTTP), and the log keeps who sent which command. A web page may use the API only from the strih itself; a page from elsewhere asks its own server to do it.
+
+## State
+
+`GET /api/v1/state`, and the first WebSocket message:
+
+```json state
+{
+  "api": 1,
+  "version": "0.1.0",
+  "box": "strih-snv",
+  "rev": 1842,
+  "program": "cam5",
+  "preview": "cam2",
+  "transition": { "active": true, "kind": "fade", "durationMs": 500, "from": "cam2" },
+  "tally": { "program": ["cam5", "cam2"], "preview": ["cam2"] },
+  "cg": {
+    "presenter":  { "state": "on",  "fadeMs": 500 },
+    "sp-program": { "state": "off", "fadeMs": 500 }
+  },
+  "moderatori": { "camera": "cam3" },
+  "grading": { "source": "cam3" },
+  "crew": { "cam4": false },
+  "recording": { "active": true, "since": "2026-12-22T10:00:00+01:00", "file": "2026-12-22_10-00-00.mkv" },
+  "sources": [
+    { "id": "cam5", "name": "Cam 5", "kind": "camera", "signal": "ok" },
+    { "id": "cam6", "name": "Cam 6", "kind": "camera", "signal": "lost" },
+    { "id": "moderatori", "name": "Moderatori", "kind": "composition", "signal": "ok" },
+    { "id": "bible", "name": "Bible", "kind": "page", "signal": "ok" }
+  ],
+  "views": {
+    "crew": {
+      "width": 1920, "height": 1080,
+      "areas": [
+        { "x": 0, "y": 0, "width": 1920, "height": 1080, "cols": 2, "rows": 1,
+          "fields": [ { "source": "program", "falseColor": "off" }, { "source": "cam4", "falseColor": "red-video" } ] }
+      ]
+    }
+  },
+  "alerts": [ { "code": "source_lost", "source": "cam6", "text": "Cam 6 nemá obraz" } ]
+}
+```
+
+- `program` is the target from the first frame of a fade; `transition.from` is the source that is fading away, only while `active` is true.
+- `tally` lists the **cameras** really seen. With `moderatori` on air and camera 3 in it, `tally.program` is `["cam3"]`. During a fade both cameras are in it. A lamp needs nothing else.
+- `cg.*.state` is `off`, `fading-in`, `on` or `fading-out`.
+- `signal` is `ok`, `late`, `lost`, or `off` for a source that has not been seen since the start.
+- `views` are the layouts of the pictures put together from fields: `multiview`, `crew` (for the cameramen) and `shading`. A field shows a source, or `program`, `preview`, `grading`, `cg`.
+
+## Commands
+
+| Request | Body | Does |
+|---|---|---|
+| `POST /preview` | `{"source":"cam3"}` | puts a source in preview |
+| `POST /take` | `{"kind":"cut"}` or `{"kind":"fade","durationMs":500}` | preview to program; the former program goes to preview |
+| `POST /program` | `{"source":"cam3","kind":"cut"}` | straight to program |
+| `POST /cg/presenter` | `{"on":true}` or `{"on":"toggle","fadeMs":200}` | CG from Presenter, on or off with a fade |
+| `POST /cg/sp-program` | `{"on":true}` | CG from the NDI source SP-program |
+| `POST /moderatori` | `{"camera":"cam1"}` | the camera in Moderatori |
+| `POST /grading` | `{"source":"cam3"}` or `{"source":"program"}` | the picture for shading |
+| `POST /crew` | `{"cam4":true}` | camera 4 over Ableset in the cameramen's picture |
+| `POST /recording` | `{"active":true}` | starts or stops recording |
+| `POST /sources/bible/reload` | | loads a web page again |
+
+`GET` and `PUT /views/{multiview,crew,shading}` read and change a layout, `GET` and `PUT /settings` the names of the sources and the default lengths of fades. Both are HTTP only.
+
+The answer is one of:
+
+```json answers
+{ "ok": true, "rev": 1843 }
+{ "ok": true, "rev": 1843, "warning": "no_signal" }
+{ "ok": false, "error": { "code": "unknown_source", "message": "no source 'cam9'" } }
+```
+
+- `ok` means the mixer has done it, not only received it. For a fade it means the fade has started; its end comes as a change of state.
+- HTTP uses 200, 400 (wrong request), 403 (a web page from another machine), 404 (no such source or address), 409 (not possible now), 500 (the change is in use, but could not be stored on disk) and 503 (the mixer does not answer). The mixer leaves out a command it was too late for, so after 503 it can be sent again.
+- A second fade during a fade is refused with `transition_active`. A cut during a fade ends it at once.
+- A source without a picture can be put on air, also a camera into Moderatori that is on air; the answer then carries the warning.
+- CG asked for again while it still fades goes on; with a `fadeMs` it goes on with that length, so `"fadeMs":0` takes it off at once.
+
+## WebSocket
+
+The commands have the same names as the addresses, with the body in `args`. `cg` takes the layer there too, and `reload` the source.
+
+```json messages
+client: { "type": "hello", "client": "companion-snv" }
+server: { "type": "change", "rev": 1843, "set": { "program": "cam2", "preview": "cam5" } }
+client: { "type": "command", "id": "17", "name": "take", "args": { "kind": "fade" } }
+server: { "type": "result", "id": "17", "ok": true, "rev": 1844 }
+client: { "type": "command", "id": "18", "name": "cg", "args": { "layer": "presenter", "on": "toggle" } }
+client: { "type": "command", "id": "19", "name": "reload", "args": { "source": "bible" } }
+client: { "type": "state" }
+server: { "type": "alive", "rev": 1844 }
+```
+
+- The first message is `{"type":"state","state":{...}}` with the whole state.
+- `change` carries every changed top-level part whole; the client replaces that part. `rev` grows by one with each change. After a gap the client asks for `state` again; a client that is too slow gets it without asking.
+- The change a command made comes before its `result`.
+- `alive` comes every second. Nothing for 3 seconds means the connection is dead: connect again and take the new whole state.
+- All clients see the same changes, whoever caused them: the Stream Deck, the mouse on the multiview, the phone.
+
+## What a Companion module can make of it
+
+- **Actions:** the commands above.
+- **Feedbacks:** source in program (red), in preview (green), CG on, recording, source without a picture.
+- **Variables:** names of program and preview, camera in Moderatori and Grading, recording time, first alert.
+- **Presets:** generated from `sources`, so a new camera gets its button by itself.
+
+## Simulator
+
+`vswitcher-sim` is the real server and the real mixing logic without pictures, so a client can be made before the mixer runs on a strih. Its cameras, CG and recording only pretend. It can lose a camera on request, at an address outside the API:
+
+`PUT /sim/sources/cam6/signal` with `{"signal":"lost"}`, and `{"signal":"ok"}` to get it back.

@@ -1,0 +1,80 @@
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::SourceId;
+
+/// The pictures vswitcher puts together from fields.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum ViewId {
+    /// The operator's screen.
+    Multiview,
+    /// The picture for the cameramen.
+    Crew,
+    /// The picture for the shading operator.
+    Shading,
+    /// Something a newer mixer knows and this version of the types does not.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
+}
+
+/// How a view is put together.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Layout {
+    pub width: u32,
+    pub height: u32,
+    pub areas: Vec<Area>,
+}
+
+/// A rectangle of the picture, divided into `cols` x `rows` equal fields.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Area {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    pub cols: u32,
+    pub rows: u32,
+    /// Row by row from the top left, exactly `cols` x `rows` of them.
+    pub fields: Vec<Field>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Field {
+    /// The id of a source, or one of `preview`, `program`, `grading` and `cg`. An empty field has
+    /// none.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub source: Option<SourceId>,
+    #[serde(default)]
+    pub false_color: FalseColor,
+}
+
+impl Field {
+    pub fn of(source: &str) -> Self {
+        Self {
+            source: Some(source.into()),
+            false_color: FalseColor::Off,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum FalseColor {
+    #[default]
+    Off,
+    /// RED's Video mode, for the finished picture of a camera.
+    RedVideo,
+    /// The classic ARRI bands.
+    Arri,
+    /// A continuous scale from purple (black) to red (white).
+    Spectrum,
+    /// Something a newer mixer knows and this version of the types does not.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
+}
