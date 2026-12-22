@@ -4,7 +4,7 @@ mod common;
 
 use std::time::Duration;
 
-use common::{Client, listen, server};
+use common::{Client, listen, listen_narrow, server};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Error;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -127,17 +127,11 @@ async fn a_sign_of_life_comes_every_second() {
 #[tokio::test]
 async fn a_slow_client_gets_the_whole_state_again() {
     let s = server().await;
-    let mut c = Client::connect_narrow(s.address).await;
+    let mut c = Client::connect_narrow(listen_narrow(s.link.clone())).await;
     let mut layout = s.link.watch().await.unwrap().state.views[&ViewId::Multiview].clone();
-    // The largest layout allowed fills the network soonest.
-    let area = layout.areas[2].clone();
-    let fields: usize = layout.areas.iter().map(|a| a.fields.len()).sum();
-    for _ in 0..(256 - fields) / area.fields.len() {
-        layout.areas.push(area.clone());
-    }
-    // The client reads nothing while more changes come than the network and the queue hold. They
-    // must all come before the server gives the client up, also on a busy computer.
-    for n in 0..1000 {
+    // The client reads nothing while more changes come than the queue (256) and the network hold.
+    // They must all come before the server gives the client up, also on a busy computer.
+    for n in 0..350 {
         layout.areas[2].fields[17].source = [None, Some("cam1".into())][n % 2].clone();
         let outcome = s.link.set_view(ViewId::Multiview, layout.clone()).await;
         assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");

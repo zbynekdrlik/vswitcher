@@ -21,11 +21,22 @@ pub struct Server {
 }
 
 pub async fn listen(link: Link) -> SocketAddr {
+    serve(link, TcpListener::bind("127.0.0.1:0").await.unwrap())
+}
+
+/// A server for which the network holds only a few messages, see [`Client::connect_narrow`].
+pub fn listen_narrow(link: Link) -> SocketAddr {
+    let socket = TcpSocket::new_v4().unwrap();
+    socket.set_send_buffer_size(4096).unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    serve(link, socket.listen(8).unwrap())
+}
+
+fn serve(link: Link, listener: TcpListener) -> SocketAddr {
     let identity = Identity {
         version: "9.8.7".into(),
         box_name: "test-box".into(),
     };
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let router = vs_server::router(identity, link);
     tokio::spawn(vs_server::serve(listener, router, std::future::pending()));
