@@ -45,11 +45,11 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
-      - name: What JPEG XS is built with, and Vulkan on the processor for the tests
+      - name: What JPEG XS is built with, what the window needs, Vulkan on the processor and a screen without a monitor
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends nasm libvulkan1 mesa-vulkan-drivers
+          sudo apt-get install --yes --no-install-recommends nasm libvulkan1 mesa-vulkan-drivers xvfb libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
@@ -71,13 +71,18 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-llvm-cov,cargo-nextest
-      - name: What JPEG XS is built with, and Vulkan on the processor for the tests
+      - name: What JPEG XS is built with, what the window needs, Vulkan on the processor and a screen without a monitor
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends nasm libvulkan1 mesa-vulkan-drivers
+          sudo apt-get install --yes --no-install-recommends nasm libvulkan1 mesa-vulkan-drivers xvfb libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
       - name: Coverage
-        run: cargo llvm-cov nextest --locked --workspace --fail-under-lines ${{ vars.COVERAGE_THRESHOLD || '95' }}
+        # The two files hand pictures to other programs. That needs a real card, and there is none here. The test
+        # target `card` of vs-view covers them, by hand (CLAUDE.md).
+        run: >-
+          cargo llvm-cov nextest --locked --workspace
+          --ignore-filename-regex 'vs-gpu/src/offer\.rs|vs-view/src/feed\.rs'
+          --fail-under-lines ${{ vars.COVERAGE_THRESHOLD || '95' }}
 
   deny:
     name: cargo deny
@@ -101,7 +106,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ["0/6", "1/6", "2/6", "3/6", "4/6", "5/6"]
+        shard: ["0/8", "1/8", "2/8", "3/8", "4/8", "5/8", "6/8", "7/8"]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -111,11 +116,11 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-mutants,cargo-nextest
-      - name: What JPEG XS is built with, and Vulkan on the processor for the tests
+      - name: What JPEG XS is built with, what the window needs, Vulkan on the processor and a screen without a monitor
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends nasm libvulkan1 mesa-vulkan-drivers
+          sudo apt-get install --yes --no-install-recommends nasm libvulkan1 mesa-vulkan-drivers xvfb libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
       - name: Mutants in the diff
         run: |
           set -euo pipefail

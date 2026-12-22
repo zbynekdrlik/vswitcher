@@ -300,11 +300,11 @@ fn the_card_says_what_it_did() {
         .unwrap();
     let times = renderer.finish(0, PATIENCE).unwrap().times.unwrap();
     let whole = started.elapsed();
-    for part in [times.upload, times.mix, times.download] {
+    for part in [times.upload, times.draw, times.download] {
         assert!(!part.is_zero(), "{times:?}");
     }
     assert!(
-        times.upload + times.mix + times.download <= whole,
+        times.upload + times.draw + times.download <= whole,
         "{times:?} of {whole:?}"
     );
 }

@@ -91,6 +91,7 @@ pub fn config(cameras: &[SocketAddr], program: SocketAddr, card: Choice) -> Conf
         delay: Duration::from_millis(DELAY * 1000 / 30 + 10),
         program: link(program, 100),
         store: None,
+        share: None,
         report: Duration::from_millis(500),
     }
 }

@@ -1,0 +1,18 @@
+[package]
+name = "vs-look"
+description = "How the views look: where the fields are, their names, frames and what an empty one shows"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+swash.workspace = true
+vs-api.workspace = true
+
+[dev-dependencies]
+vs-core.workspace = true
+vs-desk.workspace = true
+
+[lints]
+workspace = true

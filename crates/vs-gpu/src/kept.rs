@@ -1,11 +1,12 @@
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
 use ash::vk;
 
-use crate::card::{Card, Mapped};
+use crate::card::{Card, Mapped, held};
+use crate::kit::Kit;
 use crate::{Error, Picture, Size};
 
 /// The way in for the decoded pictures. Clones lead to the same places, one for every thread that has
@@ -29,8 +30,10 @@ struct Places {
 
 /// An open card with its buffer for the decoded pictures.
 pub(crate) struct Home {
-    pub(crate) card: Card,
+    pub(crate) card: Arc<Card>,
     pub(crate) buffer: vk::Buffer,
+    /// The buffer and its memory.
+    _kit: Kit,
 }
 
 struct Lease {
@@ -62,16 +65,21 @@ impl Inputs {
     }
 
     pub(crate) fn on_card(
-        mut card: Card,
+        card: Arc<Card>,
         size: Size,
         pictures: usize,
     ) -> Result<(Self, Arc<Home>), Error> {
         let bytes = size.bytes();
         let usage = vk::BufferUsageFlags::TRANSFER_SRC;
-        let (buffer, mapped) = card.system_buffer(bytes * pictures, usage)?;
+        let mut kit = Kit::new(&card);
+        let (buffer, mapped) = kit.system_buffer(bytes * pictures, usage)?;
         // SAFETY: the card is open and has no work yet.
         let pieces = unsafe { mapped.pieces(bytes) };
-        let home = Arc::new(Home { card, buffer });
+        let home = Arc::new(Home {
+            card,
+            buffer,
+            _kit: kit,
+        });
         let places = pieces.into_iter().map(Bytes::Card);
         Ok((Self::new(size, places, Some(Arc::clone(&home))), home))
     }
@@ -99,9 +107,17 @@ impl Inputs {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn home(&self) -> Option<&Arc<Home>> {
         self.places.home.as_ref()
+    }
+
+    pub(crate) fn size(&self) -> Size {
+        self.places.size
+    }
+
+    /// Whether the picture was kept here, and not for a card that was open before.
+    pub fn has(&self, picture: &Kept) -> bool {
+        Arc::ptr_eq(&self.places, &picture.0.places)
     }
 
     /// Copies a picture into a free place.
@@ -127,8 +143,7 @@ impl Inputs {
 
 impl Places {
     fn free(&self) -> MutexGuard<'_, Vec<Place>> {
-        // Nothing panics while the list is held, and a list is whole at any moment anyway.
-        self.free.lock().unwrap_or_else(PoisonError::into_inner)
+        held(&self.free)
     }
 }
 

@@ -1,4 +1,5 @@
 use ash::vk;
+use card_share::vulkan::CardError;
 
 use crate::{Choice, Size};
 
@@ -19,11 +20,21 @@ pub enum Error {
 
     #[error("the planes are not those of a picture of {0}")]
     WrongPlanes(Size),
+    #[error("the pixels are not those of a view of {0}")]
+    WrongPixels(Size),
+    #[error("a scene does not fit its view")]
+    WrongScene,
     /// More pictures wait or are shown than was planned for.
     #[error("all places for pictures are taken")]
     Full,
+    #[error("the pictures are not on a card")]
+    WithoutCard,
     #[error("the picture was not kept for this card")]
     OtherCard,
+    #[error("the card cannot share pictures with other programs")]
+    CannotShare,
+    #[error("{0}")]
+    Sharing(Box<CardError>),
     #[error("slot {slot} was not rendered, or a later one took its place")]
     NotRendered { slot: u64 },
 
@@ -33,6 +44,9 @@ pub enum Error {
     /// The slot stays on the card, so a later [`finish`](crate::Renderer::finish) can still get it.
     #[error("the card did not finish slot {slot} in time")]
     TimedOut { slot: u64 },
+    /// It takes new work of this kind only when it is done with the old.
+    #[error("the card still works on what is not needed any more")]
+    Hanging,
     /// Nothing works any more until the card is opened again.
     #[error("the card is lost")]
     Lost,
@@ -46,6 +60,12 @@ impl From<vk::Result> for Error {
             vk::Result::ERROR_DEVICE_LOST => Self::Lost,
             other => Self::Vulkan(other),
         }
+    }
+}
+
+impl From<CardError> for Error {
+    fn from(error: CardError) -> Self {
+        Self::Sharing(Box::new(error))
     }
 }
 

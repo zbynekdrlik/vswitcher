@@ -1,15 +1,21 @@
 //! How long one program picture takes, at the pace of a live show: every slot all inputs get a picture
-//! and the program is a cut or a fade.
+//! and the program is a cut or a fade. With `--views` the operator's multiview is drawn beside it, from a
+//! thread of its own.
 //!
-//! `cargo run --release -p vs-gpu --example measure -- --plan fade`
+//! `cargo run --release -p vs-gpu --example measure -- --plan fade --views`
 
 use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
 use clap::{Parser, ValueEnum};
-use vs_gpu::{Choice, Error, Kept, Picture, Plan, Setup, Share, Size, cpu};
+use vs_gpu::{
+    Choice, Error, Field, Kept, Overlay, Picture, Plan, Scene, Setup, Share, Size, Views,
+    ViewsSetup, cpu,
+};
 
 #[derive(Parser)]
 struct Args {
@@ -28,6 +34,8 @@ struct Args {
     /// How long to wait for a picture, in milliseconds.
     #[arg(long, default_value_t = 100)]
     patience: u64,
+    #[arg(long)]
+    views: bool,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -39,6 +47,10 @@ enum Kind {
 /// The slots of a fade that starts again and again.
 const FADE: u64 = 30;
 const SLOTS: usize = 4;
+const MULTIVIEW: Size = Size {
+    width: 2560,
+    height: 1440,
+};
 /// Pictures of one input that wait or are shown, with a delay of three slots.
 const WAITING: usize = 5;
 
@@ -55,9 +67,18 @@ fn main() -> anyhow::Result<()> {
             Some(name) => Choice::Named(name.into()),
         },
         size,
-        pictures: args.inputs * WAITING + 2 * SLOTS,
+        // The views hold what they show for a while longer.
+        pictures: args.inputs * 2 * WAITING + 2 * SLOTS,
         slots: SLOTS,
     })?;
+    let views = inputs.views(&ViewsSetup {
+        views: vec![MULTIVIEW],
+        pictures: args.inputs,
+        slots: SLOTS,
+    })?;
+    // One slot may wait. When the views are later than that, they leave one out.
+    let (to_views, slots_of_views) = sync_channel(1);
+    let views = thread::spawn(move || draw_views(views, &slots_of_views));
     // Two pictures for every input, so that a mixed up slot shows.
     let cameras: Vec<Vec<u8>> = (0..2 * args.inputs)
         .map(|i| {
@@ -78,6 +99,7 @@ fn main() -> anyhow::Result<()> {
     let mut card: [Vec<Duration>; 3] = Default::default();
     let mut processor = Vec::new();
     let mut late = 0;
+    let mut left_out = 0;
     let mut reference = vec![0; size.bytes()];
     let patience = Duration::from_millis(args.patience);
     let slots = (args.fps * args.seconds as f64) as u64;
@@ -118,10 +140,15 @@ fn main() -> anyhow::Result<()> {
             Err(error) => return Err(error).context(format!("slot {slot}")),
         };
         whole.push(from.elapsed());
+        // Only now, or both would share the way to the card.
+        if args.views {
+            let newest = (0..args.inputs).map(newest).collect::<Result<_, _>>()?;
+            left_out += u64::from(to_views.try_send((slot, plan.clone(), newest)).is_err());
+        }
         if let Some(times) = program.times {
             for (all, time) in card
                 .iter_mut()
-                .zip([times.upload, times.mix, times.download])
+                .zip([times.upload, times.draw, times.download])
             {
                 all.push(time);
             }
@@ -141,15 +168,69 @@ fn main() -> anyhow::Result<()> {
 
     println!("{}, {size}, {slots} slots, {late} late", renderer.card());
     println!("{:<34}{:>9}{:>9}{:>9}", "ms", "p50", "p99", "max");
-    let [upload, mix, download] = card;
+    let [upload, draw, download] = card;
     line("one picture into its place", write);
     line("handing a slot to the card", render);
     line("  upload", upload);
-    line("  mix", mix);
+    line("  mix", draw);
     line("  download", download);
     line("until the program is there", whole);
     line("the same on the processor", processor);
+
+    drop(to_views);
+    let (whole, [upload, draw, download]) = views.join().expect("the views do not panic")?;
+    println!("the multiview: {} drawn, {left_out} left out", whole.len());
+    line("until the multiview is there", whole);
+    line("  upload", upload);
+    line("  drawing", draw);
+    line("  download", download);
     Ok(())
+}
+
+type Slot = (u64, Plan, Vec<Kept>);
+type Times = (Vec<Duration>, [Vec<Duration>; 3]);
+
+/// The operator's multiview: preview, program and all inputs.
+fn draw_views(mut views: Views, slots: &Receiver<Slot>) -> anyhow::Result<Times> {
+    let over = Arc::new(Overlay::new(MULTIVIEW, vec![0; 2560 * 1440 * 4])?);
+    let mut whole = Vec::new();
+    let mut card: [Vec<Duration>; 3] = Default::default();
+    for (slot, program, inputs) in slots {
+        let field = |x, y, width, height, plan| Field {
+            x,
+            y,
+            size: Size { width, height },
+            plan,
+        };
+        let preview = inputs.last().cloned().context("no input")?;
+        let mut fields = vec![
+            field(0, 0, 1280, 720, Plan::cut(preview)),
+            field(1280, 0, 1280, 720, program),
+        ];
+        fields.extend(inputs.into_iter().enumerate().take(18).map(|(i, input)| {
+            let (column, row) = (i as u32 % 6, i as u32 / 6);
+            field(426 * column, 720 + 240 * row, 426, 240, Plan::cut(input))
+        }));
+        let from = Instant::now();
+        let over = Arc::clone(&over);
+        let scene = Scene {
+            fields,
+            over,
+            is_read: true,
+        };
+        views.draw(slot, &[Some(scene)], vec![])?;
+        let drawn = views.finish(slot, Duration::from_secs(5))?;
+        whole.push(from.elapsed());
+        if let Some(times) = drawn.times {
+            for (all, time) in card
+                .iter_mut()
+                .zip([times.upload, times.draw, times.download])
+            {
+                all.push(time);
+            }
+        }
+    }
+    Ok((whole, card))
 }
 
 fn line(name: &str, mut times: Vec<Duration>) {

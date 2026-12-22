@@ -1,11 +1,14 @@
+use std::sync::Arc;
+
 use tokio::sync::mpsc::Receiver;
 use tracing::warn;
-use vs_api::{Command, ErrorCode, Failed, Outcome, Signal, SourceId};
+use vs_api::{Command, ErrorCode, Failed, Outcome, Signal, SourceId, State};
 use vs_core::OnAir;
 use vs_desk::Desk;
 use vs_gpu::{Error, Kept, Picture, Plan, Share, Size};
 use vs_server::Request;
 
+use crate::gallery::Moment;
 use crate::mixing::Mixing;
 
 /// The most requests served in one slot. The others wait for the next one.
@@ -29,6 +32,10 @@ pub struct Program {
     black: Vec<u8>,
     /// Counts the slots from the start. Unlike them it never goes back, also when the clock does.
     frame: u64,
+    /// What the last program was made of.
+    plan: Option<Plan>,
+    /// The state as it was given out last. It is made again only when it changed.
+    state: Option<Arc<State>>,
 }
 
 impl Program {
@@ -40,6 +47,8 @@ impl Program {
             size,
             black: black(size),
             frame: 0,
+            plan: None,
+            state: None,
         };
         program.tell_about_the_card();
         program
@@ -78,9 +87,31 @@ impl Program {
                 Plan::fade(from, to, Share::of(fade.passed, fade.frames))
             }
         };
+        self.plan = Some(plan.clone());
         self.mixing.make(self.frame, plan, send)?;
         self.tell_about_the_card();
         Ok(())
+    }
+
+    /// What the views of the last program are made of. `None` before the first one.
+    /// The slot starts at `grid_ns`.
+    pub fn moment(&mut self, grid_ns: i64, shown: Vec<Shown>) -> Option<Moment> {
+        Some(Moment {
+            frame: self.frame,
+            grid_ns,
+            state: self.state(),
+            program: self.plan.clone()?,
+            shown,
+            has_card: self.mixing.has_card(),
+        })
+    }
+
+    fn state(&mut self) -> Arc<State> {
+        let switcher = self.desk.switcher();
+        match &self.state {
+            Some(state) if state.rev == switcher.rev() => Arc::clone(state),
+            _ => Arc::clone(self.state.insert(Arc::new(switcher.state()))),
+        }
     }
 
     fn serve(&mut self, request: Request) {

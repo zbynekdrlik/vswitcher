@@ -25,6 +25,7 @@ vs-api.workspace = true
 vs-core.workspace = true
 vs-desk.workspace = true
 vs-gpu.workspace = true
+vs-look.workspace = true
 vs-server.workspace = true
 
 [dev-dependencies]
