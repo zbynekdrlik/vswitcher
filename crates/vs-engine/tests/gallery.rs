@@ -106,6 +106,20 @@ fn pixel(drawing: &Drawing, x: u32, y: u32) -> [u8; 3] {
     drawing.pixels[at..at + 3].try_into().unwrap()
 }
 
+/// Shows a slot at a moment when the thread of the gallery waits for one.
+fn show(gallery: &mut Gallery, moment: impl Fn() -> Moment) {
+    let end = Instant::now() + LONG;
+    loop {
+        let before = gallery.left_out();
+        gallery.show(moment());
+        if gallery.left_out() == before {
+            return;
+        }
+        assert!(Instant::now() < end, "nobody waits for a slot");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 /// Shows new slots until one of them is drawn. What was handed over before does not count.
 fn until_drawn(
     gallery: &mut Gallery,
@@ -136,7 +150,7 @@ fn every_field_shows_its_source() {
     state.grading.source = "cam2".into();
     let state = Arc::new(state);
 
-    gallery.show(moment(&mixing, 7, &state));
+    show(&mut gallery, || moment(&mixing, 7, &state));
     let drawing = taker.next(LONG).unwrap();
     assert_eq!((drawing.frame, drawing.width, drawing.height), (7, 700, 60));
     assert_eq!(drawing.pixels.len(), 700 * 60 * 4);
@@ -172,7 +186,7 @@ fn the_program_field_shows_a_fade() {
             ..moment(&mixing, 1, &state)
         }
     };
-    gallery.show(half());
+    show(&mut gallery, half);
     let drawing = taker.next(LONG).unwrap();
     let levels = [0, 1, 2].map(|field| level(&drawing, field)[0]);
     assert_eq!(levels, [128, 128, 255]);
@@ -217,27 +231,27 @@ fn what_nobody_takes_is_not_drawn() {
     // No card can draw this one, so it would take a while before the next one is tried.
     let mut wrong = State::clone(&state);
     wrong.views.get_mut(&ViewId::Multiview).unwrap().width = u32::MAX;
-    gallery.show(moment(&mixing, 0, &Arc::new(wrong)));
+    let wrong = Arc::new(wrong);
+    show(&mut gallery, || moment(&mixing, 0, &wrong));
     all_let_go(&mixing);
 
     let mut multiview = gallery.wall().take(ViewId::Multiview);
     let mut again = gallery.wall().take(ViewId::Multiview);
-    gallery.show(moment(&mixing, 1, &state));
+    show(&mut gallery, || moment(&mixing, 1, &state));
     let (first, second) = (multiview.next(LONG).unwrap(), again.next(LONG).unwrap());
     assert!(Arc::ptr_eq(&first, &second), "one drawing for both");
 
     // One of the two is enough.
     drop(again);
-    gallery.show(moment(&mixing, 2, &state));
+    show(&mut gallery, || moment(&mixing, 2, &state));
     assert_eq!(multiview.next(LONG).unwrap().frame, 2);
     drop((multiview, first, second));
     // The pictures of the last slot are let go when the next one finds nobody.
-    gallery.show(Moment {
+    show(&mut gallery, || Moment {
         shown: Vec::new(),
         ..moment(&mixing, 3, &state)
     });
     all_let_go(&mixing);
-    assert_eq!(gallery.left_out(), 0);
 }
 
 /// Waits until nobody has a picture any more.
@@ -265,7 +279,7 @@ fn a_new_taker_does_not_get_what_was_before_it() {
     let mut gallery = Gallery::start(mixing.shelf(), LONG, None).unwrap();
     let state = Arc::new(state(&["cam1"]));
     let mut taker = gallery.wall().take(ViewId::Multiview);
-    gallery.show(moment(&mixing, 1, &state));
+    show(&mut gallery, || moment(&mixing, 1, &state));
     taker.next(LONG).unwrap();
     drop(taker);
     let mut late = gallery.wall().take(ViewId::Multiview);
@@ -278,7 +292,10 @@ fn views_that_are_late_leave_slots_out_and_the_program_does_not_wait() {
     let mut gallery = Gallery::start(mixing.shelf(), LONG, None).unwrap();
     let state = Arc::new(big());
     let mut taker = gallery.wall().take(ViewId::Multiview);
-    let moments: Vec<_> = (1..=5).map(|n| moment(&mixing, n, &state)).collect();
+    let moments: Vec<_> = (2..=5).map(|n| moment(&mixing, n, &state)).collect();
+    show(&mut gallery, || moment(&mixing, 1, &state));
+    std::thread::sleep(SHORT / 10);
+    let before = gallery.left_out();
     let started = Instant::now();
     for moment in moments {
         gallery.show(moment);
@@ -287,9 +304,9 @@ fn views_that_are_late_leave_slots_out_and_the_program_does_not_wait() {
     let drawing = taker.next(LONG).unwrap();
     assert!(handed_over < started.elapsed() / 2, "{handed_over:?}");
     assert_eq!(drawing.frame, 1);
-    // The thread took the first at once or later, and one waited.
-    let left_out = gallery.left_out();
-    assert!((3..=4).contains(&left_out), "{left_out}");
+    assert_eq!(gallery.left_out(), before + 4);
+    // None of them waited: it would be drawn at any moment now, also together with the next program.
+    assert!(taker.next(LONG / 10).is_none());
 }
 
 #[test]
@@ -304,7 +321,12 @@ fn pictures_of_a_card_that_was_open_before_are_taken_over() {
     let mut moment = moment(&mixing, 1, &state);
     moment.program = Plan::fade(last.clone(), grey(&mixing, 126), Share::of(1, 2));
     moment.shown[0].picture = Some(last);
-    gallery.show(moment);
+    show(&mut gallery, || Moment {
+        state: Arc::clone(&moment.state),
+        program: moment.program.clone(),
+        shown: moment.shown.clone(),
+        ..moment
+    });
     let drawing = taker.next(LONG).unwrap();
     let levels = [0, 1, 2].map(|field| level(&drawing, field)[0]);
     assert_eq!(levels, [128; 3]);
@@ -316,14 +338,16 @@ fn without_a_card_there_are_no_views_until_it_is_back() {
     let mut gallery = Gallery::start(nothing.shelf(), LONG, None).unwrap();
     let mut taker = gallery.wall().take(ViewId::Multiview);
     let state = Arc::new(state(&["cam1"]));
-    let mut gone = moment(&nothing, 1, &state);
-    gallery.show(moment(&nothing, 1, &state));
+    show(&mut gallery, || moment(&nothing, 1, &state));
     assert!(taker.next(SHORT).is_none());
-    // Also when somebody believes that there is one.
-    gone.has_card = true;
-    gallery.show(gone);
-    assert!(taker.next(SHORT).is_none());
-    assert_eq!(gallery.left_out(), 0, "it goes on");
+    // Also when somebody believes that there is one. It goes on after that.
+    for _ in 0..2 {
+        show(&mut gallery, || Moment {
+            has_card: true,
+            ..moment(&nothing, 1, &state)
+        });
+        assert!(taker.next(SHORT).is_none());
+    }
 }
 
 #[test]
@@ -332,13 +356,12 @@ fn a_card_that_was_given_up_gets_no_work() {
     let mut gallery = Gallery::start(mixing.shelf(), LONG, None).unwrap();
     let mut taker = gallery.wall().take(ViewId::Multiview);
     let state = Arc::new(state(&["cam1"]));
-    let given_up = Moment {
+    show(&mut gallery, || Moment {
         has_card: false,
         ..moment(&mixing, 1, &state)
-    };
-    gallery.show(given_up);
+    });
     assert!(taker.next(SHORT).is_none());
-    gallery.show(moment(&mixing, 2, &state));
+    show(&mut gallery, || moment(&mixing, 2, &state));
     assert_eq!(taker.next(LONG).unwrap().frame, 2);
 }
 
@@ -348,7 +371,7 @@ fn it_ends_when_it_is_dropped() {
     let mut gallery = Gallery::start(mixing.shelf(), LONG, None).unwrap();
     let _taker = gallery.wall().take(ViewId::Multiview);
     let state = Arc::new(big());
-    gallery.show(moment(&mixing, 1, &state));
+    show(&mut gallery, || moment(&mixing, 1, &state));
     drop(gallery);
     let all: Vec<_> = (0..24).filter_map(|_| grey_or_full(&mixing)).collect();
     assert_eq!(all.len(), 24, "nobody has a picture any more");
@@ -363,7 +386,7 @@ fn a_view_that_fails_is_tried_again() {
     // No card can do this.
     wrong.views.get_mut(&ViewId::Multiview).unwrap().width = u32::MAX;
     let (wrong, right) = (Arc::new(wrong), Arc::new(state(&["cam1"])));
-    gallery.show(moment(&mixing, 1, &wrong));
+    show(&mut gallery, || moment(&mixing, 1, &wrong));
     assert!(taker.next(SHORT).is_none());
     let started = Instant::now();
     until_drawn(&mut gallery, &mut taker, |frame| {
@@ -373,4 +396,21 @@ fn a_view_that_fails_is_tried_again() {
         started.elapsed() > Duration::from_millis(500),
         "not at once"
     );
+}
+
+#[test]
+fn views_that_break_are_made_anew() {
+    let mixing = mixing(Choice::Software);
+    let mut gallery = Gallery::start(mixing.shelf(), LONG, None).unwrap();
+    let mut taker = gallery.wall().take(ViewId::Multiview);
+    let mut broken = state(&["cam1", "cam2", "cam1"]);
+    // The places of its fields are too large to be counted.
+    let multiview = broken.views.get_mut(&ViewId::Multiview).unwrap();
+    multiview.areas[0].width = u32::MAX;
+    let (broken, right) = (Arc::new(broken), Arc::new(state(&["cam1"])));
+    show(&mut gallery, || moment(&mixing, 1, &broken));
+    assert!(taker.next(SHORT).is_none());
+    until_drawn(&mut gallery, &mut taker, |frame| {
+        moment(&mixing, frame, &right)
+    });
 }

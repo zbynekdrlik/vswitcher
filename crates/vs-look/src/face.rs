@@ -19,6 +19,8 @@ pub enum Fill {
     Picture,
     /// Its source has no picture.
     Missing,
+    /// Its source may have one, but not here.
+    Unseen,
     /// It has no source.
     Free,
 }
@@ -40,8 +42,8 @@ pub enum Caption {
     Lost(String),
 }
 
-/// What every field shows now. `has_picture` knows it for the ids that a layout can have.
-pub fn faces(spots: &[Spot], state: &State, has_picture: impl Fn(&SourceId) -> bool) -> Vec<Face> {
+/// What every field shows now. `fill` knows it for the ids that a layout can have.
+pub fn faces(spots: &[Spot], state: &State, fill: impl Fn(&SourceId) -> Fill) -> Vec<Face> {
     let face = |spot: &Spot| {
         let Some(source) = &spot.source else {
             return Face {
@@ -58,11 +60,7 @@ pub fn faces(spots: &[Spot], state: &State, has_picture: impl Fn(&SourceId) -> b
         };
         Face {
             spot: spot.clone(),
-            fill: if has_picture(source) {
-                Fill::Picture
-            } else {
-                Fill::Missing
-            },
+            fill: fill(source),
             mark,
             caption: Some(caption),
         }

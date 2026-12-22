@@ -26,6 +26,14 @@ fn every_slot_knows_its_start_and_every_start_its_slot() {
     }
 }
 
+/// The other programs on the box count in nanoseconds.
+#[test]
+fn a_start_can_be_had_in_nanoseconds() {
+    let grid = grid(30);
+    let slot = grid.slot_at(DAY).next();
+    assert_eq!(grid.start_ns(slot), 1_797_944_400_033_333_300);
+}
+
 #[test]
 fn a_start_is_the_stamp_the_senders_use() {
     let grid = grid(30);

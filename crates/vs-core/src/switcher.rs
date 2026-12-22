@@ -292,6 +292,10 @@ impl Switcher {
                 duration_ms: self.duration_ms.unwrap_or(self.fade_ms),
                 from: self.fade.as_ref().map(|f| f.from.clone()),
             },
+            fades: Fades {
+                sources_ms: self.fade_ms,
+                cg_ms: self.cg_fade_ms,
+            },
             tally: self.tally(),
             cg: self
                 .cg

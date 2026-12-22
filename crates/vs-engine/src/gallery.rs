@@ -1,6 +1,7 @@
 //! The views: the operator's multiview, the picture for the cameramen and the one for shading.
 
 use std::collections::BTreeMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -84,8 +85,9 @@ impl Gallery {
         patience: Duration,
         share: Option<PathBuf>,
     ) -> std::io::Result<Self> {
-        // One moment may wait. Whoever is later than that leaves one out.
-        let (moments, waiting) = sync_channel(1);
+        // No moment waits: it would be drawn at any time, also together with the next program. The thread
+        // gets one only while it has nothing else to do, right after a program.
+        let (moments, waiting) = sync_channel(0);
         let wall = Wall::default();
         let painting = Painting {
             shelf,
@@ -218,7 +220,8 @@ struct Canvas {
     over: Option<(Vec<Face>, Arc<Overlay>)>,
 }
 
-/// A view that is drawn for this slot.
+/// A view and who takes it. All of them are prepared, so that nobody's picture stands still when somebody
+/// begins to take another one.
 struct Wanted<'a> {
     view: ViewId,
     layout: &'a Layout,
@@ -228,37 +231,52 @@ struct Wanted<'a> {
     is_shared: bool,
 }
 
+impl Wanted<'_> {
+    fn is_drawn(&self) -> bool {
+        self.is_read || self.is_shared
+    }
+}
+
 impl Painting {
     fn run(mut self, moments: &Receiver<Moment>) {
         while let Ok(moment) = moments.recv() {
-            if !moment.has_card {
-                self.open = None;
-                self.stand.clear();
-                continue;
-            }
-            let inputs = self.shelf.now();
-            self.stand.set_up(&inputs, &moment.state.views);
-            let wanted = self.wanted(&moment.state.views);
-            if wanted.is_empty() {
-                self.open = None;
-                continue;
-            }
-            if self.not_before.is_some_and(is_ahead) {
-                continue;
-            }
-            match self.draw(&inputs, &moment, &wanted) {
-                Ok(()) => {
-                    if self.not_before.take().is_some() {
-                        info!("the views are drawn again");
-                    }
-                }
-                Err(e) => {
-                    warn!("the views are not drawn: {e}");
-                    self.open = None;
-                    self.not_before = Some(Instant::now() + AGAIN);
-                }
+            // The panic itself is in the log already. What it may have left half done goes with `open`.
+            if catch_unwind(AssertUnwindSafe(|| self.paint(&moment))).is_err() {
+                self.give_up("they broke");
             }
         }
+    }
+
+    fn paint(&mut self, moment: &Moment) {
+        if !moment.has_card {
+            self.open = None;
+            self.stand.clear();
+            return;
+        }
+        let inputs = self.shelf.now();
+        self.stand.set_up(&inputs, &moment.state.views);
+        let wanted = self.wanted(&moment.state.views);
+        if !wanted.iter().any(Wanted::is_drawn) {
+            self.open = None;
+            return;
+        }
+        if self.not_before.is_some_and(is_ahead) {
+            return;
+        }
+        match self.draw(&inputs, moment, &wanted) {
+            Ok(()) => {
+                if self.not_before.take().is_some() {
+                    info!("the views are drawn again");
+                }
+            }
+            Err(e) => self.give_up(&e.to_string()),
+        }
+    }
+
+    fn give_up(&mut self, why: &str) {
+        warn!("the views are not drawn: {why}");
+        self.open = None;
+        self.not_before = Some(Instant::now() + AGAIN);
     }
 
     fn wanted<'a>(&self, views: &'a BTreeMap<ViewId, Layout>) -> Vec<Wanted<'a>> {
@@ -269,7 +287,7 @@ impl Painting {
             is_read: taken.contains(view),
             is_shared: self.stand.is_taken(*view),
         });
-        wanted.filter(|w| w.is_read || w.is_shared).collect()
+        wanted.collect()
     }
 
     fn draw(
@@ -347,9 +365,13 @@ impl Canvas {
         moment: &Moment,
         pictures: &Pictures,
     ) -> Result<Option<Scene>, Error> {
+        if !wanted.is_drawn() {
+            return Ok(None);
+        }
         let spots = spots(wanted.layout);
-        let faces = faces(&spots, &moment.state, |source| {
-            pictures.of(source).is_some()
+        let faces = faces(&spots, &moment.state, |source| match pictures.of(source) {
+            Some(_) => Fill::Picture,
+            None => Fill::Missing,
         });
         let fields = faces
             .iter()
@@ -468,8 +490,8 @@ mod tests {
     };
     const LONG: Duration = Duration::from_secs(20);
 
-    /// What is over the first view, after a moment was drawn.
-    fn over(painting: &mut Painting, frame: u64, state: &State) -> Arc<Overlay> {
+    /// What is over the picture for the cameramen, after a moment was drawn for these takers.
+    fn over(painting: &mut Painting, frame: u64, state: &State, takers: &[ViewId]) -> Arc<Overlay> {
         let picture = SIZE.split(&[128; 16 * 8 * 2]).unwrap();
         let picture = painting.shelf.keep(&picture).unwrap();
         let moment = Moment {
@@ -484,15 +506,10 @@ mod tests {
             }],
             has_card: true,
         };
-        let wanted = [Wanted {
-            view: ViewId::Crew,
-            layout: &moment.state.views[&ViewId::Crew],
-            is_read: true,
-            is_shared: false,
-        }];
-        let inputs = painting.shelf.now();
-        painting.draw(&inputs, &moment, &wanted).unwrap();
-        let canvas = &painting.open.as_ref().unwrap().canvases[0];
+        let _takers: Vec<_> = takers.iter().map(|v| painting.wall.take(*v)).collect();
+        painting.paint(&moment);
+        let mut canvases = painting.open.as_ref().unwrap().canvases.iter();
+        let canvas = canvases.find(|c| c.view == ViewId::Crew).unwrap();
         Arc::clone(&canvas.over.as_ref().unwrap().1)
     }
 
@@ -515,20 +532,26 @@ mod tests {
         };
         let switcher = Switcher::new(vs_desk::strih("test", "0.0.0")).unwrap();
         let mut state = switcher.state();
-        let layout = state.views.get_mut(&ViewId::Crew).unwrap();
-        layout.areas.truncate(2);
-        for (n, area) in layout.areas.iter_mut().enumerate() {
-            (area.x, area.width, area.height) = (n as u32 * 40, 40, 30);
+        for layout in state.views.values_mut() {
+            layout.areas.truncate(2);
+            for (n, area) in layout.areas.iter_mut().enumerate() {
+                (area.x, area.y, area.width, area.height) = (n as u32 * 40, 0, 40, 30);
+            }
+            (layout.width, layout.height) = (80, 30);
         }
-        (layout.width, layout.height) = (80, 30);
 
-        let first = over(&mut painting, 1, &state);
+        let crew = [ViewId::Crew];
+        let first = over(&mut painting, 1, &state, &crew);
         // Nothing changed, so neither the card nor the painter has to do it again.
-        assert!(Arc::ptr_eq(&first, &over(&mut painting, 2, &state)));
+        assert!(Arc::ptr_eq(&first, &over(&mut painting, 2, &state, &crew)));
+        // Also when somebody takes another view: nobody's picture may stand still for that.
+        let both = [ViewId::Multiview, ViewId::Crew];
+        assert!(Arc::ptr_eq(&first, &over(&mut painting, 3, &state, &both)));
+        assert!(Arc::ptr_eq(&first, &over(&mut painting, 4, &state, &crew)));
         state.preview = "cam5".into();
-        let second = over(&mut painting, 3, &state);
+        let second = over(&mut painting, 5, &state, &crew);
         assert!(!Arc::ptr_eq(&first, &second), "another name is shown");
-        assert!(Arc::ptr_eq(&second, &over(&mut painting, 4, &state)));
+        assert!(Arc::ptr_eq(&second, &over(&mut painting, 6, &state, &crew)));
     }
 
     #[test]

@@ -60,6 +60,7 @@ pub struct Shot {
     pub texture: wgpu::Texture,
     /// When its slot of the program started, in nanoseconds since the Unix epoch.
     pub grid_ns: i64,
+    came: Instant,
 }
 
 impl Card {
@@ -198,7 +199,14 @@ impl Feed {
 
     /// The picture to show now. `None` while the engine is away or draws nothing.
     pub fn newest(&self) -> Option<Arc<Shot>> {
-        held(&self.newest).clone()
+        // The thread takes an old picture away too, but it may hang in the driver.
+        let newest = held(&self.newest).clone();
+        newest.filter(|shot| shot.came.elapsed() <= OLD)
+    }
+
+    /// Whether the thread is gone, so that no picture comes any more.
+    pub fn has_ended(&self) -> bool {
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
     }
 }
 
@@ -282,6 +290,7 @@ impl Following {
         let shot = Arc::new(Shot {
             texture,
             grid_ns: picture.grid_ns,
+            came: self.came,
         });
         self.shots.push(Arc::clone(&shot));
         Ok(Some(shot))

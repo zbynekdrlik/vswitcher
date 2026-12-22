@@ -94,6 +94,7 @@ fn an_old_client_reads_the_state_of_a_newer_vswitcher() {
         "api": 1, "version": "2.0.0", "box": "strih-snv", "rev": 7,
         "program": "cam1", "preview": "resolume", "weather": "rain",
         "transition": {"active": true, "kind": "wipe", "durationMs": 500, "from": "cam2"},
+        "fades": {"sourcesMs": 500, "cgMs": 500, "pagesMs": 500},
         "tally": {"program": ["cam1", "cam2"], "preview": []},
         "cg": {
             "presenter": {"state": "paused", "fadeMs": 500},

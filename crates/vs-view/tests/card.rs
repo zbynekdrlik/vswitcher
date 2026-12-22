@@ -11,7 +11,9 @@ use tempfile::TempDir;
 use vs_api::{Area, Field, Layout, Signal, State, ViewId};
 use vs_core::Switcher;
 use vs_engine::{Gallery, Mixing, Moment, Shown};
-use vs_gpu::{Choice, Kept, Plan, Setup, ShareName, Size};
+use vs_gpu::{
+    Choice, Kept, Offer, Offering, Overlay, Plan, Scene, Setup, ShareName, Size, ViewsSetup,
+};
 use vs_view::{Card, Feed, Shot};
 
 const PICTURE: Size = Size {
@@ -91,7 +93,9 @@ fn state(width: u32, height: u32) -> Arc<State> {
         height,
         areas: vec![row],
     };
-    state.views.insert(ViewId::Multiview, layout);
+    for view in state.views.values_mut() {
+        view.clone_from(&layout);
+    }
     Arc::new(state)
 }
 
@@ -103,6 +107,10 @@ struct Window {
 
 impl Window {
     fn open(share: &Path) -> Self {
+        Self::of(share, "vswitcher/multiview")
+    }
+
+    fn of(share: &Path, name: &str) -> Self {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::VULKAN,
             ..wgpu::InstanceDescriptor::new_without_display_handle()
@@ -114,7 +122,7 @@ impl Window {
         let adapter = pollster::block_on(instance.request_adapter(&strongest)).unwrap();
         let card = pollster::block_on(Card::open(&adapter)).unwrap();
         assert!(card.can_share(), "these tests need a card");
-        let name = ShareName::under(share, "vswitcher/multiview").unwrap();
+        let name = ShareName::under(share, name).unwrap();
         let (tell, news) = channel();
         let feed = Feed::start(card.clone(), name, move || tell.send(()).is_ok()).unwrap();
         Self { card, feed, news }
@@ -210,6 +218,79 @@ fn the_window_shows_what_the_engine_drew() {
             same += 1;
         }
     }
+}
+
+#[test]
+fn every_view_has_its_name() {
+    let share = TempDir::new().unwrap();
+    let mut engine = Engine::start(share.path());
+    let mut views = State::clone(&state(200, 60));
+    // Each of them has its own width.
+    for (view, layout) in &mut views.views {
+        layout.width = 200 + *view as u32;
+    }
+    let views = Arc::new(views);
+    for (name, view) in [
+        ("vswitcher/multiview", ViewId::Multiview),
+        ("vswitcher/crew", ViewId::Crew),
+        ("vswitcher/shading", ViewId::Shading),
+    ] {
+        let window = Window::of(share.path(), name);
+        let shot = window.next(&mut engine, &views);
+        assert_eq!(shot.texture.width(), 200 + view as u32, "{name}");
+    }
+}
+
+/// An offer of another size would be written past its end.
+#[test]
+fn an_offer_fits_its_view_or_nothing_is_drawn() {
+    let share = TempDir::new().unwrap();
+    let setup = Setup {
+        choice: Choice::Best,
+        size: PICTURE,
+        pictures: 1,
+        slots: 1,
+    };
+    let (inputs, _renderer) = vs_gpu::open(&setup).unwrap();
+    let (others, _other) = vs_gpu::open(&setup).unwrap();
+    let small = Size {
+        width: 32,
+        height: 18,
+    };
+    let mut views = inputs
+        .views(&ViewsSetup {
+            views: vec![PICTURE, PICTURE],
+            pictures: 1,
+            slots: 1,
+        })
+        .unwrap();
+    let nothing = vec![0; PICTURE.width as usize * PICTURE.height as usize * 4];
+    let black = Scene {
+        fields: Vec::new(),
+        over: Arc::new(Overlay::new(PICTURE, nothing).unwrap()),
+        is_read: false,
+    };
+    let scenes = [Some(black), None];
+    let name = |name: &str| ShareName::under(share.path(), name).unwrap();
+    let mut draw = |slot, view, offer: &mut Offer| {
+        let grid_ns = 0;
+        let offers = vec![Offering {
+            view,
+            offer,
+            grid_ns,
+        }];
+        let drawn = views.draw(slot, &scenes, offers);
+        views.finish(slot, LONG).is_ok() && drawn.is_ok()
+    };
+    let mut right = inputs.offer(&name("right"), PICTURE).unwrap();
+    assert!(draw(1, 0, &mut right));
+    assert!(!draw(2, 1, &mut right), "this view is not drawn");
+    assert!(!draw(3, 2, &mut right), "there is no such view");
+    let mut wrong = inputs.offer(&name("small"), small).unwrap();
+    assert!(!draw(4, 0, &mut wrong), "another size");
+    let mut foreign = others.offer(&name("foreign"), PICTURE).unwrap();
+    assert!(!draw(5, 0, &mut foreign), "another opening of the card");
+    assert!(draw(6, 0, &mut right));
 }
 
 #[test]

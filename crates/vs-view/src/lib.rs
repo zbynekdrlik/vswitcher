@@ -9,6 +9,7 @@ mod feed;
 mod frame;
 mod glass;
 mod hand;
+mod keyboard;
 mod notice;
 mod remote;
 mod window;

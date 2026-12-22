@@ -61,4 +61,9 @@ impl Grid {
     pub fn start_of(&self, slot: Slot) -> u64 {
         slot.0 / self.rate * SECOND + slot.0 % self.rate * SECOND / self.rate
     }
+
+    /// The same in nanoseconds, as the other programs on this computer count.
+    pub fn start_ns(&self, slot: Slot) -> i64 {
+        (self.start_of(slot) * 100) as i64
+    }
 }

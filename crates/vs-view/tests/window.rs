@@ -35,6 +35,7 @@ const MOTION: u8 = 6;
 const ESCAPE: u8 = 9;
 const DIGIT_1: u8 = 10;
 const ENTER: u8 = 36;
+const CONTROL: u8 = 37;
 const LETTER_S: u8 = 39;
 const SHIFT: u8 = 50;
 const LETTER_M: u8 = 58;
@@ -108,9 +109,14 @@ impl Screen {
         let size = format!("{WIDTH}x{HEIGHT}");
         let program = self.run(server, &["--card", "llvmpipe", "--size", &size]);
         let window = self.window();
-        (self.x.set_input_focus(InputFocus::PARENT, window, 0u32)).unwrap();
-        self.x.flush().unwrap();
+        self.focus(window);
         (program, window)
+    }
+
+    /// Gives the keyboard to a window.
+    fn focus(&self, window: Window) {
+        let given = self.x.set_input_focus(InputFocus::PARENT, window, 0u32);
+        given.unwrap().check().unwrap();
     }
 
     /// The window that is seen.
@@ -210,6 +216,7 @@ fn middle(place: Rect) -> (u32, u32) {
 fn button(state: &State, action: Action) -> (u32, u32) {
     let shown = Shown {
         state: Some(state),
+        has_view: false,
         is_choosing: false,
         notice: None,
         now: &ZonedDateTime::now(),
@@ -315,6 +322,43 @@ fn the_operator_cuts_with_the_mouse_and_the_keyboard() {
     screen.end(program, window);
 }
 
+/// A menu that is closed with Enter, or a click into the window while a key is down.
+#[test]
+fn only_keys_that_are_pressed_for_it_do_something() {
+    let strih = Strih::start("127.0.0.1:0");
+    let screen = Screen::new();
+    let (program, window) = screen.open(&strih.address);
+    let Rect { x, y, height, .. } = field(&strih.state(), "cam1");
+    screen.see("a camera on air", x + 1, y + height / 2, colour::PROGRAM);
+    let preview = |camera: u8, name: &str| {
+        screen.key(DIGIT_1 + camera - 1);
+        until(&format!("{name} in preview"), || {
+            (strih.state().preview.as_str() == name).then_some(())
+        });
+    };
+    preview(3, "cam3");
+    let before = strih.state().rev;
+    screen.focus(screen.root);
+    screen.fake(KEY[0], SPACE, 0, 0);
+    screen.focus(window);
+    // X repeats a key that is held after 0.7 s.
+    sleep(Duration::from_millis(1500));
+    screen.fake(KEY[1], SPACE, 0, 0);
+    // These belong to the desktop.
+    screen.fake(KEY[0], CONTROL, 0, 0);
+    screen.key(LETTER_S);
+    screen.key(SPACE);
+    screen.fake(KEY[1], CONTROL, 0, 0);
+    preview(4, "cam4");
+    assert_eq!(strih.state().rev, before + 1);
+    // And now it is meant.
+    screen.key(SPACE);
+    until("a cut", || {
+        (strih.state().program.as_str() == "cam4").then_some(())
+    });
+    screen.end(program, window);
+}
+
 #[test]
 fn it_shows_nothing_that_may_not_be_true() {
     let strih = Strih::start("127.0.0.1:0");
@@ -347,6 +391,14 @@ fn it_shows_nothing_that_may_not_be_true() {
     until("a cut in the smaller window", || {
         (strih.state().program.as_str() == "cam2").then_some(())
     });
+    // Too small for anything, and back again.
+    for (width, height) in [(12, 100), (100, 3), (640, 400)] {
+        let size = ConfigureWindowAux::new().width(width).height(height);
+        screen.x.configure_window(window, &size).unwrap();
+        screen.x.flush().unwrap();
+        sleep(Duration::from_millis(300));
+    }
+    screen.see("the bar again", red_x / 2, red_y / 2 + 12, colour::PROGRAM);
     screen.end(program, window);
 }
 
@@ -383,6 +435,8 @@ fn it_says_for_a_while_what_went_wrong() {
         let state = strih.state();
         let shown = Shown {
             state: Some(&state),
+            // The strih of the tests has no pictures.
+            has_view: false,
             is_choosing: false,
             notice,
             now: &now,
@@ -416,6 +470,7 @@ fn its_clock_goes_on_by_itself() {
             let then = &now - jiff::SignedDuration::from_secs(ago);
             let shown = Shown {
                 state: Some(&state),
+                has_view: false,
                 is_choosing: false,
                 notice: None,
                 now: &then,

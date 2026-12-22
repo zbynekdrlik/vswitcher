@@ -134,7 +134,7 @@ const MIXED: usize = 5;
 /// How long the views of a slot may take. They leave slots out much earlier; this is for a card that hangs.
 const VIEWS_PATIENCE: Duration = Duration::from_secs(1);
 
-/// The slots that the views hold: the one they are drawn from and the one that waits.
+/// The slots that the views hold: the one that was drawn last and the one that is drawn now.
 const VIEWED: usize = 2;
 
 /// How many pictures have a place at once. Of every camera there are those that wait for their slot
@@ -226,7 +226,7 @@ impl Line {
             match made {
                 // Only now: the views would share the way to the card with the program (#4).
                 Ok(()) => {
-                    let grid_ns = (self.grid.start_of(slot) * 100) as i64;
+                    let grid_ns = self.grid.start_ns(slot);
                     if let Some(moment) = self.program.moment(grid_ns, shown) {
                         self.gallery.show(moment);
                     }

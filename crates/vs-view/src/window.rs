@@ -2,17 +2,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use card_share::ShareName;
 use jiff::ZonedDateTime;
 use tracing::{info, warn};
-use vs_api::{CgLayer, Command, State, TransitionKind, ViewId};
-use vs_look::{Face, Spot, faces, paint, spots};
+use vs_api::{Command, State, ViewId};
+use vs_look::{Face, Fill, Spot, faces, paint, spots};
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
-use winit::event::{ElementState, KeyEvent, MouseButton, StartCause, WindowEvent};
+use winit::event::{ElementState, MouseButton, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::PhysicalKey;
 use winit::monitor::MonitorHandle;
 use winit::window::{Fullscreen, Window, WindowId};
 
@@ -20,10 +20,17 @@ use crate::ages::Ages;
 use crate::feed::Feed;
 use crate::frame::Frame;
 use crate::glass::{Glass, Sheet};
-use crate::{Action, Bar, Hand, Key, News, Remote, Shown, notice};
+use crate::keyboard::Keyboard;
+use crate::{Bar, Hand, Key, News, Remote, Shown, notice};
 
 /// How long the answer to a command stays on the bar.
 const NOTICE: Duration = Duration::from_secs(4);
+
+/// What is handled this soon after a drawing may have waited for its end.
+const AT_ONCE: Duration = Duration::from_millis(20);
+
+/// In a smaller window there is nothing to see.
+const LEAST: (u32, u32) = (64, 36);
 
 /// The name of the multiview among the pictures that vswitcher offers.
 const MULTIVIEW: &str = "vswitcher/multiview";
@@ -62,11 +69,10 @@ pub fn run(setup: Setup) -> anyhow::Result<()> {
         setup,
         proxy,
         remote,
-        state: None,
-        hand: Hand::default(),
-        notice: None,
+        known: Known::default(),
         cursor: PhysicalPosition::default(),
-        is_shift: false,
+        keyboard: Keyboard::default(),
+        drawn: None,
         open: None,
         failure: None,
     };
@@ -78,15 +84,46 @@ struct App {
     setup: Setup,
     proxy: EventLoopProxy<Wake>,
     remote: Remote,
+    known: Known,
+    cursor: PhysicalPosition<f64>,
+    keyboard: Keyboard,
+    /// When the last drawing began and ended.
+    drawn: Option<(Instant, Instant)>,
+    open: Option<Open>,
+    failure: Option<anyhow::Error>,
+}
+
+/// What the connection to vswitcher and the operator have said. Nothing of it outlives the connection.
+#[derive(Default)]
+struct Known {
     /// `None` without a connection.
     state: Option<Arc<State>>,
     hand: Hand,
     /// What to tell the operator, and until when.
     notice: Option<(&'static str, Instant)>,
-    cursor: PhysicalPosition<f64>,
-    is_shift: bool,
-    open: Option<Open>,
-    failure: Option<anyhow::Error>,
+}
+
+impl Known {
+    fn hear(&mut self, news: News, now: Instant) {
+        let words = match news {
+            News::State(state) => {
+                self.state = Some(state);
+                return;
+            }
+            News::Away => {
+                *self = Self::default();
+                return;
+            }
+            News::Refused(code) => notice::refused(code),
+            News::Warned(warning) => notice::warned(warning),
+        };
+        self.notice = Some((words, now + NOTICE));
+    }
+
+    fn notice(&self, now: Instant) -> Option<&'static str> {
+        let (words, until) = self.notice?;
+        (now < until).then_some(words)
+    }
 }
 
 struct Open {
@@ -145,15 +182,23 @@ impl App {
         let Some(open) = &mut self.open else {
             return Ok(());
         };
-        let state = self.state.as_deref();
-        let frame = frame(open.glass.size(), state);
+        // Whoever looks at old pictures or an old state would believe that they are live.
+        if self.remote.has_ended() || open.feed.as_ref().is_some_and(Feed::has_ended) {
+            bail!("a thread that takes something from vswitcher is gone");
+        }
+        let (width, height) = open.glass.size();
+        if width < LEAST.0 || height < LEAST.1 {
+            return Ok(());
+        }
+        let state = self.known.state.as_deref();
+        let frame = frame((width, height), state);
 
-        let now = Instant::now();
-        (self.notice).take_if(|(_, until)| until.checked_duration_since(now).is_none());
+        let shot = open.feed.as_ref().and_then(Feed::newest);
         let shown = Shown {
             state,
-            is_choosing: self.hand.is_choosing(),
-            notice: self.notice.map(|(words, _)| words),
+            has_view: shot.is_some(),
+            is_choosing: self.known.hand.is_choosing(),
+            notice: self.known.notice(Instant::now()),
             now: &ZonedDateTime::now(),
         };
         let bar = Bar::new(frame.bar.width, frame.bar.height, &shown);
@@ -162,7 +207,6 @@ impl App {
             open.bar = Some((bar, sheet));
         }
 
-        let shot = open.feed.as_ref().and_then(Feed::newest);
         let picture = shot.as_ref().map(|shot| open.glass.hang(&shot.texture));
         // The picture has everything in it. Only while there is none this window paints the fields itself.
         // Without a connection nobody knows what is in program, so then it shows nothing.
@@ -171,7 +215,7 @@ impl App {
             None => open.view = None,
             Some((state, layout)) => {
                 let spots: Vec<Spot> = spots(layout);
-                let faces = faces(&spots, state, |_| false);
+                let faces = faces(&spots, state, |_| Fill::Unseen);
                 if open
                     .view
                     .as_ref()
@@ -200,38 +244,33 @@ impl App {
     }
 
     fn press(&mut self) {
-        let (Some(open), Some(state)) = (&self.open, self.state.clone()) else {
+        let (Some(open), Some(state)) = (&self.open, self.known.state.clone()) else {
             return;
         };
+        let now = Instant::now();
+        let since = pressed_since(self.drawn, now);
         let PhysicalPosition { x, y } = self.cursor;
         let frame = frame(open.glass.size(), Some(&state));
         let command = if y >= f64::from(frame.bar.y) {
             let action = (open.bar.as_ref())
                 .and_then(|(bar, _)| bar.action_at(x as u32, y as u32 - frame.bar.y));
-            action.and_then(|action| self.hand.action(action, &state))
+            action.and_then(|action| self.known.hand.action(action, &state))
         } else {
             let layout = state.views.get(&ViewId::Multiview);
             let field = layout.and_then(|layout| frame.field_at(layout, x, y));
             field.and_then(|(number, source)| {
-                self.hand.field(number, &source, &state, Instant::now())
+                let hand = &mut self.known.hand;
+                hand.field(number, &source, &state, since, now)
             })
         };
         self.act(command);
     }
 
-    fn key(&mut self, event: &KeyEvent) {
-        // A key that is held must not cut again and again.
-        if event.state != ElementState::Pressed || event.repeat {
-            return;
+    fn key(&mut self, key: Key) {
+        if let Some(state) = self.known.state.clone() {
+            let command = self.known.hand.key(key, &state);
+            self.act(command);
         }
-        let PhysicalKey::Code(code) = event.physical_key else {
-            return;
-        };
-        let (Some(key), Some(state)) = (key(code, self.is_shift), self.state.clone()) else {
-            return;
-        };
-        let command = self.hand.key(key, &state);
-        self.act(command);
     }
 
     fn act(&mut self, command: Option<Command>) {
@@ -241,7 +280,7 @@ impl App {
         self.redraw();
     }
 
-    /// Ends the program. It is started again from outside, with everything new.
+    /// Ends the program. Whoever started it starts it again, with everything new.
     fn fail(&mut self, events: &ActiveEventLoop, why: anyhow::Error) {
         self.failure = Some(why);
         events.exit();
@@ -276,22 +315,7 @@ impl ApplicationHandler<Wake> for App {
             self.redraw();
             return;
         };
-        let words = match news {
-            News::State(state) => {
-                self.state = Some(state);
-                None
-            }
-            News::Away => {
-                self.state = None;
-                self.hand = Hand::default();
-                None
-            }
-            News::Refused(code) => Some(notice::refused(code)),
-            News::Warned(warning) => Some(notice::warned(warning)),
-        };
-        if let Some(words) = words {
-            self.notice = Some((words, Instant::now() + NOTICE));
-        }
+        self.known.hear(news, Instant::now());
         self.redraw();
     }
 
@@ -308,9 +332,11 @@ impl ApplicationHandler<Wake> for App {
                 self.redraw();
             }
             WindowEvent::RedrawRequested => {
+                let start = Instant::now();
                 if let Err(why) = self.draw() {
                     self.fail(events, why);
                 }
+                self.drawn = Some((start, Instant::now()));
             }
             WindowEvent::CursorMoved { position, .. } => self.cursor = position,
             WindowEvent::MouseInput {
@@ -318,8 +344,18 @@ impl ApplicationHandler<Wake> for App {
                 button: MouseButton::Left,
                 ..
             } => self.press(),
-            WindowEvent::ModifiersChanged(keys) => self.is_shift = keys.state().shift_key(),
-            WindowEvent::KeyboardInput { event, .. } => self.key(&event),
+            WindowEvent::ModifiersChanged(keys) => self.keyboard.hold(keys.state()),
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } => {
+                if let PhysicalKey::Code(code) = event.physical_key
+                    && let Some(key) = self.keyboard.turn(code, event.state, is_synthetic)
+                {
+                    self.key(key);
+                }
+            }
             _ => {}
         }
     }
@@ -340,67 +376,44 @@ fn frame(window: (u32, u32), state: Option<&State>) -> Frame {
     Frame::new(window, view.map_or((16, 9), |v| (v.width, v.height)))
 }
 
-/// The keys by their place, so that the row of digits works also on a Slovak keyboard.
-fn key(code: KeyCode, is_shift: bool) -> Option<Key> {
-    let camera = |number| Key::Camera {
-        number,
-        program: is_shift,
-    };
-    Some(match code {
-        KeyCode::Digit1 | KeyCode::Numpad1 => camera(1),
-        KeyCode::Digit2 | KeyCode::Numpad2 => camera(2),
-        KeyCode::Digit3 | KeyCode::Numpad3 => camera(3),
-        KeyCode::Digit4 | KeyCode::Numpad4 => camera(4),
-        KeyCode::Digit5 | KeyCode::Numpad5 => camera(5),
-        KeyCode::Digit6 | KeyCode::Numpad6 => camera(6),
-        KeyCode::Digit7 | KeyCode::Numpad7 => camera(7),
-        KeyCode::Digit8 | KeyCode::Numpad8 => camera(8),
-        KeyCode::Digit9 | KeyCode::Numpad9 => camera(9),
-        KeyCode::Space => Key::Action(Action::Take(TransitionKind::Cut)),
-        KeyCode::Enter | KeyCode::NumpadEnter => Key::Action(Action::Take(TransitionKind::Fade)),
-        KeyCode::KeyP => Key::Action(Action::Cg(CgLayer::Presenter)),
-        KeyCode::KeyS => Key::Action(Action::Cg(CgLayer::SpProgram)),
-        KeyCode::KeyM => Key::Action(Action::ChooseModeratori),
-        KeyCode::Escape => Key::Cancel,
-        _ => return None,
-    })
+/// When something that is handled now can have been pressed at the earliest. While the window is drawn, all
+/// that is pressed waits.
+fn pressed_since(drawn: Option<(Instant, Instant)>, now: Instant) -> Instant {
+    match drawn {
+        Some((start, end)) if now.saturating_duration_since(end) < AT_ONCE => start,
+        _ => now,
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use vs_api::{ErrorCode, Warning};
+
     use super::*;
 
     #[test]
-    fn every_key_has_its_meaning() {
-        let digits = [
-            (KeyCode::Digit1, KeyCode::Numpad1),
-            (KeyCode::Digit2, KeyCode::Numpad2),
-            (KeyCode::Digit3, KeyCode::Numpad3),
-            (KeyCode::Digit4, KeyCode::Numpad4),
-            (KeyCode::Digit5, KeyCode::Numpad5),
-            (KeyCode::Digit6, KeyCode::Numpad6),
-            (KeyCode::Digit7, KeyCode::Numpad7),
-            (KeyCode::Digit8, KeyCode::Numpad8),
-            (KeyCode::Digit9, KeyCode::Numpad9),
-        ];
-        for (n, (digit, numpad)) in digits.into_iter().enumerate() {
-            for program in [false, true] {
-                let number = n + 1;
-                let wanted = Some(Key::Camera { number, program });
-                assert_eq!([key(digit, program), key(numpad, program)], [wanted; 2]);
-            }
-        }
-        for (code, wanted) in [
-            (KeyCode::Space, Action::Take(TransitionKind::Cut)),
-            (KeyCode::Enter, Action::Take(TransitionKind::Fade)),
-            (KeyCode::NumpadEnter, Action::Take(TransitionKind::Fade)),
-            (KeyCode::KeyP, Action::Cg(CgLayer::Presenter)),
-            (KeyCode::KeyS, Action::Cg(CgLayer::SpProgram)),
-            (KeyCode::KeyM, Action::ChooseModeratori),
-        ] {
-            assert_eq!(key(code, false), Some(Key::Action(wanted)));
-        }
-        assert_eq!(key(KeyCode::Escape, false), Some(Key::Cancel));
-        assert_eq!(key(KeyCode::KeyX, false), None);
+    fn a_notice_is_shown_for_a_while_and_not_after_the_connection() {
+        let now = Instant::now();
+        let mut known = Known::default();
+        assert_eq!(known.notice(now), None);
+        known.hear(News::Warned(Warning::NoSignal), now);
+        known.hear(News::Refused(ErrorCode::TransitionActive), now);
+        let words = Some(notice::refused(ErrorCode::TransitionActive));
+        assert_eq!(known.notice(now), words);
+        assert_eq!(known.notice(now + NOTICE - Duration::from_nanos(1)), words);
+        assert_eq!(known.notice(now + NOTICE), None);
+        known.hear(News::Away, now);
+        assert_eq!(known.notice(now), None);
+    }
+
+    #[test]
+    fn what_was_pressed_during_a_drawing_waited() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        assert_eq!(pressed_since(None, at(5)), at(5));
+        let drawn = Some((start, at(500)));
+        assert_eq!(pressed_since(drawn, at(500)), start);
+        assert_eq!(pressed_since(drawn, at(519)), start);
+        assert_eq!(pressed_since(drawn, at(520)), at(520));
     }
 }

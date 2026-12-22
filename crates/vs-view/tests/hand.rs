@@ -30,7 +30,7 @@ fn a_click_is_preview_and_a_double_click_is_program() {
     let mut hand = Hand::default();
     let mut click = |field, source: &str, ms| {
         let now = start + Duration::from_millis(ms);
-        json(hand.field(field, &source.into(), &state, now))
+        json(hand.field(field, &source.into(), &state, now, now))
     };
     assert_eq!(click(4, "cam3", 0), preview("cam3"));
     assert_eq!(click(4, "cam3", 300), cut_to("cam3"));
@@ -53,6 +53,20 @@ fn a_click_is_preview_and_a_double_click_is_program() {
     assert_eq!(DOUBLE_CLICK, Duration::from_millis(300));
 }
 
+/// The window was busy, and then it learns of both at once.
+#[test]
+fn two_clicks_that_waited_are_a_double_click_only_when_they_must_be() {
+    let (state, start) = (state(), Instant::now());
+    let at = |ms| start + Duration::from_millis(ms);
+    let mut hand = Hand::default();
+    let mut click = |since, now| json(hand.field(4, &"cam3".into(), &state, at(since), at(now)));
+    // The first one may have been pressed 301 ms before the second one.
+    assert_eq!(click(0, 300), preview("cam3"));
+    assert_eq!(click(0, 301), preview("cam3"));
+    assert_eq!(click(1000, 1250), preview("cam3"));
+    assert_eq!(click(1000, 1300), cut_to("cam3"));
+}
+
 #[test]
 fn a_button_between_two_clicks_makes_them_two() {
     let (state, now) = (state(), Instant::now());
@@ -66,16 +80,16 @@ fn a_button_between_two_clicks_makes_them_two() {
     let between: [Between; 2] = [&|h| h.action(take, &state), &|h| h.key(camera, &state)];
     for between in between {
         assert_eq!(
-            json(hand.field(2, &"cam1".into(), &state, now)),
+            json(hand.field(2, &"cam1".into(), &state, now, now)),
             preview("cam1")
         );
         assert!(between(&mut hand).is_some());
         assert_eq!(
-            json(hand.field(2, &"cam1".into(), &state, now)),
+            json(hand.field(2, &"cam1".into(), &state, now, now)),
             preview("cam1")
         );
         assert_eq!(
-            json(hand.field(2, &"cam1".into(), &state, now)),
+            json(hand.field(2, &"cam1".into(), &state, now, now)),
             cut_to("cam1")
         );
     }
@@ -115,14 +129,14 @@ fn a_camera_for_moderatori_is_chosen_by_a_click() {
     assert_eq!(hand.action(Action::ChooseModeratori, &state), None);
     assert!(hand.is_choosing());
     // Only a camera can be in it.
-    assert_eq!(hand.field(3, &"bible".into(), &state, now), None);
+    assert_eq!(hand.field(3, &"bible".into(), &state, now, now), None);
     assert!(hand.is_choosing());
-    let command = hand.field(6, &"cam5".into(), &state, now);
+    let command = hand.field(6, &"cam5".into(), &state, now, now);
     let wanted = json!({"name": "moderatori", "args": {"camera": "cam5"}});
     assert_eq!(json(command), wanted);
     assert!(!hand.is_choosing());
     // The next click is a click again, and not the second one of a double click.
-    let command = hand.field(6, &"cam5".into(), &state, now);
+    let command = hand.field(6, &"cam5".into(), &state, now, now);
     assert_eq!(json(command), preview("cam5"));
 
     for end in [Key::Action(Action::ChooseModeratori), Key::Cancel] {
@@ -146,4 +160,22 @@ fn a_number_is_a_camera() {
     assert_eq!(key(7, true), cut_to("cam7"));
     assert_eq!(key(0, true), Value::Null);
     assert_eq!(key(8, true), Value::Null, "there are seven");
+}
+
+/// The bar asks for a camera then.
+#[test]
+fn a_number_can_be_the_camera_for_moderatori() {
+    let state = state();
+    let mut hand = Hand::default();
+    for (number, program) in [(6, false), (3, true)] {
+        hand.action(Action::ChooseModeratori, &state);
+        // There is none, so it still waits for one.
+        let none = Key::Camera { number: 8, program };
+        assert_eq!(hand.key(none, &state), None);
+        let command = hand.key(Key::Camera { number, program }, &state);
+        let camera = format!("cam{number}");
+        let wanted = json!({"name": "moderatori", "args": {"camera": camera}});
+        assert_eq!(json(command), wanted);
+        assert!(!hand.is_choosing());
+    }
 }

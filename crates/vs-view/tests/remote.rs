@@ -189,6 +189,27 @@ fn it_asks_for_the_state_when_it_missed_a_change() {
     }
 }
 
+/// The operator tries it harder and harder when nothing happens.
+#[test]
+fn commands_do_not_hide_that_nothing_comes() {
+    let address = pretend(async |mut server| {
+        say(&mut server, state(1, "cam1")).await;
+        while let Some(Ok(_)) = server.next().await {}
+    });
+    let client = Client::of(&address);
+    client.state();
+    let started = Instant::now();
+    let news = loop {
+        client.send(json!({"name": "take", "args": {"kind": "cut"}}));
+        if let Ok(news) = client.news.recv_timeout(Duration::from_millis(500)) {
+            break news;
+        }
+        assert!(started.elapsed() < LONG, "it does not see it");
+    };
+    assert_eq!(news, News::Away);
+    assert!(started.elapsed() > Duration::from_millis(2500));
+}
+
 #[test]
 fn a_server_that_is_silent_or_wrong_is_left() {
     let address = pretend(async |mut server| {
