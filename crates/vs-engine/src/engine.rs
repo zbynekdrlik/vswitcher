@@ -226,7 +226,7 @@ impl Line {
             match made {
                 // Only now: the views would share the way to the card with the program (#4).
                 Ok(()) => {
-                    let grid_ns = (self.grid.start_of(slot) * 100) as i64;
+                    let grid_ns = self.grid.start_ns(slot);
                     if let Some(moment) = self.program.moment(grid_ns, shown) {
                         self.gallery.show(moment);
                     }

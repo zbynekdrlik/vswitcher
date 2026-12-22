@@ -44,6 +44,9 @@ pub enum Error {
     /// The slot stays on the card, so a later [`finish`](crate::Renderer::finish) can still get it.
     #[error("the card did not finish slot {slot} in time")]
     TimedOut { slot: u64 },
+    /// It takes new work of this kind only when it is done with the old.
+    #[error("the card still works on what is not needed any more")]
+    Hanging,
     /// Nothing works any more until the card is opened again.
     #[error("the card is lost")]
     Lost,

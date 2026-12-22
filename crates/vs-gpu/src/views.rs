@@ -661,6 +661,26 @@ mod tests {
         }
     }
 
+    /// Whoever tried again and again would take more and more of the pictures' places.
+    #[test]
+    fn a_card_that_hangs_gets_no_more_views() {
+        let (inputs, renderer, mut views) = opened(1);
+        let setup = ViewsSetup {
+            views: vec![SIZE],
+            pictures: 1,
+            slots: 1,
+        };
+        let gate = Gate::close(&renderer.home, Work::Views);
+        views
+            .draw(0, &scene(grey(&inputs).unwrap()), vec![])
+            .unwrap();
+        drop(views);
+        assert!(matches!(inputs.views(&setup), Err(Error::Hanging)));
+
+        drop(gate);
+        assert!(inputs.views(&setup).is_ok());
+    }
+
     #[test]
     fn fields_touch_when_they_share_a_pixel() {
         let (inputs, _renderer, _views) = opened(1);
