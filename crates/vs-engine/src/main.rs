@@ -135,3 +135,51 @@ async fn main() -> anyhow::Result<()> {
         () = engine.link.closed() => bail!("the thread that makes the program ended"),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(more: &[&str]) -> Config {
+        let needed = [
+            "vswitcher-engine",
+            "--box=test",
+            "--camera=cam1=0.0.0.0:7001",
+            "--camera=cam5=127.0.0.1:7000",
+            "--program=stream:7100",
+        ];
+        Args::parse_from(needed.iter().chain(more)).config()
+    }
+
+    #[test]
+    fn a_strih_needs_only_its_cameras_and_the_target() {
+        let config = config(&[]);
+        let cameras: Vec<_> = config.cameras.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(cameras, ["cam1", "cam5"]);
+        let receiver = &config.cameras[1].1;
+        assert_eq!(receiver.listen, "127.0.0.1:7000".parse().unwrap());
+        assert_eq!(receiver.hold_ms, 27);
+        assert!(matches!(config.card, Choice::Best));
+        assert_eq!(config.patience, Duration::from_millis(10));
+        assert_eq!(config.delay, 3);
+        let program = config.program;
+        assert_eq!(
+            (program.target.as_str(), program.camera_id),
+            ("stream:7100", 100)
+        );
+        // The program is sent as OBS sends it today.
+        let options = program.opts;
+        assert_eq!(options.bpp, BppMode::Auto { min: 4, max: 8 });
+        // 800 ms are 24 pictures.
+        assert!(options.resend_frames > 24, "{}", options.resend_frames);
+        assert_eq!(options.resend_cap, 512);
+        assert_eq!((options.send_nice, options.send_slice_us), (-5, 300));
+    }
+
+    #[test]
+    fn the_card_can_be_chosen() {
+        let card = |name| config(&["--card", name]).card;
+        assert!(matches!(card("software"), Choice::Software));
+        assert!(matches!(card("RTX"), Choice::Named(name) if name == "RTX"));
+    }
+}

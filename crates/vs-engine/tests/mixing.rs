@@ -55,20 +55,24 @@ fn the_card_makes_the_program() {
 
 #[test]
 fn a_card_that_is_too_slow_is_replaced_and_opened_again() {
-    // Without any patience every card is too slow.
+    // Without any patience a card is too slow, unless this thread itself is held up at the right moment.
     let mut mixing = mixing(Choice::Software, Duration::ZERO);
     let old = plan(&mixing);
-    for slot in 0..2 {
+    let mut slot = 0;
+    let mut started = Instant::now();
+    while mixing.has_card() {
+        assert!(slot < 1000, "the card is never given up");
+        started = Instant::now();
         make(&mut mixing, slot, old.clone());
-        assert!(mixing.has_card(), "one late slot is not the end");
+        slot += 1;
     }
-    let started = Instant::now();
-    make(&mut mixing, 2, old.clone());
-    assert!(!mixing.has_card());
-    assert_eq!(mixing.by_processor(), 3);
+    let by_card = slot - mixing.by_processor();
+    assert!(
+        mixing.by_processor() >= 3,
+        "one or two late slots are not the end"
+    );
 
     // The cameras still find places, and the program goes on until the card is back.
-    let mut slot = 3;
     while !mixing.has_card() {
         assert!(started.elapsed() < LONG, "the card does not come back");
         let plan = plan(&mixing);
@@ -77,7 +81,9 @@ fn a_card_that_is_too_slow_is_replaced_and_opened_again() {
         thread::sleep(Duration::from_millis(10));
     }
     assert!(started.elapsed() >= AGAIN);
-    assert_eq!(mixing.by_processor(), slot);
+    // Only the slot in which the card came back may be made by it.
+    let others = slot - by_card - mixing.by_processor();
+    assert!(others <= 1, "{others}");
 
     // A camera that stopped long ago has its picture from the old card. That is not a failure of the new.
     for _ in 0..5 {

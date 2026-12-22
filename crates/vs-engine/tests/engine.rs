@@ -15,9 +15,6 @@ use vs_gpu::{Choice, Size};
 
 use common::*;
 
-/// Enough for the encoders and decoders of a busy computer without a card. The tests are about the right
-/// pictures; how fast they come is measured on a strih.
-const DELAY: u64 = 12;
 /// The colours of the two cameras.
 const FIRST: u8 = 100;
 const SECOND: u8 = 160;
@@ -155,10 +152,13 @@ fn the_operator_cuts_and_fades_between_cameras() {
     // but every program that comes is right for its slot.
     take(&engine, TransitionKind::Fade, Some(2000));
     let first = viewer.until("a fade", |s| !near(s.colour, SECOND));
-    let last = viewer.until("the end of the fade", |s| near(s.colour, FIRST));
-    let slots = last.slot.0 - first.slot.0;
-    let colours = u64::from(first.colour - last.colour);
-    assert!(slots.abs_diff(colours) <= 4, "{first:?} to {last:?}");
+    viewer.until("the end of the fade", |s| {
+        let end = near(s.colour, FIRST);
+        let slots = s.slot.0 - first.slot.0;
+        let colours = u64::from(first.colour.saturating_sub(s.colour));
+        assert!(end || slots.abs_diff(colours) <= 4, "{first:?} to {s:?}");
+        end
+    });
 
     let state = state(&engine);
     assert_eq!(state.program.as_str(), "cam1");

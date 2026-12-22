@@ -27,6 +27,7 @@ camera-box-jxs = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.26
 rig-core = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.26" }
 svt-jpegxs-sys = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.26" }
 naga = { version = "31", features = ["spv-out", "wgsl-in"] }
+quinn-udp = { version = "0.6.3", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 schemars = "0.9"
 serde = { version = "1", features = ["derive"] }

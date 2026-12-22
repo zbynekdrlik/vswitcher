@@ -3,12 +3,16 @@
 //!
 //! `fan --listen 0.0.0.0:7002 --to 127.0.0.1:17002 --to 127.0.0.1:17001 --seconds 30`
 
-use std::io::ErrorKind;
-use std::net::{SocketAddr, UdpSocket};
-use std::time::{Duration, Instant};
+use std::io::{self, IoSliceMut};
+use std::net::SocketAddr;
+use std::time::Duration;
 
 use anyhow::Context;
 use clap::Parser;
+use quinn_udp::{RecvMeta, Transmit, UdpSocketState};
+use tokio::io::Interest;
+use tokio::net::UdpSocket;
+use tokio::time::{Instant, timeout_at};
 
 #[derive(Parser)]
 struct Args {
@@ -20,56 +24,110 @@ struct Args {
     seconds: u64,
 }
 
-/// The next datagram, or None when nothing comes for a while.
-fn next(socket: &UdpSocket, buffer: &mut [u8]) -> anyhow::Result<Option<(usize, SocketAddr)>> {
-    match socket.recv_from(buffer) {
-        Ok(got) => Ok(Some(got)),
-        // A receiver that has not started yet is no reason to end.
-        Err(e) if [ErrorKind::WouldBlock, ErrorKind::ConnectionRefused].contains(&e.kind()) => {
-            Ok(None)
+/// A socket that takes and sends many datagrams of a frame at once, as a network card does.
+struct Socket {
+    socket: UdpSocket,
+    state: UdpSocketState,
+    buffer: Vec<u8>,
+}
+
+/// What came with one call: its datagrams have `stride` bytes each, only the last may be shorter.
+struct Train {
+    from: SocketAddr,
+    length: usize,
+    stride: usize,
+}
+
+impl Socket {
+    async fn bind(at: SocketAddr) -> anyhow::Result<Self> {
+        let socket = UdpSocket::bind(at).await.with_context(|| at.to_string())?;
+        let state = UdpSocketState::new((&socket).into())?;
+        // A whole frame of a camera and more.
+        state.set_recv_buffer_size((&socket).into(), 32 << 20)?;
+        state.set_send_buffer_size((&socket).into(), 8 << 20)?;
+        Ok(Self {
+            socket,
+            state,
+            buffer: vec![0; 65536],
+        })
+    }
+
+    async fn next(&mut self) -> io::Result<Train> {
+        loop {
+            self.socket.readable().await?;
+            let mut meta = [RecvMeta::default()];
+            let mut buffers = [IoSliceMut::new(&mut self.buffer)];
+            let got = self.socket.try_io(Interest::READABLE, || {
+                self.state
+                    .recv((&self.socket).into(), &mut buffers, &mut meta)
+            });
+            let [meta] = meta;
+            match got {
+                Ok(_) => {
+                    return Ok(Train {
+                        from: meta.addr,
+                        length: meta.len,
+                        stride: meta.stride,
+                    });
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                Err(e) => return Err(e),
+            }
         }
-        Err(e) => Err(e.into()),
+    }
+
+    async fn send(&self, bytes: &[u8], stride: usize, to: SocketAddr) -> io::Result<()> {
+        let transmit = Transmit {
+            destination: to,
+            ecn: None,
+            contents: bytes,
+            segment_size: (stride < bytes.len()).then_some(stride),
+            src_ip: None,
+        };
+        self.socket
+            .async_io(Interest::WRITABLE, || {
+                self.state.try_send((&self.socket).into(), &transmit)
+            })
+            .await
     }
 }
 
-fn main() -> anyhow::Result<()> {
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     let end = Instant::now() + Duration::from_secs(args.seconds);
-    let camera = UdpSocket::bind(args.listen).with_context(|| args.listen.to_string())?;
-    let receivers = UdpSocket::bind("127.0.0.1:0")?;
-    for socket in [&camera, &receivers] {
-        socket.set_read_timeout(Some(Duration::from_millis(100)))?;
-    }
-    let mut buffer = [0; 65536];
-    let mut from = None;
-    while from.is_none() && Instant::now() < end {
-        from = next(&camera, &mut buffer)?.map(|(_, from)| from);
-    }
-    let from = from.context("the camera sends nothing")?;
-    let answers = std::thread::spawn({
-        let (camera, receivers) = (camera.try_clone()?, receivers.try_clone()?);
-        let first = args.to[0];
-        move || -> anyhow::Result<()> {
-            let mut buffer = [0; 65536];
-            while Instant::now() < end {
-                if let Some((length, who)) = next(&receivers, &mut buffer)?
-                    && who == first
-                {
-                    camera.send_to(&buffer[..length], from)?;
+    let mut camera = Socket::bind(args.listen).await?;
+    let mut receivers = Socket::bind("127.0.0.1:0".parse()?).await?;
+    let mut sender = None;
+    let (mut trains, mut bytes) = (0_u64, 0_usize);
+    let work = async {
+        loop {
+            tokio::select! {
+                train = camera.next() => {
+                    let Train { from, length, stride } = train?;
+                    sender = Some(from);
+                    trains += 1;
+                    bytes += length;
+                    for to in &args.to {
+                        receivers.send(&camera.buffer[..length], stride, *to).await?;
+                    }
+                }
+                train = receivers.next() => {
+                    let Train { from, length, stride } = train?;
+                    if let Some(sender) = sender && from == args.to[0] {
+                        camera.send(&receivers.buffer[..length], stride, sender).await?;
+                    }
                 }
             }
-            Ok(())
         }
-    });
-    let mut datagrams = 0_u64;
-    while Instant::now() < end {
-        if let Some((length, _)) = next(&camera, &mut buffer)? {
-            datagrams += 1;
-            for to in &args.to {
-                receivers.send_to(&buffer[..length], to)?;
-            }
-        }
+    };
+    let ended: Result<io::Result<()>, _> = timeout_at(end, work).await;
+    if let Ok(ended) = ended {
+        ended?;
     }
-    println!("{datagrams} datagrams, each to {} receivers", args.to.len());
-    answers.join().expect("a panic is in the log")
+    println!(
+        "{trains} trains, {bytes} bytes, each to {} receivers",
+        args.to.len()
+    );
+    Ok(())
 }

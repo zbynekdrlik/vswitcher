@@ -28,6 +28,7 @@ vs-server.workspace = true
 
 [dev-dependencies]
 futures-util.workspace = true
+quinn-udp.workspace = true
 
 [lints]
 workspace = true

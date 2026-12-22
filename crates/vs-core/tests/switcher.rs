@@ -792,6 +792,8 @@ fn a_card_that_fails_is_told_until_it_works() {
     let mut m = switcher();
     let change = m.set_card_failed(true).unwrap();
     assert_eq!(change.set["alerts"][0]["code"], "card_failed");
+    assert_eq!(change.rev, m.rev());
+    assert_eq!(m.state().rev, m.rev());
     assert_eq!(m.set_card_failed(true), None, "no news");
     m.set_card_failed(false).unwrap();
     assert_eq!(m.state().alerts, []);

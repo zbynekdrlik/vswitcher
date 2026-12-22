@@ -1138,6 +1138,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "quinn-udp"
+version = "0.6.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47091c86514c2e11452cb228dee77037334b99d92a23e4c69aa5982261f39247"
+dependencies = [
+ "cfg_aliases",
+ "libc",
+ "socket2",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1895,6 +1907,7 @@ dependencies = [
  "camera-box-jxs",
  "clap",
  "futures-util",
+ "quinn-udp",
  "rig-core",
  "svt-jpegxs-sys",
  "thiserror",

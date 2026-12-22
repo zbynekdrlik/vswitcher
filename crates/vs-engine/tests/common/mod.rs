@@ -11,7 +11,9 @@ use vs_engine::{Grid, Slot};
 
 pub const WIDTH: u32 = 256;
 pub const HEIGHT: u32 = 64;
-pub const DELAY: u64 = 3;
+/// Enough for the encoders and decoders of a busy computer without a card. The tests are about the right
+/// pictures; how fast they come is measured on a strih.
+pub const DELAY: u64 = 12;
 
 pub fn grid() -> Grid {
     Grid::new(NonZeroU32::new(30).unwrap())
