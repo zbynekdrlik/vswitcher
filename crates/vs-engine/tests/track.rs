@@ -1,0 +1,240 @@
+use std::rc::Rc;
+
+use vs_api::Signal;
+use vs_engine::{Counts, Slot, Track};
+
+/// The cameras' slot shown now is this many slots old.
+const DELAY: u64 = 3;
+
+/// A camera and the program that shows it, one slot after another.
+struct Rig {
+    track: Track<u64>,
+    now: u64,
+}
+
+impl Rig {
+    fn new() -> Self {
+        Self {
+            track: Track::new(30),
+            now: 1000,
+        }
+    }
+
+    /// One slot passes: the pictures captured in `slots` come, then the program asks for its own.
+    /// A picture is the number of its slot.
+    fn slot(&mut self, slots: &[u64]) -> Option<u64> {
+        self.now += 1;
+        for s in slots {
+            self.track.put(Slot(*s), Slot(self.now), *s);
+        }
+        self.track.take(Slot(self.now - DELAY)).copied()
+    }
+
+    /// Slots in which the camera works as it should: a picture comes one slot after its capture.
+    fn good(&mut self, slots: u64) {
+        for _ in 0..slots {
+            let picture = self.now;
+            self.slot(&[picture]);
+        }
+    }
+
+    fn silent(&mut self, slots: u64) {
+        for _ in 0..slots {
+            self.slot(&[]);
+        }
+    }
+}
+
+#[test]
+fn every_slot_shows_the_picture_captured_in_its_own() {
+    let mut rig = Rig::new();
+    rig.good(5);
+    for _ in 0..100 {
+        let captured = rig.now;
+        assert_eq!(rig.slot(&[captured]), Some(captured + 1 - DELAY));
+    }
+    let counts = rig.track.counts();
+    assert_eq!(
+        (counts.repeated, counts.dropped, counts.off_clock),
+        (0, 0, 0)
+    );
+    assert_eq!(rig.track.signal(), Signal::Ok);
+}
+
+#[test]
+fn before_the_first_picture_there_is_none() {
+    let mut rig = Rig::new();
+    assert_eq!(rig.slot(&[]), None);
+    assert_eq!(rig.track.signal(), Signal::Off);
+    assert_eq!(rig.track.counts(), Counts::default());
+}
+
+#[test]
+fn a_missing_picture_repeats_the_last_one() {
+    let mut rig = Rig::new();
+    rig.slot(&[1000]);
+    assert_eq!(rig.slot(&[]), None, "999 is wanted, 1000 waits");
+    assert_eq!(rig.slot(&[1002]), Some(1000));
+    assert_eq!(rig.slot(&[]), Some(1000), "1001 never came");
+    assert_eq!(rig.slot(&[]), Some(1002));
+    assert_eq!(rig.track.counts().repeated, 1);
+    assert_eq!(rig.track.counts().new, 2);
+}
+
+#[test]
+fn pictures_out_of_order_find_their_places() {
+    let mut rig = Rig::new();
+    assert_eq!(rig.slot(&[1000, 998, 999]), Some(998));
+    assert_eq!(rig.slot(&[]), Some(999));
+    assert_eq!(rig.slot(&[]), Some(1000));
+    assert_eq!(rig.track.counts().dropped, 0);
+}
+
+#[test]
+fn a_picture_after_its_turn_is_shown_only_when_nothing_newer_was() {
+    let mut rig = Rig::new();
+    assert_eq!(rig.slot(&[998]), Some(998));
+    assert_eq!(rig.slot(&[]), Some(998));
+    // 999 missed the slot before; the wanted 1000 is not here, so 999 is still news.
+    assert_eq!(rig.slot(&[999]), Some(999));
+    assert_eq!(
+        rig.slot(&[1000, 1001]),
+        Some(1001),
+        "1000 has nothing to give"
+    );
+    assert_eq!(rig.slot(&[1000]), Some(1001), "never back in time");
+    assert_eq!(rig.track.counts().dropped, 2);
+}
+
+#[test]
+fn of_two_pictures_of_one_slot_the_later_one_counts() {
+    let mut track = Track::new(30);
+    let first = Rc::new("first");
+    track.put(Slot(1000), Slot(1001), Rc::clone(&first));
+    track.put(Slot(1000), Slot(1001), Rc::new("second"));
+    assert_eq!(Rc::strong_count(&first), 1, "the first is let go at once");
+    assert_eq!(track.take(Slot(1000)).map(|p| **p), Some("second"));
+    assert_eq!(track.counts().dropped, 1);
+}
+
+#[test]
+fn asking_twice_for_a_slot_changes_nothing() {
+    let mut track = Track::new(30);
+    track.put(Slot(1000), Slot(1001), 1000);
+    track.put(Slot(1001), Slot(1001), 1001);
+    assert_eq!(track.take(Slot(1000)), Some(&1000));
+    assert_eq!(track.take(Slot(1000)), Some(&1000));
+    assert_eq!(track.take(Slot(1001)), Some(&1001));
+    assert_eq!(track.counts().dropped, 0);
+}
+
+#[test]
+fn a_picture_is_let_go_when_no_slot_can_need_it() {
+    let mut track = Track::new(30);
+    let pictures: Vec<_> = (1000..1003).map(Rc::new).collect();
+    for p in &pictures {
+        track.put(Slot(**p), Slot(1003), Rc::clone(p));
+    }
+    track.take(Slot(1001));
+    let held: Vec<_> = pictures.iter().map(|p| Rc::strong_count(p) - 1).collect();
+    assert_eq!(held, [0, 1, 1]);
+}
+
+#[test]
+fn half_a_second_without_a_picture_is_a_lost_camera() {
+    let mut rig = Rig::new();
+    rig.good(40);
+    // Two more pictures wait for their slots.
+    rig.silent(2 + 14);
+    assert_ne!(rig.track.signal(), Signal::Lost);
+    rig.silent(1);
+    assert_eq!(rig.track.signal(), Signal::Lost);
+    assert_eq!(rig.slot(&[]), Some(1039), "its last picture stays");
+}
+
+#[test]
+fn a_camera_that_returns_is_well_at_once() {
+    let mut rig = Rig::new();
+    rig.good(40);
+    rig.silent(100);
+    rig.good(2);
+    assert_eq!(rig.track.signal(), Signal::Lost, "its picture still waits");
+    rig.good(1);
+    assert_eq!(rig.track.signal(), Signal::Ok);
+}
+
+#[test]
+fn one_missed_picture_is_no_news_but_three_in_a_second_are() {
+    let mut rig = Rig::new();
+    rig.good(40);
+    for _ in 0..2 {
+        rig.silent(1);
+        rig.good(9);
+    }
+    assert_eq!(rig.track.signal(), Signal::Ok);
+    rig.silent(1);
+    rig.good(2);
+    assert_eq!(rig.track.signal(), Signal::Late);
+    rig.good(29);
+    assert_eq!(rig.track.signal(), Signal::Late, "a second is not over");
+    rig.good(1);
+    assert_eq!(rig.track.signal(), Signal::Ok);
+}
+
+#[test]
+fn pictures_that_always_come_too_late_are_shown_and_told() {
+    let mut rig = Rig::new();
+    for _ in 0..40 {
+        let captured = rig.now - DELAY;
+        assert_eq!(rig.slot(&[captured]), Some(captured));
+    }
+    assert_eq!(rig.track.signal(), Signal::Late);
+}
+
+#[test]
+fn a_camera_with_a_wrong_clock_is_shown_as_it_comes() {
+    // An hour ahead, an hour behind, and the first stamps outside the allowed second.
+    for stamp in [109_000_i64, -107_000, 2, -31] {
+        let mut rig = Rig::new();
+        // The program runs before the first picture comes.
+        rig.track.take(Slot(rig.now + 200_000 - DELAY));
+        for _ in 0..40 {
+            let stamp = (rig.now as i64 + 200_000 + stamp) as u64;
+            let picture = rig.now;
+            rig.now += 1;
+            let now = Slot(rig.now + 200_000);
+            // The stamp is counted from the slot in which the picture comes.
+            rig.track.put(Slot(stamp + 1), now, picture);
+            assert_eq!(rig.track.take(now.back(DELAY)), Some(&picture), "{stamp}");
+        }
+        assert_eq!(rig.track.counts().off_clock, 40, "{stamp}");
+        assert_eq!(rig.track.signal(), Signal::Late, "{stamp}");
+    }
+}
+
+#[test]
+fn the_last_stamps_inside_the_allowed_second_are_on_our_clock() {
+    let mut track = Track::new(30);
+    track.put(Slot(1001), Slot(1000), "the next slot");
+    track.put(Slot(970), Slot(1000), "a second ago");
+    assert_eq!(track.counts().off_clock, 0);
+    assert_eq!(track.take(Slot(970)), Some(&"a second ago"));
+    assert_eq!(track.take(Slot(1001)), Some(&"the next slot"));
+}
+
+#[test]
+fn a_clock_set_back_keeps_the_picture_and_goes_on() {
+    let mut rig = Rig::new();
+    rig.good(40);
+    rig.now -= 500;
+    assert_eq!(rig.slot(&[]), Some(1037), "the picture on air stays");
+    assert_eq!(
+        rig.track.counts().dropped,
+        2,
+        "those that waited by the old time"
+    );
+    let captured = rig.now;
+    rig.good(1);
+    rig.silent(1);
+    assert_eq!(rig.slot(&[]), Some(captured));
+}

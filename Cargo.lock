@@ -1075,6 +1075,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rig-core"
+version = "1.9.26"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.26#6829c0a5bbf1e0452ee28ec172fcb88e183e5aad"
+dependencies = [
+ "libc",
+ "tracing",
+]
+
+[[package]]
 name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1628,6 +1637,14 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "vs-api",
+]
+
+[[package]]
+name = "vs-engine"
+version = "0.1.0"
+dependencies = [
+ "rig-core",
  "vs-api",
 ]
 
