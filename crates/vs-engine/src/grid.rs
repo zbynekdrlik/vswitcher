@@ -30,6 +30,11 @@ impl Grid {
         }
     }
 
+    /// Slots in a second.
+    pub fn rate(&self) -> u64 {
+        self.rate
+    }
+
     /// How long a slot lasts.
     pub fn slot_length(&self) -> u64 {
         SECOND / self.rate

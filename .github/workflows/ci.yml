@@ -45,6 +45,8 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
+      - name: What the JPEG XS library is built with
+        run: sudo apt-get update && sudo apt-get install -y nasm
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
@@ -66,6 +68,8 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-llvm-cov,cargo-nextest
+      - name: What the JPEG XS library is built with
+        run: sudo apt-get update && sudo apt-get install -y nasm
       - name: Coverage
         run: cargo llvm-cov nextest --locked --workspace --fail-under-lines ${{ vars.COVERAGE_THRESHOLD || '95' }}
 
@@ -101,6 +105,8 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-mutants,cargo-nextest
+      - name: What the JPEG XS library is built with
+        run: sudo apt-get update && sudo apt-get install -y nasm
       - name: Mutants in the diff
         run: |
           set -euo pipefail

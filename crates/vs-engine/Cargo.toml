@@ -7,7 +7,11 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+camera-box-jxs.workspace = true
 rig-core.workspace = true
+svt-jpegxs-sys.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
 vs-api.workspace = true
 
 [lints]

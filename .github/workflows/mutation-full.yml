@@ -23,6 +23,8 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-mutants,cargo-nextest
+      - name: What the JPEG XS library is built with
+        run: sudo apt-get update && sudo apt-get install -y nasm
       # 0 = all caught, 2 = some survived, 3 = some timed out: all three are a result to read, not a
       # failure of the sweep. Any other code means that the tool could not work.
       - name: Sweep
