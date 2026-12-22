@@ -41,7 +41,7 @@ impl Stand {
     /// Offers the views of the state as they are now.
     pub(crate) fn set_up(&mut self, inputs: &Inputs, views: &BTreeMap<ViewId, Layout>) {
         let mut before = take(&mut self.offers);
-        let Some(base) = self.base.as_ref().filter(|_| inputs.can_share()) else {
+        let Some(base) = &self.base else {
             return;
         };
         for (view, layout) in views {

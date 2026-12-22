@@ -46,11 +46,6 @@ impl Inputs {
             home: Arc::clone(home),
         })
     }
-
-    /// Whether other programs can see pictures of this card.
-    pub fn can_share(&self) -> bool {
-        self.home().is_some_and(|home| home.card.sharing.is_some())
-    }
 }
 
 impl Offer {

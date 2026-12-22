@@ -310,12 +310,11 @@ fn a_view_nobody_takes_is_not_drawn() {
 fn the_processor_does_not_share_its_pictures() {
     let name = ShareName::under("/nowhere", "vswitcher/multiview").unwrap();
     let (inputs, _renderer) = open(PICTURE, 1);
-    assert!(!inputs.can_share());
     let offer = inputs.offer(&name, PICTURE);
-    assert!(matches!(offer, Err(Error::CannotShare)));
+    // Mesa 25 does not have it, Mesa 26 has it and refuses.
+    assert!(matches!(offer, Err(Error::CannotShare | Error::Sharing(_))));
 
     let without_card = Inputs::without_card(PICTURE, 1).unwrap();
-    assert!(!without_card.can_share());
     let offer = without_card.offer(&name, PICTURE);
     assert!(matches!(offer, Err(Error::WithoutCard)));
 }

@@ -174,7 +174,7 @@ impl Instance {
 }
 
 impl Instance {
-    /// Whether other programs can see pictures of this card.
+    /// Whether the card has what sharing needs. Its driver can still refuse an offer.
     fn can_share(&self, card: vk::PhysicalDevice) -> Result<bool, Error> {
         // SAFETY: the card comes from this instance.
         let all = unsafe { self.handle.enumerate_device_extension_properties(card)? };

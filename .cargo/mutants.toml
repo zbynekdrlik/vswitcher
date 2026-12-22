@@ -4,7 +4,7 @@ exclude_re = [
     'crates/vs-gpu/.* replace \| with \^',
     # Sharing, see below: what an offer must fit, and a card that can do it.
     'Views::fits',
-    'Instance::can_share .* Ok\(false\)',
+    'Instance::can_share',
 ]
 # Pictures for other programs need a real card, and CI has none. The test target `card` of vs-view covers them;
 # it runs by hand (CLAUDE.md).
