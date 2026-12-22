@@ -433,8 +433,8 @@ fn it_shows_nothing_that_may_not_be_true() {
         screen.x.flush().unwrap();
         sleep(Duration::from_millis(300));
         if height == 40 {
-            let button = red_y - (HEIGHT - WIDTH / 16);
-            screen.click((red_x, button.min(height - 1)));
+            // The button for a cut, where the smaller bar had it.
+            screen.click((red_x / 2, (red_y - (HEIGHT - WIDTH / 16)) / 2));
             sleep(Duration::from_millis(300));
         }
     }
