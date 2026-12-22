@@ -266,14 +266,16 @@ impl Wanted<'_> {
 impl Painting {
     fn run(mut self, moments: &Receiver<Moment>) {
         while let Ok(moment) = moments.recv() {
+            let rest = self.rest();
             // The panic itself is in the log already. What it may have left half done goes with `open`.
-            if catch_unwind(AssertUnwindSafe(|| self.paint(&moment))).is_err() {
-                self.give_up("they broke");
+            if catch_unwind(AssertUnwindSafe(|| self.paint(&moment, rest))).is_err() {
+                self.give_up("they broke", rest);
             }
         }
     }
 
-    fn paint(&mut self, moment: &Moment) {
+    /// `rest` is the one that lasts now.
+    fn paint(&mut self, moment: &Moment, rest: Option<Rest>) {
         if !moment.has_card {
             self.open = None;
             self.stand.clear();
@@ -283,7 +285,6 @@ impl Painting {
         let program = moment.program.picture.size();
         self.stand.set_up(&inputs, &goods(&moment.state, program));
         let mut wanted = self.wanted(&moment.state.views, program);
-        let rest = self.rest();
         if rest.is_some() {
             // A layout that the card cannot draw does not take the program from the screens.
             wanted.truncate(1);
@@ -301,7 +302,7 @@ impl Painting {
                     info!("the views are drawn again");
                 }
             }
-            Err(e) => self.give_up(&e.to_string()),
+            Err(e) => self.give_up(&e.to_string(), rest),
         }
     }
 
@@ -310,7 +311,8 @@ impl Painting {
         self.rest.filter(|rest| is_ahead(rest.until))
     }
 
-    fn give_up(&mut self, why: &str) {
+    /// `rest` is the one that lasted when the drawing began.
+    fn give_up(&mut self, why: &str, _rest: Option<Rest>) {
         // During a rest only the program was tried.
         let is_whole = self.rest().is_some();
         let what = if is_whole {
@@ -618,29 +620,47 @@ mod tests {
             has_card: true,
         };
         let _takers: Vec<_> = takers.iter().map(|v| painting.wall.take(*v)).collect();
-        painting.paint(&moment);
+        painting.paint(&moment, None);
         let mut canvases = painting.open.as_ref().unwrap().canvases.iter();
         let canvas = canvases.find(|c| c.subject == ViewId::Crew.into()).unwrap();
         Arc::clone(&canvas.over.as_ref().unwrap().1)
     }
 
-    #[test]
-    fn what_is_prepared_is_used_again() {
+    fn painting() -> Painting {
         let setup = Setup {
             choice: Choice::Software,
             size: SIZE,
             pictures: 4,
             slots: 1,
         };
-        let mixing = Mixing::start(setup, LONG, LONG).unwrap();
-        let mut painting = Painting {
-            shelf: mixing.shelf(),
+        Painting {
+            shelf: Mixing::start(setup, LONG, LONG).unwrap().shelf(),
             patience: LONG,
             wall: Wall::default(),
             stand: Stand::new(None),
             open: None,
             rest: None,
+        }
+    }
+
+    #[test]
+    fn a_program_that_takes_longer_than_the_rest_was_still_tried_alone() {
+        let mut painting = painting();
+        painting.give_up("a layout is too large", None);
+        assert!(!painting.rest().unwrap().is_whole);
+        // It began during this rest, and that is over when it is given up.
+        let rest = Rest {
+            until: Instant::now(),
+            is_whole: false,
         };
+        painting.rest = Some(rest);
+        painting.give_up("the card is late", Some(rest));
+        assert!(painting.rest().unwrap().is_whole);
+    }
+
+    #[test]
+    fn what_is_prepared_is_used_again() {
+        let mut painting = painting();
         let switcher = Switcher::new(vs_desk::strih("test", "0.0.0")).unwrap();
         let mut state = switcher.state();
         for layout in state.views.values_mut() {
