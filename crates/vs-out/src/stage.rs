@@ -15,11 +15,9 @@ const PATIENCE: Duration = Duration::from_secs(1);
 /// What happens to the images of the screen.
 #[cfg(not(test))]
 const USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::TRANSFER_DST;
-/// The tests read them too.
+/// The tests read them too: `TRANSFER_SRC` and `TRANSFER_DST`.
 #[cfg(test)]
-const USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
-    vk::ImageUsageFlags::TRANSFER_DST.as_raw() | vk::ImageUsageFlags::TRANSFER_SRC.as_raw(),
-);
+const USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(0b11);
 
 /// `VK_EXT_present_mode_fifo_latest_ready`, which `ash` does not know yet.
 mod latest_ready {
