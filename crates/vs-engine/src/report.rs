@@ -1,9 +1,6 @@
 use std::fmt;
 use std::time::{Duration, Instant};
 
-/// The time between two reports.
-const WINDOW: Duration = Duration::from_secs(10);
-
 /// Times of one window. Shown as the median, the 99th of a hundred and the longest, in ms.
 #[derive(Clone, Debug, Default)]
 pub struct Times(Vec<Duration>);
@@ -26,9 +23,11 @@ impl fmt::Display for Times {
     }
 }
 
-/// Collects what the log says about the program every ten seconds.
+/// Collects what the log says about the program from time to time.
 #[derive(Debug)]
 pub(crate) struct Report {
+    /// The time between two reports.
+    every: Duration,
     since: Instant,
     slots: u64,
     missed: u64,
@@ -36,8 +35,9 @@ pub(crate) struct Report {
 }
 
 impl Report {
-    pub(crate) fn new(now: Instant) -> Self {
+    pub(crate) fn new(every: Duration, now: Instant) -> Self {
         Self {
+            every,
             since: now,
             slots: 0,
             missed: 0,
@@ -54,8 +54,8 @@ impl Report {
 
     /// The report of a window that is over. The next one starts.
     pub(crate) fn due(&mut self, now: Instant) -> Option<Self> {
-        let over = now.duration_since(self.since) >= WINDOW;
-        over.then(|| std::mem::replace(self, Self::new(now)))
+        let over = now.duration_since(self.since) >= self.every;
+        over.then(|| std::mem::replace(self, Self::new(self.every, now)))
     }
 }
 
@@ -89,19 +89,20 @@ mod tests {
     }
 
     #[test]
-    fn a_report_comes_every_ten_seconds() {
+    fn a_report_comes_when_its_time_is_over() {
+        const EVERY: Duration = Duration::from_secs(10);
         let start = Instant::now();
-        let mut report = Report::new(start);
+        let mut report = Report::new(EVERY, start);
         report.slot(0, Duration::from_millis(2));
         report.slot(3, Duration::from_millis(4));
         assert!(report.due(start + Duration::from_millis(9_999)).is_none());
-        let window = report.due(start + WINDOW).unwrap();
+        let window = report.due(start + EVERY).unwrap();
         assert_eq!(
             window.to_string(),
             "program: 2 slots, 3 missed, made in 2.0/2.0/4.0 ms"
         );
-        assert!(report.due(start + WINDOW).is_none(), "a new window");
-        let empty = report.due(start + 2 * WINDOW).unwrap();
+        assert!(report.due(start + EVERY).is_none(), "a new window");
+        let empty = report.due(start + 2 * EVERY).unwrap();
         assert_eq!(
             empty.to_string(),
             "program: 0 slots, 0 missed, made in - ms"

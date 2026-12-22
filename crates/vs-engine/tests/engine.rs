@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 use vs_api::{AlertCode, Command, Outcome, Signal, State, TakeArgs, TransitionKind};
-use vs_engine::{Config, Engine, Slot, Ticks};
-use vs_gpu::{Choice, Size};
+use vs_engine::{Engine, Slot, Ticks};
+use vs_gpu::Choice;
 
 use common::*;
 
@@ -92,28 +92,11 @@ fn near(got: u8, wanted: u8) -> bool {
     got.abs_diff(wanted) <= 2
 }
 
-fn start(patience: Duration, card: Choice) -> (Engine, Cameras, Viewer) {
+fn start(card: Choice) -> (Engine, Cameras, Viewer) {
     let ports = [free_port(), free_port()];
     let target = free_port();
     let viewer = Viewer(JxsReceiver::bind(ReceiverConfig::new(target)).unwrap());
-    let camera = |n: usize| (format!("cam{}", n + 1).as_str().into(), ports[n]);
-    let engine = Engine::start(Config {
-        setup: vs_desk::strih("test", "0.0.0"),
-        cameras: [camera(0), camera(1)]
-            .map(|(id, port)| (id, ReceiverConfig::new(port)))
-            .into(),
-        size: Size {
-            width: WIDTH,
-            height: HEIGHT,
-        },
-        card,
-        patience,
-        // The slots of DELAY and a part of the next one.
-        delay: Duration::from_millis(DELAY * 1000 / 30 + 10),
-        program: link(target, 100),
-        store: None,
-    })
-    .unwrap();
+    let engine = Engine::start(config(&ports, target, card)).unwrap();
     (engine, Cameras::start(ports), viewer)
 }
 
@@ -137,7 +120,7 @@ fn take(engine: &Engine, kind: TransitionKind, duration_ms: Option<u32>) {
 
 #[test]
 fn the_operator_cuts_and_fades_between_cameras() {
-    let (engine, _cameras, mut viewer) = start(LONG, Choice::Software);
+    let (engine, _cameras, mut viewer) = start(Choice::Software);
     viewer.until("the first camera in time", |s| {
         s.age == Some(0) && near(s.colour, FIRST)
     });
@@ -172,7 +155,7 @@ fn the_operator_cuts_and_fades_between_cameras() {
 
 #[test]
 fn a_source_without_a_camera_is_black() {
-    let (engine, _cameras, mut viewer) = start(LONG, Choice::Software);
+    let (engine, _cameras, mut viewer) = start(Choice::Software);
     viewer.until("the first camera", |s| near(s.colour, FIRST));
     let command = Command::Program(vs_api::ProgramArgs {
         source: "bible".into(),
@@ -187,7 +170,7 @@ fn a_source_without_a_camera_is_black() {
 
 #[test]
 fn a_lost_camera_keeps_its_last_picture_and_is_told() {
-    let (engine, cameras, mut viewer) = start(LONG, Choice::Software);
+    let (engine, cameras, mut viewer) = start(Choice::Software);
     viewer.until("the first camera", |s| near(s.colour, FIRST));
     drop(cameras);
     let end = Instant::now() + LONG;
@@ -202,7 +185,7 @@ fn a_lost_camera_keeps_its_last_picture_and_is_told() {
 
 #[test]
 fn without_a_card_the_program_goes_on_and_the_operator_knows() {
-    let (engine, _cameras, mut viewer) = start(LONG, Choice::Named("no such card".into()));
+    let (engine, _cameras, mut viewer) = start(Choice::Named("no such card".into()));
     viewer.until("the first camera in time", |s| {
         s.age == Some(0) && near(s.colour, FIRST)
     });

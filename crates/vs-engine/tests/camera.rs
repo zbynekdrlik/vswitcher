@@ -41,9 +41,17 @@ fn the_program_shows_what_the_camera_captured_in_the_wanted_slot() {
             assert!(same_round || !on_time, "a picture from the future");
             exact += u32::from(behind == 0);
         }
+        // Captured at the start of the slot and sent only now.
+        thread::sleep(Duration::from_millis(20));
         send(&sender, slot, grey(rounds(slot)));
     }
-    assert_eq!(exact, 20, "{:?}", camera.counts());
+    let counts = camera.counts();
+    assert_eq!(exact, 20, "{counts:?}");
+    assert!(counts.new >= 20, "{counts:?}");
+    let ages = camera.take_ages().to_string();
+    let median: f64 = ages.split('/').next().unwrap().parse().unwrap();
+    assert!((20.0..20_000.0).contains(&median), "{ages}");
+    assert_eq!(camera.take_ages().to_string(), "-", "they are told once");
 }
 
 #[test]

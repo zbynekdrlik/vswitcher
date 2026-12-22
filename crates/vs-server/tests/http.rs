@@ -7,9 +7,10 @@ use std::time::Duration;
 use common::{ask, listen, server};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::time::timeout;
+use tokio::net::TcpListener;
+use tokio::time::{Instant, sleep, timeout};
 use vs_api::{Signal, SourceId};
-use vs_server::Link;
+use vs_server::{Identity, Link};
 
 #[tokio::test]
 async fn a_command_changes_the_state_everybody_reads() {
@@ -304,4 +305,44 @@ async fn a_vswitcher_that_hangs_is_given_up() {
     assert!(requests.recv().await.unwrap().is_abandoned());
     assert!(!requests.recv().await.unwrap().is_abandoned());
     waiting.abort();
+}
+
+#[tokio::test]
+async fn it_runs_until_the_process_is_asked_to_stop() {
+    let at = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = at.local_addr().unwrap();
+    let identity = Identity {
+        version: "9.8.7".into(),
+        box_name: "test-box".into(),
+    };
+    let router = vs_server::router(identity, Link::new().0);
+    let taken = vs_server::run(address, router.clone()).await.unwrap_err();
+    assert!(
+        taken
+            .to_string()
+            .starts_with(&format!("cannot listen at {address}: "))
+    );
+
+    drop(at);
+    let running = tokio::spawn(vs_server::run(address, router));
+    let status = async || reqwest::get(format!("http://{address}/api/status")).await;
+    let end = Instant::now() + Duration::from_secs(10);
+    while status().await.is_err() {
+        assert!(Instant::now() < end, "it does not listen");
+        sleep(Duration::from_millis(20)).await;
+    }
+    let me = std::process::id().to_string();
+    let asked = std::process::Command::new("kill").arg(me).status();
+    assert!(asked.unwrap().success());
+    running.await.unwrap().unwrap();
+    assert!(status().await.is_err());
+}
+
+#[tokio::test]
+async fn the_server_knows_that_the_owner_is_gone() {
+    let (link, requests) = Link::new();
+    let waiting = timeout(Duration::from_millis(50), link.closed()).await;
+    assert!(waiting.is_err(), "the owner is still there");
+    drop(requests);
+    link.closed().await;
 }

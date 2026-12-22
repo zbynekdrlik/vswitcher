@@ -42,6 +42,8 @@ pub struct Config {
     pub program: LinkConfig,
     /// The file for settings and layouts.
     pub store: Option<PathBuf>,
+    /// The time between two reports in the log.
+    pub report: Duration,
 }
 
 /// The running engine. It stops when it is dropped.
@@ -88,7 +90,7 @@ impl Engine {
             delay,
             program: Program::new(desk, requests, mixing, config.size),
             output,
-            report: Report::new(Instant::now()),
+            report: Report::new(config.report, Instant::now()),
         };
         let thread = thread::Builder::new().name("program".into()).spawn({
             let stop = Arc::clone(&stop);
@@ -140,13 +142,8 @@ impl Input {
                 u: planes.u(),
                 v: planes.v(),
             };
-            shelf.keep(&picture).map_err(|e| match e {
-                Error::Full => Refused::Full,
-                _ => Refused::Unfit {
-                    width: planes.width(),
-                    height: planes.height(),
-                },
-            })
+            let (width, height) = (planes.width(), planes.height());
+            shelf.keep(&picture).map_err(|e| refused(&e, width, height))
         };
         Ok(Self {
             camera: Camera::start(id.as_str(), receiver, grid, keep)?,
@@ -167,6 +164,14 @@ impl Input {
             picture,
             signal,
         }
+    }
+}
+
+/// Why the mix did not keep a picture of this size.
+fn refused(error: &Error, width: u32, height: u32) -> Refused {
+    match error {
+        Error::Full => Refused::Full,
+        _ => Refused::Unfit { width, height },
     }
 }
 
@@ -211,5 +216,26 @@ impl Line {
                 input.id, input.signal
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_picture_has_a_place() {
+        // Of each of the seven cameras: two whole slots of delay, the slot that has begun, one that came
+        // early, the one on air and the one being written. Two plans of two pictures on the card. Black.
+        assert_eq!(places(7, 2), 7 * 6 + 4 + 1);
+        assert_eq!(places(0, 5), 5);
+    }
+
+    #[test]
+    fn no_place_is_something_else_than_a_wrong_size() {
+        assert_eq!(refused(&Error::Full, 8, 2), Refused::Full);
+        let (width, height) = (8, 2);
+        let wrong = Error::WrongPlanes(Size::FULL_HD);
+        assert_eq!(refused(&wrong, 8, 2), Refused::Unfit { width, height });
     }
 }

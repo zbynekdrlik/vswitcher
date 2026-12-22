@@ -14,6 +14,7 @@ fn grid(rate: u32) -> Grid {
 fn every_slot_knows_its_start_and_every_start_its_slot() {
     for rate in [24, 25, 30, 50, 60] {
         let grid = grid(rate);
+        assert_eq!(grid.rate(), u64::from(rate));
         let first = grid.slot_at(DAY);
         assert_eq!(grid.start_of(first), DAY);
         for n in 0..u64::from(rate) * 2 {

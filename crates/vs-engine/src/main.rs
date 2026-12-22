@@ -110,6 +110,7 @@ impl Args {
                 egress_mark: false,
             },
             store: self.store,
+            report: Duration::from_secs(10),
         }
     }
 }

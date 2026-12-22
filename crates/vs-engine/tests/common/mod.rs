@@ -3,11 +3,14 @@
 
 use std::net::{SocketAddr, UdpSocket};
 use std::num::NonZeroU32;
+use std::time::Duration;
 
+use camera_box_jxs::jxs_recv::ReceiverConfig;
 use camera_box_jxs::jxs_send::{
     BppMode, JxsHandoff, JxsSender, LinkConfig, Offered, RawFrame, RawLayout, SenderOptions,
 };
-use vs_engine::{Grid, Slot};
+use vs_engine::{Config, Grid, Slot};
+use vs_gpu::{Choice, Size};
 
 pub const WIDTH: u32 = 256;
 pub const HEIGHT: u32 = 64;
@@ -51,15 +54,43 @@ pub fn age(grey: u8, slot: Slot) -> Option<u64> {
 
 /// Sends the picture of a slot. `colour` says which camera it is.
 pub fn send(sender: &JxsHandoff, slot: Slot, colour: u8) -> Offered {
-    let y = vec![grey(slot); (WIDTH * HEIGHT) as usize];
+    send_sized(sender, slot, colour, WIDTH, HEIGHT)
+}
+
+pub fn send_sized(sender: &JxsHandoff, slot: Slot, colour: u8, width: u32, height: u32) -> Offered {
+    let y = vec![grey(slot); (width * height) as usize];
     let c = vec![colour; y.len() / 2];
+    let stride = width as usize;
     sender.offer_raw(&RawFrame {
         layout: RawLayout::I422,
-        width: WIDTH,
-        height: HEIGHT,
+        width,
+        height,
         planes: [&y, &c, &c],
-        strides: [WIDTH as usize, WIDTH as usize / 2, WIDTH as usize / 2],
+        strides: [stride, stride / 2, stride / 2],
         timecode_100ns: grid().start_of(slot) as i64,
         emit_fps: 30,
     })
+}
+
+/// A strih with small pictures and with as many cameras as there are addresses.
+pub fn config(cameras: &[SocketAddr], program: SocketAddr, card: Choice) -> Config {
+    let camera = |(n, at): (usize, &SocketAddr)| {
+        let id = format!("cam{}", n + 1);
+        (id.as_str().into(), ReceiverConfig::new(*at))
+    };
+    Config {
+        setup: vs_desk::strih("test", "0.0.0"),
+        cameras: cameras.iter().enumerate().map(camera).collect(),
+        size: Size {
+            width: WIDTH,
+            height: HEIGHT,
+        },
+        card,
+        patience: Duration::from_secs(20),
+        // The slots of DELAY and a part of the next one.
+        delay: Duration::from_millis(DELAY * 1000 / 30 + 10),
+        program: link(program, 100),
+        store: None,
+        report: Duration::from_millis(500),
+    }
 }

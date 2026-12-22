@@ -1,7 +1,7 @@
 use tokio::sync::mpsc::Receiver;
 use tracing::{info, warn};
 use vs_api::{Signal, SourceId};
-use vs_core::{Effect, OnAir};
+use vs_core::OnAir;
 use vs_desk::Desk;
 use vs_gpu::{Error, Kept, Picture, Plan, Share, Size};
 use vs_server::Request;
@@ -55,7 +55,11 @@ impl Program {
     ) -> Result<(), Error> {
         self.frame += 1 + missed;
         while let Ok(request) = self.requests.try_recv() {
-            self.desk.serve(request, self.frame, act);
+            self.desk.serve(request, self.frame, |effect| {
+                // The recorder and the pages come later (#6 and #5).
+                info!("nobody does this yet: {effect:?}");
+                None
+            });
         }
         self.desk.step(self.frame);
         for camera in shown {
@@ -99,10 +103,4 @@ fn black(size: Size) -> Vec<u8> {
     let mut bytes = vec![128; size.bytes()];
     bytes[..size.bytes() / 2].fill(16);
     bytes
-}
-
-/// The recorder and the pages come later (#6 and #5).
-fn act(effect: Effect) -> Option<(SourceId, Signal)> {
-    info!("nobody does this yet: {effect:?}");
-    None
 }
