@@ -158,14 +158,15 @@ fn it_says_what_is_wrong() {
     state.alerts.push(alert("Cam 4 nemá obraz"));
     assert_eq!(last(&bar(&state)), warning("Cam 6 nemá obraz (+2)"));
 
-    // It is the window that has no picture, not the cameras.
+    // It is the window that has no picture, not the cameras. What vswitcher says comes first: it can be the
+    // reason.
     let now = now();
     let mut blind = Shown {
         has_view: false,
         ..shown(&state, &now)
     };
     let no_view = "Multiview sa nedá zobraziť";
-    let with_more = warning(&format!("{no_view} (+3)"));
+    let with_more = warning("Cam 6 nemá obraz (+3)");
     assert_eq!(last(&Bar::new(WIDTH, HEIGHT, &blind)), with_more);
     let well = self::state();
     blind.state = Some(&well);
@@ -181,6 +182,16 @@ fn it_says_what_is_wrong() {
     state.alerts = vec![alert(&"Veľmi dlhá veta o tom, čo sa stalo. ".repeat(5))];
     let cut = last(&bar(&state)).0;
     assert!(cut.starts_with("Veľmi dlhá") && cut.ends_with('…'), "{cut}");
+}
+
+/// Nobody can read it, but the window goes on.
+#[test]
+fn a_tiny_bar_can_be_painted() {
+    let (state, now) = (state(), now());
+    for height in 1..=8 {
+        let bar = Bar::new(height * 16, height, &shown(&state, &now));
+        assert_eq!(bar.paint().len(), (height * 16 * height * 4) as usize);
+    }
 }
 
 #[test]
