@@ -26,6 +26,8 @@ pub enum Error {
     /// More pictures wait or are shown than was planned for.
     #[error("all places for pictures are taken")]
     Full,
+    #[error("the pictures are not on a card")]
+    WithoutCard,
     #[error("the picture was not kept for this card")]
     OtherCard,
     #[error("slot {slot} was not rendered, or a later one took its place")]

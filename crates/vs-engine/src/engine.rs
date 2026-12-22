@@ -15,6 +15,7 @@ use vs_gpu::{Choice, Error, Kept, Picture, Size};
 use vs_server::Link;
 
 use crate::camera::{Camera, Refused};
+use crate::gallery::{Gallery, Wall};
 use crate::grid::{Grid, Slot};
 use crate::mixing::{Mixing, Shelf};
 use crate::output::Output;
@@ -50,6 +51,8 @@ pub struct Config {
 pub struct Engine {
     /// For the server.
     pub link: Link,
+    /// Where the views are taken.
+    pub wall: Wall,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -87,6 +90,8 @@ impl Engine {
             .map(|(id, receiver)| Input::start(id, receiver, grid, mixing.shelf()))
             .collect::<anyhow::Result<Vec<_>>>()?;
         let output = Output::start(config.program, grid, config.size)?;
+        let gallery = Gallery::start(mixing.shelf(), VIEWS_PATIENCE)?;
+        let wall = gallery.wall().clone();
         let (link, requests) = Link::new();
         let stop = Arc::new(AtomicBool::new(false));
         let line = Line {
@@ -94,6 +99,7 @@ impl Engine {
             delay,
             program: Program::new(desk, requests, mixing, config.size),
             output,
+            gallery,
             report: Report::new(config.report, Instant::now()),
         };
         let thread = thread::Builder::new().name("program".into()).spawn({
@@ -102,6 +108,7 @@ impl Engine {
         })?;
         Ok(Self {
             link,
+            wall,
             stop,
             thread: Some(thread),
         })
@@ -121,11 +128,18 @@ impl Drop for Engine {
 /// The places of the mix itself: the two pictures of each of the [`SLOTS`] on the card, and black.
 const MIXED: usize = 5;
 
+/// How long the views of a slot may take. They leave slots out much earlier; this is for a card that hangs.
+const VIEWS_PATIENCE: Duration = Duration::from_secs(1);
+
+/// The slots that the views hold: the one they are drawn from and the one that waits.
+const VIEWED: usize = 2;
+
 /// How many pictures have a place at once. Of every camera there are those that wait for their slot
 /// (the whole slots of the delay and the one that has begun, and one may come a slot early), the one on
-/// air and the one just being written.
+/// air and the one just being written. The views hold the pictures of their slots longer, and with them
+/// the two that the program can have besides, when both are black.
 fn places(cameras: usize, delay: u64) -> usize {
-    cameras * (delay as usize + 4) + MIXED
+    cameras * (delay as usize + 4) + MIXED + VIEWED * (cameras + 2)
 }
 
 /// A camera as the program uses it.
@@ -189,6 +203,7 @@ struct Line {
     delay: u64,
     program: Program,
     output: Output,
+    gallery: Gallery,
     report: Report,
 }
 
@@ -201,11 +216,14 @@ impl Line {
             let slot = tick.slot.later(self.delay);
             let output = &mut self.output;
             let send = |picture: &Picture| output.send(slot, picture);
-            if let Err(e) = self.program.make(tick.missed, &shown, send) {
-                warn!("there is no program for a slot: {e}");
-            }
+            let made = self.program.make(tick.missed, &shown, send);
             self.program.set_unheard(self.output.is_lost());
             self.report.slot(tick.missed, started.elapsed());
+            match made {
+                // Only now: the views would share the way to the card with the program (#4).
+                Ok(()) => self.gallery.show(|| self.program.moment(shown)),
+                Err(e) => warn!("there is no program for a slot: {e}"),
+            }
             if let Some(report) = self.report.due(Instant::now()) {
                 self.log(&report);
             }
@@ -215,7 +233,11 @@ impl Line {
     fn log(&self, report: &Report) {
         let sent = self.output.sent();
         let by_processor = self.program.mixing().by_processor();
-        info!("{report}; since the start {sent:?}, {by_processor} made by the processor");
+        let left_out = self.gallery.left_out();
+        info!(
+            "{report}; since the start {sent:?}, {by_processor} made by the processor, \
+             {left_out} without views"
+        );
         for input in &self.cameras {
             let counts = input.camera.counts();
             let ages = input.camera.take_ages();
@@ -235,8 +257,9 @@ mod tests {
     fn every_picture_has_a_place() {
         // Of each of the seven cameras: two whole slots of delay, the slot that has begun, one that came
         // early, the one on air and the one being written. Two plans of two pictures on the card. Black.
-        assert_eq!(places(7, 2), 7 * 6 + 4 + 1);
-        assert_eq!(places(0, 5), SLOTS * 2 + 1);
+        // Two slots of the views, each with all cameras and two pictures that are black.
+        assert_eq!(places(7, 2), 7 * 6 + 4 + 1 + 2 * 9);
+        assert_eq!(places(0, 5), SLOTS * 2 + 1 + 2 * 2);
     }
 
     #[test]

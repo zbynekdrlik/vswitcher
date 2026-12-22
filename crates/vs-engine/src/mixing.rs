@@ -14,8 +14,12 @@ pub struct Shelf(Arc<Mutex<Inputs>>);
 
 impl Shelf {
     pub fn keep(&self, picture: &Picture) -> Result<Kept, Error> {
-        let inputs = self.inputs().clone();
-        inputs.keep(picture)
+        self.now().keep(picture)
+    }
+
+    /// The way in to the card that is open now.
+    pub(crate) fn now(&self) -> Inputs {
+        self.inputs().clone()
     }
 
     fn inputs(&self) -> MutexGuard<'_, Inputs> {

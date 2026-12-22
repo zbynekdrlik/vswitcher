@@ -2048,6 +2048,7 @@ dependencies = [
  "vs-core",
  "vs-desk",
  "vs-gpu",
+ "vs-look",
  "vs-server",
 ]
 

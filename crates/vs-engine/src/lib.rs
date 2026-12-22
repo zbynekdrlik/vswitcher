@@ -3,6 +3,7 @@
 
 mod camera;
 mod engine;
+mod gallery;
 mod grid;
 mod mixing;
 mod output;
@@ -13,6 +14,7 @@ mod track;
 
 pub use camera::{Camera, Refused};
 pub use engine::{Config, Engine};
+pub use gallery::{Drawing, Gallery, Moment, Taker, Wall};
 pub use grid::{Grid, Slot};
 pub use mixing::{Mixing, Shelf};
 pub use output::{Output, Sent};

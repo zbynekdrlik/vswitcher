@@ -9,7 +9,10 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
-use vs_api::{AlertCode, Command, Outcome, Signal, State, TakeArgs, TransitionKind};
+use vs_api::{
+    AlertCode, Area, Command, Field, Layout, Outcome, Signal, State, TakeArgs, TransitionKind,
+    ViewId,
+};
 use vs_engine::{Engine, Slot, Ticks};
 use vs_gpu::Choice;
 
@@ -151,6 +154,63 @@ fn the_operator_cuts_and_fades_between_cameras() {
     assert_ne!(signals[1], Signal::Off);
     assert_eq!(signals[2], Signal::Off, "nobody sends camera 3");
     assert!(state.alerts.iter().all(|a| a.code != AlertCode::CardFailed));
+}
+
+#[test]
+fn the_multiview_shows_the_cameras_of_the_slot_that_is_in_program() {
+    let (engine, _cameras, mut viewer) = start(Choice::Software);
+    let row = Area {
+        x: 0,
+        y: 0,
+        width: 300,
+        height: 60,
+        cols: 3,
+        rows: 1,
+        fields: ["program", "cam1", "cam2"].map(Field::of).into(),
+    };
+    let layout = Layout {
+        width: 300,
+        height: 60,
+        areas: vec![row],
+    };
+    let set = engine.link.set_view(ViewId::Multiview, layout);
+    assert!(matches!(block_on(set), Outcome::Done(_)));
+    viewer.until("the first camera in time", |s| {
+        s.age == Some(0) && near(s.colour, FIRST)
+    });
+
+    let mut taker = engine.wall.take(ViewId::Multiview);
+    let mut last = 0;
+    let mut greys = Vec::new();
+    // The middle of a field in all three colours. The cameras tell their slot by the grey, and who they
+    // are by the colour.
+    let mut look = |same: usize| {
+        let drawing = taker.next(LONG).expect("no multiview");
+        assert!(drawing.frame > last);
+        last = drawing.frame;
+        let field = |n: usize| {
+            let at = (30 * 300 + n * 100 + 20) * 4;
+            <[u8; 3]>::try_from(&drawing.pixels[at..at + 3]).unwrap()
+        };
+        let [program, first, second] = [0, 1, 2].map(field);
+        assert_ne!(first, second);
+        greys.push(first);
+        [first, second][same - 1] == program
+    };
+    for _ in 0..5 {
+        assert!(look(1), "camera 1 is in program");
+    }
+    take(&engine, TransitionKind::Cut, None);
+    // What was drawn before the cut may still come.
+    let end = Instant::now() + LONG;
+    while !look(2) {
+        assert!(Instant::now() < end, "the cut is never seen");
+    }
+    for _ in 0..5 {
+        assert!(look(2), "camera 2 is in program");
+    }
+    greys.dedup();
+    assert!(greys.len() > 5, "the pictures move: {greys:?}");
 }
 
 #[test]

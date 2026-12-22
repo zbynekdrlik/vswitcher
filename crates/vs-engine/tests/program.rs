@@ -1,6 +1,7 @@
 //! The same pictures and the same commands give the same program, whoever makes it and whenever.
 
 use std::pin::pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::FutureExt;
@@ -185,4 +186,35 @@ async fn what_it_cannot_do_yet_is_refused() {
     assert!(state.as_mut().now_or_never().is_none());
     program.make(0, &[], |_| ()).unwrap();
     assert!(!state.await.recording.active);
+}
+
+#[tokio::test]
+async fn the_views_get_what_the_program_was_made_of() {
+    let (mut program, link) = program(Choice::Software);
+    assert!(program.moment(Vec::new()).is_none(), "nothing was made yet");
+    let bytes = captured(1, 0);
+    let picture = program.mixing().shelf().keep(&SIZE.split(&bytes).unwrap());
+    let shown = vec![Shown {
+        camera: "cam1".into(),
+        picture: Some(picture.unwrap()),
+        signal: Signal::Ok,
+    }];
+    program.make(0, &shown, |_| ()).unwrap();
+    let first = program.moment(shown.clone()).unwrap();
+    assert!(first.has_card && first.program.fade.is_none());
+    assert_eq!(first.program.picture.picture(), SIZE.split(&bytes).unwrap());
+    assert_eq!(first.shown.len(), 1);
+    assert_eq!(first.state.sources[0].signal, Signal::Ok);
+
+    program.make(3, &shown, |_| ()).unwrap();
+    let second = program.moment(shown.clone()).unwrap();
+    assert_eq!(second.frame, first.frame + 4);
+    assert!(Arc::ptr_eq(&first.state, &second.state), "nothing changed");
+
+    let preview = r#"{"name":"preview","args":{"source":"cam5"}}"#;
+    let mut asked = pin!(link.command(serde_json::from_str(preview).unwrap()));
+    assert!(asked.as_mut().now_or_never().is_none());
+    program.make(0, &shown, |_| ()).unwrap();
+    let third = program.moment(shown).unwrap();
+    assert_eq!(third.state.preview.as_str(), "cam5");
 }

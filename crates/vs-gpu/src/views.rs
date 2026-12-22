@@ -12,7 +12,7 @@ use crate::kept::Home;
 use crate::kit::Kit;
 use crate::pass::Pass;
 use crate::renderer::place;
-use crate::{CardTimes, Error, Kept, Plan, Renderer, Size};
+use crate::{CardTimes, Error, Inputs, Kept, Plan, Size};
 
 const FIELD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/field.spv"));
 const OVER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/over.spv"));
@@ -155,10 +155,11 @@ impl Drawn<'_> {
     }
 }
 
-impl Renderer {
-    /// Prepares views of the pictures that are kept for the card of this renderer.
+impl Inputs {
+    /// Prepares views of the pictures that are kept here. It takes a while, and may be done on any thread.
     pub fn views(&self, setup: &ViewsSetup) -> Result<Views, Error> {
-        Views::new(&self.home, self.size, setup)
+        let home = self.home().ok_or(Error::WithoutCard)?;
+        Views::new(home, self.size(), setup)
     }
 }
 
@@ -206,6 +207,13 @@ impl Views {
             over,
             stamps,
         })
+    }
+
+    /// Whether they were prepared on the card of these pictures.
+    pub fn are_of(&self, inputs: &Inputs) -> bool {
+        inputs
+            .home()
+            .is_some_and(|home| Arc::ptr_eq(home, &self.home))
     }
 
     /// Starts the views of a slot and does not wait for them. There is a scene or none for each view. The
@@ -520,7 +528,7 @@ mod tests {
 
     use super::*;
     use crate::gate::Gate;
-    use crate::{Choice, Inputs, Setup};
+    use crate::{Choice, Renderer, Setup};
 
     const SIZE: Size = Size {
         width: 16,
@@ -537,7 +545,7 @@ mod tests {
             slots: 1,
         })
         .expect("Vulkan on the processor");
-        let views = renderer
+        let views = inputs
             .views(&ViewsSetup {
                 views: vec![SIZE],
                 pictures: 1,

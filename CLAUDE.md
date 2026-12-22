@@ -13,7 +13,7 @@ A Rust workspace, version in the root `Cargo.toml` (`dev` must be above `main`).
 | `vs-desk` | The owner of the mixing logic, shared by the simulator and the engine: serves the requests of the server, stores the settings. Never waits |
 | `vs-gpu` | The pictures on the graphics card: cut and fade through Vulkan, and the same on the processor; the views (multiview and the like) made of fields. The only crate with `unsafe` |
 | `vs-look` | How the views look: the places of the fields, names, frames, an empty field. Gives the layer that `vs-gpu` lays over the pictures. Fonts: Barlow (OFL) |
-| `vs-engine` | `vswitcher-engine`: each camera received and put on the genlock grid, the program mixed and sent as JPEG XS |
+| `vs-engine` | `vswitcher-engine`: each camera received and put on the genlock grid, the program mixed and sent as JPEG XS; then the views of that slot, on a thread of their own and only while somebody takes them |
 | `vs-server` | HTTP, WebSocket and their description, on port 8780. Reaches vswitcher only through `Link` |
 | `vs-sim` | `vswitcher-sim`: the server and the logic with pretended cameras |
 

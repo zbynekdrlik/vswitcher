@@ -27,13 +27,13 @@ fn open(picture: Size, pictures: usize) -> (Inputs, Renderer) {
     .expect("Vulkan on the processor")
 }
 
-fn views(renderer: &Renderer, views: &[Size], pictures: usize, slots: usize) -> Views {
+fn views(inputs: &Inputs, views: &[Size], pictures: usize, slots: usize) -> Views {
     let setup = ViewsSetup {
         views: views.to_vec(),
         pictures,
         slots,
     };
-    renderer.views(&setup).unwrap()
+    inputs.views(&setup).unwrap()
 }
 
 fn field(x: u32, y: u32, size: Size, plan: Plan) -> Field {
@@ -123,13 +123,13 @@ fn rgb(y: f64, u: f64, v: f64) -> [f64; 3] {
 #[test]
 fn a_field_is_the_picture_in_its_size() {
     let bytes = noise(PICTURE, 7);
-    let (inputs, renderer) = open(PICTURE, 1);
+    let (inputs, _renderer) = open(PICTURE, 1);
     let kept = keep(&inputs, PICTURE, &bytes);
     let planes = PICTURE.split(&bytes).unwrap();
     // Smaller in both directions by parts of a pixel, as big as the picture, and bigger.
     for of in [size(27, 13), PICTURE, size(150, 40), size(1, 1)] {
         let view = size(of.width + 5, of.height + 3);
-        let mut views = views(&renderer, &[view], 1, 1);
+        let mut views = views(&inputs, &[view], 1, 1);
         let plan = Plan::cut(kept.clone());
         let drawn = draw(&mut views, 0, scene(view, vec![field(3, 2, of, plan)]));
         let (w, h) = (
@@ -164,9 +164,9 @@ fn a_field_is_the_picture_in_its_size() {
 
 #[test]
 fn the_colours_are_those_of_the_standard() {
-    let (inputs, renderer) = open(PICTURE, 2);
+    let (inputs, _renderer) = open(PICTURE, 2);
     let view = size(8, 8);
-    let mut views = views(&renderer, &[view], 1, 1);
+    let mut views = views(&inputs, &[view], 1, 1);
     let mut slot = 0;
     let mut colour = |yuv| {
         let whole = field(0, 0, view, cut(&inputs, yuv));
@@ -187,8 +187,8 @@ fn the_colours_are_those_of_the_standard() {
 
 #[test]
 fn a_fade_looks_like_the_program() {
-    let (inputs, renderer) = open(PICTURE, 2);
-    let mut views = views(&renderer, &[PICTURE], 2, 1);
+    let (inputs, _renderer) = open(PICTURE, 2);
+    let mut views = views(&inputs, &[PICTURE], 2, 1);
     let kept = |level| keep(&inputs, PICTURE, &plain(PICTURE, [level, 128, 128]));
     let (dark, bright) = (kept(16), kept(235));
     for (part, wanted) in [(0, 0), (1, 64), (2, 128), (4, 255)] {
@@ -203,9 +203,9 @@ fn a_fade_looks_like_the_program() {
 
 #[test]
 fn a_later_field_lies_over_an_earlier_one() {
-    let (inputs, renderer) = open(PICTURE, 3);
+    let (inputs, _renderer) = open(PICTURE, 3);
     let view = size(300, 200);
-    let mut views = views(&renderer, &[view], 3, 1);
+    let mut views = views(&inputs, &[view], 3, 1);
     let plan = |level| cut(&inputs, [level, 128, 128]);
     let fields = vec![
         field(0, 0, size(300, 200), plan(235)),
@@ -222,9 +222,9 @@ fn a_later_field_lies_over_an_earlier_one() {
 
 #[test]
 fn what_lies_over_the_fields_covers_them_in_part() {
-    let (inputs, renderer) = open(PICTURE, 1);
+    let (inputs, _renderer) = open(PICTURE, 1);
     let view = size(20, 10);
-    let mut views = views(&renderer, &[view], 1, 2);
+    let mut views = views(&inputs, &[view], 1, 2);
     let grey = cut(&inputs, [126, 128, 128]);
     let with = |pixels: &[(usize, [u8; 4])]| {
         let mut all = vec![0; 20 * 10 * 4];
@@ -269,9 +269,9 @@ fn what_lies_over_the_fields_covers_them_in_part() {
 
 #[test]
 fn a_view_nobody_takes_is_not_drawn() {
-    let (inputs, renderer) = open(PICTURE, 4);
+    let (inputs, _renderer) = open(PICTURE, 4);
     let (small, big) = (size(16, 9), size(100, 50));
-    let mut views = views(&renderer, &[small, big], 2, 1);
+    let mut views = views(&inputs, &[small, big], 2, 1);
     let whole = |view, level| {
         let plan = cut(&inputs, [level, 128, 128]);
         Some(scene(view, vec![field(0, 0, view, plan)]))
@@ -298,9 +298,9 @@ fn a_view_nobody_takes_is_not_drawn() {
 
 #[test]
 fn many_fields_with_the_same_picture_need_it_once() {
-    let (inputs, renderer) = open(PICTURE, 3);
+    let (inputs, _renderer) = open(PICTURE, 3);
     let view = size(40, 10);
-    let mut views = views(&renderer, &[view, view], 2, 1);
+    let mut views = views(&inputs, &[view, view], 2, 1);
     let plans = [16, 126, 235].map(|level| cut(&inputs, [level, 128, 128]));
     let row = |numbers: [usize; 4]| {
         let fields = numbers.iter().enumerate();
@@ -326,9 +326,9 @@ fn many_fields_with_the_same_picture_need_it_once() {
 
 #[test]
 fn a_scene_must_fit_its_view() {
-    let (inputs, renderer) = open(PICTURE, 1);
+    let (inputs, _renderer) = open(PICTURE, 1);
     let view = size(40, 20);
-    let mut views = views(&renderer, &[view], 1, 1);
+    let mut views = views(&inputs, &[view], 1, 1);
     let plan = cut(&inputs, [16, 128, 128]);
     let mut try_field = |x, y, of| {
         let scene = scene(view, vec![field(x, y, of, plan.clone())]);
@@ -363,9 +363,9 @@ fn a_scene_must_fit_its_view() {
 
 #[test]
 fn views_that_make_no_sense_are_not_opened() {
-    let (_inputs, renderer) = open(PICTURE, 1);
+    let (inputs, _renderer) = open(PICTURE, 1);
     let open = |views: &[Size], pictures, slots| {
-        renderer.views(&ViewsSetup {
+        inputs.views(&ViewsSetup {
             views: views.to_vec(),
             pictures,
             slots,
@@ -376,6 +376,16 @@ fn views_that_make_no_sense_are_not_opened() {
     assert!(matches!(open(&[], 1, 1), Err(Error::NothingToOpen)));
     assert!(matches!(open(&[good], 0, 1), Err(Error::NothingToOpen)));
     assert!(matches!(open(&[good], 1, 0), Err(Error::NothingToOpen)));
+    let setup = ViewsSetup {
+        views: vec![good],
+        pictures: 1,
+        slots: 1,
+    };
+    let without_card = Inputs::without_card(PICTURE, 1).unwrap();
+    assert!(matches!(
+        without_card.views(&setup),
+        Err(Error::WithoutCard)
+    ));
     let empty = size(40, 0);
     assert!(matches!(open(&[good, empty], 1, 1), Err(Error::UnusableSize(s)) if s == empty));
     assert!(matches!(
@@ -386,9 +396,9 @@ fn views_that_make_no_sense_are_not_opened() {
 
 #[test]
 fn a_slot_is_there_until_its_place_is_needed() {
-    let (inputs, renderer) = open(PICTURE, 3);
+    let (inputs, _renderer) = open(PICTURE, 3);
     let view = size(16, 9);
-    let mut views = views(&renderer, &[view], 1, 2);
+    let mut views = views(&inputs, &[view], 1, 2);
     let levels = [16, 126, 235];
     for (slot, level) in levels.into_iter().enumerate() {
         let plan = cut(&inputs, [level, 128, 128]);
@@ -417,22 +427,25 @@ fn a_slot_is_there_until_its_place_is_needed() {
 
 #[test]
 fn pictures_of_another_card_are_refused() {
-    let (_inputs, renderer) = open(PICTURE, 1);
-    let (others, _other_renderer) = open(PICTURE, 1);
+    let (inputs, _renderer) = open(PICTURE, 1);
+    let (others, _other_renderer) = open(PICTURE, 2);
     let view = size(16, 9);
-    let mut views = views(&renderer, &[view], 1, 1);
+    let mut views = views(&inputs, &[view], 1, 1);
     let scene = scene(view, vec![field(0, 0, view, cut(&others, [16, 128, 128]))]);
     assert!(matches!(
         views.draw(0, &[Some(scene)]),
         Err(Error::OtherCard)
     ));
+    assert!(views.are_of(&inputs) && !views.are_of(&others));
+    let picture = keep(&others, PICTURE, &noise(PICTURE, 1));
+    assert!(others.has(&picture) && !inputs.has(&picture));
 }
 
 #[test]
 fn the_views_live_on_without_the_renderer() {
     let (inputs, renderer) = open(PICTURE, 1);
     let view = size(16, 9);
-    let mut views = views(&renderer, &[view], 1, 1);
+    let mut views = views(&inputs, &[view], 1, 1);
     drop(renderer);
     let scene = scene(view, vec![field(0, 0, view, cut(&inputs, [235, 128, 128]))]);
     drop(inputs);
@@ -441,9 +454,9 @@ fn the_views_live_on_without_the_renderer() {
 
 #[test]
 fn the_card_says_how_long_a_view_took() {
-    let (inputs, renderer) = open(Size::FULL_HD, 1);
+    let (inputs, _renderer) = open(Size::FULL_HD, 1);
     let view = size(640, 360);
-    let mut views = views(&renderer, &[view], 1, 1);
+    let mut views = views(&inputs, &[view], 1, 1);
     let kept = keep(&inputs, Size::FULL_HD, &noise(Size::FULL_HD, 3));
     let whole = field(0, 0, view, Plan::cut(kept));
     let started = std::time::Instant::now();

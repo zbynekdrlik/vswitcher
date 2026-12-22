@@ -17,7 +17,7 @@ const MIX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mix.spv"));
 pub struct Renderer {
     pub(crate) home: Arc<Home>,
     kit: Kit,
-    pub(crate) size: Size,
+    size: Size,
     places: Vec<Place>,
     mix: Pass,
     stamps: Option<vk::QueryPool>,

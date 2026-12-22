@@ -71,7 +71,7 @@ fn main() -> anyhow::Result<()> {
         pictures: args.inputs * 2 * WAITING + 2 * SLOTS,
         slots: SLOTS,
     })?;
-    let views = renderer.views(&ViewsSetup {
+    let views = inputs.views(&ViewsSetup {
         views: vec![MULTIVIEW],
         pictures: args.inputs,
         slots: SLOTS,

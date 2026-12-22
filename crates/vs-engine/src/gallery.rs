@@ -1,0 +1,421 @@
+//! The views: the operator's multiview, the picture for the cameramen and the one for shading.
+
+use std::collections::BTreeMap;
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use tracing::{info, warn};
+use vs_api::{Layout, SourceId, State, ViewId};
+use vs_gpu::{Error, Field, Inputs, Kept, Overlay, Plan, Scene, Size, Views, ViewsSetup};
+use vs_look::{Face, Fill, Painter, Spot, faces, spots};
+
+use crate::mixing::Shelf;
+use crate::program::Shown;
+
+/// The time after a failure before the views are tried again.
+const AGAIN: Duration = Duration::from_secs(1);
+
+/// All that the views of a slot are made of.
+pub struct Moment {
+    pub frame: u64,
+    pub state: Arc<State>,
+    pub program: Plan,
+    pub shown: Vec<Shown>,
+    /// False while the processor makes the program. The views need a card.
+    pub has_card: bool,
+}
+
+/// A finished view.
+#[derive(Debug)]
+pub struct Drawing {
+    /// The frame of the program that it belongs to.
+    pub frame: u64,
+    pub width: u32,
+    pub height: u32,
+    /// Red, green, blue and 255 of every pixel, row by row.
+    pub pixels: Vec<u8>,
+}
+
+/// Draws the views on a thread of its own, so that the program never waits for them.
+pub struct Gallery {
+    /// `None` says that nobody takes a view any more.
+    moments: Option<SyncSender<Option<Moment>>>,
+    /// Whether the thread has something prepared on the card.
+    busy: bool,
+    thread: Option<JoinHandle<()>>,
+    wall: Wall,
+    left_out: u64,
+}
+
+/// Where the finished views are. Clones lead to the same one.
+#[derive(Clone, Default)]
+pub struct Wall(Arc<Shared>);
+
+#[derive(Default)]
+struct Shared {
+    places: Mutex<BTreeMap<ViewId, Place>>,
+    /// Something new is there.
+    fresh: Condvar,
+}
+
+/// A view that somebody takes.
+#[derive(Default)]
+struct Place {
+    takers: usize,
+    newest: Option<Arc<Drawing>>,
+}
+
+/// Somebody who takes a view. It is drawn for as long as there is one.
+pub struct Taker {
+    wall: Wall,
+    view: ViewId,
+    /// The frame it had last.
+    seen: Option<u64>,
+}
+
+impl Gallery {
+    /// `patience` is how long the views of a slot may take before they are prepared again.
+    pub fn start(shelf: Shelf, patience: Duration) -> std::io::Result<Self> {
+        // One moment may wait. Whoever is later than that leaves one out.
+        let (moments, waiting) = sync_channel(1);
+        let wall = Wall::default();
+        let painting = Painting {
+            shelf,
+            patience,
+            wall: wall.clone(),
+            painter: Painter::default(),
+            open: None,
+            not_before: None,
+        };
+        let thread = thread::Builder::new()
+            .name("views".into())
+            .spawn(move || painting.run(&waiting))?;
+        Ok(Self {
+            moments: Some(moments),
+            busy: false,
+            thread: Some(thread),
+            wall,
+            left_out: 0,
+        })
+    }
+
+    pub fn wall(&self) -> &Wall {
+        &self.wall
+    }
+
+    /// Hands over a slot whose program is finished, if anybody takes a view. Never waits.
+    pub fn show(&mut self, moment: impl FnOnce() -> Option<Moment>) {
+        let wanted = !self.wall.wanted().is_empty();
+        if !wanted && !self.busy {
+            return;
+        }
+        let sent = (self.moments.as_ref())
+            .is_some_and(|to| to.try_send(wanted.then(moment).flatten()).is_ok());
+        if sent {
+            self.busy = wanted;
+        } else {
+            self.left_out += u64::from(wanted);
+        }
+    }
+
+    /// The slots since the start whose views were left out, because those before took too long.
+    pub fn left_out(&self) -> u64 {
+        self.left_out
+    }
+}
+
+impl Drop for Gallery {
+    fn drop(&mut self) {
+        self.moments = None;
+        if let Some(thread) = self.thread.take() {
+            // A panic of the thread is already in the log.
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Wall {
+    /// Asks for a view from now on.
+    pub fn take(&self, view: ViewId) -> Taker {
+        self.places().entry(view).or_default().takers += 1;
+        Taker {
+            wall: self.clone(),
+            view,
+            seen: None,
+        }
+    }
+
+    fn wanted(&self) -> Vec<ViewId> {
+        self.places().keys().copied().collect()
+    }
+
+    fn hang(&self, view: ViewId, drawing: Drawing) {
+        if let Some(place) = self.places().get_mut(&view) {
+            place.newest = Some(Arc::new(drawing));
+        }
+        self.0.fresh.notify_all();
+    }
+
+    fn places(&self) -> MutexGuard<'_, BTreeMap<ViewId, Place>> {
+        self.0.places.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Taker {
+    /// The newest drawing that this taker has not had yet. Waits for one at most for `timeout`.
+    pub fn next(&mut self, timeout: Duration) -> Option<Arc<Drawing>> {
+        let fresh = |places: &BTreeMap<ViewId, Place>| {
+            let newest = places.get(&self.view)?.newest.as_ref()?;
+            (self.seen != Some(newest.frame)).then(|| Arc::clone(newest))
+        };
+        let places = self.wall.places();
+        let (places, _) = self
+            .wall
+            .0
+            .fresh
+            .wait_timeout_while(places, timeout, |places| fresh(places).is_none())
+            .unwrap_or_else(PoisonError::into_inner);
+        let drawing = fresh(&places)?;
+        drop(places);
+        self.seen = Some(drawing.frame);
+        Some(drawing)
+    }
+}
+
+impl Drop for Taker {
+    fn drop(&mut self) {
+        let mut places = self.wall.places();
+        if let Some(place) = places.get_mut(&self.view) {
+            place.takers -= 1;
+            if place.takers == 0 {
+                places.remove(&self.view);
+            }
+        }
+    }
+}
+
+/// The thread of the gallery.
+struct Painting {
+    shelf: Shelf,
+    patience: Duration,
+    wall: Wall,
+    painter: Painter,
+    open: Option<Open>,
+    /// After a failure.
+    not_before: Option<Instant>,
+}
+
+/// Views that are prepared on the card.
+struct Open {
+    views: Views,
+    /// What each of them is, in the order in which the card has them.
+    canvases: Vec<Canvas>,
+}
+
+struct Canvas {
+    view: ViewId,
+    size: Size,
+    /// What lies over the pictures, and what it was painted for.
+    over: Option<(Vec<Face>, Arc<Overlay>)>,
+}
+
+impl Painting {
+    fn run(mut self, moments: &Receiver<Option<Moment>>) {
+        while let Ok(moment) = moments.recv() {
+            let Some(moment) = moment else {
+                self.open = None;
+                continue;
+            };
+            let wanted: Vec<_> = (self.wall.wanted().into_iter())
+                .filter_map(|view| Some((view, moment.state.views.get(&view)?)))
+                .collect();
+            if wanted.is_empty() || !moment.has_card {
+                self.open = None;
+                continue;
+            }
+            if self.not_before.is_some_and(|at| Instant::now() < at) {
+                continue;
+            }
+            match self.draw(&moment, &wanted) {
+                Ok(()) => {
+                    if self.not_before.take().is_some() {
+                        info!("the views are drawn again");
+                    }
+                }
+                Err(e) => {
+                    warn!("the views are not drawn: {e}");
+                    self.open = None;
+                    self.not_before = Some(Instant::now() + AGAIN);
+                }
+            }
+        }
+    }
+
+    fn draw(&mut self, moment: &Moment, wanted: &[(ViewId, &Layout)]) -> Result<(), Error> {
+        let inputs = self.shelf.now();
+        let fits = |open: &Open| {
+            let same = |(canvas, (view, layout)): (&Canvas, &(ViewId, &Layout))| {
+                canvas.view == *view && canvas.size == size(layout)
+            };
+            open.views.are_of(&inputs)
+                && open.canvases.len() == wanted.len()
+                && open.canvases.iter().zip(wanted).all(same)
+        };
+        let open = match self.open.take() {
+            Some(open) if fits(&open) => self.open.insert(open),
+            _ => self.open.insert(Open::new(&inputs, moment, wanted)?),
+        };
+
+        let pictures = Pictures::new(moment, &inputs)?;
+        let scenes = open
+            .canvases
+            .iter_mut()
+            .zip(wanted)
+            .map(|(canvas, (_, layout))| {
+                canvas.scene(&spots(layout), moment, &pictures, &self.painter)
+            });
+        let scenes = scenes.collect::<Result<Vec<_>, _>>()?;
+        open.views.draw(moment.frame, &scenes)?;
+        let drawn = open.views.finish(moment.frame, self.patience)?;
+        for (number, canvas) in open.canvases.iter().enumerate() {
+            let Some(pixels) = drawn.view(number) else {
+                continue;
+            };
+            let drawing = Drawing {
+                frame: moment.frame,
+                width: canvas.size.width,
+                height: canvas.size.height,
+                pixels: pixels.to_vec(),
+            };
+            self.wall.hang(canvas.view, drawing);
+        }
+        Ok(())
+    }
+}
+
+impl Open {
+    fn new(inputs: &Inputs, moment: &Moment, wanted: &[(ViewId, &Layout)]) -> Result<Self, Error> {
+        let canvases: Vec<_> = wanted
+            .iter()
+            .map(|(view, layout)| Canvas {
+                view: *view,
+                size: size(layout),
+                over: None,
+            })
+            .collect();
+        let views = inputs.views(&ViewsSetup {
+            views: canvases.iter().map(|canvas| canvas.size).collect(),
+            pictures: moment.shown.len() + BLACK,
+            slots: 1,
+        })?;
+        Ok(Self { views, canvases })
+    }
+}
+
+/// The black pictures of a program that fades between two sources without a picture.
+const BLACK: usize = 2;
+
+impl Canvas {
+    fn scene(
+        &mut self,
+        spots: &[Spot],
+        moment: &Moment,
+        pictures: &Pictures,
+        painter: &Painter,
+    ) -> Result<Option<Scene>, Error> {
+        let faces = faces(spots, &moment.state, |source| pictures.of(source).is_some());
+        let fields = faces
+            .iter()
+            .filter(|face| face.fill == Fill::Picture)
+            .filter_map(|face| {
+                let spot = &face.spot;
+                Some(Field {
+                    x: spot.x,
+                    y: spot.y,
+                    size: Size {
+                        width: spot.width,
+                        height: spot.height,
+                    },
+                    plan: pictures.of(spot.source.as_ref()?)?,
+                })
+            })
+            .collect();
+        let over = match self.over.take() {
+            Some((painted, over)) if painted == faces => over,
+            _ => {
+                let Size { width, height } = self.size;
+                let pixels = painter.paint(width, height, &faces);
+                Arc::new(Overlay::new(self.size, pixels)?)
+            }
+        };
+        self.over = Some((faces, Arc::clone(&over)));
+        Ok(Some(Scene { fields, over }))
+    }
+}
+
+/// The pictures of a slot by the ids that a field can have.
+struct Pictures<'a> {
+    state: &'a State,
+    program: Plan,
+    cameras: Vec<(&'a SourceId, Kept)>,
+}
+
+impl<'a> Pictures<'a> {
+    /// A camera that is off keeps its last picture, which can be from a card that was open before. Such a
+    /// picture is taken over to this one.
+    fn new(moment: &'a Moment, inputs: &Inputs) -> Result<Self, Error> {
+        let here = |picture: &Kept| {
+            if inputs.has(picture) {
+                Ok(picture.clone())
+            } else {
+                inputs.keep(&picture.picture())
+            }
+        };
+        let Plan { picture, fade } = &moment.program;
+        let fade = match fade {
+            Some((second, share)) => Some((here(second)?, *share)),
+            None => None,
+        };
+        let program = Plan {
+            picture: here(picture)?,
+            fade,
+        };
+        let with_picture = |shown: &'a Shown| {
+            let picture = shown.picture.as_ref()?;
+            Some(here(picture).map(|picture| (&shown.camera, picture)))
+        };
+        let cameras = moment.shown.iter().filter_map(with_picture);
+        Ok(Self {
+            state: &moment.state,
+            program,
+            cameras: cameras.collect::<Result<_, _>>()?,
+        })
+    }
+
+    /// `None` when the source has no picture.
+    fn of(&self, source: &SourceId) -> Option<Plan> {
+        match source.as_str() {
+            "program" => Some(self.program.clone()),
+            "preview" => self.camera(&self.state.preview),
+            "grading" if self.state.grading.source.as_str() == "program" => {
+                Some(self.program.clone())
+            }
+            "grading" => self.camera(&self.state.grading.source),
+            _ => self.camera(source),
+        }
+    }
+
+    fn camera(&self, id: &SourceId) -> Option<Plan> {
+        let found = self.cameras.iter().find(|(camera, _)| *camera == id);
+        found.map(|(_, picture)| Plan::cut(picture.clone()))
+    }
+}
+
+fn size(layout: &Layout) -> Size {
+    Size {
+        width: layout.width,
+        height: layout.height,
+    }
+}

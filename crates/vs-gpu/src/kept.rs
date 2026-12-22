@@ -107,9 +107,17 @@ impl Inputs {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn home(&self) -> Option<&Arc<Home>> {
         self.places.home.as_ref()
+    }
+
+    pub(crate) fn size(&self) -> Size {
+        self.places.size
+    }
+
+    /// Whether the picture was kept here, and not for a card that was open before.
+    pub fn has(&self, picture: &Kept) -> bool {
+        Arc::ptr_eq(&self.places, &picture.0.places)
     }
 
     /// Copies a picture into a free place.
