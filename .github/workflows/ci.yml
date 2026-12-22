@@ -45,11 +45,11 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
-      - name: What JPEG XS is built with; Vulkan on the processor and a screen without a monitor for the tests
+      - name: What JPEG XS is built with, what the window needs, Vulkan on the processor and a screen without a monitor
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends nasm libvulkan1 mesa-vulkan-drivers xvfb
+          sudo apt-get install --yes --no-install-recommends nasm libvulkan1 mesa-vulkan-drivers xvfb libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
@@ -71,11 +71,11 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-llvm-cov,cargo-nextest
-      - name: What JPEG XS is built with; Vulkan on the processor and a screen without a monitor for the tests
+      - name: What JPEG XS is built with, what the window needs, Vulkan on the processor and a screen without a monitor
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends nasm libvulkan1 mesa-vulkan-drivers xvfb
+          sudo apt-get install --yes --no-install-recommends nasm libvulkan1 mesa-vulkan-drivers xvfb libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
       - name: Coverage
         run: cargo llvm-cov nextest --locked --workspace --fail-under-lines ${{ vars.COVERAGE_THRESHOLD || '95' }}
 
@@ -111,11 +111,11 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-mutants,cargo-nextest
-      - name: What JPEG XS is built with; Vulkan on the processor and a screen without a monitor for the tests
+      - name: What JPEG XS is built with, what the window needs, Vulkan on the processor and a screen without a monitor
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends nasm libvulkan1 mesa-vulkan-drivers xvfb
+          sudo apt-get install --yes --no-install-recommends nasm libvulkan1 mesa-vulkan-drivers xvfb libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
       - name: Mutants in the diff
         run: |
           set -euo pipefail
