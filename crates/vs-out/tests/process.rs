@@ -32,7 +32,8 @@ struct Desktop {
 impl Desktop {
     fn new() -> Self {
         let mut server = Command::new("Xvfb")
-            .args(["-displayfd", "1", "-nolisten", "tcp"])
+            // Without the last it starts anew whenever nobody is connected, and turns others away meanwhile.
+            .args(["-displayfd", "1", "-nolisten", "tcp", "-noreset"])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()

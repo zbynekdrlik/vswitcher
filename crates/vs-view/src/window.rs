@@ -7,6 +7,7 @@ use card_share::ShareName;
 use jiff::ZonedDateTime;
 use tracing::{info, warn};
 use vs_api::{Command, State, ViewId};
+use vs_feed::Ages;
 use vs_look::{Face, Fill, Spot, faces, paint, spots};
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -16,7 +17,6 @@ use winit::keyboard::PhysicalKey;
 use winit::monitor::MonitorHandle;
 use winit::window::{Fullscreen, Window, WindowId};
 
-use crate::ages::Ages;
 use crate::feed::Feed;
 use crate::frame::Frame;
 use crate::glass::{Glass, Sheet};
@@ -162,7 +162,7 @@ impl App {
         Ok(Open {
             window,
             feed,
-            ages: Ages::default(),
+            ages: Ages::new("the multiview"),
             glass,
             view: None,
             bar: None,

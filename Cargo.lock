@@ -3174,6 +3174,7 @@ dependencies = [
  "vs-core",
  "vs-desk",
  "vs-engine",
+ "vs-feed",
  "vs-gpu",
  "vs-look",
  "vs-server",

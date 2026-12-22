@@ -7,30 +7,24 @@
 
 use std::io;
 use std::iter::{empty, once};
-use std::mem::{forget, take};
+use std::mem::take;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, ensure};
+use anyhow::Context;
+use card_share::ShareName;
 use card_share::vulkan::ash::vk::{self, Handle};
-use card_share::vulkan::{CardDevice, CardPictures, REQUIRED_EXTENSIONS};
-use card_share::{Event, Picture, PixelFormat, Reconnecting, ShareName};
-use tracing::{info, warn};
+use card_share::vulkan::{CardDevice, REQUIRED_EXTENSIONS};
+use vs_feed::{Follower, OLD, Offered, Turn};
 use wgpu::hal::api::Vulkan;
 use wgpu::hal::vulkan::CreateDeviceCallbackArgs;
 
-/// The time between two attempts to find the engine.
-const AGAIN: Duration = Duration::from_millis(500);
 /// How long one wait for a picture is. The end of the window waits for it.
 const TURN: Duration = Duration::from_millis(100);
-/// How long the engine's card may still work on a picture it has announced.
-const UNFINISHED: Duration = Duration::from_millis(50);
 /// How long the copy of a picture may take.
 const COPY: Duration = Duration::from_secs(1);
-/// A picture that is older is not shown any more: whoever looks at it must not believe that it is live.
-const OLD: Duration = Duration::from_secs(1);
 
 /// An open graphics card.
 #[derive(Clone)]
@@ -173,17 +167,15 @@ impl Feed {
         name: ShareName,
         news: impl Fn() -> bool + Send + 'static,
     ) -> io::Result<Self> {
+        let sharing = card.sharing.clone();
+        let sharing = sharing.ok_or_else(|| io::Error::other("the card cannot share pictures"))?;
         let newest = Arc::default();
         let stop = Arc::new(AtomicBool::new(false));
         let following = Following {
-            pictures: None,
-            connection: Reconnecting::new(name.clone(), AGAIN),
-            name: name.as_str().to_owned(),
-            last: 0,
-            came: Instant::now(),
-            trouble: String::new(),
+            follower: Follower::new(name),
             shots: Vec::new(),
             newest: Arc::clone(&newest),
+            sharing,
             card,
         };
         let thread = thread::Builder::new().name("feed".into()).spawn({
@@ -223,192 +215,132 @@ impl Drop for Feed {
 /// The thread of a feed.
 struct Following {
     // The device must live longer than what was opened on it, so the card is the last one here.
-    pictures: Option<CardPictures>,
-    connection: Reconnecting,
-    name: String,
-    /// The number of the last picture of this connection.
-    last: u64,
-    /// When it came.
-    came: Instant,
-    /// Why there is no connection, as it was said last.
-    trouble: String,
+    follower: Follower,
     /// Those that nobody looks at any more are used again.
     shots: Vec<Arc<Shot>>,
     newest: Arc<Mutex<Option<Arc<Shot>>>>,
+    sharing: Sharing,
     card: Card,
 }
 
 impl Following {
     fn run(mut self, stop: &AtomicBool, news: impl Fn() -> bool) {
         while !stop.load(Ordering::Relaxed) {
-            let is_new = match self.next() {
-                Ok(Some(shot)) => {
-                    *held(&self.newest) = Some(shot);
-                    true
-                }
-                Ok(None) => self.came.elapsed() > OLD && self.hide(),
-                Err(why) => {
-                    self.give_up(&why);
-                    self.hide()
-                }
-            };
-            if is_new && !news() {
+            if self.turn() && !news() {
                 return;
             }
         }
     }
 
-    /// Waits a moment for a new picture and copies it.
-    fn next(&mut self) -> anyhow::Result<Option<Arc<Shot>>> {
-        match self.connection.wait(TURN) {
-            Event::Connected => self.open()?,
-            Event::Fresh | Event::Quiet => {}
-            Event::Down(why) => return Err(why.into()),
-        }
-        let (Some(share), Some(pictures)) = (self.connection.reader(), &self.pictures) else {
-            return Ok(None);
-        };
-        let newest = pictures.newest_finished(share, UNFINISHED)?;
-        let Some(picture) = newest.filter(|picture| picture.number > self.last) else {
-            return Ok(None);
-        };
-        let (width, height) = (share.spec().width, share.spec().height);
-        self.last = picture.number;
-
-        let texture = self.free(width, height);
-        if let Err(why) = self.copy(&picture, &texture) {
-            // The card may still read there, so the memory must stay for ever.
-            forget(self.pictures.take());
-            return Err(why);
-        }
-        // The engine never waits: it may have drawn over the picture before the copy was done.
-        let is_whole = (self.connection.reader()).is_some_and(|share| share.still_valid(&picture));
-        if !is_whole {
-            return Ok(None);
-        }
-        self.came = Instant::now();
-        let shot = Arc::new(Shot {
-            texture,
-            grid_ns: picture.grid_ns,
-            came: self.came,
+    /// Waits a moment for a new picture. `true` when there is something else to show than before.
+    fn turn(&mut self) -> bool {
+        let (shots, card, sharing) = (&mut self.shots, &self.card, &self.sharing);
+        let turn = self.follower.turn(&sharing.card, TURN, |offered| {
+            let texture = free(shots, card, offered.width, offered.height);
+            copy(card, sharing.family, offered, &texture)?;
+            Ok((texture, offered.picture.grid_ns))
         });
-        self.shots.push(Arc::clone(&shot));
-        Ok(Some(shot))
-    }
-
-    fn open(&mut self) -> anyhow::Result<()> {
-        self.last = 0;
-        self.pictures = None;
-        let sharing = (self.card.sharing.as_ref()).context("the card cannot share pictures")?;
-        let share = self.connection.reader_mut().context("not connected")?;
-        ensure!(
-            share.spec().format == PixelFormat::Rgba,
-            "it is no picture for a screen"
-        );
-        self.pictures = Some(CardPictures::open(&sharing.card, share)?);
-        self.trouble.clear();
-        info!("{} is shown", self.name);
-        Ok(())
-    }
-
-    fn give_up(&mut self, why: &anyhow::Error) {
-        self.pictures = None;
-        self.connection.connect_again();
-        let why = format!("{why:#}");
-        if self.trouble != why {
-            warn!("{} is not shown: {why}", self.name);
-            self.trouble = why;
-        }
-    }
-
-    /// `true` when something was shown until now.
-    fn hide(&mut self) -> bool {
-        held(&self.newest).take().is_some()
-    }
-
-    /// A picture of this size that nobody looks at.
-    fn free(&mut self, width: u32, height: u32) -> wgpu::Texture {
-        let mut free = None;
-        for shot in take(&mut self.shots) {
-            // Only this thread gives them out, so one that nobody else has stays so.
-            match Arc::try_unwrap(shot) {
-                Ok(shot) if (shot.texture.width(), shot.texture.height()) == (width, height) => {
-                    free = Some(shot.texture);
-                }
-                Ok(_) => {}
-                Err(shot) => self.shots.push(shot),
+        match turn {
+            Turn::New((texture, grid_ns)) => {
+                let shot = Arc::new(Shot {
+                    texture,
+                    grid_ns,
+                    came: Instant::now(),
+                });
+                self.shots.push(Arc::clone(&shot));
+                *held(&self.newest) = Some(shot);
+                true
             }
+            Turn::Same => false,
+            Turn::Gone => held(&self.newest).take().is_some(),
         }
-        free.unwrap_or_else(|| self.card.texture(width, height))
     }
+}
 
-    /// Copies a picture of the engine and waits until that is done.
-    fn copy(&self, picture: &Picture, to: &wgpu::Texture) -> anyhow::Result<()> {
-        let sharing = (self.card.sharing.as_ref()).context("the card cannot share pictures")?;
-        let pictures = self.pictures.as_ref().context("not connected")?;
-        let from = pictures.planes(picture);
-        let from = from.first().context("the picture is gone")?;
-        let extent = vk::Extent3D {
-            width: to.width(),
-            height: to.height(),
-            depth: 1,
-        };
-        let layers = vk::ImageSubresourceLayers {
-            aspect_mask: vk::ImageAspectFlags::COLOR,
-            mip_level: 0,
-            base_array_layer: 0,
-            layer_count: 1,
-        };
-        let whole = vk::ImageCopy::default()
-            .src_subresource(layers)
-            .dst_subresource(layers)
-            .extent(extent);
-
-        // `wgpu` wants its own commands and foreign ones apart.
-        let mut before = self.card.device.create_command_encoder(&Default::default());
-        let mut work = self.card.device.create_command_encoder(&Default::default());
-        before.transition_resources(
-            empty(),
-            once(wgpu::TextureTransition {
-                texture: to,
-                selector: None,
-                state: wgpu::TextureUses::COPY_DST,
-            }),
-        );
-        // SAFETY: the images and the commands are of this device and outside of a pass. The engine's image has
-        // the size of its share, which `to` has too, and is `GENERAL`; `to` is ready to be copied to since the
-        // transition above, which the card does first, and `wgpu` knows it. The pictures stay until the copy is done, `next` sees to that.
-        unsafe {
-            let to = to.as_hal::<Vulkan>().context("not a Vulkan picture")?;
-            let device = (self.card.device.as_hal::<Vulkan>()).context("not a Vulkan card")?;
-            work.as_hal_mut::<Vulkan, _, _>(|commands| {
-                let commands = commands.context("not a Vulkan card")?.raw_handle();
-                pictures.record_acquire(
-                    commands,
-                    picture,
-                    sharing.family,
-                    vk::PipelineStageFlags::TRANSFER,
-                    vk::AccessFlags::TRANSFER_READ,
-                );
-                device.raw_device().cmd_copy_image(
-                    commands,
-                    from.image,
-                    vk::ImageLayout::GENERAL,
-                    to.raw_handle(),
-                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                    &[whole],
-                );
-                anyhow::Ok(())
-            })?;
+/// A picture of this size that nobody looks at.
+fn free(shots: &mut Vec<Arc<Shot>>, card: &Card, width: u32, height: u32) -> wgpu::Texture {
+    let mut free = None;
+    for shot in take(shots) {
+        // Only this thread gives them out, so one that nobody else has stays so.
+        match Arc::try_unwrap(shot) {
+            Ok(shot) if (shot.texture.width(), shot.texture.height()) == (width, height) => {
+                free = Some(shot.texture);
+            }
+            Ok(_) => {}
+            Err(shot) => shots.push(shot),
         }
-        let submission = self.card.queue.submit([before.finish(), work.finish()]);
-        let done = self.card.device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission.context("the card is lost")?),
-            timeout: Some(COPY),
-        });
-        done.context("the card did not copy the picture")?;
-        Ok(())
     }
+    free.unwrap_or_else(|| card.texture(width, height))
+}
+
+/// Copies a picture of the engine and waits until that is done.
+fn copy(card: &Card, family: u32, offered: &Offered<'_>, to: &wgpu::Texture) -> anyhow::Result<()> {
+    let Offered {
+        pictures, picture, ..
+    } = offered;
+    let from = pictures.planes(picture);
+    let from = from.first().context("the picture is gone")?;
+    let extent = vk::Extent3D {
+        width: to.width(),
+        height: to.height(),
+        depth: 1,
+    };
+    let layers = vk::ImageSubresourceLayers {
+        aspect_mask: vk::ImageAspectFlags::COLOR,
+        mip_level: 0,
+        base_array_layer: 0,
+        layer_count: 1,
+    };
+    let whole = vk::ImageCopy::default()
+        .src_subresource(layers)
+        .dst_subresource(layers)
+        .extent(extent);
+
+    // `wgpu` wants its own commands and foreign ones apart.
+    let mut before = card.device.create_command_encoder(&Default::default());
+    let mut work = card.device.create_command_encoder(&Default::default());
+    before.transition_resources(
+        empty(),
+        once(wgpu::TextureTransition {
+            texture: to,
+            selector: None,
+            state: wgpu::TextureUses::COPY_DST,
+        }),
+    );
+    // SAFETY: the images and the commands are of this device and outside of a pass. The engine's image has
+    // the size of its share, which `to` has too, and is `GENERAL`; `to` is ready to be copied to since the
+    // transition above, which the card does first, and `wgpu` knows it. The follower
+    // keeps the pictures until the copy is done.
+    unsafe {
+        let to = to.as_hal::<Vulkan>().context("not a Vulkan picture")?;
+        let device = (card.device.as_hal::<Vulkan>()).context("not a Vulkan card")?;
+        work.as_hal_mut::<Vulkan, _, _>(|commands| {
+            let commands = commands.context("not a Vulkan card")?.raw_handle();
+            pictures.record_acquire(
+                commands,
+                picture,
+                family,
+                vk::PipelineStageFlags::TRANSFER,
+                vk::AccessFlags::TRANSFER_READ,
+            );
+            device.raw_device().cmd_copy_image(
+                commands,
+                from.image,
+                vk::ImageLayout::GENERAL,
+                to.raw_handle(),
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                &[whole],
+            );
+            anyhow::Ok(())
+        })?;
+    }
+    let submission = card.queue.submit([before.finish(), work.finish()]);
+    let done = card.device.poll(wgpu::PollType::Wait {
+        submission_index: Some(submission.context("the card is lost")?),
+        timeout: Some(COPY),
+    });
+    done.context("the card did not copy the picture")?;
+    Ok(())
 }
 
 fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {

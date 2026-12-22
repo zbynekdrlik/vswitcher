@@ -3,7 +3,6 @@
 //! It is a client of API v1 like any other ([`Remote`]). [`Hand`] makes commands from clicks and keys,
 //! [`Bar`] says what the control bar shows, and [`run`] puts them together in a window.
 
-mod ages;
 mod bar;
 mod feed;
 mod frame;

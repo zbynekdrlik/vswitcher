@@ -1,0 +1,22 @@
+# A picture of vswitcher on a connector of the graphics card, outside of the desktop (vswitcher#4). A user
+# service, one for each connector, with the connector's name from `xrandr`:
+#   cp systemd/vswitcher-output@.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now vswitcher-output@HDMI-1
+# What it shows is chosen in vswitcher, which has to know the connector (`--output HDMI-1=program`).
+[Unit]
+Description=vswitcher: the screen on %i
+
+[Service]
+Type=notify
+Environment=DISPLAY=:0
+# For example OPTIONS=--mode 1920x1080@30 when the screen needs another mode than its own.
+EnvironmentFile=-%h/.config/vswitcher/output-%i.env
+ExecStart=%h/.local/bin/vswitcher-output %i $OPTIONS
+# The graphics driver can swallow the process when a cable is pulled.
+WatchdogSec=10
+TimeoutStopSec=5
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target
