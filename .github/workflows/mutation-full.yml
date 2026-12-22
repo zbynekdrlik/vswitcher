@@ -1,0 +1,39 @@
+name: Mutation testing of everything
+
+# Only the owner starts it (/mutation-sweep). It takes long, so nothing starts it by itself.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sweep:
+    name: Shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants,cargo-nextest
+      # 0 = all caught, 2 = some survived, 3 = some timed out: all three are a result to read, not a
+      # failure of the sweep. Any other code means that the tool could not work.
+      - name: Sweep
+        run: |
+          set -euo pipefail
+          code=0
+          cargo mutants --shard ${{ matrix.shard }}/8 --baseline=skip --timeout 60 \
+            --test-tool=nextest --jobs 2 -- --all-targets || code=$?
+          case "$code" in 0|2|3) ;; *) exit "$code" ;; esac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mutants-${{ matrix.shard }}
+          path: mutants.out/
+          if-no-files-found: error

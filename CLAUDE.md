@@ -2,6 +2,30 @@
 
 Our own vision mixer. It replaces OBS on the strih, the box that cuts the cameras (owner, 22.12.2026, zbynekdrlik/airuleset#1508). Until the takeover the `obs` project keeps the strih running.
 
+## The code
+
+A Rust workspace, version in the root `Cargo.toml` (`dev` must be above `main`).
+
+| Crate | What |
+|---|---|
+| `vs-api` | The types of the API: state, commands, messages. The JSON is a promise to other projects; v1 only grows |
+| `vs-core` | The mixing logic: `Mixer` takes commands and frame numbers. No clock, network or pictures |
+| `vs-server` | HTTP, WebSocket and their description, on port 8780. Reaches the mixer only through `Link` |
+| `vs-sim` | `vswitcher-sim`: the server and the logic with pretended cameras |
+
+- The approved design is one text: https://github.com/zbynekdrlik/vswitcher/issues/1#issuecomment-7948240179. The API's ideas: `docs/API.md`.
+- Check: `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`, `cargo nextest run`, `cargo deny check`, `python3 -m unittest discover -s scripts`.
+- An example in `docs/API.md` is sent to a real server by a test, so change it together with the code.
+- The simulator runs on dev1 as the user service `vswitcher-sim` (`systemd/`), at `http://10.77.9.195:8780`. After a change of the API or the logic: `cargo build --release -p vs-sim`, copy it to `~/.local/bin`, restart the service.
+
+Technologies outside the house stack, approved by the owner on 22.12.2026:
+
+<!-- airuleset:stack-exception Vulkan through ash — https://github.com/zbynekdrlik/vswitcher/issues/1#issuecomment-7947449095 -->
+<!-- airuleset:stack-exception wgpu with winit — https://github.com/zbynekdrlik/vswitcher/issues/1#issuecomment-7947449095 -->
+<!-- airuleset:stack-exception CEF — https://github.com/zbynekdrlik/vswitcher/issues/1#issuecomment-7947449095 -->
+
+Vulkan (`ash`) mixes the pictures in the engine, `wgpu` with `winit` draws the operator's screen, CEF renders the web pages that go on air.
+
 ## Where the current state is described
 
 - What the strih's OBS does today: `docs/HANDOVER.md` and `.claude/rules/` in zbynekdrlik/obs, and its open tickets.

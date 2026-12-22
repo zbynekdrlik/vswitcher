@@ -1,0 +1,13 @@
+# The simulator on dev1, for the owner's Companion module (vswitcher#2). A user service:
+#   cp systemd/vswitcher-sim.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now vswitcher-sim
+[Unit]
+Description=vswitcher simulator: the real API and mixing logic without pictures
+
+[Service]
+ExecStart=%h/.local/bin/vswitcher-sim --listen 0.0.0.0:8780 --store %h/.local/state/vswitcher-sim/mixer.json
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target
