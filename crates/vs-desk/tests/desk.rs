@@ -112,6 +112,9 @@ fn everybody_hears_what_changed() {
     let failed = watch.changes.try_recv().unwrap();
     assert_eq!(failed.set["alerts"][0]["code"], "card_failed");
     assert_eq!(desk.switcher().state().alerts.len(), 2);
+    desk.set_program_not_sent(true);
+    let nowhere = watch.changes.try_recv().unwrap();
+    assert_eq!(nowhere.set["alerts"][0]["code"], "program_not_sent");
 }
 
 #[test]

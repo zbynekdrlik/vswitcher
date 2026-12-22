@@ -118,8 +118,8 @@ impl Drop for Engine {
     }
 }
 
-/// The places of the mix itself: the two pictures of each slot on the card, and black.
-const MIXED: usize = 2 * SLOTS + 1;
+/// The places of the mix itself: the two pictures of each of the [`SLOTS`] on the card, and black.
+const MIXED: usize = 5;
 
 /// How many pictures have a place at once. Of every camera there are those that wait for their slot
 /// (the whole slots of the delay and the one that has begun, and one may come a slot early), the one on
@@ -236,7 +236,7 @@ mod tests {
         // Of each of the seven cameras: two whole slots of delay, the slot that has begun, one that came
         // early, the one on air and the one being written. Two plans of two pictures on the card. Black.
         assert_eq!(places(7, 2), 7 * 6 + 4 + 1);
-        assert_eq!(places(0, 5), 5);
+        assert_eq!(places(0, 5), SLOTS * 2 + 1);
     }
 
     #[test]

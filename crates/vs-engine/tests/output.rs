@@ -2,6 +2,7 @@
 
 mod common;
 
+use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
@@ -63,7 +64,7 @@ fn every_picture_is_taken_dropped_or_has_no_link() {
 #[test]
 fn a_link_that_takes_nothing_is_told_and_started_anew() {
     let target = free_port();
-    let _viewer = JxsReceiver::bind(ReceiverConfig::new(target)).unwrap();
+    let mut viewer = JxsReceiver::bind(ReceiverConfig::new(target)).unwrap();
     let mut output = Output::start(link(target, 100), grid(), SIZE).unwrap();
     let bytes = vec![128; SIZE.bytes()];
     let picture = SIZE.split(&bytes).unwrap();
@@ -72,18 +73,20 @@ fn a_link_that_takes_nothing_is_told_and_started_anew() {
         ..SIZE
     };
     let wrong = half.split(&bytes[..half.bytes()]).unwrap();
-    let mut slot = grid().slot_at(Ticks::now());
-    let mut send_until_taken = |output: &mut Output| {
-        let taken = output.sent().taken;
+    // Every link sends from a port of its own.
+    let mut other_link_than = |old: Option<SocketAddr>, output: &mut Output| {
+        let mut ticks = Ticks::new(grid());
         let end = Instant::now() + LONG;
-        while output.sent().taken == taken {
+        while viewer.sender().is_none() || viewer.sender() == old {
             assert!(Instant::now() < end, "{:?}", output.sent());
-            slot = slot.next();
-            output.send(slot, &picture);
+            output.send(ticks.wait().slot, &picture);
+            viewer.poll(Duration::ZERO).unwrap();
         }
+        viewer.sender()
     };
-    send_until_taken(&mut output);
-    let before = output.sent();
+    let first = other_link_than(None, &mut output);
+    assert!(!output.is_lost());
+    let before = output.sent().dropped;
     // Three seconds, in which no picture is taken.
     for _ in 0..89 {
         output.send(Slot(1), &wrong);
@@ -91,13 +94,10 @@ fn a_link_that_takes_nothing_is_told_and_started_anew() {
     assert!(!output.is_lost());
     output.send(Slot(1), &wrong);
     assert!(output.is_lost());
-    let now = output.sent();
-    assert_eq!((now.dropped, now.no_link), (90, before.no_link));
+    assert_eq!(output.sent().dropped, before + 90);
 
-    // The next pictures wait for the new link.
-    send_until_taken(&mut output);
+    other_link_than(first, &mut output);
     assert!(!output.is_lost());
-    assert!(output.sent().no_link > before.no_link, "it is the old link");
 }
 
 #[test]

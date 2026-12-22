@@ -349,17 +349,3 @@ fn letting_go_gives_everything_back() {
     assert!(now.1 <= threads, "{now:?}, before {threads} threads");
     assert_eq!(now.2, files);
 }
-
-#[test]
-fn the_places_know_who_is_the_last() {
-    let inputs = Inputs::without_card(SMALL, 2).unwrap();
-    assert!(inputs.is_last());
-    let kept = keep(&inputs, SMALL, &noise(SMALL, 1));
-    assert!(!inputs.is_last(), "a picture is there");
-    drop(kept);
-    assert!(inputs.is_last());
-    let other = inputs.clone();
-    assert!(!inputs.is_last());
-    drop(other);
-    assert!(inputs.is_last());
-}

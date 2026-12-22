@@ -55,13 +55,22 @@ fn the_log_says_how_the_cameras_and_the_program_do() {
     let engine = Engine::start(config(&ports, free_port(), Choice::Software)).unwrap();
     let senders = [sender(ports[0], 1), sender(ports[1], 2)];
     let mut ticks = Ticks::new(grid());
-    let end = Instant::now() + Duration::from_secs(20);
+    let start = Instant::now();
+    let end = start + Duration::from_secs(20);
+    // First longer than a receiver may be of no use, then a break that is too short for a new one.
+    let pause = start + Duration::from_secs(3);
+    let goes_on = pause + Duration::from_millis(300);
     let ready = "cam1: Ok, ready after ";
     let wrong = "cam2: a picture of 128x64 does not fit the mix";
-    while log.lines_with(ready).len() < 2 || log.lines_with(wrong).is_empty() {
+    while Instant::now() < goes_on
+        || log.lines_with(ready).len() < 2
+        || log.lines_with(wrong).is_empty()
+    {
         assert!(Instant::now() < end, "{:#?}", log.lines_with("cam"));
         let slot = ticks.wait().slot;
-        send(&senders[0], slot, 128);
+        if !(pause..goes_on).contains(&Instant::now()) {
+            send(&senders[0], slot, 128);
+        }
         send_sized(&senders[1], slot, 128, 128, 64);
     }
     assert_eq!(log.lines_with(wrong).len(), 1, "it is told once");
@@ -69,6 +78,7 @@ fn the_log_says_how_the_cameras_and_the_program_do() {
     assert_eq!(log.lines_with("cam1: Ok, was Off").len(), 1);
     assert!(log.lines_with("cam2: Off, was").is_empty());
     assert!(log.lines_with("cam1: no free place").is_empty());
+    assert!(log.lines_with("starts anew").is_empty());
     let program = log.lines_with("program: ").pop().unwrap();
     assert!(program.contains(" 0 made by the processor"), "{program}");
 

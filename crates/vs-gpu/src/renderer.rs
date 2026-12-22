@@ -581,6 +581,21 @@ mod tests {
     }
 
     #[test]
+    fn the_card_is_closed_by_the_one_who_waits() {
+        let (inputs, renderer) = opened(1, 1);
+        renderer.close();
+        let home = Arc::downgrade(inputs.home().unwrap());
+        let kept = grey(&inputs, 1).unwrap();
+        let every = Duration::from_millis(5);
+        let closing = thread::spawn(move || inputs.close_when_last(every));
+        thread::sleep(20 * every);
+        assert!(!closing.is_finished(), "a picture is still in use");
+        drop(kept);
+        closing.join().unwrap();
+        assert_eq!(home.strong_count(), 0);
+    }
+
+    #[test]
     fn closing_waits_for_the_last_work() {
         let (_inputs, renderer) = opened(1, 1);
         let gate = Gate::close(&renderer);

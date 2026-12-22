@@ -163,11 +163,7 @@ impl Mixing {
                 // Whoever has the last picture of the old card closes it, which takes a while. A camera that
                 // is off keeps one, so this thread stays until it is the last and not the program's.
                 let again = self.again;
-                thread::spawn(move || {
-                    while !old.is_last() {
-                        thread::sleep(again);
-                    }
-                });
+                thread::spawn(move || old.close_when_last(again));
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {

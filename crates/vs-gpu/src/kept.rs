@@ -1,5 +1,7 @@
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Duration;
 
 use ash::vk;
 
@@ -88,10 +90,13 @@ impl Inputs {
         }
     }
 
-    /// Whether nobody else has these places any more, or a picture in them. The one who asks can then drop
-    /// them, and with them closes the card, at a time that suits it.
-    pub fn is_last(&self) -> bool {
-        Arc::strong_count(&self.places) == 1
+    /// Closes the places, and with them the card, when nobody else has a picture in them any more. Whoever
+    /// drops the last one closes the card, which takes a while, so a thread with time should wait here.
+    /// It looks again and again after `every`.
+    pub fn close_when_last(self, every: Duration) {
+        while Arc::strong_count(&self.places) > 1 {
+            thread::sleep(every);
+        }
     }
 
     #[cfg(test)]
