@@ -1,6 +1,6 @@
 # vswitcher API v1
 
-For everything that controls or reads vswitcher: the Companion module (made by the owner), tally, shading, autofocus, dcontroller, presenter, the release test. Nothing in it comes from obs-websocket.
+For everything that controls or reads vswitcher: the Companion module (`vswitcher-simple` in zbynekdrlik/companion-updater), tally, shading, autofocus, dcontroller, presenter, the release test. Nothing in it comes from obs-websocket.
 
 The exact description is made from the code and served by vswitcher itself: a page to read at `/api/v1/docs`, OpenAPI at `/api/v1/openapi.json`, and JSON Schema of the WebSocket messages at `/api/v1/messages.json`. This file explains the ideas. A test (`crates/vs-server/tests/documentation.rs`) sends the requests below to a real server and reads the other examples with its types, so they are true.
 
