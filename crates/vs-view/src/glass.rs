@@ -155,9 +155,10 @@ impl Glass {
     /// Shows the pictures at their places, on black. `false` means that the window could not be drawn on now,
     /// and it should be tried again.
     pub(crate) fn draw(&mut self, sheets: &[(&Sheet, Rect)]) -> anyhow::Result<bool> {
-        let shown = match self.surface.get_current_texture() {
-            CurrentSurfaceTexture::Success(shown) => shown,
-            CurrentSurfaceTexture::Suboptimal(_) | CurrentSurfaceTexture::Outdated => {
+        let (shown, fits) = match self.surface.get_current_texture() {
+            CurrentSurfaceTexture::Success(shown) => (shown, true),
+            CurrentSurfaceTexture::Suboptimal(shown) => (shown, false),
+            CurrentSurfaceTexture::Outdated => {
                 self.surface.configure(&self.card.device, &self.config);
                 return Ok(false);
             }
@@ -191,6 +192,10 @@ impl Glass {
         drop(pass);
         self.card.queue.submit([work.finish()]);
         self.card.queue.present(shown);
+        if !fits {
+            // Only now: it would take the picture away.
+            self.surface.configure(&self.card.device, &self.config);
+        }
         Ok(true)
     }
 }

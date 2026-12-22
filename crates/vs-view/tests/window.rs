@@ -216,6 +216,7 @@ fn middle(place: Rect) -> (u32, u32) {
 fn button(state: &State, action: Action) -> (u32, u32) {
     let shown = Shown {
         state: Some(state),
+        has_view: false,
         is_choosing: false,
         notice: None,
         now: &ZonedDateTime::now(),
@@ -327,6 +328,8 @@ fn only_keys_that_are_pressed_for_it_do_something() {
     let strih = Strih::start("127.0.0.1:0");
     let screen = Screen::new();
     let (program, window) = screen.open(&strih.address);
+    let Rect { x, y, height, .. } = field(&strih.state(), "cam1");
+    screen.see("a camera on air", x + 1, y + height / 2, colour::PROGRAM);
     let preview = |camera: u8, name: &str| {
         screen.key(DIGIT_1 + camera - 1);
         until(&format!("{name} in preview"), || {
@@ -432,6 +435,8 @@ fn it_says_for_a_while_what_went_wrong() {
         let state = strih.state();
         let shown = Shown {
             state: Some(&state),
+            // The strih of the tests has no pictures.
+            has_view: false,
             is_choosing: false,
             notice,
             now: &now,
@@ -465,6 +470,7 @@ fn its_clock_goes_on_by_itself() {
             let then = &now - jiff::SignedDuration::from_secs(ago);
             let shown = Shown {
                 state: Some(&state),
+                has_view: false,
                 is_choosing: false,
                 notice: None,
                 now: &then,

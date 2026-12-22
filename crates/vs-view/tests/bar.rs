@@ -1,7 +1,7 @@
 //! What the control bar says, and that nothing on it overlaps.
 
 use jiff::ZonedDateTime;
-use vs_api::{Alert, AlertCode, CgLayer, CgPhase, State, TransitionKind};
+use vs_api::{Alert, AlertCode, CgLayer, CgPhase, Fades, State, TransitionKind};
 use vs_core::Switcher;
 use vs_look::{Pen, Rect, colour};
 use vs_view::{Action, Bar, Look, Shown};
@@ -21,6 +21,7 @@ fn now() -> ZonedDateTime {
 fn shown<'a>(state: &'a State, now: &'a ZonedDateTime) -> Shown<'a> {
     Shown {
         state: Some(state),
+        has_view: true,
         is_choosing: false,
         notice: None,
         now,
@@ -96,10 +97,15 @@ fn it_follows_what_happens() {
     state.transition.kind = TransitionKind::Fade;
     assert_eq!(buttons(&bar(&state))[3].2, Look::On);
     assert_eq!(words(&bar(&state))[3], "1,25 s");
+    // The next one takes as long as usual, whatever the last one took.
     state.transition.active = false;
-    state.transition.duration_ms = 2000;
+    state.fades = Fades {
+        sources_ms: 2000,
+        cg_ms: 750,
+    };
     assert_eq!(buttons(&bar(&state))[3].2, Look::Plain);
     assert_eq!(words(&bar(&state))[3], "2,0 s");
+    assert_eq!(words(&bar(&state))[1], "fade 0,75 s");
 
     state.moderatori.camera = "cam7".into();
     assert_eq!(words(&bar(&state))[5], "Cam 7 + stránka");
@@ -152,7 +158,19 @@ fn it_says_what_is_wrong() {
     state.alerts.push(alert("Cam 4 nemá obraz"));
     assert_eq!(last(&bar(&state)), warning("Cam 6 nemá obraz (+2)"));
 
+    // It is the window that has no picture, not the cameras.
     let now = now();
+    let mut blind = Shown {
+        has_view: false,
+        ..shown(&state, &now)
+    };
+    let no_view = "Multiview sa nedá zobraziť";
+    let with_more = warning(&format!("{no_view} (+3)"));
+    assert_eq!(last(&Bar::new(WIDTH, HEIGHT, &blind)), with_more);
+    let well = self::state();
+    blind.state = Some(&well);
+    assert_eq!(last(&Bar::new(WIDTH, HEIGHT, &blind)), warning(no_view));
+
     let answer = Shown {
         notice: Some("Prelínačka ešte beží"),
         ..shown(&state, &now)
@@ -170,6 +188,7 @@ fn without_a_connection_nothing_can_be_pressed() {
     let now = now();
     let nothing = Shown {
         state: None,
+        has_view: false,
         is_choosing: false,
         notice: None,
         now: &now,

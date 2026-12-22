@@ -369,8 +369,9 @@ impl Canvas {
             return Ok(None);
         }
         let spots = spots(wanted.layout);
-        let faces = faces(&spots, &moment.state, |source| {
-            pictures.of(source).is_some()
+        let faces = faces(&spots, &moment.state, |source| match pictures.of(source) {
+            Some(_) => Fill::Picture,
+            None => Fill::Missing,
         });
         let fields = faces
             .iter()

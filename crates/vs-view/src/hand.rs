@@ -34,7 +34,7 @@ pub enum Key {
 /// What the operator does with the mouse and the keyboard, made into commands.
 #[derive(Debug, Default)]
 pub struct Hand {
-    /// The field that was clicked last, and when.
+    /// The field that was clicked last, and when at the earliest.
     last: Option<(usize, Instant)>,
     is_choosing: bool,
 }
@@ -45,12 +45,14 @@ impl Hand {
         self.is_choosing
     }
 
-    /// A press on a field of the multiview, given by its number and what it shows.
+    /// A press on a field of the multiview, given by its number and what it shows. It happened between
+    /// `since` and `now`: a window that is busy learns of it later.
     pub fn field(
         &mut self,
         field: usize,
         source: &SourceId,
         state: &State,
+        since: Instant,
         now: Instant,
     ) -> Option<Command> {
         let known = state.sources.iter().find(|s| s.id == *source)?;
@@ -58,18 +60,16 @@ impl Hand {
             if known.kind != SourceKind::Camera {
                 return None;
             }
-            self.is_choosing = false;
-            return Some(Command::Moderatori(ModeratoriArgs {
-                camera: source.clone(),
-            }));
+            return Some(self.choose(source));
         }
+        // Two clicks that waited together may have been far apart. They must not cut.
         let is_second = self.last.take().is_some_and(|(before, at)| {
             before == field && now.saturating_duration_since(at) <= DOUBLE_CLICK
         });
         if is_second {
             return Some(to_program(source));
         }
-        self.last = Some((field, now));
+        self.last = Some((field, since));
         Some(to_preview(source))
     }
 
@@ -106,7 +106,9 @@ impl Hand {
                     .iter()
                     .filter(|s| s.kind == SourceKind::Camera);
                 let source = &cameras.nth(number.checked_sub(1)?)?.id;
-                Some(if program {
+                Some(if self.is_choosing {
+                    self.choose(source)
+                } else if program {
                     to_program(source)
                 } else {
                     to_preview(source)
@@ -118,6 +120,14 @@ impl Hand {
                 None
             }
         }
+    }
+
+    /// The camera that was awaited.
+    fn choose(&mut self, camera: &SourceId) -> Command {
+        self.is_choosing = false;
+        Command::Moderatori(ModeratoriArgs {
+            camera: camera.clone(),
+        })
     }
 }
 

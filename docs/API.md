@@ -27,6 +27,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
   "program": "cam5",
   "preview": "cam2",
   "transition": { "active": true, "kind": "fade", "durationMs": 500, "from": "cam2" },
+  "fades": { "sourcesMs": 500, "cgMs": 500 },
   "tally": { "program": ["cam5", "cam2"], "preview": ["cam2"] },
   "cg": {
     "presenter":  { "state": "on",  "fadeMs": 500 },
@@ -56,6 +57,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 ```
 
 - `program` is the target from the first frame of a fade; `transition.from` is the source that is fading away, only while `active` is true.
+- `fades` says how long a fade takes when the command does not say it: between two sources, and of a CG layer. `durationMs` and `fadeMs` are the length of the running fade or the last one.
 - `tally` lists the **cameras** really seen. With `moderatori` on air and camera 3 in it, `tally.program` is `["cam3"]`. During a fade both cameras are in it. A lamp needs nothing else.
 - `cg.*.state` is `off`, `fading-in`, `on` or `fading-out`.
 - `signal` is `ok`, `late`, `lost`, or `off` for a source that has not been seen since the start.

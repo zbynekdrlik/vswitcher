@@ -614,6 +614,8 @@ fn settings_change_names_and_lengths() {
     s.cg_fade_ms = 200;
     let a = m.set_settings(s).unwrap();
     assert_eq!(a.effects, [Effect::Store]);
+    let fades = json!({"sourcesMs": 1000, "cgMs": 200});
+    assert_eq!(a.change.unwrap().set["fades"], fades);
     let state = m.state();
     assert_eq!(state.sources[0].name, "Pravá");
     assert_eq!(state.sources[1].name, "Cam 2");

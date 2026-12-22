@@ -54,6 +54,7 @@ pub struct State {
     /// The source in preview.
     pub preview: SourceId,
     pub transition: Transition,
+    pub fades: Fades,
     pub tally: Tally,
     /// The layers over the program, by their id.
     pub cg: BTreeMap<CgLayer, CgState>,
@@ -80,6 +81,16 @@ pub struct Transition {
     /// The source that is fading out, only during a fade.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub from: Option<SourceId>,
+}
+
+/// How long a fade takes when a command does not say it. It is a part of the settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Fades {
+    /// Between two sources.
+    pub sources_ms: u32,
+    /// Of a layer of CG.
+    pub cg_ms: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

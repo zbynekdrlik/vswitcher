@@ -23,6 +23,8 @@ const PLATES: [f32; 4] = [1.55, 1.3, 1.4, 1.5];
 pub struct Shown<'a> {
     /// `None` without a connection.
     pub state: Option<&'a State>,
+    /// Whether the window has the multiview of vswitcher.
+    pub has_view: bool,
     /// The next camera is for Moderatori.
     pub is_choosing: bool,
     /// The answer to what the operator did last. It goes before the alerts.
@@ -160,11 +162,10 @@ impl Bar {
                 action: Action::Cg(layer),
             });
         }
-        let fade = state.cg.values().next().map_or(0, |cg| cg.fade_ms);
         self.pair(
             &plate,
             Line::big("CG", LIGHT),
-            Line::small(format!("fade {}", seconds(fade)), MUTED),
+            Line::small(format!("fade {}", seconds(state.fades.cg_ms)), MUTED),
         );
     }
 
@@ -184,11 +185,15 @@ impl Bar {
                 action: Action::Take(kind),
             });
         }
-        let length = seconds(state.transition.duration_ms);
+        let length = if is_fading {
+            state.transition.duration_ms
+        } else {
+            state.fades.sources_ms
+        };
         self.pair(
             &plate,
             Line::small("Dĺžka", MUTED),
-            Line::big(length, LIGHT),
+            Line::big(seconds(length), LIGHT),
         );
     }
 
@@ -234,13 +239,15 @@ impl Bar {
             None => "Nahráva sa".into(),
             Some(since) => format!("Nahráva sa {}", elapsed(since, shown.now.timestamp())),
         };
-        let mut alerts = state.alerts.iter();
+        let no_view = (!shown.has_view).then_some("Multiview sa nedá zobraziť");
+        let texts = state.alerts.iter().map(|alert| alert.text.as_str());
+        let mut alerts = no_view.into_iter().chain(texts);
         let news = match (shown.notice, alerts.next()) {
             (Some(notice), _) => Line::big(notice, WARNING),
             (None, None) => Line::big("V poriadku", PREVIEW),
             (None, Some(first)) => match alerts.count() {
-                0 => Line::big(&first.text, WARNING),
-                more => Line::big(format!("{} (+{more})", first.text), WARNING),
+                0 => Line::big(first, WARNING),
+                more => Line::big(format!("{first} (+{more})"), WARNING),
             },
         };
         self.pair(&plate, Line::small(recording, MUTED), news);

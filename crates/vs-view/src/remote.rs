@@ -6,7 +6,7 @@ use anyhow::{Context, bail};
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 use tracing::{info, warn};
@@ -53,6 +53,11 @@ impl Remote {
         // The thread ends only after the last news.
         let _ = self.0.send(command);
     }
+
+    /// Whether its thread is gone, so that nothing comes any more.
+    pub(crate) fn has_ended(&self) -> bool {
+        self.0.is_closed()
+    }
 }
 
 /// Connects again and again until nobody wants the news.
@@ -97,9 +102,12 @@ async fn talk(
 
     let mut state: Option<Arc<State>> = None;
     let mut number: u64 = 0;
+    let mut heard = Instant::now();
     loop {
         let message = tokio::select! {
-            message = timeout(SILENCE, socket.next()) => message.context("nothing comes")?,
+            message = timeout_at(heard + SILENCE, socket.next()) => {
+                message.context("nothing comes")?
+            }
             command = commands.recv() => {
                 // The window is gone.
                 let Some(command) = command else { return Ok(()) };
@@ -110,6 +118,7 @@ async fn talk(
                 continue;
             }
         };
+        heard = Instant::now();
         let text = match message.context("it was closed")?? {
             Message::Text(text) => text,
             _ => continue,

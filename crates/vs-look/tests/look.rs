@@ -37,7 +37,7 @@ fn spot(x: u32, y: u32, width: u32, height: u32, source: Option<&str>) -> Spot {
 /// The face of a field that shows `source`.
 fn face_of(source: &str, state: &State) -> Face {
     let spots = [spot(0, 0, 10, 10, Some(source))];
-    faces(&spots, state, |_| true).remove(0)
+    faces(&spots, state, |_| Fill::Picture).remove(0)
 }
 
 fn mark_of(source: &str, state: &State) -> Option<Mark> {
@@ -137,7 +137,11 @@ fn the_multiview_says_what_is_where() {
     let state = state();
     let spots = spots(&state.views[&ViewId::Multiview]);
     let there = ["preview", "program", "cam1", "cam2", "cam3"];
-    let faces = faces(&spots, &state, |id| there.contains(&id.as_str()));
+    let fill = |id: &SourceId| match id.as_str() {
+        id if there.contains(&id) => Fill::Picture,
+        _ => Fill::Missing,
+    };
+    let faces = faces(&spots, &state, fill);
     let tag = |text: &str| Some(Caption::Tag(text.into()));
     let name = |text: &str| Some(Caption::Name(text.into()));
     let shown: Vec<_> = faces
@@ -237,7 +241,7 @@ fn only_the_frame_lies_over_a_picture() {
 
 #[test]
 fn a_field_without_a_picture_hides_what_is_under_it() {
-    for fill in [Fill::Missing, Fill::Free] {
+    for fill in [Fill::Missing, Fill::Unseen, Fill::Free] {
         let painted = painted(fill, None, None);
         let (x, y, width, height) = FIELD;
         let wanted = Some([x, y, x + width - 1, y + height - 1]);
@@ -257,8 +261,12 @@ fn a_field_without_a_picture_hides_what_is_under_it() {
     for (i, stripe) in stripes.iter().enumerate() {
         assert_eq!(*stripe, stripes[i / 7 % 2 * 7], "{i}");
     }
-    let free = painted(Fill::Free, None, None);
-    assert_eq!(free.at(400, 200), [0x05, 0x05, 0x08, 255]);
+    // Nobody says that there is no picture when only this program does not see it.
+    for fill in [Fill::Free, Fill::Unseen] {
+        let quiet = painted(fill, None, None);
+        assert_eq!(quiet.at(400, 200), [0x05, 0x05, 0x08, 255]);
+        assert_eq!(quiet.bounds(|p| p[0] > 0x60), None);
+    }
 }
 
 #[test]

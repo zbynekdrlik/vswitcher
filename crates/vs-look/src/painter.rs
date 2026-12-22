@@ -30,7 +30,7 @@ fn face(canvas: &mut Canvas, unit: f32, face: &Face) {
     };
     match face.fill {
         Fill::Picture => {}
-        Fill::Free => canvas.fill(spot, FREE),
+        Fill::Free | Fill::Unseen => canvas.fill(spot, FREE),
         Fill::Missing => {
             let stripe = pixels(STRIPE * unit);
             canvas.fill_with(spot, |x, y| {
