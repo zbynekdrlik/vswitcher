@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
@@ -83,6 +83,16 @@ impl Client {
     pub async fn connect(address: SocketAddr) -> Self {
         let url = format!("ws://{address}/api/v1/ws");
         Self(tokio_tungstenite::connect_async(url).await.unwrap().0)
+    }
+
+    /// A client for which the network holds only a few messages.
+    pub async fn connect_narrow(address: SocketAddr) -> Self {
+        let socket = TcpSocket::new_v4().unwrap();
+        socket.set_recv_buffer_size(4096).unwrap();
+        let stream = MaybeTlsStream::Plain(socket.connect(address).await.unwrap());
+        let url = format!("ws://{address}/api/v1/ws");
+        let connected = tokio_tungstenite::client_async(url, stream).await;
+        Self(connected.unwrap().0)
     }
 
     pub async fn say(&mut self, message: Value) {
