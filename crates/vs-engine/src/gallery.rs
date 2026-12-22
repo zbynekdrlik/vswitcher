@@ -311,10 +311,10 @@ impl Painting {
         self.rest.filter(|rest| is_ahead(rest.until))
     }
 
-    /// `rest` is the one that lasted when the drawing began.
-    fn give_up(&mut self, why: &str, _rest: Option<Rest>) {
+    /// `rest` is the one that lasted when the drawing began. It can be over by now.
+    fn give_up(&mut self, why: &str, rest: Option<Rest>) {
         // During a rest only the program was tried.
-        let is_whole = self.rest().is_some();
+        let is_whole = rest.is_some();
         let what = if is_whole {
             "the program for screens is"
         } else {

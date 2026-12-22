@@ -251,10 +251,14 @@ impl Stage {
     }
 
     pub(crate) fn black(&mut self) -> anyhow::Result<()> {
+        self.draw_nothing()?;
+        self.present()
+    }
+
+    fn draw_nothing(&mut self) -> anyhow::Result<()> {
         self.prepare()?;
         // SAFETY: there is no picture.
-        unsafe { self.record(|_, _| {}) }?;
-        self.present()
+        unsafe { self.record(|_, _| {}) }
     }
 
     /// Draws `from` in the middle, as large as it fits.
@@ -625,10 +629,12 @@ mod tests {
     fn it_is_black_when_there_is_nothing_to_show() {
         let mut stage = stage(64, 36);
         stage.draw_halves(64, 36);
-        // SAFETY: there is no picture.
-        unsafe { stage.record(|_, _| {}).unwrap() };
+        stage.draw_nothing().unwrap();
         assert_eq!(stage.colors([(0, 0), (63, 35)]), [BLACK; 2]);
-        stage.draw_halves(64, 36);
+        stage.present().unwrap();
+        // Only what was drawn can be shown.
+        stage.black().unwrap();
+        stage.prepare().unwrap();
         stage.black().unwrap();
         assert!(stage.free.is_none(), "it is on the screen now");
     }
