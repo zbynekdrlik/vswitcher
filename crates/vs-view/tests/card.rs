@@ -342,7 +342,8 @@ fn another_layout_is_another_picture() {
     let window = Window::open(share.path());
     for (width, height) in [(200, 60), (300, 100), (200, 60)] {
         let state = state(width, height);
-        let end = Instant::now() + LONG;
+        // Nobody waits seconds for a new layout.
+        let end = Instant::now() + Duration::from_secs(3);
         loop {
             let shot = window.next(&mut engine, &state);
             if (shot.texture.width(), shot.texture.height()) == (width, height) {

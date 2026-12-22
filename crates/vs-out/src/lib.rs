@@ -4,6 +4,9 @@
 //! It talks to the driver itself, so `unsafe` is allowed in `vulkan`, `screen` and `stage`.
 #![deny(clippy::undocumented_unsafe_blocks)]
 
+#[cfg(all(test, feature = "card"))]
+#[allow(unsafe_code)]
+mod card;
 mod connector;
 mod mode;
 #[allow(unsafe_code)]

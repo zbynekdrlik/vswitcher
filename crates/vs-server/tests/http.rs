@@ -74,6 +74,12 @@ async fn every_command_does_its_own_work() {
             "/recording/active",
             json!(true),
         ),
+        (
+            "/outputs/HDMI-1",
+            json!({"show": "multiview"}),
+            "/outputs/HDMI-1/show",
+            json!("multiview"),
+        ),
     ];
     for (path, body, place, wanted) in cases {
         let (_, before) = s.get("/state").await;

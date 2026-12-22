@@ -486,8 +486,9 @@ mod tests {
             unsafe {
                 self.device.destroy_image(held.image, None);
                 self.device.destroy_buffer(held.buffer, None);
-                held.memory
-                    .map(|memory| self.device.free_memory(memory, None));
+                for memory in held.memory {
+                    self.device.free_memory(memory, None);
+                }
             }
         }
 

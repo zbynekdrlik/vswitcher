@@ -30,6 +30,7 @@ fn setup() -> Setup {
         preview: "cam2".into(),
         moderatori: "cam3".into(),
         grading: "cam3".into(),
+        outputs: [("HDMI-1".to_string(), Show::Program)].into(),
     }
 }
 
@@ -417,6 +418,22 @@ fn crew_and_grading_change() {
 }
 
 #[test]
+fn an_output_shows_the_program_or_the_multiview() {
+    let mut m = switcher();
+    let shown = |m: &Switcher| m.state().outputs["HDMI-1"].show;
+    assert_eq!(shown(&m), Show::Program);
+    let multiview = json!({"output": "HDMI-1", "show": "multiview"});
+    let applied = send(&mut m, 1, "output", multiview);
+    assert_eq!(applied.effects, [Effect::Store]);
+    let outputs = json!({"HDMI-1": {"show": "multiview"}});
+    assert_eq!(applied.change.unwrap().set["outputs"], outputs);
+    assert_eq!(shown(&m), Show::Multiview);
+    let program = json!({"output": "HDMI-1", "show": "program"});
+    send(&mut m, 2, "output", program);
+    assert_eq!(shown(&m), Show::Program);
+}
+
+#[test]
 fn only_a_page_can_be_loaded_again() {
     let mut m = switcher();
     let a = send(&mut m, 1, "reload", json!({"source": "bible"}));
@@ -466,6 +483,16 @@ fn wrong_requests_change_nothing() {
             ErrorCode::NotFound,
         ),
         ("take", json!({"kind": "wipe"}), ErrorCode::BadRequest),
+        (
+            "output",
+            json!({"output": "HDMI-2", "show": "multiview"}),
+            ErrorCode::NotFound,
+        ),
+        (
+            "output",
+            json!({"output": "HDMI-1", "show": "clock"}),
+            ErrorCode::BadRequest,
+        ),
         (
             "program",
             json!({"source": "cam1", "kind": "wipe"}),

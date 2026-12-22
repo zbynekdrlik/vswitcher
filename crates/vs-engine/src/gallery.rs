@@ -1,6 +1,8 @@
-//! The views: the operator's multiview, the picture for the cameramen and the one for shading.
+//! The pictures for people: the operator's multiview, the one for the cameramen and the one for shading, and
+//! the program for screens.
 
 use std::collections::BTreeMap;
+use std::iter;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
@@ -9,13 +11,13 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use tracing::{info, warn};
-use vs_api::{Layout, SourceId, State, ViewId};
+use vs_api::{Layout, Show, SourceId, State, ViewId};
 use vs_gpu::{Error, Field, Inputs, Kept, Overlay, Plan, Scene, Size, Views, ViewsSetup};
 use vs_look::{Face, Fill, faces, paint, spots};
 
 use crate::mixing::Shelf;
 use crate::program::Shown;
-use crate::stand::Stand;
+use crate::stand::{Goods, Stand};
 
 /// The time after a failure before the views are tried again.
 const AGAIN: Duration = Duration::from_secs(1);
@@ -32,7 +34,21 @@ pub struct Moment {
     pub has_card: bool,
 }
 
-/// A finished view.
+/// What a picture for people shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Subject {
+    /// The program as it is, without a name and a frame.
+    Program,
+    View(ViewId),
+}
+
+impl From<ViewId> for Subject {
+    fn from(view: ViewId) -> Self {
+        Self::View(view)
+    }
+}
+
+/// A finished picture for people.
 #[derive(Debug)]
 pub struct Drawing {
     /// The frame of the program that it belongs to.
@@ -57,22 +73,22 @@ pub struct Wall(Arc<Shared>);
 
 #[derive(Default)]
 struct Shared {
-    places: Mutex<BTreeMap<ViewId, Place>>,
+    places: Mutex<BTreeMap<Subject, Place>>,
     /// Something new is there.
     fresh: Condvar,
 }
 
-/// A view that somebody takes.
+/// A picture that somebody takes.
 #[derive(Default)]
 struct Place {
     takers: usize,
     newest: Option<Arc<Drawing>>,
 }
 
-/// Somebody in this process who takes a view. It is drawn for as long as there is one.
+/// Somebody in this process who takes a picture. It is drawn for as long as there is one.
 pub struct Taker {
     wall: Wall,
-    view: ViewId,
+    subject: Subject,
     /// The frame it had last.
     seen: Option<u64>,
 }
@@ -135,29 +151,30 @@ impl Drop for Gallery {
 }
 
 impl Wall {
-    /// Asks for a view from now on.
-    pub fn take(&self, view: ViewId) -> Taker {
-        self.places().entry(view).or_default().takers += 1;
+    /// Asks for a picture from now on.
+    pub fn take(&self, subject: impl Into<Subject>) -> Taker {
+        let subject = subject.into();
+        self.places().entry(subject).or_default().takers += 1;
         Taker {
             wall: self.clone(),
-            view,
+            subject,
             seen: None,
         }
     }
 
-    /// The views that somebody takes.
-    fn taken(&self) -> Vec<ViewId> {
+    /// What somebody takes.
+    fn taken(&self) -> Vec<Subject> {
         self.places().keys().copied().collect()
     }
 
-    fn hang(&self, view: ViewId, drawing: Drawing) {
-        if let Some(place) = self.places().get_mut(&view) {
+    fn hang(&self, subject: Subject, drawing: Drawing) {
+        if let Some(place) = self.places().get_mut(&subject) {
             place.newest = Some(Arc::new(drawing));
         }
         self.0.fresh.notify_all();
     }
 
-    fn places(&self) -> MutexGuard<'_, BTreeMap<ViewId, Place>> {
+    fn places(&self) -> MutexGuard<'_, BTreeMap<Subject, Place>> {
         self.0.places.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -165,8 +182,8 @@ impl Wall {
 impl Taker {
     /// The newest drawing that this taker has not had yet. Waits for one at most for `timeout`.
     pub fn next(&mut self, timeout: Duration) -> Option<Arc<Drawing>> {
-        let fresh = |places: &BTreeMap<ViewId, Place>| {
-            let newest = places.get(&self.view)?.newest.as_ref()?;
+        let fresh = |places: &BTreeMap<Subject, Place>| {
+            let newest = places.get(&self.subject)?.newest.as_ref()?;
             (self.seen != Some(newest.frame)).then(|| Arc::clone(newest))
         };
         let places = self.wall.places();
@@ -186,10 +203,10 @@ impl Taker {
 impl Drop for Taker {
     fn drop(&mut self) {
         let mut places = self.wall.places();
-        if let Some(place) = places.get_mut(&self.view) {
+        if let Some(place) = places.get_mut(&self.subject) {
             place.takers -= 1;
             if place.takers == 0 {
-                places.remove(&self.view);
+                places.remove(&self.subject);
             }
         }
     }
@@ -214,17 +231,19 @@ struct Open {
 }
 
 struct Canvas {
-    view: ViewId,
+    subject: Subject,
     size: Size,
     /// What lies over the pictures, and what it was painted for.
     over: Option<(Vec<Face>, Arc<Overlay>)>,
 }
 
-/// A view and who takes it. All of them are prepared, so that nobody's picture stands still when somebody
+/// A picture and who takes it. All of them are prepared, so that nobody's picture stands still when somebody
 /// begins to take another one.
 struct Wanted<'a> {
-    view: ViewId,
-    layout: &'a Layout,
+    subject: Subject,
+    size: Size,
+    /// The program has none.
+    layout: Option<&'a Layout>,
     /// Whether somebody in this process takes it.
     is_read: bool,
     /// Whether another program takes it.
@@ -254,8 +273,9 @@ impl Painting {
             return;
         }
         let inputs = self.shelf.now();
-        self.stand.set_up(&inputs, &moment.state.views);
-        let wanted = self.wanted(&moment.state.views);
+        let program = moment.program.picture.size();
+        self.stand.set_up(&inputs, &goods(&moment.state, program));
+        let wanted = self.wanted(&moment.state.views, program);
         if !wanted.iter().any(Wanted::is_drawn) {
             self.open = None;
             return;
@@ -279,15 +299,21 @@ impl Painting {
         self.not_before = Some(Instant::now() + AGAIN);
     }
 
-    fn wanted<'a>(&self, views: &'a BTreeMap<ViewId, Layout>) -> Vec<Wanted<'a>> {
+    fn wanted<'a>(&self, views: &'a BTreeMap<ViewId, Layout>, program: Size) -> Vec<Wanted<'a>> {
         let taken = self.wall.taken();
-        let wanted = views.iter().map(|(view, layout)| Wanted {
-            view: *view,
+        let wanted = |subject, size, layout| Wanted {
+            subject,
+            size,
             layout,
-            is_read: taken.contains(view),
-            is_shared: self.stand.is_taken(*view),
-        });
-        wanted.collect()
+            is_read: taken.contains(&subject),
+            is_shared: self.stand.is_taken(subject),
+        };
+        let views = views
+            .iter()
+            .map(|(view, layout)| wanted(Subject::View(*view), size(layout), Some(layout)));
+        iter::once(wanted(Subject::Program, program, None))
+            .chain(views)
+            .collect()
     }
 
     fn draw(
@@ -298,7 +324,7 @@ impl Painting {
     ) -> Result<(), Error> {
         let fits = |open: &Open| {
             let same = |(canvas, wanted): (&Canvas, &Wanted<'_>)| {
-                canvas.view == wanted.view && canvas.size == size(wanted.layout)
+                canvas.subject == wanted.subject && canvas.size == wanted.size
             };
             open.views.are_of(inputs)
                 && open.canvases.len() == wanted.len()
@@ -316,8 +342,10 @@ impl Painting {
             .zip(wanted)
             .map(|(canvas, wanted)| canvas.scene(wanted, moment, &pictures));
         let scenes = scenes.collect::<Result<Vec<_>, _>>()?;
-        let shared = wanted.iter().map(|w| w.is_shared.then_some(w.view));
-        let offers = self.stand.offerings(shared, moment.grid_ns);
+        let drawn: Vec<_> = (wanted.iter())
+            .map(|wanted| wanted.is_drawn().then_some(wanted.subject))
+            .collect();
+        let offers = self.stand.offerings(&drawn, moment.grid_ns);
         open.views.draw(moment.frame, &scenes, offers)?;
         let drawn = open.views.finish(moment.frame, self.patience)?;
         for (number, canvas) in open.canvases.iter().enumerate() {
@@ -330,7 +358,7 @@ impl Painting {
                 height: canvas.size.height,
                 pixels: pixels.to_vec(),
             };
-            self.wall.hang(canvas.view, drawing);
+            self.wall.hang(canvas.subject, drawing);
         }
         Ok(())
     }
@@ -341,8 +369,8 @@ impl Open {
         let canvases: Vec<_> = wanted
             .iter()
             .map(|wanted| Canvas {
-                view: wanted.view,
-                size: size(wanted.layout),
+                subject: wanted.subject,
+                size: wanted.size,
                 over: None,
             })
             .collect();
@@ -368,7 +396,10 @@ impl Canvas {
         if !wanted.is_drawn() {
             return Ok(None);
         }
-        let spots = spots(wanted.layout);
+        let Some(layout) = wanted.layout else {
+            return Ok(Some(self.program(wanted, pictures)));
+        };
+        let spots = spots(layout);
         let faces = faces(&spots, &moment.state, |source| match pictures.of(source) {
             Some(_) => Fill::Picture,
             None => Fill::Missing,
@@ -403,6 +434,25 @@ impl Canvas {
             over,
             is_read: wanted.is_read,
         }))
+    }
+
+    /// Nothing lies over it.
+    fn program(&mut self, wanted: &Wanted<'_>, pictures: &Pictures) -> Scene {
+        let over = match self.over.take() {
+            Some((_, over)) => over,
+            None => Arc::new(Overlay::clear(self.size)),
+        };
+        self.over = Some((Vec::new(), Arc::clone(&over)));
+        Scene {
+            fields: vec![Field {
+                x: 0,
+                y: 0,
+                size: self.size,
+                plan: pictures.program.clone(),
+            }],
+            over,
+            is_read: wanted.is_read,
+        }
     }
 }
 
@@ -464,11 +514,44 @@ impl<'a> Pictures<'a> {
     }
 }
 
+/// What other programs can take, and under which names.
+fn goods(state: &State, program: Size) -> Vec<Goods> {
+    let named = |name: &str, subject| {
+        let size = match subject {
+            Subject::Program => program,
+            Subject::View(view) => size(state.views.get(&view)?),
+        };
+        Some(Goods {
+            name: format!("vswitcher/{name}"),
+            subject,
+            size,
+        })
+    };
+    let outputs = state.outputs.iter().filter_map(|(connector, output)| {
+        let subject = match output.show {
+            Show::Program => Subject::Program,
+            Show::Multiview => Subject::View(ViewId::Multiview),
+            Show::Unknown => return None,
+        };
+        named(&connector.to_lowercase(), subject)
+    });
+    [
+        named("program", Subject::Program),
+        named("multiview", Subject::View(ViewId::Multiview)),
+        named("crew", Subject::View(ViewId::Crew)),
+        named("shading", Subject::View(ViewId::Shading)),
+    ]
+    .into_iter()
+    .flatten()
+    .chain(outputs)
+    .collect()
+}
+
 pub(crate) fn is_ahead(moment: Instant) -> bool {
     Instant::now().checked_duration_since(moment).is_none()
 }
 
-pub(crate) fn size(layout: &Layout) -> Size {
+fn size(layout: &Layout) -> Size {
     Size {
         width: layout.width,
         height: layout.height,
@@ -509,7 +592,7 @@ mod tests {
         let _takers: Vec<_> = takers.iter().map(|v| painting.wall.take(*v)).collect();
         painting.paint(&moment);
         let mut canvases = painting.open.as_ref().unwrap().canvases.iter();
-        let canvas = canvases.find(|c| c.view == ViewId::Crew).unwrap();
+        let canvas = canvases.find(|c| c.subject == ViewId::Crew.into()).unwrap();
         Arc::clone(&canvas.over.as_ref().unwrap().1)
     }
 
@@ -552,6 +635,35 @@ mod tests {
         let second = over(&mut painting, 5, &state, &crew);
         assert!(!Arc::ptr_eq(&first, &second), "another name is shown");
         assert!(Arc::ptr_eq(&second, &over(&mut painting, 6, &state, &crew)));
+    }
+
+    #[test]
+    fn an_output_has_the_name_of_its_connector_and_what_is_chosen_for_it() {
+        let mut setup = vs_desk::strih("test", "0.0.0");
+        let outputs = [
+            ("DP-1-2", Show::Unknown),
+            ("HDMI-0", Show::Multiview),
+            ("HDMI-1", Show::Program),
+        ];
+        setup.outputs = outputs.map(|(name, show)| (name.into(), show)).into();
+        let state = Switcher::new(setup).unwrap().state();
+        let size = |width, height| Size { width, height };
+        let goods = goods(&state, SIZE);
+        let goods: Vec<_> = goods
+            .iter()
+            .map(|goods| (goods.name.as_str(), goods.subject, goods.size))
+            .collect();
+        let view = Subject::View;
+        let multiview = size(2560, 1440);
+        let wanted = [
+            ("vswitcher/program", Subject::Program, SIZE),
+            ("vswitcher/multiview", view(ViewId::Multiview), multiview),
+            ("vswitcher/crew", view(ViewId::Crew), size(1920, 1080)),
+            ("vswitcher/shading", view(ViewId::Shading), multiview),
+            ("vswitcher/hdmi-0", view(ViewId::Multiview), multiview),
+            ("vswitcher/hdmi-1", Subject::Program, SIZE),
+        ];
+        assert_eq!(goods, wanted);
     }
 
     #[test]

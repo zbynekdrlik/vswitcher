@@ -27,6 +27,7 @@ fn a_command_has_a_name_and_args() {
         json!({"name": "grading", "args": {"source": "program"}}),
         json!({"name": "crew", "args": {"cam4": true}}),
         json!({"name": "recording", "args": {"active": false}}),
+        json!({"name": "output", "args": {"output": "HDMI-1", "show": "multiview"}}),
         json!({"name": "reload", "args": {"source": "bible"}}),
     ];
     for case in cases {
@@ -109,6 +110,7 @@ fn an_old_client_reads_the_state_of_a_newer_vswitcher() {
             "x": 0, "y": 0, "width": 16, "height": 9, "cols": 1, "rows": 1,
             "fields": [{"source": "cam1", "falseColor": "zebra"}]
         }]}},
+        "outputs": {"HDMI-1": {"show": "clock"}},
         "alerts": [{"code": "disk_full", "text": "Disk je plný"}]
     }))
     .unwrap();
@@ -123,6 +125,7 @@ fn an_old_client_reads_the_state_of_a_newer_vswitcher() {
     );
     let field = &state.views[&ViewId::Unknown].areas[0].fields[0];
     assert_eq!(field.false_color, FalseColor::Unknown);
+    assert_eq!(state.outputs["HDMI-1"].show, Show::Unknown);
     assert_eq!(state.alerts[0].code, AlertCode::Unknown);
 }
 

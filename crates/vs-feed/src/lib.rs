@@ -3,7 +3,7 @@
 
 mod ages;
 
-use std::mem::{forget, take};
+use std::mem::forget;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, ensure};
@@ -14,7 +14,7 @@ use tracing::{info, warn};
 pub use ages::Ages;
 
 /// The time between two attempts to connect.
-const AGAIN: Duration = Duration::from_millis(500);
+const AGAIN: Duration = Duration::from_millis(100);
 /// How long the card may still work on a picture before an older one is taken.
 const UNFINISHED: Duration = Duration::from_millis(100);
 /// A picture that nothing followed for this long is not shown any more.
@@ -76,14 +76,16 @@ impl Follower {
                 self.shown = Some(Instant::now());
                 return Turn::New(new);
             }
-            Ok(None) if self.shown.is_none_or(|since| since.elapsed() <= OLD) => return Turn::Same,
             Ok(None) => {}
+            // vswitcher offers it anew when its size changes. That is no reason to show nothing.
             Err(why) => self.give_up(&why),
         }
-        if take(&mut self.shown).is_some() {
-            Turn::Gone
-        } else {
-            Turn::Same
+        match self.shown {
+            Some(since) if since.elapsed() > OLD => {
+                self.shown = None;
+                Turn::Gone
+            }
+            _ => Turn::Same,
         }
     }
 

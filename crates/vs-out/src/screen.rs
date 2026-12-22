@@ -100,6 +100,37 @@ impl Screen {
             vulkan,
         }
     }
+
+    /// The whole of the desktop from `DISPLAY` instead of a connector, on the first card.
+    #[cfg(all(test, feature = "card"))]
+    pub(crate) fn desktop(width: u32, height: u32) -> Self {
+        let names = [ash::khr::surface::NAME, ash::khr::xlib_surface::NAME];
+        let vulkan = Vulkan::load(&names).unwrap();
+        let desktop = Desktop::open().unwrap();
+        // SAFETY: X is connected and the instance has the extension. The connection stays for ever.
+        let (card, surface) = unsafe {
+            let (x, connection) = (&desktop.x, desktop.connection.as_ptr());
+            let root = (x.XDefaultRootWindow)(connection);
+            let window = (x.XCreateSimpleWindow)(connection, root, 0, 0, width, height, 0, 0, 0);
+            (x.XMapWindow)(connection, window);
+            (x.XSync)(connection, 0);
+            let info = vk::XlibSurfaceCreateInfoKHR::default()
+                .dpy(desktop.raw())
+                .window(window);
+            let make = ash::khr::xlib_surface::Instance::new(&vulkan.entry, &vulkan.instance);
+            let surface = make.create_xlib_surface(&info, None).unwrap();
+            let cards = vulkan.instance.enumerate_physical_devices().unwrap();
+            (cards[0], surface)
+        };
+        std::mem::forget(desktop);
+        Self {
+            card,
+            surface,
+            size: vk::Extent2D { width, height },
+            _taken: None,
+            vulkan,
+        }
+    }
 }
 
 impl Drop for Screen {

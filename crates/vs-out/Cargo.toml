@@ -10,6 +10,11 @@ license.workspace = true
 name = "vswitcher-output"
 path = "src/main.rs"
 
+# The test of the way from the engine needs a real card: no Vulkan on the processor shares its pictures. CI has
+# no card, so it runs only where somebody asks for it (CLAUDE.md).
+[features]
+card = []
+
 [dependencies]
 anyhow.workspace = true
 ash.workspace = true
@@ -21,6 +26,14 @@ tracing-subscriber.workspace = true
 vs-feed.workspace = true
 x11-dl.workspace = true
 x11rb.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+vs-api.workspace = true
+vs-core.workspace = true
+vs-desk.workspace = true
+vs-engine = { path = "../vs-engine" }
+vs-gpu.workspace = true
 
 [lints]
 workspace = true
