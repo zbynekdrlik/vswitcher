@@ -41,7 +41,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
     { "id": "cam5", "name": "Cam 5", "kind": "camera", "signal": "ok" },
     { "id": "cam6", "name": "Cam 6", "kind": "camera", "signal": "lost" },
     { "id": "moderatori", "name": "Moderatori", "kind": "composition", "signal": "ok" },
-    { "id": "bible", "name": "Bible", "kind": "page", "signal": "ok", "address": "http://bible.example/", "reloads": 0 },
+    { "id": "bible", "name": "Bible", "kind": "page", "signal": "ok", "address": "http://bible.example/", "zoom": 100, "reloads": 0 },
     { "id": "sp-program", "name": "SP-program", "kind": "ndi", "signal": "ok", "address": "SP-program" }
   ],
   "views": {
@@ -91,14 +91,14 @@ The exact description is made from the code and served by vswitcher itself: a pa
   "fadeMs": 500, "cgFadeMs": 500,
   "names": [ { "id": "cam1", "name": "Cam 1" } ],
   "addresses": [
-    { "id": "bible", "address": "http://bible.example/" },
+    { "id": "bible", "address": "http://bible.example/", "zoom": 150 },
     { "id": "sp-program", "address": "SP-program" }
   ],
   "moderatoriOver": "moderatori-page"
 }
 ```
 
-A source left out of `names` or `addresses` keeps what it has. An address of a page starts with `http://` or `https://` and has no password in it; of an NDI source it is its name or a part of it; an empty one means that the source is not used.
+A source left out of `names` or `addresses` keeps what it has. An address of a page starts with `http://` or `https://` and has no password in it; of an NDI source it is its name or a part of it; an empty one means that the source is not used. `zoom` says how large a page is drawn, 25 to 500 percent, as in a browser; left out, it stays.
 
 The answer is one of:
 

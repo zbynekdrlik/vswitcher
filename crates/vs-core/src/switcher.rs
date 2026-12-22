@@ -22,6 +22,8 @@ pub struct SourceDef {
     pub kind: SourceKind,
     /// Of a page or an NDI source. Empty, it is not used.
     pub address: String,
+    /// How large a page is drawn, in percent.
+    pub zoom: u32,
 }
 
 impl SourceDef {
@@ -31,7 +33,12 @@ impl SourceDef {
             name: name.into(),
             kind,
             address: String::new(),
+            zoom: 100,
         }
+    }
+
+    fn is_page(&self) -> bool {
+        self.kind == SourceKind::Page
     }
 
     /// Whether it comes from an address that can be set.
@@ -383,7 +390,8 @@ impl Switcher {
                     kind: s.def.kind,
                     signal: self.signal(s),
                     address: (!s.def.address.is_empty()).then(|| s.def.address.clone()),
-                    reloads: (s.def.kind == SourceKind::Page).then_some(s.reloads),
+                    zoom: s.def.is_page().then_some(s.def.zoom),
+                    reloads: s.def.is_page().then_some(s.reloads),
                 })
                 .collect(),
             views: self.views.clone(),
@@ -515,6 +523,7 @@ impl Switcher {
                 .map(|s| SourceAddress {
                     id: s.def.id.clone(),
                     address: s.def.address.clone(),
+                    zoom: s.def.is_page().then_some(s.def.zoom),
                 })
                 .collect(),
             moderatori_over: self.moderatori.over.clone(),
@@ -707,11 +716,13 @@ impl Switcher {
 
     fn check_address(
         &self,
-        SourceAddress { id, address }: &SourceAddress,
+        SourceAddress { id, address, zoom }: &SourceAddress,
     ) -> Result<(), CommandError> {
         let kind = self.check_over(id)?;
         address::check(kind, address)
-            .map_err(|why| CommandError::BadValue(format!("the address of '{id}' {why}")))
+            .map_err(|why| CommandError::BadValue(format!("the address of '{id}' {why}")))?;
+        zoom.map_or(Ok(()), |zoom| address::check_zoom(kind, zoom))
+            .map_err(|why| CommandError::BadValue(format!("'{id}' {why}")))
     }
 
     fn check_layout(&self, layout: &Layout) -> Result<(), CommandError> {
@@ -746,9 +757,10 @@ impl Switcher {
         }
     }
 
-    fn move_source(&mut self, SourceAddress { id, address }: SourceAddress) {
+    fn move_source(&mut self, SourceAddress { id, address, zoom }: SourceAddress) {
         if let Some(s) = self.sources.iter_mut().find(|s| s.def.id == id) {
             s.def.address = address;
+            s.def.zoom = zoom.unwrap_or(s.def.zoom);
         }
     }
 

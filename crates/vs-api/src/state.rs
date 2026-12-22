@@ -218,6 +218,9 @@ pub struct Source {
     /// Where a page is loaded from, or the name of an NDI source. Without it the source is not used.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub address: Option<String>,
+    /// How large a page is drawn, in percent.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub zoom: Option<u32>,
     /// How many times a page was asked to be loaded again since vswitcher started.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub reloads: Option<u32>,

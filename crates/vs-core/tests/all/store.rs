@@ -57,6 +57,7 @@ fn what_was_set_comes_back() {
     s.fade_ms = 700;
     s.names[0].name = "Ľavá".into();
     s.addresses[0].address = "http://bible.example/".into();
+    s.addresses[0].zoom = Some(150);
     s.moderatori_over = Some("sp-program".into());
     m.set_settings(s).unwrap();
     let mut crew = m.state().views[&ViewId::Crew].clone();
@@ -79,8 +80,9 @@ fn what_was_set_comes_back() {
     assert_eq!(again.restore(stored), []);
     assert_eq!(again.state().alerts, m.state().alerts);
     assert_eq!(again.stored(), m.stored());
-    let address = again.settings().addresses[0].address.clone();
-    assert_eq!(address, "http://bible.example/");
+    let bible = again.settings().addresses[0].clone();
+    assert_eq!(bible.address, "http://bible.example/");
+    assert_eq!(bible.zoom, Some(150));
     assert_eq!(again.settings().moderatori_over, Some("sp-program".into()));
     assert_eq!(again.state().sources[0].name, "Ľavá");
     assert_eq!(again.state().outputs["HDMI-1"].show, Show::Multiview);

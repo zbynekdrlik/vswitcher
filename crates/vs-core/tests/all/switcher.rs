@@ -91,6 +91,7 @@ fn give(m: &mut Switcher, addresses: &[(&str, &str)]) -> Result<Applied, Command
         .map(|(id, address)| SourceAddress {
             id: (*id).into(),
             address: (*address).into(),
+            zoom: None,
         })
         .collect();
     m.set_settings(settings)
@@ -1004,6 +1005,41 @@ fn pages_and_ndi_sources_have_addresses() {
     assert_eq!(e.to_string(), "'cam1' is not a page or an NDI source");
     assert_eq!(m.settings(), before);
     give(&mut m, &[("sp-program", &"x".repeat(1024))]).unwrap();
+}
+
+#[test]
+fn a_page_can_be_drawn_larger() {
+    let mut m = switcher();
+    let mut zoom = |id: &str, zoom| {
+        let mut settings = m.settings();
+        settings.addresses = vec![SourceAddress {
+            id: id.into(),
+            address: "http://ableset.example/".into(),
+            zoom,
+        }];
+        let answer = m.set_settings(settings).map(|_| ());
+        let set = m.settings().addresses.into_iter();
+        let set: Vec<_> = set.map(|a| (a.id.0, a.zoom)).collect();
+        assert_eq!(set[5], ("sp-program".into(), None));
+        (answer, set[2].1, source(&m, "ableset").zoom)
+    };
+    // A client that does not know it changes nothing.
+    assert_eq!(zoom("ableset", None), (Ok(()), Some(100), Some(100)));
+    for percent in [25, 500, 360] {
+        let set = Some(percent);
+        assert_eq!(zoom("ableset", set), (Ok(()), set, set));
+    }
+    assert_eq!(zoom("ableset", None), (Ok(()), Some(360), Some(360)));
+    for (id, percent, why) in [
+        ("ableset", 24, "has a zoom that is not between 25 and 500"),
+        ("ableset", 501, "has a zoom that is not between 25 and 500"),
+        ("sp-program", 100, "has a zoom, but is no page"),
+    ] {
+        let (answer, set, shown) = zoom(id, Some(percent));
+        assert_eq!(answer.unwrap_err().to_string(), format!("'{id}' {why}"));
+        assert_eq!((set, shown), (Some(360), Some(360)));
+    }
+    assert_eq!(source(&m, "cam1").zoom, None);
 }
 
 #[test]

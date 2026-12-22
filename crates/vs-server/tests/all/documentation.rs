@@ -43,6 +43,7 @@ async fn the_example_of_the_settings_can_be_sent() {
     let sources = state["sources"].as_array().unwrap();
     let bible = sources.iter().find(|s| s["id"] == "bible").unwrap();
     assert_eq!(bible["address"], "http://bible.example/");
+    assert_eq!(bible["zoom"], 150);
 }
 
 #[test]

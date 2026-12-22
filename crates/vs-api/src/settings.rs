@@ -33,4 +33,7 @@ pub struct SourceAddress {
     /// Of a page `http://...` or `https://...`, without a password: everybody can read it here. Of an
     /// NDI source its name, or a part of it. Empty, the source is not used.
     pub address: String,
+    /// Of a page: how large it is drawn, in percent, as a browser does it. Left out, it stays.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub zoom: Option<u32>,
 }

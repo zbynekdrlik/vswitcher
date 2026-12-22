@@ -1,7 +1,22 @@
+use std::ops::RangeInclusive;
+
 use url::Url;
 use vs_api::SourceKind;
 
 const MAX_LENGTH: usize = 1024;
+/// What Chromium can do, in percent.
+const ZOOM: RangeInclusive<u32> = 25..=500;
+
+/// Whether a source of this kind can be drawn so large. The answer says what is wrong with it.
+pub(crate) fn check_zoom(kind: SourceKind, zoom: u32) -> Result<(), &'static str> {
+    if kind != SourceKind::Page {
+        return Err("has a zoom, but is no page");
+    }
+    if !ZOOM.contains(&zoom) {
+        return Err("has a zoom that is not between 25 and 500");
+    }
+    Ok(())
+}
 
 /// Whether a source of this kind can come from this address. The answer says what is wrong with it.
 pub(crate) fn check(kind: SourceKind, address: &str) -> Result<(), &'static str> {
