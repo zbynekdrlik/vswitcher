@@ -9,7 +9,7 @@ use camera_box_jxs::jxs_recv::ReceiverConfig;
 use camera_box_jxs::jxs_send::{BppMode, LinkConfig, SenderOptions};
 use clap::Parser;
 use tracing_subscriber::EnvFilter;
-use vs_api::SourceId;
+use vs_api::{Show, SourceId};
 use vs_engine::{Config, Engine};
 use vs_gpu::{Choice, Size};
 use vs_server::Identity;
@@ -30,6 +30,11 @@ struct Args {
     /// A camera and the address where its JPEG XS comes, as `cam1=0.0.0.0:7001`. Once for each.
     #[arg(long = "camera", required = true)]
     cameras: Vec<CameraAt>,
+    /// A connector for a screen and what it shows at the first start, as `HDMI-1=program` or
+    /// `HDMI-1=multiview`; after that it is what was chosen last. Once for each. `vswitcher-output` shows it
+    /// there.
+    #[arg(long = "output")]
+    outputs: Vec<OutputOf>,
     /// How long a camera's picture waits for datagrams that are sent again, in ms.
     #[arg(long, default_value_t = 27)]
     hold_ms: u32,
@@ -77,8 +82,36 @@ impl FromStr for CameraAt {
     }
 }
 
+#[derive(Clone, Debug)]
+struct OutputOf {
+    connector: String,
+    show: Show,
+}
+
+impl FromStr for OutputOf {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        let (connector, show) = text.split_once('=').ok_or("there is no `=`")?;
+        let show = match show {
+            "program" => Show::Program,
+            "multiview" => Show::Multiview,
+            other => return Err(format!("{other}: not program or multiview")),
+        };
+        Ok(Self {
+            connector: connector.into(),
+            show,
+        })
+    }
+}
+
 impl Args {
     fn config(self) -> Config {
+        let mut setup = vs_desk::strih(&self.box_name, env!("CARGO_PKG_VERSION"));
+        let outputs = self.outputs.into_iter();
+        setup.outputs = outputs
+            .map(|output| (output.connector, output.show))
+            .collect();
         let size = Size::FULL_HD;
         let hold_ms = self.hold_ms;
         let receiver = |camera: CameraAt| {
@@ -89,7 +122,7 @@ impl Args {
             (camera.id, config)
         };
         Config {
-            setup: vs_desk::strih(&self.box_name, env!("CARGO_PKG_VERSION")),
+            setup,
             cameras: self.cameras.into_iter().map(receiver).collect(),
             size,
             card: match self.card {
@@ -170,6 +203,7 @@ mod tests {
         assert_eq!(receiver.listen, "127.0.0.1:7000".parse().unwrap());
         assert_eq!(receiver.hold_ms, 27);
         assert!(matches!(config.card, Choice::Best));
+        assert!(config.setup.outputs.is_empty());
         assert_eq!(config.patience, Duration::from_millis(10));
         assert_eq!(config.delay, Duration::from_millis(80));
         let program = config.program;
@@ -184,6 +218,17 @@ mod tests {
         assert!(options.resend_frames > 24, "{}", options.resend_frames);
         assert_eq!(options.resend_cap, 512);
         assert_eq!((options.send_nice, options.send_slice_us), (-5, 300));
+    }
+
+    #[test]
+    fn an_output_has_its_connector_and_what_it_shows() {
+        let config = config(&["--output=HDMI-0=multiview", "--output=HDMI-1=program"]);
+        let wanted = [("HDMI-0", Show::Multiview), ("HDMI-1", Show::Program)];
+        let wanted = wanted.map(|(connector, show)| (connector.to_string(), show));
+        assert_eq!(config.setup.outputs, wanted.into());
+        for wrong in ["HDMI-1", "HDMI-1=clock"] {
+            assert!(OutputOf::from_str(wrong).is_err());
+        }
     }
 
     #[test]

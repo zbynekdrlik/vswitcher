@@ -43,6 +43,8 @@ pub struct Setup {
     /// The camera in Moderatori.
     pub moderatori: SourceId,
     pub grading: SourceId,
+    /// The outputs to screens by their connectors, and what they show at the first start.
+    pub outputs: BTreeMap<String, Show>,
 }
 
 /// The moment of a command: the frame of the grid, and the clock on the wall for names of files.
@@ -60,7 +62,7 @@ pub enum Effect {
     },
     StopRecording,
     ReloadPage(SourceId),
-    /// The settings or a layout changed and belong on disk.
+    /// The settings, a layout or an output changed and belong on disk.
     Store,
 }
 
@@ -153,6 +155,7 @@ pub struct Switcher {
     fade_ms: u32,
     cg_fade_ms: u32,
     views: BTreeMap<ViewId, Layout>,
+    outputs: BTreeMap<String, Show>,
     /// A part of the stored settings could not be used and nobody has set them again yet.
     settings_incomplete: bool,
     /// The graphics card does not work and the processor makes the pictures.
@@ -193,6 +196,7 @@ impl Switcher {
             fade_ms: 500,
             cg_fade_ms: 500,
             views: layouts::defaults(),
+            outputs: setup.outputs,
             settings_incomplete: false,
             card_failed: false,
             program_unheard: false,
@@ -240,6 +244,14 @@ impl Switcher {
                 Err(e) => left_out.push(e),
             }
         }
+        for (name, show) in stored.outputs {
+            // Nobody misses an output that this start does not have.
+            if let Some(shown) = self.outputs.get_mut(&name)
+                && show != Show::Unknown
+            {
+                *shown = show;
+            }
+        }
         if left_out.is_empty() {
             self.commit();
         } else {
@@ -258,6 +270,7 @@ impl Switcher {
         Stored {
             settings: self.settings(),
             views: self.views.clone(),
+            outputs: self.outputs.clone(),
         }
     }
 
@@ -327,6 +340,11 @@ impl Switcher {
                 })
                 .collect(),
             views: self.views.clone(),
+            outputs: self
+                .outputs
+                .iter()
+                .map(|(name, show)| (name.clone(), Output { show: *show }))
+                .collect(),
             alerts: self.alerts(),
         }
     }
@@ -402,6 +420,16 @@ impl Switcher {
             }
             Command::Crew(a) => self.crew = Crew { cam4: a.cam4 },
             Command::Recording(a) => effects.extend(self.record(a.active, now)),
+            Command::Output(a) => {
+                let shown = self.outputs.get_mut(&a.output);
+                let shown = shown.ok_or(CommandError::NotFound("output"))?;
+                if a.show == Show::Unknown {
+                    let text = "an output shows the program or the multiview";
+                    return Err(CommandError::BadValue(text.into()));
+                }
+                *shown = a.show;
+                effects.push(Effect::Store);
+            }
             Command::Reload(a) => {
                 if self.find(&a.source)?.def.kind != SourceKind::Page {
                     return Err(CommandError::WrongKind {

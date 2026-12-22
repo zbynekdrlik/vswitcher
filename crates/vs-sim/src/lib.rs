@@ -4,12 +4,15 @@
 mod control;
 mod owner;
 
+use vs_api::Show;
 use vs_core::Setup;
 
 pub use control::{Control, SetSignal, router as control_router};
 pub use owner::{Simulator, start};
 
-/// The simulator's own set-up: the sources of a strih under the simulator's version.
+/// The simulator's own set-up: the sources of a strih under the simulator's version, and one output.
 pub fn strih(box_name: &str) -> Setup {
-    vs_desk::strih(box_name, env!("CARGO_PKG_VERSION"))
+    let mut setup = vs_desk::strih(box_name, env!("CARGO_PKG_VERSION"));
+    setup.outputs.insert("HDMI-1".into(), Show::Program);
+    setup
 }

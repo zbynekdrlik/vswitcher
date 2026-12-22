@@ -1,10 +1,8 @@
 //! The API over a real WebSocket.
 
-mod common;
-
 use std::time::Duration;
 
-use common::{Client, listen, listen_narrow, server};
+use crate::common::{Client, listen, listen_narrow, server};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Error;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -153,7 +151,11 @@ async fn a_slow_client_gets_the_whole_state_again() {
 }
 
 /// Connects as a browser does: with the page in `origin` and the name it used in `host`.
-async fn connect_from(s: &common::Server, origin: &str, host: &str) -> Result<(), StatusCode> {
+async fn connect_from(
+    s: &crate::common::Server,
+    origin: &str,
+    host: &str,
+) -> Result<(), StatusCode> {
     let url = format!("ws://{}/api/v1/ws", s.address);
     let mut request = url.into_client_request().unwrap();
     let headers = request.headers_mut();

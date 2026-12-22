@@ -1,16 +1,14 @@
 //! The operator's screen as the operator has it: a real window on a screen of its own (Xvfb), a real mouse
 //! and keyboard, and the real server.
 
-mod strih;
-
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use crate::strih::Strih;
 use jiff::ZonedDateTime;
-use strih::Strih;
 use vs_api::{CgLayer, CgPhase, State, ViewId};
 use vs_look::{Rect, colour, spots};
 use vs_view::{Action, Bar, Shown};

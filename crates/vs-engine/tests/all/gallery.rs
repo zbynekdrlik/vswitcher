@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use vs_api::{Area, Field, Layout, Signal, State, ViewId};
 use vs_core::Switcher;
-use vs_engine::{Drawing, Gallery, Mixing, Moment, Shown, Taker};
+use vs_engine::{Drawing, Gallery, Mixing, Moment, Shown, Subject, Taker};
 use vs_gpu::{Choice, Kept, Plan, Setup, Share, Size};
 
 const SIZE: Size = Size {
@@ -190,6 +190,50 @@ fn the_program_field_shows_a_fade() {
     let drawing = taker.next(LONG).unwrap();
     let levels = [0, 1, 2].map(|field| level(&drawing, field)[0]);
     assert_eq!(levels, [128, 128, 255]);
+}
+
+/// It is what the program is made of, pixel by pixel, without a name and a frame.
+#[test]
+fn the_program_itself_is_a_picture_too() {
+    let mixing = mixing(Choice::Software);
+    let mut gallery = Gallery::start(mixing.shelf(), LONG, None).unwrap();
+    let mut program = gallery.wall().take(Subject::Program);
+    let state = Arc::new(state(&["cam1"]));
+    // Grey steps from the left to the right.
+    let level = |x: usize| 20 + 3 * x as u8;
+    let steps = || {
+        let width = SIZE.width as usize;
+        let mut bytes = vec![128; SIZE.bytes()];
+        for (n, luma) in bytes[..SIZE.bytes() / 2].iter_mut().enumerate() {
+            *luma = level(n % width);
+        }
+        let picture = SIZE.split(&bytes).unwrap();
+        mixing.shelf().keep(&picture).unwrap()
+    };
+    show(&mut gallery, || Moment {
+        program: Plan::cut(steps()),
+        ..moment(&mixing, 7, &state)
+    });
+    let drawing = program.next(LONG).unwrap();
+    let size = (drawing.width, drawing.height);
+    assert_eq!((drawing.frame, size), (7, (SIZE.width, SIZE.height)));
+    for (n, pixel) in drawing.pixels.as_chunks::<4>().0.iter().enumerate() {
+        let luma = f64::from(level(n % SIZE.width as usize));
+        let grey = ((luma - 16.0) * 255.0 / 219.0).round() as u8;
+        let near = pixel[..3].iter().all(|c| c.abs_diff(grey) <= 1);
+        assert!(near && pixel[3] == 255, "{n}: {pixel:?} is not {grey}");
+    }
+
+    let fade = || {
+        let (dark, white) = (grey(&mixing, 16), grey(&mixing, 235));
+        Moment {
+            program: Plan::fade(dark, white, Share::of(1, 2)),
+            ..moment(&mixing, 8, &state)
+        }
+    };
+    show(&mut gallery, fade);
+    let drawing = program.next(LONG).unwrap();
+    assert_eq!(pixel(&drawing, 0, 0), [128; 3]);
 }
 
 #[test]
@@ -413,4 +457,39 @@ fn views_that_break_are_made_anew() {
     until_drawn(&mut gallery, &mut taker, |frame| {
         moment(&mixing, frame, &right)
     });
+}
+
+/// A layout that cannot be drawn must not make the screen in the hall black.
+#[test]
+fn the_program_for_screens_goes_on_without_the_views() {
+    let mixing = mixing(Choice::Software);
+    let mut gallery = Gallery::start(mixing.shelf(), LONG, None).unwrap();
+    let mut program = gallery.wall().take(Subject::Program);
+    let mut multiview = gallery.wall().take(ViewId::Multiview);
+    let mut too_wide = state(&["cam1"]);
+    too_wide.views.get_mut(&ViewId::Multiview).unwrap().width = u32::MAX;
+    let mut broken = state(&["cam1", "cam2", "cam1"]);
+    let areas = &mut broken.views.get_mut(&ViewId::Multiview).unwrap().areas;
+    areas[0].width = u32::MAX;
+    let right = Arc::new(state(&["cam1"]));
+    let mut frame = 0;
+    for wrong in [too_wide, broken].map(Arc::new) {
+        // The views are tried again now and then, and such a slot is lost. Those between are not.
+        let end = Instant::now() + LONG;
+        let mut in_a_row = 0;
+        while in_a_row < 3 {
+            assert!(Instant::now() < end, "slots are lost all the time");
+            frame += 1;
+            show(&mut gallery, || moment(&mixing, frame, &wrong));
+            in_a_row = match program.next(SHORT) {
+                Some(drawing) if drawing.frame == frame => {
+                    assert_eq!(pixel(&drawing, 0, 0), [255; 3]);
+                    in_a_row + 1
+                }
+                _ => 0,
+            };
+        }
+        let next = |frame| moment(&mixing, frame, &right);
+        until_drawn(&mut gallery, &mut multiview, next);
+    }
 }

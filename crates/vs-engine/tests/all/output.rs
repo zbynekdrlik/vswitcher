@@ -1,7 +1,5 @@
 //! What happens to the program pictures is counted.
 
-mod common;
-
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
@@ -10,7 +8,7 @@ use camera_box_jxs::jxs_send::LinkConfig;
 use vs_engine::{Output, Sent, Slot, Ticks};
 use vs_gpu::Size;
 
-use common::*;
+use crate::common::*;
 
 const SIZE: Size = Size {
     width: WIDTH,

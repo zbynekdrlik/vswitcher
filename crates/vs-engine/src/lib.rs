@@ -15,7 +15,7 @@ mod track;
 
 pub use camera::{Camera, Refused};
 pub use engine::{Config, Engine};
-pub use gallery::{Drawing, Gallery, Moment, Taker, Wall};
+pub use gallery::{Drawing, Gallery, Moment, Subject, Taker, Wall};
 pub use grid::{Grid, Slot};
 pub use mixing::{Mixing, Shelf};
 pub use output::{Output, Sent};

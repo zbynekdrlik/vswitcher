@@ -1,7 +1,5 @@
 //! The engine as it is started on a box: a process of its own.
 
-mod common;
-
 use std::io::{self, BufRead, BufReader, Lines, Read, Write};
 use std::net::TcpStream;
 use std::process::{Child, ChildStdout, Command, Stdio};
@@ -9,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 
-use common::*;
+use crate::common::*;
 
 const LONG: Duration = Duration::from_secs(20);
 

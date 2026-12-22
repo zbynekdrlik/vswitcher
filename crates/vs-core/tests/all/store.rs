@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 
+use serde_json::json;
 use vs_api::*;
 use vs_core::*;
 
@@ -21,6 +22,7 @@ fn setup() -> Setup {
         preview: "cam2".into(),
         moderatori: "cam3".into(),
         grading: "program".into(),
+        outputs: [("HDMI-1".to_string(), Show::Program)].into(),
     }
 }
 
@@ -55,6 +57,15 @@ fn what_was_set_comes_back() {
     let mut crew = m.state().views[&ViewId::Crew].clone();
     crew.areas[3].fields[0] = Field::of("cam4");
     m.set_view(ViewId::Crew, crew).unwrap();
+    let show = Command::Output(OutputArgs {
+        output: "HDMI-1".into(),
+        show: Show::Multiview,
+    });
+    let now = Now {
+        frame: 1,
+        clock: "2026-12-22T10:00:00+01:00[+01:00]".parse().unwrap(),
+    };
+    assert_eq!(m.apply(show, &now).unwrap().effects, [Effect::Store]);
     m.stored().save(&dir.file()).unwrap();
     m.stored().save(&dir.file()).unwrap();
 
@@ -64,6 +75,7 @@ fn what_was_set_comes_back() {
     assert_eq!(again.state().alerts, []);
     assert_eq!(again.stored(), m.stored());
     assert_eq!(again.state().sources[0].name, "Ľavá");
+    assert_eq!(again.state().outputs["HDMI-1"].show, Show::Multiview);
     assert!(!dir.file().with_extension("new").exists());
 }
 
@@ -130,6 +142,27 @@ fn what_no_longer_fits_is_left_out_and_the_operator_is_told() {
 
     m.set_view(ViewId::Crew, shading).unwrap();
     assert_eq!(m.state().alerts, [], "the operator has set them again");
+}
+
+/// The connectors are said at the start, so an old file neither adds one nor takes one away.
+#[test]
+fn only_the_outputs_of_this_start_are_there() {
+    let mut m = Switcher::new(setup()).unwrap();
+    let mut stored = serde_json::to_value(m.stored()).unwrap();
+    let mut restored = |outputs| {
+        stored["outputs"] = outputs;
+        let stored = serde_json::from_value(stored.clone()).unwrap();
+        assert_eq!(m.restore(stored), []);
+        serde_json::to_value(m.state().outputs).unwrap()
+    };
+    let multiview = json!({"HDMI-1": {"show": "multiview"}});
+    let old = json!({"HDMI-0": "program", "HDMI-1": "multiview"});
+    assert_eq!(restored(old), multiview);
+    // A newer vswitcher could show more.
+    assert_eq!(restored(json!({"HDMI-1": "clock"})), multiview);
+    stored.as_object_mut().unwrap().remove("outputs");
+    let before_outputs: Stored = serde_json::from_value(stored).unwrap();
+    assert_eq!(before_outputs.outputs, Default::default());
 }
 
 #[test]

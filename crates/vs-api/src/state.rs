@@ -65,6 +65,9 @@ pub struct State {
     pub sources: Vec<Source>,
     /// The pictures put together from fields.
     pub views: BTreeMap<ViewId, Layout>,
+    /// The outputs to screens, by the names of their connectors, for example `HDMI-1`. They came in 0.4.0.
+    #[serde(default)]
+    pub outputs: BTreeMap<String, Output>,
     pub alerts: Vec<Alert>,
 }
 
@@ -171,6 +174,25 @@ pub struct Grading {
 pub struct Crew {
     /// Camera 4 is shown over Ableset.
     pub cam4: bool,
+}
+
+/// An output to a screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Output {
+    pub show: Show,
+}
+
+/// What an output can show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Show {
+    /// The program without anything over it.
+    Program,
+    Multiview,
+    /// Something a newer vswitcher knows and this version of the types does not.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

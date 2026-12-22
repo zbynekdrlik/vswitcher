@@ -1,10 +1,8 @@
 //! The API over real HTTP, with a real vswitcher behind it.
 
-mod common;
-
 use std::time::Duration;
 
-use common::{ask, listen, server};
+use crate::common::{ask, listen, server};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -73,6 +71,12 @@ async fn every_command_does_its_own_work() {
             json!({"active": true}),
             "/recording/active",
             json!(true),
+        ),
+        (
+            "/outputs/HDMI-1",
+            json!({"show": "multiview"}),
+            "/outputs/HDMI-1/show",
+            json!("multiview"),
         ),
     ];
     for (path, body, place, wanted) in cases {

@@ -1,6 +1,8 @@
-//! What the log says about a running engine. The only test here, because it catches the log of the
-//! whole process.
+//! It catches the log of the whole process, so it is a program of its own: what the log says about a
+//! running engine.
 
+#[allow(dead_code, reason = "this test needs only a part of it")]
+#[path = "all/common.rs"]
 mod common;
 
 use std::io::{self, Write};

@@ -4,13 +4,16 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use vs_api::{Layout, Settings, ViewId};
+use vs_api::{Layout, Settings, Show, ViewId};
 
 /// What vswitcher keeps on disk between two starts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stored {
     pub settings: Settings,
     pub views: BTreeMap<ViewId, Layout>,
+    /// What each output shows. A file from before the outputs has none.
+    #[serde(default)]
+    pub outputs: BTreeMap<String, Show>,
 }
 
 #[derive(Debug, thiserror::Error)]

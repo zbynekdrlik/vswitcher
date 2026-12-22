@@ -342,7 +342,8 @@ fn another_layout_is_another_picture() {
     let window = Window::open(share.path());
     for (width, height) in [(200, 60), (300, 100), (200, 60)] {
         let state = state(width, height);
-        let end = Instant::now() + LONG;
+        // Nobody waits seconds for a new layout.
+        let end = Instant::now() + Duration::from_secs(3);
         loop {
             let shot = window.next(&mut engine, &state);
             if (shot.texture.width(), shot.texture.height()) == (width, height) {
@@ -363,6 +364,21 @@ fn a_picture_that_stands_still_is_not_shown() {
     window.next(&mut engine, &state);
     window.until_nothing();
     window.next(&mut engine, &state);
+}
+
+/// The engine keeps the last picture that it drew for somebody.
+#[test]
+fn a_new_window_does_not_show_what_was_before_it() {
+    let share = TempDir::new().unwrap();
+    let mut engine = Engine::start(share.path());
+    let state = state(200, 60);
+    let first = Window::open(share.path());
+    first.next(&mut engine, &state);
+    first.until_nothing();
+    let second = Window::open(share.path());
+    assert!(second.news.recv_timeout(Duration::from_secs(1)).is_err());
+    assert!(second.feed.newest().is_none());
+    second.next(&mut engine, &state);
 }
 
 #[test]

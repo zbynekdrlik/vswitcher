@@ -146,6 +146,14 @@ struct Canvas {
 }
 
 impl Overlay {
+    /// One that covers nothing.
+    pub fn clear(size: Size) -> Self {
+        Self {
+            size,
+            pixels: vec![0; pixels(size)].into(),
+        }
+    }
+
     /// `pixels` are red, green, blue and how much the pixel covers, row by row. The colours are already
     /// multiplied by how much it covers.
     pub fn new(size: Size, pixels: Vec<u8>) -> Result<Self, Error> {

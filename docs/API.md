@@ -2,7 +2,7 @@
 
 For everything that controls or reads vswitcher: the Companion module (`vswitcher-simple` in zbynekdrlik/companion-updater), tally, shading, autofocus, dcontroller, presenter, the release test. Nothing in it comes from obs-websocket.
 
-The exact description is made from the code and served by vswitcher itself: a page to read at `/api/v1/docs`, OpenAPI at `/api/v1/openapi.json`, and JSON Schema of the WebSocket messages at `/api/v1/messages.json`. This file explains the ideas. A test (`crates/vs-server/tests/documentation.rs`) sends the requests below to a real server and reads the other examples with its types, so they are true.
+The exact description is made from the code and served by vswitcher itself: a page to read at `/api/v1/docs`, OpenAPI at `/api/v1/openapi.json`, and JSON Schema of the WebSocket messages at `/api/v1/messages.json`. This file explains the ideas. A test (`crates/vs-server/tests/all/documentation.rs`) sends the requests below to a real server and reads the other examples with its types, so they are true.
 
 ## Basics
 
@@ -52,6 +52,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
       ]
     }
   },
+  "outputs": { "HDMI-1": { "show": "program" } },
   "alerts": [ { "code": "source_lost", "source": "cam6", "text": "Cam 6 nemá obraz" } ]
 }
 ```
@@ -62,6 +63,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - `cg.*.state` is `off`, `fading-in`, `on` or `fading-out`.
 - `signal` is `ok`, `late`, `lost`, or `off` for a source that has not been seen since the start.
 - `views` are the layouts of the pictures put together from fields: `multiview`, `crew` (for the cameramen) and `shading`. A field shows a source, or `program`, `preview`, `grading`, `cg`.
+- `outputs` are the screens connected to the strih outside of its desktop, by the names of their connectors. Each shows `program` or `multiview`.
 
 ## Commands
 
@@ -76,6 +78,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 | `POST /grading` | `{"source":"cam3"}` or `{"source":"program"}` | the picture for shading |
 | `POST /crew` | `{"cam4":true}` | camera 4 over Ableset in the cameramen's picture |
 | `POST /recording` | `{"active":true}` | starts or stops recording |
+| `POST /outputs/HDMI-1` | `{"show":"multiview"}` or `{"show":"program"}` | what an output to a screen shows |
 | `POST /sources/bible/reload` | | loads a web page again |
 
 `GET` and `PUT /views/{multiview,crew,shading}` read and change a layout, `GET` and `PUT /settings` the names of the sources and the default lengths of fades. Both are HTTP only.
@@ -96,7 +99,7 @@ The answer is one of:
 
 ## WebSocket
 
-The commands have the same names as the addresses, with the body in `args`. `cg` takes the layer there too, and `reload` the source.
+The commands have the same names as the addresses, with the body in `args`. `cg` takes the layer there too, `output` the connector, and `reload` the source.
 
 ```json messages
 client: { "type": "hello", "client": "companion-snv" }
@@ -105,6 +108,7 @@ client: { "type": "command", "id": "17", "name": "take", "args": { "kind": "fade
 server: { "type": "result", "id": "17", "ok": true, "rev": 1844 }
 client: { "type": "command", "id": "18", "name": "cg", "args": { "layer": "presenter", "on": "toggle" } }
 client: { "type": "command", "id": "19", "name": "reload", "args": { "source": "bible" } }
+client: { "type": "command", "id": "20", "name": "output", "args": { "output": "HDMI-1", "show": "program" } }
 client: { "type": "state" }
 server: { "type": "alive", "rev": 1844 }
 ```

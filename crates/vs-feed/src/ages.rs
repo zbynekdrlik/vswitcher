@@ -5,10 +5,10 @@ use tracing::info;
 /// The pictures between two lines in the log, about ten seconds.
 const REPORT: u32 = 500;
 
-/// How old the pictures of the multiview are when they go to the screen, counted from the start of their
-/// slot of the program.
-#[derive(Default)]
-pub(crate) struct Ages {
+/// How old pictures are when they go to the screen, counted from the start of their slot of the program.
+pub struct Ages {
+    /// What the pictures are called in the log.
+    name: String,
     /// The picture that was shown last.
     last: i64,
     pictures: u32,
@@ -17,7 +17,17 @@ pub(crate) struct Ages {
 }
 
 impl Ages {
-    pub(crate) fn shown(&mut self, grid_ns: i64, now: SystemTime) {
+    pub fn new(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            last: 0,
+            pictures: 0,
+            sum: Duration::ZERO,
+            longest: Duration::ZERO,
+        }
+    }
+
+    pub fn shown(&mut self, grid_ns: i64, now: SystemTime) {
         if self.last == grid_ns {
             return;
         }
@@ -36,8 +46,9 @@ impl Ages {
     fn report(&self) -> String {
         let ms = |time: Duration| time.as_secs_f64() * 1000.0;
         format!(
-            "{} pictures of the multiview, {:.1} ms after the start of their slot, at most {:.1}",
+            "{} pictures of {}, {:.1} ms after the start of their slot, at most {:.1}",
             self.pictures,
+            self.name,
             ms(self.sum / self.pictures.max(1)),
             ms(self.longest)
         )
@@ -50,7 +61,7 @@ mod tests {
 
     #[test]
     fn a_picture_counts_once() {
-        let mut ages = Ages::default();
+        let mut ages = Ages::new("the multiview");
         let at = |ms| UNIX_EPOCH + Duration::from_millis(ms);
         ages.shown(1_000_000_000, at(1010));
         // The mouse makes the window draw it again.
@@ -65,7 +76,7 @@ mod tests {
 
     #[test]
     fn after_a_report_it_counts_anew() {
-        let mut ages = Ages::default();
+        let mut ages = Ages::new("the multiview");
         let now = UNIX_EPOCH + Duration::from_secs(1);
         for n in 1..=REPORT {
             assert_eq!(ages.pictures, n - 1);

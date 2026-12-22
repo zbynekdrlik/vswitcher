@@ -1,7 +1,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{CgLayer, SourceId, TransitionKind};
+use crate::{CgLayer, Show, SourceId, TransitionKind};
 
 /// The longest fade vswitcher accepts.
 pub const MAX_FADE_MS: u32 = 10_000;
@@ -27,6 +27,8 @@ pub enum Command {
     Crew(CrewArgs),
     /// Starts or stops recording.
     Recording(RecordingArgs),
+    /// Chooses what an output to a screen shows.
+    Output(OutputArgs),
     /// Loads a web page again.
     Reload(ReloadArgs),
 }
@@ -120,6 +122,13 @@ pub struct CrewArgs {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RecordingArgs {
     pub active: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct OutputArgs {
+    /// The name of the connector, as the state has it.
+    pub output: String,
+    pub show: Show,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -1,14 +1,12 @@
 //! The connection to vswitcher: to the real server, and to one that misbehaves.
 
-mod strih;
-
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::strih::Strih;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use strih::Strih;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Runtime;
 use tokio_tungstenite::tungstenite::Message;

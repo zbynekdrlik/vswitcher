@@ -1,7 +1,5 @@
 //! The whole way: cameras send real JPEG XS, the engine mixes, and the program is received again.
 
-mod common;
-
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,7 +14,7 @@ use vs_api::{
 use vs_engine::{Engine, Slot, Ticks};
 use vs_gpu::Choice;
 
-use common::*;
+use crate::common::*;
 
 /// The colours of the two cameras.
 const FIRST: u8 = 100;

@@ -2289,6 +2289,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
+name = "sd-notify"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e4ef7359e694bfaf1dd27a30f9d760b54c00dfae9f19bd0c05a39bc9128fe76"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2997,7 +3006,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vs-api"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "schemars",
  "serde",
@@ -3006,7 +3015,7 @@ dependencies = [
 
 [[package]]
 name = "vs-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "jiff",
  "serde",
@@ -3017,7 +3026,7 @@ dependencies = [
 
 [[package]]
 name = "vs-desk"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "tokio",
@@ -3029,7 +3038,7 @@ dependencies = [
 
 [[package]]
 name = "vs-engine"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "camera-box-jxs",
@@ -3053,8 +3062,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "vs-feed"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "card-share",
+ "tracing",
+]
+
+[[package]]
 name = "vs-gpu"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -3067,7 +3085,7 @@ dependencies = [
 
 [[package]]
 name = "vs-look"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "swash",
  "vs-api",
@@ -3076,8 +3094,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "vs-out"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "ash",
+ "card-share",
+ "clap",
+ "sd-notify",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+ "vs-api",
+ "vs-core",
+ "vs-desk",
+ "vs-engine",
+ "vs-feed",
+ "vs-gpu",
+ "x11-dl",
+ "x11rb",
+]
+
+[[package]]
 name = "vs-server"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aide",
  "axum",
@@ -3097,7 +3138,7 @@ dependencies = [
 
 [[package]]
 name = "vs-sim"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -3116,7 +3157,7 @@ dependencies = [
 
 [[package]]
 name = "vs-view"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "card-share",
@@ -3134,6 +3175,7 @@ dependencies = [
  "vs-core",
  "vs-desk",
  "vs-engine",
+ "vs-feed",
  "vs-gpu",
  "vs-look",
  "vs-server",

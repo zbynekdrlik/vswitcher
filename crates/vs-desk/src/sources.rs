@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use vs_api::{SourceId, SourceKind};
 use vs_core::{Setup, SourceDef};
 
@@ -21,5 +23,7 @@ pub fn strih(box_name: &str, version: &str) -> Setup {
         preview: SourceId::from("cam2"),
         moderatori: SourceId::from("cam3"),
         grading: SourceId::from("cam1"),
+        // Which connectors there are, is said at the start.
+        outputs: BTreeMap::new(),
     }
 }

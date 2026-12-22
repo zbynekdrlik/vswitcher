@@ -1,14 +1,12 @@
 //! What the documentation says is what the server does.
 
-mod common;
-
-use common::server;
+use crate::common::server;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use vs_api::{ClientMessage, Outcome, ServerMessage, State};
 
-const TEXT: &str = include_str!("../../../docs/API.md");
+const TEXT: &str = include_str!("../../../../docs/API.md");
 
 fn block(name: &str) -> &'static str {
     let start = format!("```json {name}\n");
@@ -44,7 +42,7 @@ fn the_messages_can_be_read() {
         }
         seen += 1;
     }
-    assert_eq!(seen, 8);
+    assert_eq!(seen, 9);
     block("answers").lines().for_each(check::<Outcome>);
 }
 
@@ -69,7 +67,7 @@ async fn the_requests_in_the_table_work() {
             sent += 1;
         }
     }
-    assert_eq!(sent, 13);
+    assert_eq!(sent, 15);
 }
 
 #[tokio::test]

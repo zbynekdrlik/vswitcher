@@ -1,12 +1,10 @@
 //! The log keeps who sent which command.
 
-mod common;
-
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::{listen, server};
+use crate::common::{listen, server};
 use serde_json::json;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;

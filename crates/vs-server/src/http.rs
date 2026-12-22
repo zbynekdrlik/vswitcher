@@ -37,6 +37,11 @@ struct SourcePlace {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct OutputPlace {
+    output: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct ViewPlace {
     view: ViewId,
 }
@@ -104,6 +109,13 @@ pub(crate) fn routes(app: App) -> Router {
         .api_route(
             "/recording",
             post_with(recording, about("Commands", "Starts or stops recording")),
+        )
+        .api_route(
+            "/outputs/{output}",
+            post_with(
+                output,
+                about("Commands", "Chooses what an output to a screen shows"),
+            ),
         )
         .api_route(
             "/sources/{id}/reload",
@@ -224,6 +236,16 @@ async fn crew(Shared(app): Shared<App>, who: Who, Body(a): Body<CrewArgs>) -> An
 
 async fn recording(Shared(app): Shared<App>, who: Who, Body(a): Body<RecordingArgs>) -> Answer {
     Answer(run(&app, &who, Command::Recording(a)).await)
+}
+
+async fn output(
+    Shared(app): Shared<App>,
+    who: Who,
+    Place(OutputPlace { output }): Place<OutputPlace>,
+    Body(Output { show }): Body<Output>,
+) -> Answer {
+    let command = Command::Output(OutputArgs { output, show });
+    Answer(run(&app, &who, command).await)
 }
 
 async fn reload(
