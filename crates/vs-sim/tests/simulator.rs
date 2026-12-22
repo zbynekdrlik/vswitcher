@@ -100,8 +100,8 @@ async fn a_disk_that_hangs_does_not_hold_a_cut() {
     }));
     let cut = timeout(Duration::from_millis(500), cut).await;
 
-    // Lets the write go on. Nobody waits for this thread: without a write it would never end.
-    std::thread::spawn(move || std::fs::read(pipe));
+    // Lets every write go on. Nobody waits for this thread: without a write it would never end.
+    std::thread::spawn(move || while std::fs::read(&pipe).is_ok() {});
     let stored = storing.await.unwrap();
     std::fs::remove_dir_all(dir).unwrap();
     done(cut.expect("the disk holds the cut"));
