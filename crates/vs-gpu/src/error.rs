@@ -1,0 +1,66 @@
+use ash::vk;
+
+use crate::{Choice, Size};
+
+/// Why there is no picture from the card.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("Vulkan is not installed: {0}")]
+    NoVulkan(#[from] ash::LoadingError),
+    /// `found` names the cards that are there.
+    #[error("no card fits {choice:?}, there is only {found:?}")]
+    NoCard { choice: Choice, found: Vec<String> },
+    #[error("the card has no memory of the kind that is needed")]
+    NoMemoryType,
+    #[error("the card cannot work with pictures of {0}")]
+    UnusableSize(Size),
+    #[error("there must be at least one input and one slot")]
+    NothingToOpen,
+
+    #[error("the planes are not those of a picture of {0}")]
+    WrongPlanes(Size),
+    #[error("there is no input {input}")]
+    NoInput { input: usize },
+    #[error("input {input} has no picture for slot {slot}")]
+    NoPicture { slot: u64, input: usize },
+    /// The place already belongs to a later slot.
+    #[error("the picture of input {input} for slot {slot} came too late")]
+    TooLate { slot: u64, input: usize },
+    #[error("slot {slot} was not rendered, or a later one took its place")]
+    NotRendered { slot: u64 },
+
+    /// The card still works on the slot that had this place before.
+    #[error("the card is not done with the place that slot {slot} needs")]
+    Busy { slot: u64 },
+    /// The slot stays on the card, so a later [`finish`](crate::Renderer::finish) can still get it.
+    #[error("the card did not finish slot {slot} in time")]
+    TimedOut { slot: u64 },
+    /// Nothing works any more until the card is opened again.
+    #[error("the card is lost")]
+    Lost,
+    #[error("Vulkan: {0}")]
+    Vulkan(vk::Result),
+}
+
+impl From<vk::Result> for Error {
+    fn from(result: vk::Result) -> Self {
+        match result {
+            vk::Result::ERROR_DEVICE_LOST => Self::Lost,
+            other => Self::Vulkan(other),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lost_card_is_told_apart() {
+        assert!(matches!(vk::Result::ERROR_DEVICE_LOST.into(), Error::Lost));
+        assert!(matches!(
+            vk::Result::ERROR_OUT_OF_DEVICE_MEMORY.into(),
+            Error::Vulkan(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY)
+        ));
+    }
+}

@@ -15,6 +15,7 @@ vs-server = { path = "crates/vs-server" }
 vs-sim = { path = "crates/vs-sim" }
 aide = { version = "0.15.1", features = ["axum", "axum-json", "axum-ws", "scalar"] }
 anyhow = "1"
+ash = "0.38"
 axum = { version = "0.8.9", features = ["ws"] }
 clap = { version = "4.6", features = ["derive"] }
 futures-util = "0.3"
@@ -23,6 +24,7 @@ jiff = "1.1"
 camera-box-jxs = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.26", features = ["jxs"] }
 rig-core = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.26" }
 svt-jpegxs-sys = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.26" }
+naga = { version = "31", features = ["spv-out", "wgsl-in"] }
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 schemars = "0.9"
 serde = { version = "1", features = ["derive"] }
