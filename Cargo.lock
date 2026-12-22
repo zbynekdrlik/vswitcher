@@ -325,7 +325,7 @@ dependencies = [
 [[package]]
 name = "camera-box-jxs"
 version = "1.9.29"
-source = "git+https://github.com/zbynekdrlik/vstack?rev=e8c94e463a40236182ac98c2f3618a7fae2409d4#e8c94e463a40236182ac98c2f3618a7fae2409d4"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.29#35dc6426f110a56a8bc01f159ce2f42b07000dd3"
 dependencies = [
  "libc",
  "rig-core",
@@ -336,7 +336,7 @@ dependencies = [
 [[package]]
 name = "card-share"
 version = "1.9.29"
-source = "git+https://github.com/zbynekdrlik/vstack?rev=e8c94e463a40236182ac98c2f3618a7fae2409d4#e8c94e463a40236182ac98c2f3618a7fae2409d4"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.29#35dc6426f110a56a8bc01f159ce2f42b07000dd3"
 dependencies = [
  "ash",
  "libc",
@@ -2197,7 +2197,7 @@ dependencies = [
 [[package]]
 name = "rig-core"
 version = "1.9.29"
-source = "git+https://github.com/zbynekdrlik/vstack?rev=e8c94e463a40236182ac98c2f3618a7fae2409d4#e8c94e463a40236182ac98c2f3618a7fae2409d4"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.29#35dc6426f110a56a8bc01f159ce2f42b07000dd3"
 dependencies = [
  "libc",
  "tracing",
@@ -2520,7 +2520,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 [[package]]
 name = "svt-jpegxs-sys"
 version = "1.9.29"
-source = "git+https://github.com/zbynekdrlik/vstack?rev=e8c94e463a40236182ac98c2f3618a7fae2409d4#e8c94e463a40236182ac98c2f3618a7fae2409d4"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.29#35dc6426f110a56a8bc01f159ce2f42b07000dd3"
 dependencies = [
  "cmake",
  "libc",
