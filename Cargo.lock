@@ -1894,6 +1894,7 @@ dependencies = [
  "anyhow",
  "camera-box-jxs",
  "clap",
+ "futures-util",
  "rig-core",
  "svt-jpegxs-sys",
  "thiserror",

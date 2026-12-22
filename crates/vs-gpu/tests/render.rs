@@ -332,11 +332,12 @@ fn letting_go_gives_everything_back() {
     }
     let places = PICTURES * size.bytes();
     let started = Instant::now();
-    // A thread that ended is counted for a moment longer.
+    // A thread that ended is counted for a moment longer, also in the first count.
     while held().1 > threads && started.elapsed() < PATIENCE {
         thread::sleep(Duration::from_millis(10));
     }
     let now = held();
     assert!(now.0 < memory + places, "{now:?}, before {memory}");
-    assert_eq!((now.1, now.2), (threads, files));
+    assert!(now.1 <= threads, "{now:?}, before {threads} threads");
+    assert_eq!(now.2, files);
 }

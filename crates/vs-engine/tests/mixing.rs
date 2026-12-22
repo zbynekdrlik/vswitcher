@@ -62,12 +62,12 @@ fn a_card_that_is_too_slow_is_replaced_and_opened_again() {
         make(&mut mixing, slot, old.clone());
         assert!(mixing.has_card(), "one late slot is not the end");
     }
+    let started = Instant::now();
     make(&mut mixing, 2, old.clone());
     assert!(!mixing.has_card());
     assert_eq!(mixing.by_processor(), 3);
 
     // The cameras still find places, and the program goes on until the card is back.
-    let started = Instant::now();
     let mut slot = 3;
     while !mixing.has_card() {
         assert!(started.elapsed() < LONG, "the card does not come back");

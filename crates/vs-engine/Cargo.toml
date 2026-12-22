@@ -26,5 +26,8 @@ vs-desk.workspace = true
 vs-gpu.workspace = true
 vs-server.workspace = true
 
+[dev-dependencies]
+futures-util.workspace = true
+
 [lints]
 workspace = true
