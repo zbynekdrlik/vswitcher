@@ -114,11 +114,14 @@ impl Drop for Engine {
     }
 }
 
+/// The places of the mix itself: the two pictures of each slot on the card, and black.
+const MIXED: usize = 2 * SLOTS + 1;
+
 /// How many pictures have a place at once. Of every camera there are those that wait for their slot
 /// (the whole slots of the delay and the one that has begun, and one may come a slot early), the one on
-/// air and the one just being written; then the two pictures of each slot on the card, and black.
+/// air and the one just being written.
 fn places(cameras: usize, delay: u64) -> usize {
-    cameras * (delay as usize + 4) + 2 * SLOTS + 1
+    cameras * (delay as usize + 4) + MIXED
 }
 
 /// A camera as the program uses it.
