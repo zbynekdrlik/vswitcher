@@ -20,6 +20,7 @@ vs-sim = { path = "crates/vs-sim" }
 aide = { version = "0.15.1", features = ["axum", "axum-json", "axum-ws", "scalar"] }
 anyhow = "1"
 ash = "0.38"
+av-ndi = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.29" }
 axum = { version = "0.8.9", features = ["ws"] }
 card-share = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.29", features = ["vulkan"] }
 clap = { version = "4.6", features = ["derive"] }
@@ -45,6 +46,7 @@ tokio-tungstenite = "0.30"
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2.5"
 wgpu = { version = "31", default-features = false, features = ["std", "vulkan", "wgsl"] }
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11"] }
 x11-dl = "2.21"

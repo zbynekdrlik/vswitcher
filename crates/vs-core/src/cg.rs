@@ -1,5 +1,7 @@
 use vs_api::CgPhase;
 
+use crate::looks::Over;
+
 /// A CG layer whose level moves between 0 (not seen) and 1 (fully seen).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Layer {
@@ -40,6 +42,11 @@ impl Layer {
         } else {
             (self.level - moved).max(0.0)
         }
+    }
+
+    /// The same out of [`Over::FULL`].
+    pub fn share(&self, frame: u64) -> u32 {
+        (self.level(frame) * f64::from(Over::FULL)).round() as u32
     }
 
     /// Moves on or off from where the layer is now. The length is the one of a whole fade.

@@ -14,6 +14,7 @@ fn mixing(choice: Choice, patience: Duration) -> Mixing {
         choice,
         size: Size::FULL_HD,
         pictures: 8,
+        layers: 0,
         slots: 2,
     };
     Mixing::start(setup, patience, AGAIN).unwrap()

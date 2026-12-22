@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
 use ash::vk;
-use card_share::vulkan::{CardWriter, Drawing};
+use card_share::vulkan::{CardDevice, CardPictures, CardWriter, Drawing};
 use card_share::{PixelFormat, ShareName, ShareSpec};
 
 use crate::card::counted;
 use crate::kept::Home;
 use crate::views::check;
-use crate::{Error, Inputs, Size};
+use crate::{Error, Form, Inputs, Layer, Layers, Size};
 
 /// One is written, one is the newest, and one is what a program took just before.
 const SLOTS: usize = card_share::MIN_SLOTS;
@@ -48,6 +48,61 @@ impl Inputs {
     }
 }
 
+impl Layers {
+    /// The card on which pictures of other programs are opened. `None` when it cannot do that.
+    pub fn sharing(&self) -> Option<&CardDevice> {
+        self.home.card.sharing.as_ref()
+    }
+
+    /// Makes a layer from a picture that another program offers, and waits for the card. Its colours are
+    /// multiplied by how much they cover.
+    pub fn take(
+        &mut self,
+        pictures: &CardPictures,
+        picture: &card_share::Picture,
+    ) -> Result<Layer, Error> {
+        let Size { width, height } = self.places.size;
+        let planes = pictures.planes(picture);
+        let [plane] = planes[..] else {
+            return Err(Error::WrongPixels(self.places.size));
+        };
+        if (plane.extent.width, plane.extent.height) != (width, height) {
+            return Err(Error::WrongPixels(self.places.size));
+        }
+        let family = self.home.card.family;
+        // SAFETY: the image is of this device and as big as the buffer has room for, and it is in `GENERAL`
+        // after it was taken over.
+        self.made(Form::Rgba, |layers, commands| unsafe {
+            let stage = vk::PipelineStageFlags::TRANSFER;
+            let access = vk::AccessFlags::TRANSFER_READ;
+            pictures.record_acquire(commands, picture, family, stage, access);
+            layers.home.card.device.cmd_copy_image_to_buffer(
+                commands,
+                plane.image,
+                vk::ImageLayout::GENERAL,
+                layers.pixels,
+                &[whole(layers.places.size)],
+            );
+        })
+    }
+}
+
+/// All pixels of an image, one row after another in the buffer.
+fn whole(Size { width, height }: Size) -> vk::BufferImageCopy {
+    vk::BufferImageCopy::default()
+        .image_subresource(vk::ImageSubresourceLayers {
+            aspect_mask: vk::ImageAspectFlags::COLOR,
+            mip_level: 0,
+            base_array_layer: 0,
+            layer_count: 1,
+        })
+        .image_extent(vk::Extent3D {
+            width,
+            height,
+            depth: 1,
+        })
+}
+
 impl Offer {
     /// How many programs take it now. For none it need not be drawn.
     pub fn takers(&self) -> usize {
@@ -86,19 +141,6 @@ impl Turn<'_> {
     /// The commands are being recorded for the card of the offer, `view` has all pixels of its size, and
     /// what comes later in the transfer stage sees them.
     pub(crate) unsafe fn record(&self, commands: vk::CommandBuffer, view: vk::Buffer) {
-        let Size { width, height } = self.offer.size;
-        let whole = vk::BufferImageCopy::default()
-            .image_subresource(vk::ImageSubresourceLayers {
-                aspect_mask: vk::ImageAspectFlags::COLOR,
-                mip_level: 0,
-                base_array_layer: 0,
-                layer_count: 1,
-            })
-            .image_extent(vk::Extent3D {
-                width,
-                height,
-                depth: 1,
-            });
         let card = &self.offer.home.card;
         let writer = &self.offer.writer;
         // SAFETY: the image has the size of the offer and is in `GENERAL` between the two calls of the
@@ -111,7 +153,7 @@ impl Turn<'_> {
                     view,
                     plane.image,
                     vk::ImageLayout::GENERAL,
-                    &[whole],
+                    &[whole(self.offer.size)],
                 );
             }
             writer.record_end(commands, &self.drawing, card.family);

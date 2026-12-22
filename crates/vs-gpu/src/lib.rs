@@ -5,6 +5,9 @@
 //! starts a slot from a [`Plan`] and [`Renderer::finish`] waits for its picture, never longer than it is
 //! told to.
 //!
+//! What lies over a picture is a [`Layer`]. [`Layers`] makes them on the card, for each source on a thread of
+//! its own.
+//!
 //! [`Views`] puts the same pictures together into the pictures for people: the operator's multiview and the
 //! like. It has a thread of its own, and the card does the program first.
 //!
@@ -23,6 +26,7 @@ mod in_use;
 mod job;
 mod kept;
 mod kit;
+mod layer;
 mod offer;
 mod pass;
 mod picture;
@@ -35,9 +39,10 @@ pub use card::Choice;
 pub use card_share::ShareName;
 pub use error::Error;
 pub use kept::{Inputs, Kept};
+pub use layer::{Form, Layer, Layers};
 pub use offer::Offer;
 pub use picture::{Picture, PictureMut, Size};
-pub use plan::{Plan, Share};
+pub use plan::{Plan, Share, Side};
 pub use renderer::{CardTimes, Program, Renderer};
 pub use views::{Drawn, Field, Offering, Overlay, Scene, Views, ViewsSetup};
 
@@ -50,6 +55,8 @@ pub struct Setup {
     /// How many decoded pictures have a place at once: those that wait, those that are shown, and those
     /// that the last `slots` slots were made of.
     pub pictures: usize,
+    /// How many pictures with transparency have a place on the card at once. They count the same way.
+    pub layers: usize,
     /// How many slots can be on the card at once.
     pub slots: usize,
 }

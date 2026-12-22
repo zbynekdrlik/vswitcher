@@ -105,7 +105,7 @@ fn an_old_client_reads_the_state_of_a_newer_vswitcher() {
         "grading": {"source": "cam3"},
         "crew": {"cam4": false},
         "recording": {"active": false},
-        "sources": [{"id": "resolume", "name": "Resolume", "kind": "ndi", "signal": "frozen"}],
+        "sources": [{"id": "resolume", "name": "Resolume", "kind": "hologram", "signal": "frozen"}],
         "views": {"lobby": {"width": 16, "height": 9, "areas": [{
             "x": 0, "y": 0, "width": 16, "height": 9, "cols": 1, "rows": 1,
             "fields": [{"source": "cam1", "falseColor": "zebra"}]
@@ -144,6 +144,18 @@ fn a_new_client_reads_the_state_of_an_older_vswitcher() {
     }))
     .unwrap();
     assert!(state.outputs.is_empty());
+    assert_eq!(state.moderatori.over, None);
+}
+
+/// The settings on disk and those from an older client know no addresses.
+#[test]
+fn settings_without_addresses_can_be_read() {
+    let old = json!({"fadeMs": 500, "cgFadeMs": 400, "names": []});
+    let settings: Settings = from_value(old).unwrap();
+    assert_eq!(
+        (settings.addresses, settings.moderatori_over),
+        (vec![], None)
+    );
 }
 
 #[test]

@@ -22,6 +22,7 @@ fn open(picture: Size, pictures: usize) -> (Inputs, Renderer) {
         choice: Choice::Software,
         size: picture,
         pictures,
+        layers: 0,
         slots: 1,
     })
     .expect("Vulkan on the processor")

@@ -2,10 +2,10 @@
 
 use crate::{Error, Picture, PictureMut, Plan, Share};
 
-/// Writes the program of a plan.
+/// Writes the program of a plan. What lies over the pictures is on the card only, so it is left out.
 pub fn mix(plan: &Plan, program: &mut PictureMut) -> Result<(), Error> {
-    let size = plan.picture.size();
-    let first = plan.picture.picture();
+    let size = plan.first.picture.size();
+    let first = plan.first.picture.picture();
     let target = Picture {
         y: program.y,
         u: program.u,
@@ -17,7 +17,7 @@ pub fn mix(plan: &Plan, program: &mut PictureMut) -> Result<(), Error> {
     match &plan.fade {
         None => program.copy_from(&first),
         Some((second, share)) => {
-            let second = second.picture();
+            let second = second.picture.picture();
             if !size.fits(&second) {
                 return Err(Error::WrongPlanes(size));
             }

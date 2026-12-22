@@ -11,7 +11,9 @@ fn setup() -> Setup {
     let camera = |n: u32| SourceDef::new(&format!("cam{n}"), "Cam", SourceKind::Camera);
     let page = |id: &str| SourceDef::new(id, id, SourceKind::Page);
     let mut sources: Vec<SourceDef> = (1..=7).map(camera).collect();
-    sources.extend(["bible", "camera-info", "ableset"].map(page));
+    let pages = ["bible", "camera-info", "ableset", "presenter", "page"];
+    sources.extend(pages.map(page));
+    sources.push(SourceDef::new("sp-program", "SP", SourceKind::Ndi));
     sources.push(SourceDef::new("moderatori", "M", SourceKind::Composition));
     Setup {
         box_name: "test".into(),
@@ -21,6 +23,7 @@ fn setup() -> Setup {
         program: "cam1".into(),
         preview: "cam2".into(),
         moderatori: "cam3".into(),
+        moderatori_over: "page".into(),
         grading: "program".into(),
         outputs: [("HDMI-1".to_string(), Show::Program)].into(),
     }
@@ -53,6 +56,8 @@ fn what_was_set_comes_back() {
     let mut s = m.settings();
     s.fade_ms = 700;
     s.names[0].name = "Ľavá".into();
+    s.addresses[0].address = "http://bible.example/".into();
+    s.moderatori_over = Some("sp-program".into());
     m.set_settings(s).unwrap();
     let mut crew = m.state().views[&ViewId::Crew].clone();
     crew.areas[3].fields[0] = Field::of("cam4");
@@ -72,8 +77,11 @@ fn what_was_set_comes_back() {
     let mut again = Switcher::new(setup()).unwrap();
     let stored = Stored::load(&dir.file()).unwrap().unwrap();
     assert_eq!(again.restore(stored), []);
-    assert_eq!(again.state().alerts, []);
+    assert_eq!(again.state().alerts, m.state().alerts);
     assert_eq!(again.stored(), m.stored());
+    let address = again.settings().addresses[0].address.clone();
+    assert_eq!(address, "http://bible.example/");
+    assert_eq!(again.settings().moderatori_over, Some("sp-program".into()));
     assert_eq!(again.state().sources[0].name, "Ľavá");
     assert_eq!(again.state().outputs["HDMI-1"].show, Show::Multiview);
     assert!(!dir.file().with_extension("new").exists());
@@ -166,8 +174,14 @@ fn only_the_outputs_of_this_start_are_there() {
 }
 
 #[test]
-fn a_length_that_no_longer_fits_is_left_out() {
+fn a_setting_that_no_longer_fits_is_left_out() {
     let mut m = Switcher::new(setup()).unwrap();
+    let mut stored = m.stored();
+    stored.settings.addresses[0].address = "bible".into();
+    stored.settings.moderatori_over = Some("cam1".into());
+    assert_eq!(m.restore(stored).len(), 2);
+    assert_eq!(m.settings(), Switcher::new(setup()).unwrap().settings());
+
     let mut stored = m.stored();
     (stored.settings.fade_ms, stored.settings.cg_fade_ms) = (99_999, 200);
     assert_eq!(m.restore(stored).len(), 1);

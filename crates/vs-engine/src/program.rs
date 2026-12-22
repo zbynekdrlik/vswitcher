@@ -3,9 +3,9 @@ use std::sync::Arc;
 use tokio::sync::mpsc::Receiver;
 use tracing::warn;
 use vs_api::{Command, ErrorCode, Failed, Outcome, Signal, SourceId, State};
-use vs_core::OnAir;
+use vs_core::{Look, OnAir, Over};
 use vs_desk::Desk;
-use vs_gpu::{Error, Kept, Picture, Plan, Share, Size};
+use vs_gpu::{Error, Kept, Layer, Picture, Plan, Share, Side, Size};
 use vs_server::Request;
 
 use crate::gallery::Moment;
@@ -14,12 +14,47 @@ use crate::mixing::Mixing;
 /// The most requests served in one slot. The others wait for the next one.
 const REQUESTS: usize = 64;
 
-/// What a camera has for the slot that is made now.
-#[derive(Clone, Debug)]
+/// What the sources have for the slot that is made now.
+#[derive(Clone, Debug, Default)]
 pub struct Shown {
-    pub camera: SourceId,
-    pub picture: Option<Kept>,
+    pub cameras: Vec<Came<Kept>>,
+    /// The pages and the NDI sources.
+    pub layers: Vec<Came<Layer>>,
+}
+
+/// What came from one source.
+#[derive(Clone, Debug)]
+pub struct Came<P> {
+    pub source: SourceId,
+    pub picture: Option<P>,
     pub signal: Signal,
+}
+
+impl Shown {
+    /// What it looks like now, over `black` when there is no camera. What has no picture is left out;
+    /// `None` when that is all of it.
+    pub(crate) fn side(&self, look: &Look, black: &Kept) -> Option<Side> {
+        let camera = (look.camera.as_ref()).and_then(|id| picture(&self.cameras, id));
+        let over: Vec<_> = (look.over.iter())
+            .filter_map(|over| {
+                let layer = picture(&self.layers, &over.source)?;
+                let share = Share::of(over.level.into(), Over::FULL.into());
+                Some((layer.clone(), share))
+            })
+            .collect();
+        if camera.is_none() && over.is_empty() {
+            return None;
+        }
+        Some(Side {
+            picture: camera.unwrap_or(black).clone(),
+            over,
+        })
+    }
+}
+
+fn picture<'a, P>(all: &'a [Came<P>], id: &SourceId) -> Option<&'a P> {
+    let came = all.iter().find(|came| came.source == *id)?;
+    came.picture.as_ref()
 }
 
 /// Makes the program of one slot after another. It knows no clock: the same pictures and the same
@@ -29,7 +64,7 @@ pub struct Program {
     requests: Receiver<Request>,
     mixing: Mixing,
     size: Size,
-    black: Vec<u8>,
+    black: Option<Kept>,
     /// Counts the slots from the start. Unlike them it never goes back, also when the clock does.
     frame: u64,
     /// What the last program was made of.
@@ -45,7 +80,7 @@ impl Program {
             requests,
             mixing,
             size,
-            black: black(size),
+            black: None,
             frame: 0,
             plan: None,
             state: None,
@@ -62,7 +97,7 @@ impl Program {
     pub fn make(
         &mut self,
         missed: u64,
-        shown: &[Shown],
+        shown: &Shown,
         send: impl FnOnce(&Picture),
     ) -> Result<(), Error> {
         self.frame += 1 + missed;
@@ -73,18 +108,25 @@ impl Program {
             self.serve(request);
         }
         self.desk.step(self.frame);
-        for camera in shown {
-            if let Err(e) = self.desk.set_signal(&camera.camera, camera.signal) {
+        let cameras = shown.cameras.iter().map(|c| (&c.source, c.signal));
+        let layers = shown.layers.iter().map(|c| (&c.source, c.signal));
+        for (source, signal) in cameras.chain(layers) {
+            if let Err(e) = self.desk.set_signal(source, signal) {
                 warn!("{e}");
             }
         }
+        let black = self.black()?;
+        let side = |look: &Look| {
+            let side = shown.side(look, &black);
+            side.unwrap_or_else(|| black.clone().into())
+        };
         let OnAir { program, fade } = self.desk.switcher().on_air();
-        let to = self.picture(program.as_ref(), shown)?;
+        let to = side(&program);
         let plan = match fade {
             None => Plan::cut(to),
             Some(fade) => {
-                let from = self.picture(fade.from.as_ref(), shown)?;
-                Plan::fade(from, to, Share::of(fade.passed, fade.frames))
+                let share = Share::of(fade.passed, fade.frames);
+                Plan::fade(side(&fade.from), to, share)
             }
         };
         self.plan = Some(plan.clone());
@@ -95,18 +137,20 @@ impl Program {
 
     /// What the views of the last program are made of. `None` before the first one.
     /// The slot starts at `grid_ns`.
-    pub fn moment(&mut self, grid_ns: i64, shown: Vec<Shown>) -> Option<Moment> {
+    pub fn moment(&mut self, grid_ns: i64, shown: Shown) -> Option<Moment> {
         Some(Moment {
             frame: self.frame,
             grid_ns,
             state: self.state(),
             program: self.plan.clone()?,
+            black: self.black.clone()?,
             shown,
             has_card: self.mixing.has_card(),
         })
     }
 
-    fn state(&mut self) -> Arc<State> {
+    /// The state after the last program.
+    pub fn state(&mut self) -> Arc<State> {
         let switcher = self.desk.switcher();
         match &self.state {
             Some(state) if state.rev == switcher.rev() => Arc::clone(state),
@@ -138,25 +182,23 @@ impl Program {
         self.desk.set_card_failed(!self.mixing.has_card());
     }
 
-    /// The picture of a camera, or black when there is none.
-    fn picture(&self, camera: Option<&SourceId>, shown: &[Shown]) -> Result<Kept, Error> {
-        let shown = shown.iter().find(|shown| Some(&shown.camera) == camera);
-        match shown.and_then(|shown| shown.picture.clone()) {
-            Some(picture) => Ok(picture),
-            None => {
-                let black = self.size.split(&self.black)?;
-                self.mixing.shelf().keep(&black)
+    /// What is shown where there is nothing. It stays in its place until the card is another one.
+    fn black(&mut self) -> Result<Kept, Error> {
+        let inputs = self.mixing.shelf().now();
+        match &self.black {
+            Some(black) if inputs.has(black) => Ok(black.clone()),
+            _ => {
+                let black = inputs.keep(&self.size.split(&black(self.size))?)?;
+                Ok(self.black.insert(black).clone())
             }
         }
     }
 }
 
-/// What a command needs that the engine does not have yet (#5 and #6). Without this the state would show a
+/// What a command needs that the engine does not have yet (#6). Without this the state would show a
 /// recording that nobody makes.
 fn missing(command: &Command) -> Option<&'static str> {
     match command {
-        Command::Cg(_) => Some("CG"),
-        Command::Reload(_) => Some("web pages"),
         Command::Recording(_) => Some("recording"),
         _ => None,
     }

@@ -57,7 +57,8 @@ async fn the_answer_to_a_reload_has_the_number_of_the_state() {
     let reload = Command::Reload(ReloadArgs { source: bible });
     let done = done(simulator.link.command(reload).await);
     let after = simulator.link.watch().await.unwrap().state;
-    assert_eq!(done.rev, before.rev + 1);
+    // It is counted, and the page is back.
+    assert_eq!(done.rev, before.rev + 2);
     assert_eq!(after.rev, done.rev);
     assert!(after.alerts.is_empty());
 }

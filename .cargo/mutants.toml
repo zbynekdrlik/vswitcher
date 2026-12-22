@@ -9,8 +9,11 @@ exclude_re = [
     'vs-out/.* replace (Stage::(sharing|draw)|next) ',
 ]
 # Pictures for other programs need a real card, and CI has none. The tests called `card` of vs-view and
-# vs-out cover them; they run by hand (CLAUDE.md). A connector of a card (`screen.rs`) needs a strih.
+# vs-out cover them; they run by hand (CLAUDE.md). A connector of a card (`screen.rs`) needs a strih, and so
+# does a source of NDI.
 exclude_globs = [
+    "crates/vs-engine/src/guest/ndi.rs",
+    "crates/vs-engine/src/guest/page.rs",
     "crates/vs-engine/src/stand.rs",
     "crates/vs-feed/src/lib.rs",
     "crates/vs-gpu/src/offer.rs",

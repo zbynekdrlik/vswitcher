@@ -12,11 +12,12 @@ use std::time::{Duration, Instant};
 
 use tracing::{info, warn};
 use vs_api::{Layout, Show, SourceId, State, ViewId};
-use vs_gpu::{Error, Field, Inputs, Kept, Overlay, Plan, Scene, Size, Views, ViewsSetup};
+use vs_core::Look;
+use vs_gpu::{Error, Field, Inputs, Kept, Overlay, Plan, Scene, Side, Size, Views, ViewsSetup};
 use vs_look::{Face, Fill, faces, paint, spots};
 
 use crate::mixing::Shelf;
-use crate::program::Shown;
+use crate::program::{Came, Shown};
 use crate::stand::{Goods, Stand};
 
 /// The time after a failure before the views are tried again.
@@ -29,7 +30,9 @@ pub struct Moment {
     pub grid_ns: i64,
     pub state: Arc<State>,
     pub program: Plan,
-    pub shown: Vec<Shown>,
+    /// What is shown where there is nothing.
+    pub black: Kept,
+    pub shown: Shown,
     /// False while the processor makes the program. The views need a card.
     pub has_card: bool,
 }
@@ -280,7 +283,7 @@ impl Painting {
             return;
         }
         let inputs = self.shelf.now();
-        let program = moment.program.picture.size();
+        let program = moment.program.first.picture.size();
         self.stand.set_up(&inputs, &goods(&moment.state, program));
         let mut wanted = self.wanted(&moment.state.views, program);
         let rest = self.rest();
@@ -404,15 +407,16 @@ impl Open {
             .collect();
         let views = inputs.views(&ViewsSetup {
             views: canvases.iter().map(|canvas| canvas.size).collect(),
-            pictures: moment.shown.len() + BLACK,
+            pictures: moment.shown.cameras.len() + SPARE,
             slots: 1,
         })?;
         Ok(Self { views, canvases })
     }
 }
 
-/// The black pictures of a program that fades between two sources without a picture.
-const BLACK: usize = 2;
+/// Black, and the two pictures of the program: when they are from a card that was open before, they are taken
+/// over once more.
+const SPARE: usize = 3;
 
 impl Canvas {
     fn scene(
@@ -488,12 +492,13 @@ impl Canvas {
 struct Pictures<'a> {
     state: &'a State,
     program: Plan,
-    cameras: Vec<(&'a SourceId, Kept)>,
+    black: Kept,
+    shown: Shown,
 }
 
 impl<'a> Pictures<'a> {
     /// A camera that is off keeps its last picture, which can be from a card that was open before. Such a
-    /// picture is taken over to this one.
+    /// picture is taken over to this one. A layer cannot be taken over, but a new one comes soon.
     fn new(moment: &'a Moment, inputs: &Inputs) -> Result<Self, Error> {
         let here = |picture: &Kept| {
             if inputs.has(picture) {
@@ -502,24 +507,23 @@ impl<'a> Pictures<'a> {
                 inputs.keep(&picture.picture())
             }
         };
-        let Plan { picture, fade } = &moment.program;
-        let fade = match fade {
-            Some((second, share)) => Some((here(second)?, *share)),
-            None => None,
-        };
-        let program = Plan {
-            picture: here(picture)?,
-            fade,
-        };
-        let with_picture = |shown: &'a Shown| {
-            let picture = shown.picture.as_ref()?;
-            Some(here(picture).map(|picture| (&shown.camera, picture)))
-        };
-        let cameras = moment.shown.iter().filter_map(with_picture);
+        let mut program = moment.program.clone();
+        for Side { picture, over } in program.sides_mut() {
+            *picture = here(picture)?;
+            over.retain(|(layer, _)| inputs.has_layer(layer));
+        }
+        let mut shown = moment.shown.clone();
+        for Came { picture, .. } in &mut shown.cameras {
+            *picture = picture.as_ref().map(here).transpose()?;
+        }
+        for Came { picture, .. } in &mut shown.layers {
+            picture.take_if(|layer| !inputs.has_layer(layer));
+        }
         Ok(Self {
             state: &moment.state,
             program,
-            cameras: cameras.collect::<Result<_, _>>()?,
+            black: here(&moment.black)?,
+            shown,
         })
     }
 
@@ -527,18 +531,22 @@ impl<'a> Pictures<'a> {
     fn of(&self, source: &SourceId) -> Option<Plan> {
         match source.as_str() {
             "program" => Some(self.program.clone()),
-            "preview" => self.camera(&self.state.preview),
+            "preview" => self.look(&self.state.preview),
             "grading" if self.state.grading.source.as_str() == "program" => {
                 Some(self.program.clone())
             }
-            "grading" => self.camera(&self.state.grading.source),
-            _ => self.camera(source),
+            "grading" => self.look(&self.state.grading.source),
+            "cg" => self.cut(&Look::cg()),
+            _ => self.look(source),
         }
     }
 
-    fn camera(&self, id: &SourceId) -> Option<Plan> {
-        let found = self.cameras.iter().find(|(camera, _)| *camera == id);
-        found.map(|(_, picture)| Plan::cut(picture.clone()))
+    fn look(&self, id: &SourceId) -> Option<Plan> {
+        self.cut(&Look::of(id, self.state)?)
+    }
+
+    fn cut(&self, look: &Look) -> Option<Plan> {
+        self.shown.side(look, &self.black).map(Plan::cut)
     }
 }
 
@@ -610,11 +618,15 @@ mod tests {
             grid_ns: 0,
             state: Arc::new(state.clone()),
             program: Plan::cut(picture.clone()),
-            shown: vec![Shown {
-                camera: "cam1".into(),
-                picture: Some(picture),
-                signal: Signal::Ok,
-            }],
+            black: picture.clone(),
+            shown: Shown {
+                cameras: vec![Came {
+                    source: "cam1".into(),
+                    picture: Some(picture),
+                    signal: Signal::Ok,
+                }],
+                layers: Vec::new(),
+            },
             has_card: true,
         };
         let _takers: Vec<_> = takers.iter().map(|v| painting.wall.take(*v)).collect();
@@ -630,6 +642,7 @@ mod tests {
             choice: Choice::Software,
             size: SIZE,
             pictures: 4,
+            layers: 0,
             slots: 1,
         };
         let mixing = Mixing::start(setup, LONG, LONG).unwrap();

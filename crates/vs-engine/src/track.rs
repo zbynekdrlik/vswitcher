@@ -132,6 +132,11 @@ impl<P> Track<P> {
         self.counts
     }
 
+    /// The slots asked for since the last new picture.
+    pub fn silence(&self) -> u64 {
+        self.silent
+    }
+
     /// Half a second without a new picture.
     fn is_lost(&self) -> bool {
         self.silent >= self.rate.div_ceil(2)

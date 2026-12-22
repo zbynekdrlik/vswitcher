@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+av-ndi.workspace = true
 camera-box-jxs.workspace = true
 clap.workspace = true
 rig-core.workspace = true
@@ -24,6 +25,7 @@ tracing-subscriber.workspace = true
 vs-api.workspace = true
 vs-core.workspace = true
 vs-desk.workspace = true
+vs-feed.workspace = true
 vs-gpu.workspace = true
 vs-look.workspace = true
 vs-server.workspace = true

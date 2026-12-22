@@ -18,9 +18,13 @@ fn setup() -> Setup {
         ("bible", "Bible"),
         ("camera-info", "Camera info"),
         ("ableset", "Ableset"),
+        ("presenter", "Presenter"),
+        ("moderatori-page", "Stránka"),
     ] {
         sources.push(SourceDef::new(id, name, SourceKind::Page));
     }
+    let sp_program = SourceDef::new("sp-program", "SP-program", SourceKind::Ndi);
+    sources.push(sp_program);
     Setup {
         box_name: "test".into(),
         version: "0.0.0".into(),
@@ -29,6 +33,7 @@ fn setup() -> Setup {
         program: "cam5".into(),
         preview: "cam2".into(),
         moderatori: "cam3".into(),
+        moderatori_over: "moderatori-page".into(),
         grading: "cam3".into(),
         outputs: [("HDMI-1".to_string(), Show::Program)].into(),
     }
@@ -71,6 +76,24 @@ fn on_air(m: &Switcher) -> (String, String) {
 
 fn ids(list: &[SourceId]) -> Vec<&str> {
     list.iter().map(SourceId::as_str).collect()
+}
+
+fn source(m: &Switcher, id: &str) -> Source {
+    let sources = m.state().sources;
+    sources.into_iter().find(|s| s.id.as_str() == id).unwrap()
+}
+
+/// Gives the pages and the NDI sources these addresses.
+fn give(m: &mut Switcher, addresses: &[(&str, &str)]) -> Result<Applied, CommandError> {
+    let mut settings = m.settings();
+    settings.addresses = addresses
+        .iter()
+        .map(|(id, address)| SourceAddress {
+            id: (*id).into(),
+            address: (*address).into(),
+        })
+        .collect();
+    m.set_settings(settings)
 }
 
 fn pair(program: &str, preview: &str) -> (String, String) {
@@ -436,10 +459,18 @@ fn an_output_shows_the_program_or_the_multiview() {
 #[test]
 fn only_a_page_can_be_loaded_again() {
     let mut m = switcher();
-    let a = send(&mut m, 1, "reload", json!({"source": "bible"}));
-    assert_eq!(a.effects, [Effect::ReloadPage("bible".into())]);
-    let e = try_send(&mut m, 2, "reload", json!({"source": "cam1"})).unwrap_err();
-    assert_eq!(e.to_string(), "'cam1' is not a page");
+    for n in 1..=2 {
+        let a = send(&mut m, n, "reload", json!({"source": "bible"}));
+        assert_eq!(a.effects, [Effect::ReloadPage("bible".into())]);
+        // Who loads the pages reads it from the state, also when it was away.
+        assert_eq!(source(&m, "bible").reloads, Some(n as u32));
+    }
+    assert_eq!(source(&m, "ableset").reloads, Some(0));
+    for (id, reloads) in [("cam1", None), ("sp-program", None)] {
+        let e = try_send(&mut m, 3, "reload", json!({ "source": id })).unwrap_err();
+        assert_eq!(e.to_string(), format!("'{id}' is not a page"));
+        assert_eq!(source(&m, id).reloads, reloads);
+    }
 }
 
 #[test]
@@ -583,7 +614,10 @@ fn a_composition_has_the_signal_of_its_camera() {
     m.set_signal(&"cam3".into(), Signal::Lost).unwrap();
     assert_eq!(signal(&m), Signal::Lost);
     let e = m.set_signal(&"moderatori".into(), Signal::Ok).unwrap_err();
-    assert_eq!(e.to_string(), "'moderatori' is not a camera or a page");
+    assert_eq!(
+        e.to_string(),
+        "'moderatori' is not a source with a picture of its own"
+    );
     assert!(m.set_signal(&"cam9".into(), Signal::Ok).is_err());
 }
 
@@ -631,7 +665,7 @@ fn a_frame_number_from_the_past_does_not_turn_time_back() {
 fn settings_change_names_and_lengths() {
     let mut m = switcher();
     let mut s = m.settings();
-    assert_eq!(s.names.len(), 11);
+    assert_eq!(s.names.len(), 14);
     s.names.retain(|n| n.id.as_str() == "cam1");
     s.names[0].name = "Pravá".into();
     let mut longest = s.clone();
@@ -758,11 +792,14 @@ fn a_layout_may_have_256_fields() {
 
 #[test]
 fn a_vswitcher_does_not_start_with_an_unknown_source() {
-    let wrong: [fn(&mut Setup); 4] = [
+    let wrong: [fn(&mut Setup); 6] = [
         |s| s.program = "cam9".into(),
         |s| s.preview = "cam9".into(),
         |s| s.moderatori = "bible".into(),
         |s| s.grading = "bible".into(),
+        |s| s.moderatori_over = "cam1".into(),
+        // CG has to come from somewhere.
+        |s| s.sources.retain(|s| s.id.as_str() != "presenter"),
     ];
     for change in wrong {
         let mut s = setup();
@@ -771,22 +808,39 @@ fn a_vswitcher_does_not_start_with_an_unknown_source() {
     }
 }
 
+/// Its camera and the layers over it in percent, from below.
+fn look(look: &Look) -> (Option<&str>, Vec<(&str, u32)>) {
+    let over = look.over.iter();
+    let percent = |o: &Over| (o.level * 100).div_ceil(Over::FULL);
+    (
+        look.camera.as_ref().map(SourceId::as_str),
+        over.map(|o| (o.source.as_str(), percent(o))).collect(),
+    )
+}
+
 #[test]
-fn the_program_is_made_of_cameras() {
+fn the_program_is_made_of_cameras_and_what_lies_over_them() {
     let mut m = switcher();
-    let camera = |id: &str| Some(SourceId::from(id));
-    let still = |id| OnAir {
-        program: camera(id),
+    let camera = |id: &str| Look::camera(id.into());
+    let page = |id: &str| Look {
+        camera: None,
+        over: vec![Over::full(id.into())],
+    };
+    let moderatori = |id: &str| Look {
+        camera: Some(id.into()),
+        over: vec![Over::full("moderatori-page".into())],
+    };
+    let still = |program| OnAir {
+        program,
         fade: None,
     };
-    assert_eq!(m.on_air(), still("cam5"));
+    assert_eq!(m.on_air(), still(camera("cam5")));
     send(&mut m, 10, "take", json!({ "kind": "cut" }));
-    assert_eq!(m.on_air(), still("cam2"));
+    assert_eq!(m.on_air(), still(camera("cam2")));
 
-    // Moderatori shows the camera inside it.
-    let moderatori = json!({ "source": "moderatori", "kind": "cut" });
-    send(&mut m, 11, "program", moderatori);
-    assert_eq!(m.on_air(), still("cam3"));
+    let to_moderatori = json!({ "source": "moderatori", "kind": "cut" });
+    send(&mut m, 11, "program", to_moderatori);
+    assert_eq!(m.on_air(), still(moderatori("cam3")));
 
     // 200 ms are 6 frames.
     let bible = json!({ "source": "bible", "kind": "fade", "durationMs": 200 });
@@ -794,26 +848,203 @@ fn the_program_is_made_of_cameras() {
     for passed in 0..6 {
         m.step(20 + passed);
         let fade = Some(Fading {
-            from: camera("cam3"),
+            from: moderatori("cam3"),
             passed,
             frames: 6,
         });
-        assert_eq!(
-            m.on_air(),
-            OnAir {
-                program: None,
-                fade
-            }
-        );
+        let program = page("bible");
+        assert_eq!(m.on_air(), OnAir { program, fade });
     }
     m.step(26);
-    assert_eq!(
-        m.on_air(),
-        OnAir {
-            program: None,
-            fade: None
-        }
-    );
+    assert_eq!(m.on_air(), still(page("bible")));
+    let ndi = json!({ "source": "sp-program", "kind": "cut" });
+    send(&mut m, 27, "program", ndi);
+    assert_eq!(m.on_air(), still(page("sp-program")));
+}
+
+#[test]
+fn cg_lies_over_the_program_but_never_over_moderatori() {
+    let mut m = switcher();
+    let on = |layer: &str, ms: u32| json!({ "layer": layer, "on": true, "fadeMs": ms });
+    send(&mut m, 1, "cg", on("presenter", 0));
+    // 333 ms are 10 frames.
+    send(&mut m, 10, "cg", on("sp-program", 333));
+    let program = m.on_air().program;
+    assert_eq!(look(&program), (Some("cam5"), vec![("presenter", 100)]));
+    m.step(14);
+    // Presenter is above.
+    let both = vec![("sp-program", 40), ("presenter", 100)];
+    assert_eq!(look(&m.on_air().program), (Some("cam5"), both));
+    m.step(20);
+    let both = vec![("sp-program", 100), ("presenter", 100)];
+
+    // Each side of a fade has its own layers, so CG leaves together with the camera.
+    let moderatori = json!({ "source": "moderatori", "kind": "fade" });
+    send(&mut m, 30, "program", moderatori);
+    let OnAir { program, fade } = m.on_air();
+    let own = vec![("moderatori-page", 100)];
+    assert_eq!(look(&program), (Some("cam3"), own));
+    assert_eq!(look(&fade.unwrap().from), (Some("cam5"), both.clone()));
+
+    // Over a page it lies as well.
+    let bible = json!({ "source": "bible", "kind": "cut" });
+    send(&mut m, 60, "program", bible);
+    let over = [vec![("bible", 100)], both].concat();
+    assert_eq!(look(&m.on_air().program), (None, over));
+}
+
+#[test]
+fn a_source_looks_the_same_wherever_it_is_shown() {
+    let mut m = switcher();
+    let on = json!({ "layer": "presenter", "on": true, "fadeMs": 0 });
+    send(&mut m, 1, "cg", on);
+    let state = m.state();
+    let of = |id: &str| Look::of(&id.into(), &state);
+    // CG belongs to the program, not to its source.
+    assert_eq!(look(&of("cam5").unwrap()), (Some("cam5"), vec![]));
+    let own = vec![("moderatori-page", 100)];
+    assert_eq!(look(&of("moderatori").unwrap()), (Some("cam3"), own));
+    assert_eq!(look(&of("bible").unwrap()), (None, vec![("bible", 100)]));
+    assert_eq!(of("cam9"), None);
+    // It can be looked at also when it is off.
+    let cg = vec![("sp-program", 100), ("presenter", 100)];
+    assert_eq!(look(&Look::cg()), (None, cg));
+
+    let mut state = state.clone();
+    state.moderatori.over = None;
+    let bare = Look::of(&"moderatori".into(), &state).unwrap();
+    assert_eq!(bare, Look::camera("cam3".into()), "from an older vswitcher");
+    state.sources[0].kind = SourceKind::Unknown;
+    assert_eq!(Look::of(&"cam1".into(), &state), Some(Look::default()));
+}
+
+#[test]
+fn an_ndi_source_can_lie_over_moderatori() {
+    let mut m = switcher();
+    let mut settings = m.settings();
+    assert_eq!(settings.moderatori_over, Some("moderatori-page".into()));
+    settings.moderatori_over = Some("sp-program".into());
+    let a = m.set_settings(settings.clone()).unwrap();
+    let moderatori = json!({"camera": "cam3", "over": "sp-program"});
+    assert_eq!(a.change.unwrap().set["moderatori"], moderatori);
+    let to = json!({ "source": "moderatori", "kind": "cut" });
+    send(&mut m, 1, "program", to);
+    let program = m.on_air().program;
+    assert_eq!(look(&program), (Some("cam3"), vec![("sp-program", 100)]));
+
+    // Who does not know about it changes nothing.
+    let mut older = settings.clone();
+    older.moderatori_over = None;
+    m.set_settings(older).unwrap();
+    assert_eq!(m.settings(), settings);
+
+    for (id, why) in [
+        ("cam1", "'cam1' is not a page or an NDI source"),
+        ("moderatori", "'moderatori' is not a page or an NDI source"),
+        ("cam9", "no source 'cam9'"),
+    ] {
+        let mut wrong = settings.clone();
+        wrong.moderatori_over = Some(id.into());
+        assert_eq!(m.set_settings(wrong).unwrap_err().to_string(), why);
+    }
+    assert_eq!(m.settings(), settings);
+}
+
+#[test]
+fn pages_and_ndi_sources_have_addresses() {
+    let mut m = switcher();
+    let addresses = |m: &Switcher| -> Vec<(String, String)> {
+        let list = m.settings().addresses.into_iter();
+        list.map(|a| (a.id.0, a.address)).collect()
+    };
+    let ids: Vec<String> = addresses(&m).into_iter().map(|a| a.0).collect();
+    let all = [
+        "bible",
+        "camera-info",
+        "ableset",
+        "presenter",
+        "moderatori-page",
+        "sp-program",
+    ];
+    assert_eq!(ids, all);
+    assert_eq!(source(&m, "bible").address, None);
+
+    let bible = "https://bible.example/stream?big=1#top";
+    let given = [("bible", bible), ("sp-program", "SP-program")];
+    let a = give(&mut m, &given).unwrap();
+    assert_eq!(a.effects, [Effect::Store]);
+    assert!(a.change.unwrap().set.contains_key("sources"));
+    assert_eq!(source(&m, "bible").address.as_deref(), Some(bible));
+    // A source left out keeps its address.
+    give(&mut m, &[("ableset", "http://10.0.0.1:8080/")]).unwrap();
+    assert_eq!(source(&m, "bible").address.as_deref(), Some(bible));
+    let sp_program = source(&m, "sp-program").address;
+    assert_eq!(sp_program.as_deref(), Some("SP-program"));
+
+    let before = m.settings();
+    for (id, address, why) in [
+        ("bible", "ftp://bible.example/", "is not a web address"),
+        ("bible", "file:///etc/passwd", "is not a web address"),
+        ("bible", "bible.example", "is not a web address"),
+        ("bible", "http://me@bible.example/", "has a password in it"),
+        (
+            "bible",
+            "http://:secret@bible.example/",
+            "has a password in it",
+        ),
+        ("bible", " http://bible.example/", "has a space"),
+        ("sp-program", "SP\nprogram", "has a space or a control"),
+        ("sp-program", &"x".repeat(1025), "is too long"),
+    ] {
+        let e = give(&mut m, &[(id, address)]).unwrap_err().to_string();
+        let start = format!("the address of '{id}' {why}");
+        assert!(e.starts_with(&start), "{address}: {e}");
+    }
+    let e = give(&mut m, &[("cam1", "http://a.example/")]).unwrap_err();
+    assert_eq!(e.to_string(), "'cam1' is not a page or an NDI source");
+    assert_eq!(m.settings(), before);
+    give(&mut m, &[("sp-program", &"x".repeat(1024))]).unwrap();
+}
+
+#[test]
+fn a_page_with_an_address_is_missed_from_the_start() {
+    let mut m = switcher();
+    let bible = SourceId::from("bible");
+    assert_eq!(m.state().alerts, []);
+    // Something that is not used any more may still send.
+    m.set_signal(&bible, Signal::Ok).unwrap();
+    assert_eq!(source(&m, "bible").signal, Signal::Off);
+    m.set_signal(&bible, Signal::Off).unwrap();
+
+    give(&mut m, &[("bible", "http://bible.example/")]).unwrap();
+    let missed = Alert {
+        code: AlertCode::SourceLost,
+        source: Some(bible.clone()),
+        text: "Bible nemá obraz".into(),
+    };
+    assert_eq!(m.state().alerts, [missed]);
+    m.set_signal(&bible, Signal::Ok).unwrap();
+    assert_eq!(m.state().alerts, []);
+    assert_eq!(source(&m, "bible").signal, Signal::Ok);
+    m.set_signal(&bible, Signal::Lost).unwrap();
+    assert_eq!(m.state().alerts.len(), 1);
+    give(&mut m, &[("bible", "")]).unwrap();
+    assert_eq!(m.state().alerts, []);
+    assert_eq!(source(&m, "bible").signal, Signal::Off);
+}
+
+#[test]
+fn cg_without_a_picture_goes_on_with_a_warning() {
+    let mut m = switcher();
+    let cg = |on: bool| json!({ "layer": "presenter", "on": on });
+    let a = send(&mut m, 1, "cg", cg(true));
+    assert_eq!(a.done.warning, Some(Warning::NoSignal));
+    let a = send(&mut m, 2, "cg", cg(false));
+    assert_eq!(a.done.warning, None);
+    give(&mut m, &[("presenter", "http://presenter.example/")]).unwrap();
+    m.set_signal(&"presenter".into(), Signal::Ok).unwrap();
+    let a = send(&mut m, 3, "cg", cg(true));
+    assert_eq!(a.done.warning, None);
 }
 
 #[test]

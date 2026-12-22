@@ -8,10 +8,14 @@ use crate::in_use::InUse;
 use crate::job::{Job, STAMPS, Stamps};
 use crate::kept::Home;
 use crate::kit::Kit;
+use crate::layer::{Over, finished};
 use crate::pass::Pass;
 use crate::{Error, Inputs, Picture, Plan, Setup, Size};
 
 const MIX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mix.spv"));
+
+/// The settings of the shader: how much of the second picture, the bytes of a picture, and the layers.
+const SETTINGS: usize = size_of::<[u32; 2]>() + size_of::<Over>();
 
 /// Makes the program on the card. It belongs to one thread.
 pub struct Renderer {
@@ -89,6 +93,7 @@ pub(crate) fn open(setup: &Setup) -> Result<(Inputs, Renderer), Error> {
         .into_iter()
         .map(|commands| Place::new(&mut kit, commands, bytes))
         .collect::<Result<Vec<_>, _>>()?;
+    let (inputs, home) = Inputs::on_card(card, setup.size, setup.pictures, setup.layers)?;
     let buffers: Vec<_> = places
         .iter()
         .map(|place| {
@@ -97,12 +102,10 @@ pub(crate) fn open(setup: &Setup) -> Result<(Inputs, Renderer), Error> {
                 second,
                 program,
             } = place.buffers;
-            [first, second, program]
+            [first, second, home.layers, program]
         })
         .collect();
-    let mix = Pass::new(&mut kit, MIX, size_of::<u32>() as u32, &buffers)?;
-
-    let (inputs, home) = Inputs::on_card(card, setup.size, setup.pictures)?;
+    let mix = Pass::new(&mut kit, MIX, SETTINGS as u32, &buffers)?;
     let renderer = Renderer {
         home,
         kit,
@@ -129,11 +132,12 @@ impl Renderer {
         if !card.is_done(Work::Program, place.submission)? {
             return Err(Error::Busy { slot });
         }
-        let first = plan.picture.offset_on(&self.home)?;
+        let first = plan.first.picture.offset_on(&self.home)?;
         let second = match &plan.fade {
-            Some((picture, _)) => Some(picture.offset_on(&self.home)?),
+            Some((side, _)) => Some(side.picture.offset_on(&self.home)?),
             None => None,
         };
+        let (over, layers) = plan.over_on(&self.home)?;
 
         place.slot = None;
         let commands = place.commands;
@@ -148,6 +152,9 @@ impl Renderer {
                 .size(self.size.bytes() as u64)
         };
         let share = plan.fade.as_ref().map_or(0, |(_, share)| share.raw());
+        let mut settings = [share, self.size.bytes() as u32].to_vec();
+        settings.extend(over.as_flattened());
+        let settings: Vec<u8> = settings.into_iter().flat_map(u32::to_ne_bytes).collect();
         // SAFETY: the card is done with this place, so its commands and buffers are free. All handles are
         // of this card, and the copies stay inside the buffers. The place holds the pictures until the
         // submission is done, so nobody writes there.
@@ -172,8 +179,7 @@ impl Renderer {
                 ),
             );
             let groups = [groups(self.size), 1];
-            self.mix
-                .record(card, commands, index, &share.to_ne_bytes(), groups);
+            self.mix.record(card, commands, index, &settings, groups);
             job.stamp(2);
 
             job.barrier(
@@ -196,7 +202,7 @@ impl Renderer {
             );
             job.stamp(3);
             device.end_command_buffer(commands)?;
-            card.submit(Work::Program, commands, &[])?
+            card.submit(Work::Program, commands, &[finished(card, layers)], &[])?
         };
         place.plan = Some(plan);
         place.submission = submission;
@@ -240,7 +246,7 @@ impl Renderer {
     }
 
     /// Everything the card may still use. Nothing works after this.
-    fn in_use(&mut self) -> InUse {
+    fn in_use(&mut self) -> InUse<Vec<Plan>> {
         let plans = self.places.iter_mut().filter_map(|p| p.plan.take());
         InUse::new(Work::Program, self.kit.take(), plans.collect(), &self.home)
     }
@@ -303,6 +309,7 @@ mod tests {
             choice: Choice::Software,
             size: SIZE,
             pictures,
+            layers: 0,
             slots,
         })
         .expect("Vulkan on the processor")

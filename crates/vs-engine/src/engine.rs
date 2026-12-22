@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
@@ -9,7 +9,7 @@ use camera_box_jxs::jxs_recv::ReceiverConfig;
 use camera_box_jxs::jxs_send::LinkConfig;
 use svt_jpegxs_sys::YuvPlanes;
 use tracing::{info, warn};
-use vs_api::{Signal, SourceId, SourceKind};
+use vs_api::{Signal, SourceId, SourceKind, State};
 use vs_desk::Desk;
 use vs_gpu::{Choice, Error, Kept, Picture, Size};
 use vs_server::Link;
@@ -17,9 +17,12 @@ use vs_server::Link;
 use crate::camera::{Camera, Refused};
 use crate::gallery::{Gallery, Wall};
 use crate::grid::{Grid, Slot};
+use crate::guest::ndi::Ndi;
+use crate::guest::page::Page;
+use crate::guest::{Feed, Guest};
 use crate::mixing::{Mixing, Shelf};
 use crate::output::Output;
-use crate::program::{Program, Shown};
+use crate::program::{Came, Program, Shown};
 use crate::report::Report;
 use crate::ticks::Ticks;
 
@@ -66,11 +69,13 @@ impl Engine {
         let slot = Duration::from_nanos(grid.slot_length() * 100);
         let delay = config.delay.as_nanos() / slot.as_nanos();
         let delay = u64::try_from(delay).context("the delay is too long")?;
+        let guests = guests(&config.setup, config.share.as_deref())?;
         let mixing = Mixing::start(
             vs_gpu::Setup {
                 choice: config.card,
                 size: config.size,
                 pictures: places(config.cameras.len(), delay),
+                layers: rooms(guests.len(), delay),
                 slots: SLOTS,
             },
             config.patience,
@@ -91,6 +96,10 @@ impl Engine {
             .into_iter()
             .map(|(id, receiver)| Input::start(id, receiver, grid, mixing.shelf()))
             .collect::<anyhow::Result<Vec<_>>>()?;
+        let guests = guests
+            .into_iter()
+            .map(|(id, feed)| Guest::start(id, grid, mixing.shelf(), feed))
+            .collect::<Result<_, _>>()?;
         let output = Output::start(config.program, grid, config.size)?;
         let gallery = Gallery::start(mixing.shelf(), VIEWS_PATIENCE, config.share)?;
         let wall = gallery.wall().clone();
@@ -99,6 +108,8 @@ impl Engine {
         let line = Line {
             grid,
             cameras,
+            guests,
+            known: None,
             delay,
             program: Program::new(desk, requests, mixing, config.size),
             output,
@@ -140,9 +151,36 @@ const VIEWED: usize = 2;
 /// How many pictures have a place at once. Of every camera there are those that wait for their slot
 /// (the whole slots of the delay and the one that has begun, and one may come a slot early), the one on
 /// air and the one just being written. The views hold the pictures of their slots longer, and with them
-/// the two that the program can have besides, when both are black.
+/// those that they took over from another card.
 fn places(cameras: usize, delay: u64) -> usize {
-    cameras * (delay as usize + 4) + MIXED + VIEWED * (cameras + 2)
+    cameras * (delay as usize + 4) + MIXED + VIEWED * (cameras + 3)
+}
+
+/// The same for the pages and the NDI sources. The slots on the card and those of the views can each hold
+/// one that is not shown any more.
+fn rooms(guests: usize, delay: u64) -> usize {
+    guests * (delay as usize + 4 + SLOTS + VIEWED)
+}
+
+/// The pages and the NDI sources, and where their pictures come from. Without a `share` there are no pages.
+fn guests(
+    setup: &vs_core::Setup,
+    share: Option<&Path>,
+) -> anyhow::Result<Vec<(SourceId, Box<dyn Feed>)>> {
+    let mut guests: Vec<(SourceId, Box<dyn Feed>)> = Vec::new();
+    for source in &setup.sources {
+        match (source.kind, share) {
+            (SourceKind::Page, Some(share)) => {
+                let page = Page::new(share, &source.id)?;
+                guests.push((source.id.clone(), Box::new(page)));
+            }
+            (SourceKind::Ndi, _) => {
+                guests.push((source.id.clone(), Box::new(Ndi::default())));
+            }
+            _ => {}
+        }
+    }
+    Ok(guests)
 }
 
 /// A camera as the program uses it.
@@ -176,15 +214,15 @@ impl Input {
         })
     }
 
-    fn take(&mut self, wanted: Slot) -> Shown {
+    fn take(&mut self, wanted: Slot) -> Came<Kept> {
         let picture = self.camera.take(wanted);
         let signal = self.camera.signal();
         if signal != self.signal {
             info!("{}: {:?}, was {:?}", self.id, signal, self.signal);
             self.signal = signal;
         }
-        Shown {
-            camera: self.id.clone(),
+        Came {
+            source: self.id.clone(),
             picture,
             signal,
         }
@@ -203,6 +241,9 @@ fn refused(error: &Error, width: u32, height: u32) -> Refused {
 struct Line {
     grid: Grid,
     cameras: Vec<Input>,
+    guests: Vec<Guest>,
+    /// The state from which the guests have their addresses.
+    known: Option<Arc<State>>,
     /// From the slot of the cameras to the slot of the program that shows it.
     delay: u64,
     program: Program,
@@ -216,7 +257,11 @@ impl Line {
         while !stop.load(Ordering::Relaxed) {
             let tick = ticks.wait();
             let started = Instant::now();
-            let shown: Vec<_> = self.cameras.iter_mut().map(|c| c.take(tick.slot)).collect();
+            self.send_guests();
+            let shown = Shown {
+                cameras: self.cameras.iter_mut().map(|c| c.take(tick.slot)).collect(),
+                layers: self.guests.iter_mut().map(|g| g.take(tick.slot)).collect(),
+            };
             let slot = tick.slot.later(self.delay);
             let output = &mut self.output;
             let send = |picture: &Picture| output.send(slot, picture);
@@ -237,6 +282,20 @@ impl Line {
                 self.log(&report);
             }
         }
+    }
+
+    /// Tells the pages and the NDI sources where they are now, when something changed.
+    fn send_guests(&mut self) {
+        let state = self.program.state();
+        if (self.known.as_ref()).is_some_and(|known| Arc::ptr_eq(known, &state)) {
+            return;
+        }
+        for guest in &self.guests {
+            let source = state.sources.iter().find(|s| s.id == *guest.id());
+            let address = source.and_then(|s| s.address.as_deref());
+            guest.follow(address.unwrap_or_default());
+        }
+        self.known = Some(state);
     }
 
     fn log(&self, report: &Report) {
@@ -266,9 +325,31 @@ mod tests {
     fn every_picture_has_a_place() {
         // Of each of the seven cameras: two whole slots of delay, the slot that has begun, one that came
         // early, the one on air and the one being written. Two plans of two pictures on the card. Black.
-        // Two slots of the views, each with all cameras and two pictures that are black.
-        assert_eq!(places(7, 2), 7 * 6 + 4 + 1 + 2 * 9);
-        assert_eq!(places(0, 5), SLOTS * 2 + 1 + 2 * 2);
+        // Two slots of the views, each with all cameras and the three that it can have taken over.
+        assert_eq!(places(7, 2), 7 * 6 + 4 + 1 + 2 * 10);
+        assert_eq!(places(0, 5), SLOTS * 2 + 1 + 2 * 3);
+        // The same six of each guest, and one for each of the slots of the program and of the views.
+        assert_eq!(rooms(6, 2), 6 * 6 + 6 * 4);
+        assert_eq!(rooms(0, 2), 0);
+    }
+
+    #[test]
+    fn pages_need_a_place_where_they_are_offered() {
+        let setup = vs_desk::strih("test", "0.0.0");
+        let ids = |share| -> Vec<String> {
+            let guests = guests(&setup, share).unwrap();
+            guests.into_iter().map(|(id, _)| id.0).collect()
+        };
+        let pages = [
+            "bible",
+            "camera-info",
+            "ableset",
+            "presenter",
+            "moderatori-page",
+        ];
+        let all = [&pages[..], &["sp-program"]].concat();
+        assert_eq!(ids(Some(Path::new("/run/vstack/share"))), all);
+        assert_eq!(ids(None), ["sp-program"]);
     }
 
     #[test]

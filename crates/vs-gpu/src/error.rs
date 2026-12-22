@@ -20,7 +20,7 @@ pub enum Error {
 
     #[error("the planes are not those of a picture of {0}")]
     WrongPlanes(Size),
-    #[error("the pixels are not those of a view of {0}")]
+    #[error("the pixels are not those of a picture of {0}")]
     WrongPixels(Size),
     #[error("a scene does not fit its view")]
     WrongScene,
@@ -31,6 +31,8 @@ pub enum Error {
     WithoutCard,
     #[error("the picture was not kept for this card")]
     OtherCard,
+    #[error("there is too much over one picture")]
+    TooManyLayers,
     #[error("the card cannot share pictures with other programs")]
     CannotShare,
     #[error("{0}")]
@@ -44,6 +46,8 @@ pub enum Error {
     /// The slot stays on the card, so a later [`finish`](crate::Renderer::finish) can still get it.
     #[error("the card did not finish slot {slot} in time")]
     TimedOut { slot: u64 },
+    #[error("the card did not finish a layer in time")]
+    Late,
     /// It takes new work of this kind only when it is done with the old.
     #[error("the card still works on what is not needed any more")]
     Hanging,

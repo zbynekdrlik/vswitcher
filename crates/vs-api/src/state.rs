@@ -160,6 +160,9 @@ pub enum CgPhase {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Moderatori {
     pub camera: SourceId,
+    /// What lies over the camera.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub over: Option<SourceId>,
 }
 
 /// The picture shading looks at.
@@ -212,6 +215,12 @@ pub struct Source {
     pub name: String,
     pub kind: SourceKind,
     pub signal: Signal,
+    /// Where a page is loaded from, or the name of an NDI source. Without it the source is not used.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub address: Option<String>,
+    /// How many times a page was asked to be loaded again since vswitcher started.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub reloads: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -222,6 +231,8 @@ pub enum SourceKind {
     Composition,
     /// A web page.
     Page,
+    /// A picture that comes over NDI.
+    Ndi,
     /// Something a newer vswitcher knows and this version of the types does not.
     #[serde(other)]
     #[schemars(skip)]

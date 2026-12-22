@@ -10,6 +10,7 @@ use crate::in_use::InUse;
 use crate::job::{Access, Job, STAMPS, Stamps};
 use crate::kept::Home;
 use crate::kit::Kit;
+use crate::layer::{Over, finished};
 use crate::pass::Pass;
 use crate::renderer::place;
 use crate::{CardTimes, Error, Inputs, Kept, Offer, Plan, Size};
@@ -23,7 +24,7 @@ const GROUP: u32 = 8;
 const BLACK: u32 = 0xFF00_0000;
 
 /// The settings of the shader for one field, in the order in which it has them.
-type FieldSettings = [u32; 10];
+type FieldSettings = [u32; 10 + size_of::<Over>() / 4];
 type OverSettings = [u32; 2];
 
 const UPLOADED: Access = (
@@ -196,7 +197,7 @@ impl Views {
             return Err(Error::Hanging);
         }
         let pictures = picture.bytes().saturating_mul(setup.pictures);
-        if !summable(picture) || !card.can_bind(pictures) {
+        if !summable(picture) || pictures > card.can_bind() {
             return Err(Error::UnusableSize(picture));
         }
         for size in &setup.views {
@@ -214,7 +215,7 @@ impl Views {
         let mut of_overs = Vec::new();
         for place in &places {
             for canvas in &place.canvases {
-                of_fields.push([place.pictures, canvas.view]);
+                of_fields.push([place.pictures, home.layers, canvas.view]);
                 of_overs.push([canvas.over_card, canvas.view]);
             }
         }
@@ -335,7 +336,8 @@ impl Views {
             job.barrier(UPLOADED, READING);
             job.stamp(3);
             device.end_command_buffer(commands)?;
-            card.submit(Work::Views, commands, &signals)?
+            let layers = finished(card, recipe.layers);
+            card.submit(Work::Views, commands, &[layers], &signals)?
         };
         for (canvas, scene) in place.shown(scenes) {
             canvas.over = Some(Arc::clone(&scene.over));
@@ -391,15 +393,16 @@ impl Views {
                 return Err(Error::WrongScene);
             }
             for (n, field) in scene.fields.iter().enumerate() {
-                let (first, second, share) = match &field.plan.fade {
-                    None => (&field.plan.picture, &field.plan.picture, 0),
-                    Some((second, share)) => (&field.plan.picture, second, share.raw()),
+                let first = &field.plan.first.picture;
+                let (second, share) = match &field.plan.fade {
+                    None => (first, 0),
+                    Some((second, share)) => (&second.picture, share.raw()),
                 };
                 let mut start = |kept: &Kept| -> Result<u32, Error> {
                     let number = recipe.picture(kept.offset_on(&self.home)?, self.pictures)?;
                     Ok((number * self.picture.bytes()) as u32)
                 };
-                let settings = [
+                let own = [
                     start(first)?,
                     start(second)?,
                     share,
@@ -411,6 +414,11 @@ impl Views {
                     field.size.height,
                     size.width,
                 ];
+                let (over, layers) = field.plan.over_on(&self.home)?;
+                recipe.layers = recipe.layers.max(layers);
+                let mut settings = FieldSettings::default();
+                settings[..own.len()].copy_from_slice(&own);
+                settings[own.len()..].copy_from_slice(over.as_flattened());
                 recipe.plans.push(field.plan.clone());
                 recipe.fields.push(FieldWork {
                     view,
@@ -427,7 +435,8 @@ impl Views {
 impl Drop for Views {
     fn drop(&mut self) {
         let plans = self.places.iter_mut().flat_map(|p| p.plans.drain(..));
-        InUse::new(Work::Views, self.kit.take(), plans.collect(), &self.home).let_go();
+        let plans: Vec<Plan> = plans.collect();
+        InUse::new(Work::Views, self.kit.take(), plans, &self.home).let_go();
     }
 }
 
@@ -439,6 +448,8 @@ struct Recipe {
     fields: Vec<FieldWork>,
     /// Those whose pictures are used.
     plans: Vec<Plan>,
+    /// The last work on the layers in them.
+    layers: u64,
 }
 
 struct FieldWork {
@@ -600,6 +611,7 @@ mod tests {
             choice: Choice::Software,
             size: SIZE,
             pictures,
+            layers: 0,
             slots: 1,
         })
         .expect("Vulkan on the processor");

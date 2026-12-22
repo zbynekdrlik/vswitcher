@@ -4,7 +4,7 @@
 mod control;
 mod owner;
 
-use vs_api::Show;
+use vs_api::{Show, SourceKind};
 use vs_core::Setup;
 
 pub use control::{Control, SetSignal, router as control_router};
@@ -14,5 +14,12 @@ pub use owner::{Simulator, start};
 pub fn strih(box_name: &str) -> Setup {
     let mut setup = vs_desk::strih(box_name, env!("CARGO_PKG_VERSION"));
     setup.outputs.insert("HDMI-1".into(), Show::Program);
+    for source in &mut setup.sources {
+        source.address = match source.kind {
+            SourceKind::Page => format!("http://{}.example/", source.id),
+            SourceKind::Ndi => format!("RESOLUME ({})", source.name),
+            _ => continue,
+        };
+    }
     setup
 }
