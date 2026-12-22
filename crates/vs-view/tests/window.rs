@@ -138,8 +138,8 @@ impl Screen {
         [bytes[2], bytes[1], bytes[0], 255]
     }
 
-    /// Closes the window as its cross does.
-    fn close(&self, window: Window) {
+    /// Closes the window as its cross does, waits for the end and gives what the program said.
+    fn end(&self, program: Process, window: Window) -> String {
         let atom = |name: &str| {
             let atom = self.x.intern_atom(false, name.as_bytes()).unwrap();
             atom.reply().unwrap().atom
@@ -148,6 +148,9 @@ impl Screen {
         let close = ClientMessageEvent::new(32, window, atom("WM_PROTOCOLS"), close);
         (self.x.send_event(false, window, EventMask::NO_EVENT, close)).unwrap();
         self.x.flush().unwrap();
+        let (code, said) = end(program);
+        assert_eq!(code, Some(0), "{said}");
+        said
     }
 
     fn see(&self, what: &str, x: u32, y: u32, colour: [u8; 4]) {
@@ -221,7 +224,7 @@ fn button(state: &State, action: Action) -> (u32, u32) {
 fn the_operator_cuts_with_the_mouse_and_the_keyboard() {
     let strih = Strih::start("127.0.0.1:0");
     let screen = Screen::new();
-    let (_program, _) = screen.open(&strih.address);
+    let (program, window) = screen.open(&strih.address);
     let first = strih.state();
     let place = |source| field(&first, source);
     // The frame of a field, on its left side.
@@ -309,6 +312,7 @@ fn the_operator_cuts_with_the_mouse_and_the_keyboard() {
     screen.click(middle(place("cam4")));
     on_air("cam1", "cam4");
     assert_eq!(strih.state().moderatori.camera.as_str(), "cam6");
+    screen.end(program, window);
 }
 
 #[test]
@@ -316,7 +320,7 @@ fn it_shows_nothing_that_may_not_be_true() {
     let strih = Strih::start("127.0.0.1:0");
     let address = strih.address.clone();
     let screen = Screen::new();
-    let (_program, window) = screen.open(&address);
+    let (program, window) = screen.open(&address);
     let Rect { x, y, height, .. } = field(&strih.state(), "cam1");
     let frame = (x + 1, y + height / 2);
     screen.see("a camera on air", frame.0, frame.1, colour::PROGRAM);
@@ -343,6 +347,7 @@ fn it_shows_nothing_that_may_not_be_true() {
     until("a cut in the smaller window", || {
         (strih.state().program.as_str() == "cam2").then_some(())
     });
+    screen.end(program, window);
 }
 
 /// The bar as it has to be now, and whether the screen shows the same in the place of this text.
@@ -372,7 +377,7 @@ const NEWS: usize = 9;
 fn it_says_for_a_while_what_went_wrong() {
     let strih = Strih::start("127.0.0.1:0");
     let screen = Screen::new();
-    let _program = screen.open(&strih.address);
+    let (program, window) = screen.open(&strih.address);
     let now = ZonedDateTime::now();
     let news = |notice| {
         let state = strih.state();
@@ -394,13 +399,14 @@ fn it_says_for_a_while_what_went_wrong() {
     until("the end of the warning", || news(None).then_some(()));
     let time = start.elapsed().as_secs_f32();
     assert!((2.0..8.0).contains(&time), "{time}");
+    screen.end(program, window);
 }
 
 #[test]
 fn its_clock_goes_on_by_itself() {
     let strih = Strih::start("127.0.0.1:0");
     let screen = Screen::new();
-    let _program = screen.open(&strih.address);
+    let (program, window) = screen.open(&strih.address);
     let state = strih.state();
     let mut seconds = BTreeSet::new();
     until("three different seconds", || {
@@ -419,6 +425,7 @@ fn its_clock_goes_on_by_itself() {
         seconds.extend(shown);
         (seconds.len() >= 3).then_some(())
     });
+    screen.end(program, window);
 }
 
 #[test]
@@ -427,8 +434,7 @@ fn it_says_once_that_there_is_no_connection() {
     let (program, window) = screen.open("127.0.0.1:1");
     // It tries more often than once a second.
     sleep(Duration::from_secs(4));
-    screen.close(window);
-    let (_, said) = end(program);
+    let said = screen.end(program, window);
     assert_eq!(
         said.matches("no connection to vswitcher").count(),
         1,
@@ -451,9 +457,7 @@ fn it_ends_when_its_window_is_closed() {
     let strih = Strih::start("127.0.0.1:0");
     let screen = Screen::new();
     let (program, window) = screen.open(&strih.address);
-    screen.close(window);
-    let (code, said) = end(program);
-    assert_eq!(code, Some(0), "{said}");
+    let said = screen.end(program, window);
     assert!(said.contains("the window was closed"), "{said}");
 }
 
