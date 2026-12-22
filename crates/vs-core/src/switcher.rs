@@ -237,6 +237,11 @@ impl Switcher {
         }
     }
 
+    /// The number of the state.
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
+
     pub fn state(&self) -> State {
         State {
             api: API_VERSION,
