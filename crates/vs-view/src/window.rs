@@ -250,6 +250,9 @@ impl App {
         let since = pressed_since(self.drawn, now);
         let PhysicalPosition { x, y } = self.cursor;
         let frame = frame(open.glass.size(), Some(&state));
+        if !frame.is_seen() {
+            return;
+        }
         let command = if y >= f64::from(frame.bar.y) {
             let action = (open.bar.as_ref())
                 .and_then(|(bar, _)| bar.action_at(x as u32, y as u32 - frame.bar.y));
