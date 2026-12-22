@@ -3,7 +3,7 @@
 use jiff::ZonedDateTime;
 use vs_api::{Alert, AlertCode, CgLayer, CgPhase, State, TransitionKind};
 use vs_core::Switcher;
-use vs_look::{Rect, colour};
+use vs_look::{Pen, Rect, colour};
 use vs_view::{Action, Bar, Look, Shown};
 
 const WIDTH: u32 = 2560;
@@ -254,12 +254,22 @@ fn everything_has_a_place_of_its_own() {
     }
 }
 
-struct Painted(Vec<u8>);
+struct Painted {
+    width: u32,
+    pixels: Vec<u8>,
+}
 
 impl Painted {
+    fn of(bar: &Bar) -> Self {
+        Self {
+            width: bar.width,
+            pixels: bar.paint(),
+        }
+    }
+
     fn at(&self, x: u32, y: u32) -> [u8; 4] {
-        let at = ((y * WIDTH + x) * 4) as usize;
-        self.0[at..at + 4].try_into().unwrap()
+        let at = ((y * self.width + x) * 4) as usize;
+        self.pixels[at..at + 4].try_into().unwrap()
     }
 
     /// The left, right, upper and lower end of a colour inside a place.
@@ -282,10 +292,10 @@ fn it_is_painted_where_it_is_pressed() {
     let mut state = state();
     state.cg.get_mut(&CgLayer::Presenter).unwrap().state = CgPhase::On;
     let bar = bar(&state);
-    let painted = Painted(bar.paint());
-    assert_eq!(painted.0.len(), (WIDTH * HEIGHT * 4) as usize);
+    let painted = Painted::of(&bar);
+    assert_eq!(painted.pixels.len(), (WIDTH * HEIGHT * 4) as usize);
     assert!(
-        painted.0.chunks(4).all(|p| p[3] == 255),
+        painted.pixels.chunks(4).all(|p| p[3] == 255),
         "nothing shines through"
     );
     assert_eq!(painted.at(1, 1), colour::BAR);
@@ -339,4 +349,52 @@ fn it_is_painted_where_it_is_pressed() {
         assert!(right < place.x + place.width && top > place.y);
         assert!(bottom < place.y + place.height, "{}", text.words);
     }
+}
+
+/// Every size is a part of the width. In a bar of 10000 pixels, 100 of them are one part.
+#[test]
+fn it_has_the_sizes_of_the_design() {
+    let state = state();
+    let bar = Bar::new(10_000, 625, &shown(&state, &now()));
+    let near = |a: f32, b: f32| (a - b).abs() <= 1.0;
+
+    // Two lines, 1.25 and 0.95 parts big. They meet nearer to the smaller one.
+    let lines = |upper: usize| {
+        let [a, b] = [&bar.texts[upper], &bar.texts[upper + 1]];
+        assert_eq!(a.place.y + a.place.height, b.place.y);
+        let ends = [a.place.y, b.place.y, b.place.y + b.place.height];
+        (ends, [a.size, b.size])
+    };
+    let (big, small) = (125.0, 95.0);
+    assert_eq!(lines(0), ([194, 331, 469], [big, small]));
+    assert_eq!(lines(2), ([156, 294, 431], [small, big]));
+
+    // A button is one part wider than its words on each side, and 0.8 from the next one.
+    let pen = Pen::text(105.0);
+    let wide = |words: &[&str]| words.iter().map(|w| pen.width(w)).fold(0.0, f32::max) + 200.0;
+    let widths = [
+        wide(&["SP-program"]),
+        wide(&["Presenter", "v programe"]),
+        wide(&["Strih"]),
+        wide(&["Prelínačka"]),
+        wide(&["Zmeniť kameru", "Vyber kameru"]),
+    ];
+    for (button, width) in bar.buttons.iter().zip(widths) {
+        assert!(near(button.place.width as f32, width), "{}", button.label);
+    }
+    for (left, right) in [(1, 0), (2, 3)] {
+        let [left, right] = [left, right].map(|n: usize| bar.buttons[n].place);
+        assert!(near((right.x - left.x - left.width) as f32, 80.0));
+    }
+
+    let painted = Painted::of(&bar);
+    // A corner with a radius of 0.4 parts leaves 11.7 pixels of the diagonal free.
+    let Rect { x, y, .. } = bar.plates()[0];
+    assert_eq!(painted.at(x + 10, y + 10), colour::BAR);
+    assert_eq!(painted.at(x + 13, y + 13), colour::PANEL);
+    // The letters reach almost from one end of their width to the other.
+    let last = &bar.buttons[4];
+    let [left, right, ..] = painted.ends(&last.place, colour::LIGHT);
+    let ink = pen.width(&last.label) - (right - left) as f32;
+    assert!((0.0..15.0).contains(&ink), "{ink}");
 }

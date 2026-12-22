@@ -4,7 +4,7 @@ use anyhow::{Context, bail};
 use tracing::info;
 use vs_look::Rect;
 use wgpu::util::{DeviceExt, TextureDataOrder};
-use wgpu::{CurrentSurfaceTexture, PresentMode, TextureFormat};
+use wgpu::{CurrentSurfaceTexture, DeviceType, PresentMode, TextureFormat};
 use winit::window::Window;
 
 use crate::feed::Card;
@@ -30,7 +30,7 @@ impl Glass {
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
         let surface = instance.create_surface(window)?;
-        let adapter = pollster::block_on(adapter(&instance, &surface, card))?;
+        let adapter = adapter(&instance, &surface, card.unwrap_or_default())?;
         let about = adapter.get_info();
         info!("shown by {} ({})", about.name, about.driver_info);
         let card = pollster::block_on(Card::open(&adapter))?;
@@ -103,11 +103,8 @@ impl Glass {
     }
 
     pub(crate) fn resize(&mut self, width: u32, height: u32) {
-        // A window without a size is not seen.
-        if width > 0 && height > 0 {
-            (self.config.width, self.config.height) = (width, height);
-            self.surface.configure(&self.card.device, &self.config);
-        }
+        (self.config.width, self.config.height) = (width.max(1), height.max(1));
+        self.surface.configure(&self.card.device, &self.config);
     }
 
     /// Puts a picture on the card: red, green, blue and one more byte, row by row.
@@ -198,23 +195,44 @@ impl Glass {
     }
 }
 
-async fn adapter(
+/// The strongest card with this in its name that reaches the window.
+fn adapter(
     instance: &wgpu::Instance,
     surface: &wgpu::Surface<'_>,
-    card: Option<&str>,
+    name: &str,
 ) -> anyhow::Result<wgpu::Adapter> {
-    let Some(card) = card else {
-        let options = wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: Some(surface),
-            ..Default::default()
-        };
-        return Ok(instance.request_adapter(&options).await?);
-    };
-    let all = instance.enumerate_adapters(wgpu::Backends::VULKAN).await;
+    let all = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::VULKAN));
     let names: Vec<_> = all.iter().map(|a| a.get_info().name).collect();
     let fits =
-        |a: &wgpu::Adapter| a.get_info().name.contains(card) && a.is_surface_supported(surface);
-    (all.into_iter().find(fits))
-        .with_context(|| format!("no card {card:?} reaches the screen, there are {names:?}"))
+        |a: &wgpu::Adapter| a.get_info().name.contains(name) && a.is_surface_supported(surface);
+    (all.into_iter().filter(fits))
+        .max_by_key(|a| strength(a.get_info().device_type))
+        .with_context(|| format!("no card {name:?} reaches the screen, there are {names:?}"))
+}
+
+fn strength(kind: DeviceType) -> u8 {
+    match kind {
+        DeviceType::DiscreteGpu => 4,
+        DeviceType::IntegratedGpu => 3,
+        DeviceType::VirtualGpu => 2,
+        DeviceType::Other => 1,
+        DeviceType::Cpu => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_card_is_stronger_than_the_processor() {
+        let kinds = [
+            DeviceType::Cpu,
+            DeviceType::Other,
+            DeviceType::VirtualGpu,
+            DeviceType::IntegratedGpu,
+            DeviceType::DiscreteGpu,
+        ];
+        assert!(kinds.map(strength).is_sorted_by(|a, b| a < b));
+    }
 }

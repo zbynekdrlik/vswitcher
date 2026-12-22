@@ -112,7 +112,6 @@ async fn talk(
         };
         let text = match message.context("it was closed")?? {
             Message::Text(text) => text,
-            Message::Close(_) => bail!("it was closed"),
             _ => continue,
         };
         let new = match serde_json::from_str(&text)? {

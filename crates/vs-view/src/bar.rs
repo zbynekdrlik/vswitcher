@@ -62,9 +62,9 @@ pub enum Look {
 /// One line.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Text {
-    place: Rect,
+    pub place: Rect,
     pub words: String,
-    size: f32,
+    pub size: f32,
     pub colour: Colour,
 }
 

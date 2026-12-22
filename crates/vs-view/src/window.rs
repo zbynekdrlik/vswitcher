@@ -148,7 +148,8 @@ impl App {
         let state = self.state.as_deref();
         let frame = frame(open.glass.size(), state);
 
-        self.notice = self.notice.filter(|(_, until)| Instant::now() < *until);
+        let now = Instant::now();
+        (self.notice).take_if(|(_, until)| until.checked_duration_since(now).is_none());
         let shown = Shown {
             state,
             is_choosing: self.hand.is_choosing(),
@@ -188,10 +189,12 @@ impl App {
         let bar = open.bar.as_ref().map(|(_, sheet)| (sheet, frame.bar));
         let sheets: Vec<_> = view.into_iter().chain(bar).collect();
         open.window.pre_present_notify();
-        if !open.glass.draw(&sheets)? {
+        if open.glass.draw(&sheets)? {
+            if let Some(shot) = shot {
+                open.ages.shown(shot.grid_ns, SystemTime::now());
+            }
+        } else {
             open.window.request_redraw();
-        } else if let Some(shot) = shot {
-            open.ages.shown(shot.grid_ns, SystemTime::now());
         }
         Ok(())
     }
@@ -265,7 +268,7 @@ impl ApplicationHandler<Wake> for App {
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         let gone = ZonedDateTime::now().subsec_nanosecond().unsigned_abs();
         let rest = Duration::from_secs(1).saturating_sub(Duration::from_nanos(gone.into()));
-        events.set_control_flow(ControlFlow::WaitUntil(Instant::now() + rest));
+        events.set_control_flow(ControlFlow::wait_duration(rest));
     }
 
     fn user_event(&mut self, _: &ActiveEventLoop, wake: Wake) {

@@ -287,6 +287,25 @@ mod tests {
     }
 
     #[test]
+    fn a_plate_is_as_round_when_it_stands() {
+        let painted = |width, height| {
+            let mut canvas = Canvas::new(width, height);
+            let all = Rect {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            };
+            canvas.fill_round(all, 99, [0, 0, 0, 255]);
+            canvas.pixels
+        };
+        let (lies, stands) = (painted(30, 12), painted(12, 30));
+        for (x, y) in (0..30).flat_map(|x| (0..12).map(move |y| (x, y))) {
+            assert_eq!(lies[(y * 30 + x) * 4 + 3], stands[(x * 12 + y) * 4 + 3]);
+        }
+    }
+
+    #[test]
     fn colours_cover_each_other_in_part() {
         let mut canvas = Canvas::new(2, 1);
         let all = Rect {

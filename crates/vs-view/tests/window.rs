@@ -3,6 +3,7 @@
 
 mod strih;
 
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
@@ -123,21 +124,30 @@ impl Screen {
         })
     }
 
+    /// Blue, green, red and nothing, row by row.
+    fn picture(&self, x: u32, y: u32, width: u32, height: u32) -> Vec<u8> {
+        let [x, y] = [x, y].map(|at| at as i16);
+        let [width, height] = [width, height].map(|size| size as u16);
+        let format = ImageFormat::Z_PIXMAP;
+        let picture = (self.x).get_image(format, self.root, x, y, width, height, !0);
+        picture.unwrap().reply().unwrap().data
+    }
+
     fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
-        let picture = self
-            .x
-            .get_image(
-                ImageFormat::Z_PIXMAP,
-                self.root,
-                x as i16,
-                y as i16,
-                1,
-                1,
-                !0,
-            )
-            .unwrap();
-        let bytes = picture.reply().unwrap().data;
+        let bytes = self.picture(x, y, 1, 1);
         [bytes[2], bytes[1], bytes[0], 255]
+    }
+
+    /// Closes the window as its cross does.
+    fn close(&self, window: Window) {
+        let atom = |name: &str| {
+            let atom = self.x.intern_atom(false, name.as_bytes()).unwrap();
+            atom.reply().unwrap().atom
+        };
+        let close = [atom("WM_DELETE_WINDOW"), 0, 0, 0, 0];
+        let close = ClientMessageEvent::new(32, window, atom("WM_PROTOCOLS"), close);
+        (self.x.send_event(false, window, EventMask::NO_EVENT, close)).unwrap();
+        self.x.flush().unwrap();
     }
 
     fn see(&self, what: &str, x: u32, y: u32, colour: [u8; 4]) {
@@ -335,6 +345,97 @@ fn it_shows_nothing_that_may_not_be_true() {
     });
 }
 
+/// The bar as it has to be now, and whether the screen shows the same in the place of this text.
+fn says(screen: &Screen, shown: &Shown, text: usize) -> bool {
+    let bar = Bar::new(WIDTH, WIDTH / 16, shown);
+    let Rect {
+        x,
+        y,
+        width,
+        height,
+    } = *bar.places().nth(bar.buttons.len() + text).unwrap();
+    let painted = bar.paint();
+    let seen = screen.picture(x, y + HEIGHT - WIDTH / 16, width, height);
+    let row = |y: u32| ((y * WIDTH + x) * 4) as usize..((y * WIDTH + x + width) * 4) as usize;
+    let wanted = (y..y + height).flat_map(|y| painted[row(y)].chunks(4));
+    // X gives blue, green, red and nothing.
+    seen.chunks(4)
+        .zip(wanted)
+        .all(|(s, w)| [s[2], s[1], s[0]] == w[..3])
+}
+
+/// The places of the clock and of the last text among the texts of the bar.
+const CLOCK: usize = 7;
+const NEWS: usize = 9;
+
+#[test]
+fn it_says_for_a_while_what_went_wrong() {
+    let strih = Strih::start("127.0.0.1:0");
+    let screen = Screen::new();
+    let _program = screen.open(&strih.address);
+    let now = ZonedDateTime::now();
+    let news = |notice| {
+        let state = strih.state();
+        let shown = Shown {
+            state: Some(&state),
+            is_choosing: false,
+            notice,
+            now: &now,
+        };
+        says(&screen, &shown, NEWS)
+    };
+    until("a bar without news", || news(None).then_some(()));
+    strih.set_signal("cam2", vs_api::Signal::Lost);
+    screen.key(SPACE);
+    until("the warning", || {
+        news(Some("Zdroj v programe nemá obraz")).then_some(())
+    });
+    let start = Instant::now();
+    until("the end of the warning", || news(None).then_some(()));
+    let time = start.elapsed().as_secs_f32();
+    assert!((2.0..8.0).contains(&time), "{time}");
+}
+
+#[test]
+fn its_clock_goes_on_by_itself() {
+    let strih = Strih::start("127.0.0.1:0");
+    let screen = Screen::new();
+    let _program = screen.open(&strih.address);
+    let state = strih.state();
+    let mut seconds = BTreeSet::new();
+    until("three different seconds", || {
+        let now = ZonedDateTime::now();
+        // What is on the screen may be a little older.
+        let shown = (0..3).find_map(|ago| {
+            let then = &now - jiff::SignedDuration::from_secs(ago);
+            let shown = Shown {
+                state: Some(&state),
+                is_choosing: false,
+                notice: None,
+                now: &then,
+            };
+            says(&screen, &shown, CLOCK).then(|| then.timestamp().as_second())
+        });
+        seconds.extend(shown);
+        (seconds.len() >= 3).then_some(())
+    });
+}
+
+#[test]
+fn it_says_once_that_there_is_no_connection() {
+    let screen = Screen::new();
+    let (program, window) = screen.open("127.0.0.1:1");
+    // It tries more often than once a second.
+    sleep(Duration::from_secs(4));
+    screen.close(window);
+    let (_, said) = end(program);
+    assert_eq!(
+        said.matches("no connection to vswitcher").count(),
+        1,
+        "{said}"
+    );
+}
+
 /// Waits for the end of the program and gives what it said.
 fn end(mut program: Process) -> (Option<i32>, String) {
     let mut said = String::new();
@@ -350,17 +451,7 @@ fn it_ends_when_its_window_is_closed() {
     let strih = Strih::start("127.0.0.1:0");
     let screen = Screen::new();
     let (program, window) = screen.open(&strih.address);
-    let atom = |name: &str| {
-        let atom = screen.x.intern_atom(false, name.as_bytes()).unwrap();
-        atom.reply().unwrap().atom
-    };
-    let close = [atom("WM_DELETE_WINDOW"), 0, 0, 0, 0];
-    let close = ClientMessageEvent::new(32, window, atom("WM_PROTOCOLS"), close);
-    (screen
-        .x
-        .send_event(false, window, EventMask::NO_EVENT, close))
-    .unwrap();
-    screen.x.flush().unwrap();
+    screen.close(window);
     let (code, said) = end(program);
     assert_eq!(code, Some(0), "{said}");
     assert!(said.contains("the window was closed"), "{said}");
