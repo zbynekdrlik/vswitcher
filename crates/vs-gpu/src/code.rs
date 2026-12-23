@@ -128,7 +128,15 @@ mod tests {
             width: 320,
             height: 320,
         };
-        assert!(is_right(0, most, Code::MOST));
+        assert!(is_right(0, most, 320 * 320));
+        // Its buffer has room for it.
+        let code = Code::new(0, 0, most, vec![9; 320 * 320]).unwrap();
+        let mut buffer = vec![0; Code::MOST_BYTES];
+        code.write(&mut buffer);
+        assert_eq!(
+            buffer[320 * 320 - 1..][..161],
+            [&[9][..], &[128; 160]].concat()
+        );
         let more = Size {
             height: 321,
             ..most

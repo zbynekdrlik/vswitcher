@@ -5,7 +5,7 @@ use std::sync::Arc;
 use ash::vk;
 
 use crate::card::{Mapped, groups};
-use crate::job::{Access, DRAWN, Job, UPLOADED};
+use crate::job::{DRAWN, Job, UPLOADED, USING};
 use crate::kept::Home;
 use crate::kit::Kit;
 use crate::layer::Over;
@@ -16,17 +16,6 @@ const MIX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mix.spv"));
 
 /// The settings of the shader: how much of the second picture, the bytes of a picture, and the layers.
 const SETTINGS: usize = size_of::<([u32; 2], Over)>();
-
-/// What the finished picture is for: a shader or a copy.
-const USING: Access = (
-    vk::PipelineStageFlags2::from_raw(
-        vk::PipelineStageFlags2::COMPUTE_SHADER.as_raw()
-            | vk::PipelineStageFlags2::ALL_TRANSFER.as_raw(),
-    ),
-    vk::AccessFlags2::from_raw(
-        vk::AccessFlags2::SHADER_STORAGE_READ.as_raw() | vk::AccessFlags2::TRANSFER_READ.as_raw(),
-    ),
-);
 
 pub(crate) struct Mixer {
     size: Size,
