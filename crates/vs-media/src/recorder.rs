@@ -326,14 +326,20 @@ mod tests {
     struct Slow {
         reels: AtomicU32,
         is_dark: Arc<AtomicBool>,
-        /// The rate that was asked for last.
-        mbps: Arc<AtomicU32>,
+        /// While it is held, whoever looks for a picture waits.
+        gate: Arc<Mutex<()>>,
+        /// How often somebody looked for one.
+        looks: Arc<AtomicU32>,
+        /// The rates that were asked for.
+        begun: Arc<Mutex<Vec<u32>>>,
         news: Arc<AtomicU32>,
     }
 
     struct SlowReel {
         is_dark: Arc<AtomicBool>,
-        mbps: Arc<AtomicU32>,
+        gate: Arc<Mutex<()>>,
+        looks: Arc<AtomicU32>,
+        begun: Arc<Mutex<Vec<u32>>>,
         to: Option<Sender<Packet>>,
     }
 
@@ -344,7 +350,9 @@ mod tests {
             self.reels.fetch_add(1, Relaxed);
             Ok(Box::new(SlowReel {
                 is_dark: Arc::clone(&self.is_dark),
-                mbps: Arc::clone(&self.mbps),
+                gate: Arc::clone(&self.gate),
+                looks: Arc::clone(&self.looks),
+                begun: Arc::clone(&self.begun),
                 to: None,
             }))
         }
@@ -353,11 +361,13 @@ mod tests {
     impl Reel for SlowReel {
         fn next(&mut self, within: Duration) -> anyhow::Result<Option<i64>> {
             sleep(within / 10);
+            self.looks.fetch_add(1, Relaxed);
+            drop(self.gate.lock().unwrap());
             Ok((!self.is_dark.load(Relaxed)).then(|| (Ticks::now() * 100) as i64))
         }
 
         fn begin(&mut self, quality: &Quality) -> anyhow::Result<Encoding> {
-            self.mbps.store(quality.mbps, Relaxed);
+            self.begun.lock().unwrap().push(quality.mbps);
             let (to, from) = channel();
             self.to = Some(to);
             Ok(Encoding {
@@ -649,13 +659,16 @@ mod tests {
             state.recorder.program_mbps = mbps;
             state
         };
+        let gate = card.gate.lock().unwrap();
         recorder.follow(&with(20));
-        wait("the reel", || card.reels.load(Relaxed) == 1);
+        wait("the look for a picture", || card.looks.load(Relaxed) == 1);
         recorder.follow(&with(30));
         card.is_dark.store(false, Relaxed);
+        // The first picture comes to the one that was asked to end just before.
+        drop(gate);
         let files = |recorder: &Recorder| recorder.report(Signal::Off).recordings;
         wait("the file", || !files(&recorder).is_empty());
-        assert_eq!(card.mbps.load(Relaxed), 30);
+        assert_eq!(*card.begun.lock().unwrap(), [30]);
 
         let file = files(&recorder);
         recorder.follow(&with(40));
