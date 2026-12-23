@@ -1,12 +1,12 @@
-//! A camera that always shows one picture, for trying the engine without real cameras.
+//! A camera that shows the pictures of a file again and again, for trying the engine without real cameras.
 //!
-//! `camera --picture picture.yuv --to 127.0.0.1:7001 --seconds 30`, the picture is planar 4:2:2.
+//! `camera --pictures pictures.yuv --to 127.0.0.1:7001 --seconds 30`, the pictures are planar 4:2:2.
 
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, anyhow};
+use anyhow::{Context, anyhow, ensure};
 use camera_box_jxs::jxs_send::{BppMode, JxsSender, LinkConfig, Offered, SenderOptions};
 use camera_box_jxs::jxs_send::{RawFrame, RawLayout};
 use clap::Parser;
@@ -16,7 +16,7 @@ use vs_grid::{Grid, Ticks};
 #[derive(Parser)]
 struct Args {
     #[arg(long)]
-    picture: PathBuf,
+    pictures: PathBuf,
     #[arg(long)]
     to: String,
     #[arg(long, default_value_t = 1)]
@@ -30,8 +30,11 @@ struct Args {
 fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     let size = Size::FULL_HD;
-    let bytes = fs::read(&args.picture).context("the picture")?;
-    let picture = size.split(&bytes)?;
+    let bytes = fs::read(&args.pictures).context("the pictures")?;
+    let pictures = bytes.chunks(2 * size.width as usize * size.height as usize);
+    let pictures = pictures.map(|bytes| size.split(bytes));
+    let pictures: Vec<_> = pictures.collect::<Result<_, _>>()?;
+    ensure!(!pictures.is_empty(), "there is no picture");
     let link = JxsSender::start_link(LinkConfig {
         target: args.to,
         camera_id: args.id,
@@ -48,6 +51,7 @@ fn main() -> anyhow::Result<()> {
     while Instant::now() < end {
         let tick = ticks.wait();
         missed += tick.missed;
+        let picture = &pictures[(tick.slot.0 % pictures.len() as u64) as usize];
         let offered = link.offer_raw(&RawFrame {
             layout: RawLayout::I422,
             width: size.width,
