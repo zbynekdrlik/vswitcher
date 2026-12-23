@@ -1,8 +1,7 @@
 use std::collections::VecDeque;
 
 use vs_api::Signal;
-
-use crate::grid::Slot;
+use vs_grid::Slot;
 
 /// What happened to the pictures of one camera since the start.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -130,6 +129,11 @@ impl<P> Track<P> {
 
     pub fn counts(&self) -> Counts {
         self.counts
+    }
+
+    /// The slots asked for since the last new picture.
+    pub fn silence(&self) -> u64 {
+        self.silent
     }
 
     /// Half a second without a new picture.

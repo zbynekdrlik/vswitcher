@@ -51,6 +51,18 @@ impl Size {
         Ok(PictureMut { y, u, v })
     }
 
+    /// Whether a picture of this size has all pixels of the other one.
+    pub(crate) fn covers(self, other: Self) -> bool {
+        self.width >= other.width && self.height >= other.height
+    }
+
+    /// Whether a part of this size that starts at `x` and `y` lies in a picture of this one.
+    pub(crate) fn has_inside(self, (x, y): (u32, u32), part: Self) -> bool {
+        let ends =
+            |start: u32, length, whole| start.checked_add(length).is_some_and(|end| end <= whole);
+        ends(x, part.width, self.width) && ends(y, part.height, self.height)
+    }
+
     fn luma(self) -> usize {
         self.width as usize * self.height as usize
     }
@@ -133,5 +145,17 @@ mod tests {
         assert!(!SMALL.fits(&picture(7, 4, 4)));
         assert!(!SMALL.fits(&picture(8, 5, 4)));
         assert!(!SMALL.fits(&picture(8, 4, 3)));
+    }
+
+    #[test]
+    fn a_picture_covers_a_smaller_one_and_has_its_parts_inside() {
+        let size = |width, height| Size { width, height };
+        assert!(SMALL.covers(SMALL) && SMALL.covers(size(2, 1)));
+        assert!(!SMALL.covers(size(5, 2)) && !SMALL.covers(size(4, 3)));
+
+        let part = size(3, 1);
+        assert!(SMALL.has_inside((0, 0), SMALL) && SMALL.has_inside((1, 1), part));
+        assert!(!SMALL.has_inside((2, 1), part) && !SMALL.has_inside((1, 2), part));
+        assert!(!SMALL.has_inside((u32::MAX, 0), part));
     }
 }

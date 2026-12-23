@@ -1,7 +1,7 @@
 use std::num::NonZeroU32;
 
 use rig_core::genlock_grid::{UNITS_100NS_PER_SECOND as SECOND, per_second_floor};
-use vs_engine::{Grid, Slot};
+use vs_grid::{Grid, Slot};
 
 /// 22.12.2026 13:00:00 UTC.
 const DAY: u64 = 1_797_944_400 * SECOND;

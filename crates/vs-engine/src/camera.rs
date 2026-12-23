@@ -9,10 +9,9 @@ use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 use svt_jpegxs_sys::YuvPlanes;
 use tracing::{info, warn};
 use vs_api::Signal;
+use vs_grid::{Grid, Slot, Ticks};
 
-use crate::grid::{Grid, Slot};
 use crate::report::Times;
-use crate::ticks::Ticks;
 use crate::track::{Counts, Track};
 
 /// How long the receiver waits for a picture before it looks whether it should stop.

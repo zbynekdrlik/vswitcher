@@ -4,22 +4,20 @@
 mod camera;
 mod engine;
 mod gallery;
-mod grid;
+mod guest;
 mod mixing;
 mod output;
 mod program;
 mod report;
 mod stand;
-mod ticks;
 mod track;
 
 pub use camera::{Camera, Refused};
 pub use engine::{Config, Engine};
 pub use gallery::{Drawing, Gallery, Moment, Subject, Taker, Wall};
-pub use grid::{Grid, Slot};
+pub use guest::{Feed, Feeds, Guest, feeds};
 pub use mixing::{Mixing, Shelf};
 pub use output::{Output, Sent};
-pub use program::{Program, Shown};
+pub use program::{Came, Program, Shown};
 pub use report::Times;
-pub use ticks::{Tick, Ticks};
 pub use track::{Counts, Track};

@@ -4,17 +4,26 @@ exclude_re = [
     'crates/vs-gpu/.* replace \| with \^',
     # Sharing, see below: what an offer must fit, and a card that can do it.
     'Views::fits',
-    'Instance::can_share',
+    'Instance::sharing',
     # And an output that shows what the engine offers.
     'vs-out/.* replace (Stage::(sharing|draw)|next) ',
 ]
-# Pictures for other programs need a real card, and CI has none. The tests called `card` of vs-view and
-# vs-out cover them; they run by hand (CLAUDE.md). A connector of a card (`screen.rs`) needs a strih.
+# Pictures for other programs need a real card, and CI has none. The tests called `card` of vs-engine, vs-view
+# and vs-out cover them; they run by hand (CLAUDE.md). A connector of a card (`screen.rs`) needs a strih, and so
+# do a source of NDI and `Canvas::take`, a picture that comes from Chromium over the card. What draws the pages is
+# tested with the real Chromium, in a CI job of its own.
 exclude_globs = [
+    "crates/vs-engine/src/guest/ndi.rs",
+    "crates/vs-engine/src/guest/page.rs",
     "crates/vs-engine/src/stand.rs",
     "crates/vs-feed/src/lib.rs",
+    "crates/vs-gpu/src/canvas.rs",
     "crates/vs-gpu/src/offer.rs",
     "crates/vs-out/src/card.rs",
     "crates/vs-out/src/screen.rs",
+    "crates/vs-pages/src/card.rs",
+    "crates/vs-pages/src/chromium.rs",
+    "crates/vs-pages/src/chromium/*.rs",
+    "crates/vs-pages/src/main.rs",
     "crates/vs-view/src/feed.rs",
 ]

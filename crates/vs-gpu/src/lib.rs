@@ -5,15 +5,20 @@
 //! starts a slot from a [`Plan`] and [`Renderer::finish`] waits for its picture, never longer than it is
 //! told to.
 //!
+//! What lies over a picture is a [`Layer`]. [`Layers`] makes them on the card, for each source on a thread of
+//! its own.
+//!
 //! [`Views`] puts the same pictures together into the pictures for people: the operator's multiview and the
 //! like. It has a thread of its own, and the card does the program first.
 //!
-//! Other programs on the same computer take a view straight from the card: [`Offer`].
+//! Other programs on the same computer take a view straight from the card: [`Offer`]. A program that has its
+//! pictures from somebody else, such as a browser, passes them on in the same way with a [`Canvas`].
 //!
 //! When the card fails, [`cpu::mix`] makes the same bytes from the same plan without it.
 //!
 //! Vulkan makes `unsafe` necessary here.
 
+mod canvas;
 mod card;
 pub mod cpu;
 mod error;
@@ -23,21 +28,25 @@ mod in_use;
 mod job;
 mod kept;
 mod kit;
+mod layer;
 mod offer;
 mod pass;
 mod picture;
+mod pixels;
 mod plan;
 mod renderer;
 mod views;
 
+pub use canvas::{Canvas, Described, Easel, Foreign};
 pub use card::Choice;
 /// The name of an [`Offer`].
 pub use card_share::ShareName;
 pub use error::Error;
 pub use kept::{Inputs, Kept};
+pub use layer::{Form, Layer, Layers};
 pub use offer::Offer;
 pub use picture::{Picture, PictureMut, Size};
-pub use plan::{Plan, Share};
+pub use plan::{Plan, Share, Side};
 pub use renderer::{CardTimes, Program, Renderer};
 pub use views::{Drawn, Field, Offering, Overlay, Scene, Views, ViewsSetup};
 
@@ -50,6 +59,8 @@ pub struct Setup {
     /// How many decoded pictures have a place at once: those that wait, those that are shown, and those
     /// that the last `slots` slots were made of.
     pub pictures: usize,
+    /// How many pictures with transparency have a place on the card at once. They count the same way.
+    pub layers: usize,
     /// How many slots can be on the card at once.
     pub slots: usize,
 }

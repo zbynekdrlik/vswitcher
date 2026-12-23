@@ -2,6 +2,4 @@
 
 mod bar;
 mod hand;
-mod remote;
-mod strih;
 mod window;

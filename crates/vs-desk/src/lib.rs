@@ -1,6 +1,6 @@
 //! The owner of the mixing logic. The simulator and the engine both have one: it does what the server
 //! asks for, tells everybody what changed, and stores the settings. What a command wants from the
-//! pictures, the recorder and the pages, it asks of the one who has them.
+//! recorder, it asks of the one who has it.
 //!
 //! It never waits, so it can live in the thread that makes the program.
 

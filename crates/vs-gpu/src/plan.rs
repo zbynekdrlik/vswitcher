@@ -1,26 +1,55 @@
-use crate::Kept;
+use crate::{Kept, Layer};
 
 /// What the program of one slot is made of.
 #[derive(Debug, Clone)]
 pub struct Plan {
+    pub first: Side,
+    /// A second one over the first, and how much of it.
+    pub fade: Option<(Side, Share)>,
+}
+
+/// One of the two pictures of a fade, or the only one.
+#[derive(Debug, Clone)]
+pub struct Side {
     pub picture: Kept,
-    /// A second picture over the first, and how much of it.
-    pub fade: Option<(Kept, Share)>,
+    /// What lies over it and how much of it, from below. At most [`Side::OVER`]; what has no share is not
+    /// counted.
+    pub over: Vec<(Layer, Share)>,
+}
+
+impl Side {
+    /// The most layers over one picture.
+    pub const OVER: usize = 3;
+}
+
+impl From<Kept> for Side {
+    fn from(picture: Kept) -> Self {
+        Self {
+            picture,
+            over: Vec::new(),
+        }
+    }
 }
 
 impl Plan {
-    pub fn cut(picture: Kept) -> Self {
+    pub fn cut(picture: impl Into<Side>) -> Self {
         Self {
-            picture,
+            first: picture.into(),
             fade: None,
         }
     }
 
-    pub fn fade(from: Kept, to: Kept, share: Share) -> Self {
+    pub fn fade(from: impl Into<Side>, to: impl Into<Side>, share: Share) -> Self {
         Self {
-            picture: from,
-            fade: Some((to, share)),
+            first: from.into(),
+            fade: Some((to.into(), share)),
         }
+    }
+
+    /// The first picture and, in a fade, the second.
+    pub fn sides_mut(&mut self) -> impl Iterator<Item = &mut Side> {
+        let second = self.fade.as_mut().map(|(side, _)| side);
+        [&mut self.first].into_iter().chain(second)
     }
 }
 

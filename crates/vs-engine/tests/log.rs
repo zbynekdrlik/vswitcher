@@ -9,10 +9,12 @@ use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use anyhow::ensure;
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 use tracing_subscriber::fmt::MakeWriter;
-use vs_engine::{Engine, Ticks};
-use vs_gpu::Choice;
+use vs_engine::{Engine, Feed};
+use vs_gpu::{Choice, Form, Layer, Layers, Size};
+use vs_grid::Ticks;
 
 use common::*;
 
@@ -46,15 +48,43 @@ impl<'a> MakeWriter<'a> for Log {
     }
 }
 
+/// It fails twice for the same reason, and then it gives pictures.
+struct Late(u32);
+
+impl Feed for Late {
+    fn next(&mut self, _: &str, layers: &mut Layers) -> anyhow::Result<Option<(Layer, u64)>> {
+        self.0 += 1;
+        ensure!(self.0 > 2, "nobody is there");
+        std::thread::sleep(Duration::from_millis(100));
+        let size = Size {
+            width: WIDTH,
+            height: HEIGHT,
+        };
+        let pixels = vec![0; size.bytes() * 2];
+        let layer = layers.make(size, Form::Rgba, WIDTH as usize * 4, &pixels)?;
+        Ok(Some((layer, Ticks::now())))
+    }
+
+    fn leave(&mut self) {}
+}
+
 #[test]
-fn the_log_says_how_the_cameras_and_the_program_do() {
+fn the_log_says_how_the_cameras_the_guests_and_the_program_do() {
     let log = Log::default();
     tracing_subscriber::fmt()
         .with_ansi(false)
         .with_writer(log.clone())
         .init();
     let ports = [free_port(), free_port()];
-    let engine = Engine::start(config(&ports, free_port(), Choice::Software)).unwrap();
+    let mut config = config(&ports, free_port(), Choice::Software);
+    let mut sources = config.setup.sources.iter_mut();
+    let bible = sources.find(|source| source.id.as_str() == "bible");
+    bible.unwrap().address = "http://bible.example/".into();
+    config.feeds = Box::new(|source| match source.id.as_str() {
+        "bible" => Some(Box::new(Late(0))),
+        _ => None,
+    });
+    let engine = Engine::start(config).unwrap();
     let senders = [sender(ports[0], 1), sender(ports[1], 2)];
     let mut ticks = Ticks::new(grid());
     let start = Instant::now();
@@ -67,6 +97,7 @@ fn the_log_says_how_the_cameras_and_the_program_do() {
     while Instant::now() < goes_on
         || log.lines_with(ready).len() < 2
         || log.lines_with(wrong).is_empty()
+        || log.lines_with("bible: Ok, was Off").is_empty()
     {
         assert!(Instant::now() < end, "{:#?}", log.lines_with("cam"));
         let slot = ticks.wait().slot;
@@ -81,6 +112,8 @@ fn the_log_says_how_the_cameras_and_the_program_do() {
     assert!(log.lines_with("cam2: Off, was").is_empty());
     assert!(log.lines_with("cam1: no free place").is_empty());
     assert!(log.lines_with("starts anew").is_empty());
+    assert_eq!(log.lines_with("bible: nobody is there").len(), 1);
+    assert_eq!(log.lines_with("bible: its pictures come again").len(), 1);
     let program = log.lines_with("program: ").pop().unwrap();
     assert!(program.contains(" 0 made by the processor"), "{program}");
 

@@ -1,0 +1,49 @@
+[package]
+name = "vs-pages"
+description = "Draws the web pages for vswitcher and offers their pictures on the graphics card"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# Without Chromium it is only the rules, so that nobody has to download a browser to test the other crates.
+[features]
+chromium = ["dep:cef", "dep:clap", "dep:sd-notify", "dep:signal-hook", "dep:tracing-subscriber", "dep:vs-client", "dep:vs-grid"]
+
+[[bin]]
+name = "vswitcher-pages"
+path = "src/main.rs"
+required-features = ["chromium"]
+
+# Chromium wants the first thread of its process, so this test has no harness.
+[[test]]
+name = "chromium"
+harness = false
+required-features = ["chromium"]
+
+[dependencies]
+anyhow.workspace = true
+cef = { workspace = true, optional = true }
+clap = { workspace = true, optional = true }
+sd-notify = { workspace = true, optional = true }
+signal-hook = { workspace = true, optional = true }
+tracing.workspace = true
+tracing-subscriber = { workspace = true, optional = true }
+vs-api.workspace = true
+vs-client = { workspace = true, optional = true }
+vs-feed.workspace = true
+vs-gpu.workspace = true
+vs-grid = { workspace = true, optional = true }
+
+[dev-dependencies]
+axum.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+vs-core.workspace = true
+vs-desk.workspace = true
+vs-grid.workspace = true
+vs-sim.workspace = true
+
+[lints]
+workspace = true

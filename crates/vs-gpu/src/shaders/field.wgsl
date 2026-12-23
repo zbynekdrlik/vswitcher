@@ -1,6 +1,13 @@
 // One field of a view: a picture made as big or as small as the field, in RGB. Every pixel of the field is
 // the average of the part of the picture that it covers, in whole numbers.
 
+// As in `mix.wgsl`.
+struct Over {
+    a: vec2<u32>,
+    b: vec2<u32>,
+    c: vec2<u32>,
+}
+
 struct Settings {
     // Where the pictures start, in bytes, and how much of the second one is in the field.
     first: u32,
@@ -16,26 +23,52 @@ struct Settings {
     rows: u32,
     // The width of the view.
     view: u32,
+    over_first: Over,
+    over_second: Over,
 }
 
 const WHOLE = 65536u;
+const ALL = 255u * WHOLE;
 
 var<immediate> settings: Settings;
 
 @group(0) @binding(0) var<storage, read> pictures: array<u32>;
-@group(0) @binding(1) var<storage, read_write> view: array<u32>;
+@group(0) @binding(1) var<storage, read> layers: array<u32>;
+@group(0) @binding(2) var<storage, read_write> view: array<u32>;
 
 fn byte(at: u32) -> u32 {
     return (pictures[at / 4u] >> (8u * (at % 4u))) & 255u;
 }
 
+fn layer_byte(at: u32) -> u32 {
+    return (layers[at / 4u] >> (8u * (at % 4u))) & 255u;
+}
+
+// A byte with a layer over it.
+fn lay(seen: u32, layer: vec2<u32>, at: u32) -> u32 {
+    let level = layer.y;
+    if level == 0u {
+        return seen;
+    }
+    let there = layer.x + at;
+    let cover = layer_byte(there + 2u * settings.width * settings.height);
+    if cover == 0u {
+        return seen;
+    }
+    return (seen * (ALL - cover * level) + layer_byte(there) * (level * 255u) + ALL / 2u) / ALL;
+}
+
+fn side(picture: u32, at: u32, over: Over) -> u32 {
+    return lay(lay(lay(byte(picture + at), over.a, at), over.b, at), over.c, at);
+}
+
 // A byte of the picture in the field. The same numbers as in `mix.wgsl`.
 fn sample(at: u32) -> u32 {
-    let a = byte(settings.first + at);
+    let a = side(settings.first, at, settings.over_first);
     if settings.share == 0u {
         return a;
     }
-    let b = byte(settings.second + at);
+    let b = side(settings.second, at, settings.over_second);
     return (a * (WHOLE - settings.share) + b * settings.share + WHOLE / 2u) / WHOLE;
 }
 

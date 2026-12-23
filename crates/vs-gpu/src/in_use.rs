@@ -3,7 +3,6 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use crate::Plan;
 use crate::card::Work;
 use crate::kept::Home;
 use crate::kit::Kit;
@@ -11,25 +10,25 @@ use crate::kit::Kit;
 /// How long letting go of the card waits for its last work.
 pub(crate) const LAST_WORK: Duration = Duration::from_secs(1);
 
-/// What the card may still use for one kind of work. Dropping it gives nothing back.
-pub(crate) struct InUse {
+/// What the card may still use for one kind of work. Dropping it gives nothing back. The card reads the
+/// pictures in `P`, or writes them.
+pub(crate) struct InUse<P> {
     work: Work,
-    things: ManuallyDrop<Things>,
+    things: ManuallyDrop<Things<P>>,
 }
 
 /// In the order in which they are given back.
-struct Things {
+struct Things<P> {
     _kit: Kit,
-    /// The card reads their pictures.
-    _plans: Vec<Plan>,
+    _pictures: P,
     home: Arc<Home>,
 }
 
-impl InUse {
-    pub(crate) fn new(work: Work, kit: Kit, plans: Vec<Plan>, home: &Arc<Home>) -> Self {
+impl<P: Send + 'static> InUse<P> {
+    pub(crate) fn new(work: Work, kit: Kit, pictures: P, home: &Arc<Home>) -> Self {
         let things = ManuallyDrop::new(Things {
             _kit: kit,
-            _plans: plans,
+            _pictures: pictures,
             home: Arc::clone(home),
         });
         Self { work, things }

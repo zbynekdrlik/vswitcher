@@ -24,6 +24,7 @@ fn open(size: Size, pictures: usize, slots: usize) -> (Inputs, Renderer) {
         choice: Choice::Software,
         size,
         pictures,
+        layers: 0,
         slots,
     })
     .expect("Vulkan on the processor")
@@ -51,7 +52,7 @@ fn bytes(picture: &Picture) -> Vec<u8> {
 }
 
 fn reference(plan: &Plan) -> Vec<u8> {
-    let size = plan.picture.size();
+    let size = plan.first.picture.size();
     let mut program = vec![0; size.bytes()];
     cpu::mix(plan, &mut size.split_mut(&mut program).unwrap()).unwrap();
     program
@@ -256,6 +257,7 @@ fn what_cannot_be_opened_is_an_error() {
             choice,
             size,
             pictures,
+            layers: 0,
             slots,
         })
         .err()

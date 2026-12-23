@@ -146,6 +146,7 @@ impl Args {
                 egress_mark: false,
             },
             store: self.store,
+            feeds: vs_engine::feeds(Some(self.share.clone())),
             share: Some(self.share),
             report: Duration::from_secs(10),
         }
@@ -154,7 +155,9 @@ impl Args {
 
 #[tokio::main(worker_threads = 2)]
 async fn main() -> anyhow::Result<()> {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    // `av_ndi` tells of each search, and a source that is off is searched for all the time.
+    let usual = || EnvFilter::new("info,av_ndi=warn");
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| usual());
     // A log that nobody reads must not hold up the program: lines are lost instead.
     let (log, _writes_the_rest_at_the_end) = tracing_appender::non_blocking(std::io::stdout());
     tracing_subscriber::fmt()

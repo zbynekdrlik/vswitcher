@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 use vs_api::{SourceId, SourceKind};
 use vs_core::{Setup, SourceDef};
 
-/// The sources of a strih, as on strih-snv on 22.12.2026.
+/// The sources of a strih, as on strih-snv on 22.12.2026. Where the pages and the NDI sources come from is
+/// in the settings, because each strih has its own.
 pub fn strih(box_name: &str, version: &str) -> Setup {
     let mut sources: Vec<SourceDef> = (1..=7)
         .map(|n| SourceDef::new(&format!("cam{n}"), &format!("Cam {n}"), SourceKind::Camera))
@@ -13,6 +14,9 @@ pub fn strih(box_name: &str, version: &str) -> Setup {
         SourceDef::new("bible", "Bible", SourceKind::Page),
         SourceDef::new("camera-info", "Camera info", SourceKind::Page),
         SourceDef::new("ableset", "Ableset", SourceKind::Page),
+        SourceDef::new("presenter", "Presenter", SourceKind::Page),
+        SourceDef::new("moderatori-page", "Moderatori – stránka", SourceKind::Page),
+        SourceDef::new("sp-program", "SP-program", SourceKind::Ndi),
     ]);
     Setup {
         box_name: box_name.into(),
@@ -22,6 +26,7 @@ pub fn strih(box_name: &str, version: &str) -> Setup {
         program: SourceId::from("cam1"),
         preview: SourceId::from("cam2"),
         moderatori: SourceId::from("cam3"),
+        moderatori_over: SourceId::from("moderatori-page"),
         grading: SourceId::from("cam1"),
         // Which connectors there are, is said at the start.
         outputs: BTreeMap::new(),

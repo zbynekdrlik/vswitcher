@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use vs_api::{Area, Field, Layout, Signal, State, ViewId};
 use vs_core::Switcher;
-use vs_engine::{Drawing, Gallery, Mixing, Moment, Shown, Subject, Taker};
-use vs_gpu::{Choice, Kept, Plan, Setup, Share, Size};
+use vs_engine::{Came, Drawing, Gallery, Mixing, Moment, Shown, Subject, Taker};
+use vs_gpu::{Choice, Form, Kept, Layer, Plan, Setup, Share, Side, Size};
 
 const SIZE: Size = Size {
     width: 64,
@@ -24,6 +24,7 @@ fn mixing(choice: Choice) -> Mixing {
         choice,
         size: SIZE,
         pictures: 24,
+        layers: 6,
         slots: 1,
     };
     Mixing::start(setup, LONG, Duration::from_millis(50)).unwrap()
@@ -71,12 +72,20 @@ fn grey(mixing: &Mixing, level: u8) -> Kept {
     mixing.shelf().keep(&picture).unwrap()
 }
 
-fn shown(camera: &str, picture: Option<Kept>) -> Shown {
-    Shown {
-        camera: camera.into(),
+fn came<P>(source: &str, picture: Option<P>) -> Came<P> {
+    Came {
+        source: source.into(),
         picture,
         signal: Signal::Ok,
     }
+}
+
+/// A page that is white where `covers`, 0 to 255, and black under it.
+fn page(mixing: &Mixing, covers: u8) -> Option<Layer> {
+    let mut layers = mixing.shelf().now().layers(LONG).unwrap();
+    let pixels = [covers; 4].repeat(SIZE.bytes() / 2);
+    let stride = SIZE.width as usize * 4;
+    Some(layers.make(SIZE, Form::Rgba, stride, &pixels).unwrap())
 }
 
 /// Camera 1 is white and in program, camera 2 is grey and in preview, camera 3 has no picture.
@@ -87,11 +96,15 @@ fn moment(mixing: &Mixing, frame: u64, state: &Arc<State>) -> Moment {
         grid_ns: 0,
         state: Arc::clone(state),
         program: Plan::cut(white.clone()),
-        shown: vec![
-            shown("cam1", Some(white)),
-            shown("cam2", Some(grey(mixing, 126))),
-            shown("cam3", None),
-        ],
+        black: grey(mixing, 16),
+        shown: Shown {
+            cameras: vec![
+                came("cam1", Some(white)),
+                came("cam2", Some(grey(mixing, 126))),
+                came("cam3", None),
+            ],
+            layers: Vec::new(),
+        },
         has_card: mixing.has_card(),
     }
 }
@@ -190,6 +203,62 @@ fn the_program_field_shows_a_fade() {
     let drawing = taker.next(LONG).unwrap();
     let levels = [0, 1, 2].map(|field| level(&drawing, field)[0]);
     assert_eq!(levels, [128, 128, 255]);
+}
+
+#[test]
+fn pages_lie_over_the_cameras_in_the_fields_too() {
+    let mixing = mixing(Choice::Software);
+    let mut gallery = Gallery::start(mixing.shelf(), LONG, None).unwrap();
+    let mut taker = gallery.wall().take(ViewId::Multiview);
+    let mut state = state(&[
+        "program",
+        "preview",
+        "moderatori",
+        "moderatori-page",
+        "cg",
+        "bible",
+        "ableset",
+        "cam2",
+    ]);
+    state.moderatori.camera = "cam2".into();
+    state.preview = "moderatori".into();
+    let state = Arc::new(state);
+    let whole = Share::of(1, 1);
+    show(&mut gallery, || {
+        let mut moment = moment(&mixing, 1, &state);
+        let layers = [
+            ("moderatori-page", 128),
+            ("presenter", 128),
+            ("sp-program", 64),
+            ("bible", 32),
+        ];
+        moment.shown.layers = layers
+            .map(|(id, covers)| came(id, page(&mixing, covers)))
+            .into();
+        moment.shown.layers.push(came("ableset", None));
+        moment.program = Plan::cut(Side {
+            picture: grey(&mixing, 16),
+            over: vec![(moment.shown.layers[3].picture.clone().unwrap(), whole)],
+        });
+        moment
+    });
+    let drawing = taker.next(LONG).unwrap();
+    let levels = [0, 1, 2, 3, 4, 5, 7].map(|field| level(&drawing, field)[0]);
+    // Half of white over grey, half of white over a quarter of it, and what is over black.
+    let wanted: [u8; 7] = [32, 192, 192, 128, 160, 32, 128];
+    let near = |(level, wanted): (&u8, u8)| level.abs_diff(wanted) <= 2;
+    assert!(levels.iter().zip(wanted).all(near), "{levels:?}");
+    let empty = level(&drawing, 6);
+    assert_eq!(empty, level_of_an_empty_field(), "it has no picture");
+}
+
+fn level_of_an_empty_field() -> [u8; 3] {
+    let mixing = mixing(Choice::Software);
+    let mut gallery = Gallery::start(mixing.shelf(), LONG, None).unwrap();
+    let mut taker = gallery.wall().take(ViewId::Multiview);
+    let state = Arc::new(state(&["cam3"]));
+    show(&mut gallery, || moment(&mixing, 1, &state));
+    level(&taker.next(LONG).unwrap(), 0)
 }
 
 /// It is what the program is made of, pixel by pixel, without a name and a frame.
@@ -292,7 +361,7 @@ fn what_nobody_takes_is_not_drawn() {
     drop((multiview, first, second));
     // The pictures of the last slot are let go when the next one finds nobody.
     show(&mut gallery, || Moment {
-        shown: Vec::new(),
+        shown: Shown::default(),
         ..moment(&mixing, 3, &state)
     });
     all_let_go(&mixing);
@@ -359,21 +428,35 @@ fn pictures_of_a_card_that_was_open_before_are_taken_over() {
     let mixing = mixing(Choice::Software);
     let mut gallery = Gallery::start(mixing.shelf(), LONG, None).unwrap();
     let mut taker = gallery.wall().take(ViewId::Multiview);
-    let state = Arc::new(state(&["program", "cam1", "cam2"]));
+    let state = Arc::new(state(&["program", "cam1", "cam2", "ableset", "bible"]));
     // Camera 1 is off and has its last picture from before.
     let last = grey(&old, 126);
     let mut moment = moment(&mixing, 1, &state);
-    moment.program = Plan::fade(last.clone(), grey(&mixing, 126), Share::of(1, 2));
-    moment.shown[0].picture = Some(last);
+    // The layers from before are not: what they come from makes new ones soon.
+    let whole = Share::of(1, 1);
+    let from = Side {
+        picture: last.clone(),
+        over: vec![(page(&old, 255).unwrap(), whole)],
+    };
+    moment.program = Plan::fade(from, grey(&mixing, 126), Share::of(1, 2));
+    moment.black = grey(&old, 16);
+    moment.shown.cameras[0].picture = Some(last);
+    moment.shown.layers = vec![
+        came("bible", page(&old, 255)),
+        came("ableset", page(&mixing, 32)),
+    ];
     show(&mut gallery, || Moment {
         state: Arc::clone(&moment.state),
         program: moment.program.clone(),
         shown: moment.shown.clone(),
+        black: moment.black.clone(),
         ..moment
     });
     let drawing = taker.next(LONG).unwrap();
-    let levels = [0, 1, 2].map(|field| level(&drawing, field)[0]);
-    assert_eq!(levels, [128; 3]);
+    let levels = [0, 1, 2, 3].map(|field| level(&drawing, field)[0]);
+    assert_eq!(levels[..3], [128; 3]);
+    assert!(levels[3].abs_diff(32) <= 1, "{levels:?}");
+    assert_eq!(level(&drawing, 4), level_of_an_empty_field());
 }
 
 #[test]

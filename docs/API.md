@@ -9,7 +9,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - HTTP `http://<strih>:8780/api/v1/...`, WebSocket `ws://<strih>:8780/api/v1/ws`. JSON everywhere.
 - **WebSocket** is for a module: the whole state at connect, every change at once, commands on the same connection.
 - **HTTP** has the same commands and the same state, for scripts and for Companion's generic HTTP buttons.
-- **Ids, not names.** `cam1` ... `cam7`, `moderatori`, `bible`, `camera-info`, `ableset`. An id never changes; the name shown to people (`name`) can. A module builds its lists from `sources`.
+- **Ids, not names.** `cam1` ... `cam7`, `moderatori`, `bible`, `camera-info`, `ableset`, `presenter`, `moderatori-page`, `sp-program`. An id never changes; the name shown to people (`name`) can. A module builds its lists from `sources`.
 - **Commands say the wanted result** (`"on": true`), so sending one twice does no harm. `"toggle"` exists for simple buttons. `take` is the exception: it swaps preview and program each time.
 - **v1 only grows.** New fields, commands, messages and new values of the words in the state (a new `kind` of source, a new `code` of an alert) may come; a client passes over what it does not know. A change that would break a client becomes v2.
 - No password inside the strih's network, as with OBS today. Each client says its name (`hello` over WebSocket, the header `x-client` over HTTP), and the log keeps who sent which command. A web page may use the API only from the strih itself; a page from elsewhere asks its own server to do it.
@@ -33,7 +33,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
     "presenter":  { "state": "on",  "fadeMs": 500 },
     "sp-program": { "state": "off", "fadeMs": 500 }
   },
-  "moderatori": { "camera": "cam3" },
+  "moderatori": { "camera": "cam3", "over": "moderatori-page" },
   "grading": { "source": "cam3" },
   "crew": { "cam4": false },
   "recording": { "active": true, "since": "2026-12-22T10:00:00+01:00", "file": "2026-12-22_10-00-00.mkv" },
@@ -41,7 +41,8 @@ The exact description is made from the code and served by vswitcher itself: a pa
     { "id": "cam5", "name": "Cam 5", "kind": "camera", "signal": "ok" },
     { "id": "cam6", "name": "Cam 6", "kind": "camera", "signal": "lost" },
     { "id": "moderatori", "name": "Moderatori", "kind": "composition", "signal": "ok" },
-    { "id": "bible", "name": "Bible", "kind": "page", "signal": "ok" }
+    { "id": "bible", "name": "Bible", "kind": "page", "signal": "ok", "address": "http://bible.example/", "zoom": 100, "reloads": 0 },
+    { "id": "sp-program", "name": "SP-program", "kind": "ndi", "signal": "ok", "address": "SP-program" }
   ],
   "views": {
     "crew": {
@@ -61,7 +62,9 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - `fades` says how long a fade takes when the command does not say it: between two sources, and of a CG layer. `durationMs` and `fadeMs` are the length of the running fade or the last one.
 - `tally` lists the **cameras** really seen. With `moderatori` on air and camera 3 in it, `tally.program` is `["cam3"]`. During a fade both cameras are in it. A lamp needs nothing else.
 - `cg.*.state` is `off`, `fading-in`, `on` or `fading-out`.
-- `signal` is `ok`, `late`, `lost`, or `off` for a source that has not been seen since the start.
+- CG is made of the sources `presenter` and `sp-program`, which have a signal like any other. It lies over the program, but never over `moderatori`, which has a layer of its own: `moderatori.over`, a page or an NDI source.
+- `kind` is `camera`, `composition` (Moderatori), `page` or `ndi`. A page and an NDI source have an `address`; one without it is not used.
+- `signal` is `ok`, `late`, `lost`, or `off` for a source of which nothing has come yet: since the start, and of a page or an NDI source also since it has another address or the graphics card was opened again. A page or an NDI source that has an address and is `off` raises the alert `source_lost` too; a camera does not, because it may be left at home.
 - `views` are the layouts of the pictures put together from fields: `multiview`, `crew` (for the cameramen) and `shading`. A field shows a source, or `program`, `preview`, `grading`, `cg`.
 - `outputs` are the screens connected to the strih outside of its desktop, by the names of their connectors. Each shows `program` or `multiview`.
 
@@ -79,9 +82,23 @@ The exact description is made from the code and served by vswitcher itself: a pa
 | `POST /crew` | `{"cam4":true}` | camera 4 over Ableset in the cameramen's picture |
 | `POST /recording` | `{"active":true}` | starts or stops recording |
 | `POST /outputs/HDMI-1` | `{"show":"multiview"}` or `{"show":"program"}` | what an output to a screen shows |
-| `POST /sources/bible/reload` | | loads a web page again |
+| `POST /sources/bible/reload` | | loads a web page again; `reloads` counts it |
 
-`GET` and `PUT /views/{multiview,crew,shading}` read and change a layout, `GET` and `PUT /settings` the names of the sources and the default lengths of fades. Both are HTTP only.
+`GET` and `PUT /views/{multiview,crew,shading}` read and change a layout, `GET` and `PUT /settings` the settings. Both are HTTP only.
+
+```json settings
+{
+  "fadeMs": 500, "cgFadeMs": 500,
+  "names": [ { "id": "cam1", "name": "Cam 1" } ],
+  "addresses": [
+    { "id": "bible", "address": "http://bible.example/", "zoom": 150 },
+    { "id": "sp-program", "address": "SP-program" }
+  ],
+  "moderatoriOver": "moderatori-page"
+}
+```
+
+`PUT` always needs `fadeMs`, `cgFadeMs` and `names`, which may be empty. What is left out of `names` or `addresses` keeps what it has, and so do `addresses` and `moderatoriOver`, the page or the NDI source that lies over the camera in Moderatori. An address of a page starts with `http://` or `https://` and has no password in it; of an NDI source it is its name or a part of it; an empty one means that the source is not used. `zoom` says how large a page is drawn, 25 to 500 percent, as in a browser; left out, it stays.
 
 The answer is one of:
 
@@ -94,7 +111,7 @@ The answer is one of:
 - `ok` means vswitcher has done it, not only received it. For a fade it means the fade has started; its end comes as a change of state.
 - HTTP uses 200, 400 (wrong request), 403 (a web page from another machine), 404 (no such source or address), 409 (not possible now), 500 (the change is in use, but could not be stored on disk), 501 (this vswitcher does not have what the command needs) and 503 (vswitcher does not answer). vswitcher leaves out a command it was too late for, so after 503 it can be sent again.
 - A second fade during a fade is refused with `transition_active`. A cut during a fade ends it at once.
-- A source without a picture can be put on air, also a camera into Moderatori that is on air; the answer then carries the warning.
+- A source without a picture can be put on air, also a camera into Moderatori that is on air, and CG can be turned on without one; the answer then carries the warning.
 - CG asked for again while it still fades goes on; with a `fadeMs` it goes on with that length, so `"fadeMs":0` takes it off at once.
 
 ## WebSocket

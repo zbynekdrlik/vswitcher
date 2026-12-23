@@ -7,6 +7,7 @@ use ash::vk;
 
 use crate::card::{Card, Mapped, held};
 use crate::kit::Kit;
+use crate::layer;
 use crate::{Error, Picture, Size};
 
 /// The way in for the decoded pictures. Clones lead to the same places, one for every thread that has
@@ -21,18 +22,23 @@ pub struct Inputs {
 #[derive(Clone)]
 pub struct Kept(Arc<Lease>);
 
-struct Places {
-    size: Size,
+pub(crate) struct Places {
+    pub(crate) size: Size,
     free: Mutex<Vec<Place>>,
+    /// Where the free places for layers start in the card's buffer for them.
+    rooms: Mutex<Vec<u64>>,
     /// The card that sees the places. None when there is no card.
     home: Option<Arc<Home>>,
 }
 
-/// An open card with its buffer for the decoded pictures.
+/// An open card with its buffers.
 pub(crate) struct Home {
     pub(crate) card: Arc<Card>,
+    /// For the decoded pictures.
     pub(crate) buffer: vk::Buffer,
-    /// The buffer and its memory.
+    /// For the layers. Always there, because the shaders need one.
+    pub(crate) layers: vk::Buffer,
+    /// The buffers and their memory.
     _kit: Kit,
 }
 
@@ -61,30 +67,43 @@ impl Inputs {
         }
         size.check(size.bytes())?;
         let own = || Bytes::Own(vec![0; size.bytes()].into());
-        Ok(Self::new(size, (0..pictures).map(|_| own()), None))
+        Ok(Self::new(size, (0..pictures).map(|_| own()), 0, None))
     }
 
     pub(crate) fn on_card(
         card: Arc<Card>,
         size: Size,
         pictures: usize,
+        layers: usize,
     ) -> Result<(Self, Arc<Home>), Error> {
         let bytes = size.bytes();
+        let layers = layers.min(fitting(card.can_bind(), size));
+        let for_layers = layer::bytes(size) * layers.max(1);
         let usage = vk::BufferUsageFlags::TRANSFER_SRC;
         let mut kit = Kit::new(&card);
         let (buffer, mapped) = kit.system_buffer(bytes * pictures, usage)?;
         // SAFETY: the card is open and has no work yet.
         let pieces = unsafe { mapped.pieces(bytes) };
+        let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
+        let of_layers = kit.card_buffer(for_layers, usage)?;
         let home = Arc::new(Home {
             card,
             buffer,
+            layers: of_layers,
             _kit: kit,
         });
         let places = pieces.into_iter().map(Bytes::Card);
-        Ok((Self::new(size, places, Some(Arc::clone(&home))), home))
+        let inputs = Self::new(size, places, layers, Some(Arc::clone(&home)));
+        Ok((inputs, home))
     }
 
-    fn new(size: Size, places: impl Iterator<Item = Bytes>, home: Option<Arc<Home>>) -> Self {
+    fn new(
+        size: Size,
+        places: impl Iterator<Item = Bytes>,
+        layers: usize,
+        home: Option<Arc<Home>>,
+    ) -> Self {
+        let rooms = (0..layers).map(|n| (n * layer::bytes(size)) as u64);
         let places = places.enumerate().map(|(i, bytes)| Place {
             offset: (i * size.bytes()) as u64,
             bytes,
@@ -93,6 +112,7 @@ impl Inputs {
             places: Arc::new(Places {
                 size,
                 free: Mutex::new(places.collect()),
+                rooms: Mutex::new(rooms.collect()),
                 home,
             }),
         }
@@ -108,7 +128,11 @@ impl Inputs {
     }
 
     pub(crate) fn home(&self) -> Option<&Arc<Home>> {
-        self.places.home.as_ref()
+        self.places.home()
+    }
+
+    pub(crate) fn places(&self) -> &Arc<Places> {
+        &self.places
     }
 
     pub(crate) fn size(&self) -> Size {
@@ -144,6 +168,14 @@ impl Inputs {
 impl Places {
     fn free(&self) -> MutexGuard<'_, Vec<Place>> {
         held(&self.free)
+    }
+
+    pub(crate) fn rooms(&self) -> MutexGuard<'_, Vec<u64>> {
+        held(&self.rooms)
+    }
+
+    pub(crate) fn home(&self) -> Option<&Arc<Home>> {
+        self.home.as_ref()
     }
 }
 
@@ -186,5 +218,24 @@ impl Kept {
 impl fmt::Debug for Kept {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "Kept({} at {})", self.size(), self.place().offset)
+    }
+}
+
+/// How many layers fit into the one buffer that a card can give to a shader. The Vulkan on the processor of
+/// Ubuntu 24.04 has room for 16 in full HD.
+fn fitting(can_bind: usize, size: Size) -> usize {
+    can_bind / layer::bytes(size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn as_many_layers_as_fit_into_a_buffer() {
+        // The least that Vulkan promises, what Ubuntu 24.04 has, and what NVIDIA has.
+        let of = |megabytes: usize| fitting(megabytes << 20, Size::FULL_HD);
+        assert_eq!([of(128), of(4096)], [16, 517]);
+        assert_eq!(fitting(layer::bytes(Size::FULL_HD) - 1, Size::FULL_HD), 0);
     }
 }

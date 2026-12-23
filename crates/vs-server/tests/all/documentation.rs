@@ -4,7 +4,7 @@ use crate::common::server;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use vs_api::{ClientMessage, Outcome, ServerMessage, State};
+use vs_api::{ClientMessage, Outcome, ServerMessage, Settings, State};
 
 const TEXT: &str = include_str!("../../../../docs/API.md");
 
@@ -29,6 +29,21 @@ async fn the_example_of_the_state_is_whole() {
     let (_, real) = server().await.get("/state").await;
     let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
     assert_eq!(keys(&example), keys(&real));
+}
+
+#[tokio::test]
+async fn the_example_of_the_settings_can_be_sent() {
+    let example = block("settings");
+    check::<Settings>(example);
+    let example: Value = serde_json::from_str(example).unwrap();
+    let s = server().await;
+    let (status, answer) = s.send("PUT", "/settings", Some(example)).await;
+    assert_eq!(status, 200, "{answer}");
+    let (_, state) = s.get("/state").await;
+    let sources = state["sources"].as_array().unwrap();
+    let bible = sources.iter().find(|s| s["id"] == "bible").unwrap();
+    assert_eq!(bible["address"], "http://bible.example/");
+    assert_eq!(bible["zoom"], 150);
 }
 
 #[test]

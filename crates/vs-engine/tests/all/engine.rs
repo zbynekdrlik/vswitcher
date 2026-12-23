@@ -8,11 +8,12 @@ use std::time::{Duration, Instant};
 
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 use vs_api::{
-    AlertCode, Area, Command, Field, Layout, Outcome, Signal, State, TakeArgs, TransitionKind,
-    ViewId,
+    AlertCode, Area, CgArgs, CgLayer, Command, Field, Layout, Outcome, Signal, SourceAddress,
+    SourceKind, State, Switch, TakeArgs, TransitionKind, ViewId,
 };
-use vs_engine::{Engine, Slot, Ticks};
-use vs_gpu::Choice;
+use vs_engine::{Engine, Feed};
+use vs_gpu::{Choice, Form, Layer, Layers, Size};
+use vs_grid::{Slot, Ticks};
 
 use crate::common::*;
 
@@ -263,6 +264,78 @@ fn a_program_that_reaches_nobody_is_an_alert() {
         assert!(Instant::now() < end, "{:?}", state(&engine).alerts);
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// White on the half that its address says, and clear on the other one.
+struct Painted;
+
+impl Feed for Painted {
+    fn next(&mut self, address: &str, layers: &mut Layers) -> anyhow::Result<Option<(Layer, u64)>> {
+        thread::sleep(Duration::from_millis(20));
+        let halves = [address.contains("left"), address.contains("right")];
+        let pixel = |x: u32| [u8::from(halves[(x * 2 / WIDTH) as usize]) * 255; 4];
+        let row: Vec<u8> = (0..WIDTH).flat_map(pixel).collect();
+        let (stride, pixels) = (row.len(), row.repeat(HEIGHT as usize));
+        let size = Size {
+            width: WIDTH,
+            height: HEIGHT,
+        };
+        let layer = layers.make(size, Form::Rgba, stride, &pixels)?;
+        Ok(Some((layer, Ticks::now())))
+    }
+
+    fn leave(&mut self) {}
+}
+
+#[test]
+fn every_page_and_ndi_source_comes_from_its_own_address() {
+    let target = free_port();
+    let mut viewer = JxsReceiver::bind(ReceiverConfig::new(target)).unwrap();
+    let mut config = config(&[], target, Choice::Software);
+    config.feeds = Box::new(|source| match source.kind {
+        SourceKind::Page | SourceKind::Ndi => Some(Box::new(Painted)),
+        _ => None,
+    });
+    let engine = Engine::start(config).unwrap();
+    let send = |addresses: &[(&str, &str)]| {
+        let mut settings = block_on(engine.link.settings()).unwrap();
+        let one = |(id, address): &(&str, &str)| SourceAddress {
+            id: (*id).into(),
+            address: (*address).into(),
+            zoom: None,
+        };
+        settings.addresses = addresses.iter().map(one).collect();
+        let outcome = block_on(engine.link.set_settings(settings));
+        assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
+    };
+    // The lightness in the middle of each half.
+    let mut until = |what: &str, wanted: [u8; 2]| {
+        let end = Instant::now() + LONG;
+        loop {
+            let frame = viewer.poll(LONG).unwrap().expect("no program");
+            let row = (HEIGHT / 2 * WIDTH) as usize;
+            let seen = [1, 3].map(|n| frame.planes.y()[row + WIDTH as usize * n / 4]);
+            if near(seen[0], wanted[0]) && near(seen[1], wanted[1]) {
+                return;
+            }
+            assert!(Instant::now() < end, "never {what}, the last was {seen:?}");
+        }
+    };
+    for layer in [CgLayer::Presenter, CgLayer::SpProgram] {
+        let on = Command::Cg(CgArgs {
+            layer,
+            on: Switch::Set(true),
+            fade_ms: Some(0),
+        });
+        let outcome = block_on(engine.link.command(on));
+        assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
+    }
+    send(&[("presenter", "http://left/"), ("sp-program", "right")]);
+    until("both", [235, 235]);
+    send(&[("presenter", "")]);
+    until("the NDI source alone", [16, 235]);
+    send(&[("sp-program", "left")]);
+    until("the NDI source from elsewhere", [235, 16]);
 }
 
 #[test]
