@@ -8,7 +8,6 @@ license.workspace = true
 [dependencies]
 aide.workspace = true
 axum.workspace = true
-jiff.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

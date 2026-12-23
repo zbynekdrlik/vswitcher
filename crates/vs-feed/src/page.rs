@@ -12,6 +12,12 @@ pub fn page(base: &Path, source: &str, address: &str) -> Result<ShareName, Share
     )
 }
 
+/// The name under which the engine offers every picture of a source to the recorder, below the `base` of the
+/// shares: `program`, or a camera without anything over it.
+pub fn take(source: &str) -> String {
+    format!("vswitcher/record-{source}")
+}
+
 /// FNV-1a with 64 bits. The one of the standard library may be another one in the next version of Rust.
 fn hash(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
@@ -22,6 +28,11 @@ fn hash(text: &str) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_recorder_finds_the_pictures_by_their_source() {
+        assert_eq!(take("cam2"), "vswitcher/record-cam2");
+    }
 
     #[test]
     fn a_page_from_elsewhere_has_another_name() {

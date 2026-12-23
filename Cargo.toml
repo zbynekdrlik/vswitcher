@@ -17,29 +17,39 @@ vs-feed = { path = "crates/vs-feed" }
 vs-gpu = { path = "crates/vs-gpu" }
 vs-grid = { path = "crates/vs-grid" }
 vs-look = { path = "crates/vs-look" }
+vs-media = { path = "crates/vs-media" }
 vs-pages = { path = "crates/vs-pages" }
 vs-server = { path = "crates/vs-server" }
 vs-sim = { path = "crates/vs-sim" }
 aide = { version = "0.15.1", features = ["axum", "axum-json", "axum-ws", "scalar"] }
 anyhow = "1"
 ash = "0.38"
-av-ndi = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.29" }
+av-ndi = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.34" }
 axum = { version = "0.8.9", features = ["ws"] }
-card-share = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.29", features = ["vulkan"] }
+card-encode = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.34", features = ["vulkan"] }
+card-share = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.34", features = ["vulkan"] }
 # The number is that of Chromium, too. The program and the files of Chromium beside it are of one version.
 cef = { version = "=158.1.1", default-features = false }
 clap = { version = "4.6", features = ["derive"] }
+# The Dante device of our own programs.
+dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.322" }
 futures-util = "0.3"
 jiff = "1.1"
 # All crates of vstack move together, by its tag.
-camera-box-jxs = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.29", features = ["jxs"] }
-rig-core = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.29" }
+camera-box-jxs = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.34", features = ["jxs"] }
+rig-core = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.34" }
 swash = "0.2"
-svt-jpegxs-sys = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.29" }
+svt-jpegxs-sys = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.34" }
 naga = { version = "31", features = ["spv-out", "wgsl-in"] }
+nix = { version = "0.32", default-features = false, features = ["user"] }
+oxideav-core = "0.1"
+# Young and written fast, so a new version is read and tried before it is taken.
+oxideav-mkv = "=0.0.13"
 pollster = "0.4"
 quinn-udp = { version = "0.6.3", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
+rtrb = "0.3"
+rustix = { version = "1.1", features = ["fs", "time"] }
 schemars = "0.9"
 sd-notify = "0.5"
 serde = { version = "1", features = ["derive"] }
@@ -67,6 +77,13 @@ all = { level = "deny", priority = -1 }
 # It goes through millions of pixels, and the tests with a window wait for it.
 [profile.dev.package.vs-look]
 opt-level = 2
+
+# The same for the sound, which has to keep up with its clock.
+[profile.dev.package.dstack-resample]
+opt-level = 3
+
+[profile.dev.package.rubato]
+opt-level = 3
 
 # cargo-mutants builds with this profile.
 [profile.mutants]

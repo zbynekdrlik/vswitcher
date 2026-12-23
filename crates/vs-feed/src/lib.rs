@@ -14,7 +14,7 @@ use card_share::{Event, Picture, PixelFormat, Reconnecting, ShareName};
 use tracing::{info, warn};
 
 pub use ages::Ages;
-pub use page::page;
+pub use page::{page, take};
 
 /// The time between two attempts to connect.
 const AGAIN: Duration = Duration::from_millis(100);

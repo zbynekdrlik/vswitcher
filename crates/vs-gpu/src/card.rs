@@ -59,8 +59,10 @@ pub(crate) enum Work {
     Program,
     /// What will lie over the pictures of a later program.
     Layers,
-    /// Everything else. The card does it when the others leave it time.
+    /// The pictures for people. The card does them when the others leave it time.
     Views,
+    /// The pictures for a recorder. They may be late.
+    Takes,
 }
 
 /// An open card. What is made on it is in a [`Kit`](crate::kit::Kit).
@@ -74,6 +76,7 @@ pub(crate) struct Card {
     program: Lane,
     layers: Lane,
     views: Lane,
+    takes: Lane,
     /// For pictures that other programs see. `None` when the card cannot share them.
     pub(crate) sharing: Option<CardDevice>,
     /// Whether it opens pictures that another program has on the card (DMA-BUF).
@@ -231,8 +234,8 @@ impl Card {
         let instance = Instance::load()?;
         let found = instance.find(choice, purpose)?;
 
-        // The program first, the views when there is time.
-        let priorities = [1.0, 0.5, 0.0];
+        // The program first, the views and the takes when there is time.
+        let priorities = [1.0, 0.5, 0.0, 0.0];
         let count = priorities.len().min(found.queues as usize);
         let queues = [vk::DeviceQueueCreateInfo::default()
             .queue_family_index(found.family)
@@ -261,10 +264,11 @@ impl Card {
                 handle.create_device(found.card, &info, None)?,
             )
         };
-        let [program, layers, views] = lanes(&device, found.family, count).inspect_err(|_| {
-            // SAFETY: nothing is left of what was made on the device, and nobody uses it after this.
-            unsafe { device.destroy_device(None) };
-        })?;
+        let [program, layers, views, takes] =
+            lanes(&device, found.family, count).inspect_err(|_| {
+                // SAFETY: nothing is left of what was made on the device, and nobody uses it after this.
+                unsafe { device.destroy_device(None) };
+            })?;
         let sharing = shares.then(|| {
             // SAFETY: the device was made from this card and instance, for Vulkan 1.3, with the extensions
             // and the feature. All of them live as long as the `Card`, and an offer holds the `Card`.
@@ -292,6 +296,7 @@ impl Card {
             program,
             layers,
             views,
+            takes,
             sharing,
             opens,
             instance: ManuallyDrop::new(instance),
@@ -303,6 +308,7 @@ impl Card {
             Work::Program => &self.program,
             Work::Layers => &self.layers,
             Work::Views => &self.views,
+            Work::Takes => &self.takes,
         }
     }
 
@@ -422,8 +428,8 @@ pub(crate) fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The lanes of the program, of the layers and of the views on a device that was made with `queues` queues.
-fn lanes(device: &ash::Device, family: u32, queues: usize) -> Result<[Lane; 3], Error> {
+/// The lanes of the program, the layers, the views and the takes on a device that was made with `queues` queues.
+fn lanes(device: &ash::Device, family: u32, queues: usize) -> Result<[Lane; 4], Error> {
     let queue = |index| {
         // SAFETY: the device has as many queues of this family.
         let queue = unsafe { device.get_device_queue(family, index) };
@@ -431,7 +437,7 @@ fn lanes(device: &ash::Device, family: u32, queues: usize) -> Result<[Lane; 3], 
     };
     let queues: Vec<_> = (0..queues as u32).map(queue).collect();
     let mut timelines = Vec::new();
-    for _ in 0..3 {
+    for _ in 0..4 {
         let made = timeline(device).inspect_err(|_| {
             for before in &timelines {
                 // SAFETY: nobody has used the semaphore, and nobody will.
@@ -452,7 +458,7 @@ impl Drop for Card {
         // SAFETY: every kit holds the card, so all that was made on it is gone, and whoever handed it work
         // waited for the end of it first. The semaphores go, then the device, then the instance, each once.
         unsafe {
-            for lane in [&self.program, &self.layers, &self.views] {
+            for lane in [&self.program, &self.layers, &self.views, &self.takes] {
                 self.device.destroy_semaphore(lane.timeline, None);
             }
             self.device.destroy_device(None);
@@ -550,9 +556,14 @@ pub(crate) fn counted(semaphore: vk::Semaphore, value: u64) -> vk::SemaphoreSubm
         .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
 }
 
-/// The number of work groups for a picture: every item does four bytes.
+/// The number of work groups for a picture.
 pub(crate) fn groups(size: Size) -> u32 {
-    (size.bytes() as u64).div_ceil(4 * u64::from(GROUP)) as u32
+    groups_for(size.bytes())
+}
+
+/// The same for so many bytes: every item does four.
+pub(crate) fn groups_for(bytes: usize) -> u32 {
+    (bytes as u64).div_ceil(4 * u64::from(GROUP)) as u32
 }
 
 fn usable(size: Size, limits: &vk::PhysicalDeviceLimits) -> bool {

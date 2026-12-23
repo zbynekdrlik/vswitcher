@@ -1,6 +1,5 @@
 use std::time::Duration;
 
-use jiff::ZonedDateTime;
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::timeout;
 use vs_api::{Change, Command, ErrorCode, Failed, Layout, Outcome, Settings, State, ViewId};
@@ -13,8 +12,6 @@ const PATIENCE: Duration = Duration::from_secs(2);
 pub enum Request {
     Command {
         command: Command,
-        /// When it came. The local time needs files from the disk, and the owner must not wait for those.
-        clock: ZonedDateTime,
         reply: oneshot::Sender<Outcome>,
     },
     SetSettings {
@@ -75,13 +72,8 @@ impl Link {
     }
 
     pub async fn command(&self, command: Command) -> Outcome {
-        let clock = ZonedDateTime::now();
-        self.change(|reply| Request::Command {
-            command,
-            clock,
-            reply,
-        })
-        .await
+        self.change(|reply| Request::Command { command, reply })
+            .await
     }
 
     pub async fn set_settings(&self, settings: Settings) -> Outcome {

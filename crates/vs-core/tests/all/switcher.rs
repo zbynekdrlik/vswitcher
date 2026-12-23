@@ -1,6 +1,5 @@
 //! The mixing logic, frame by frame. The grid has 30 frames a second, so 500 ms are 15 frames.
 
-use jiff::ZonedDateTime;
 use serde_json::json;
 use vs_api::*;
 use vs_core::*;
@@ -39,7 +38,7 @@ fn setup() -> Setup {
     }
 }
 
-fn switcher() -> Switcher {
+pub(crate) fn switcher() -> Switcher {
     let mut m = Switcher::new(setup()).unwrap();
     for n in 1..=7 {
         m.set_signal(&SourceId::new(format!("cam{n}")), Signal::Ok)
@@ -48,25 +47,18 @@ fn switcher() -> Switcher {
     m
 }
 
-fn at(frame: u64) -> Now {
-    let clock: ZonedDateTime = "2026-12-22T10:00:05+01:00[Europe/Bratislava]"
-        .parse()
-        .unwrap();
-    Now { frame, clock }
-}
-
-fn send(m: &mut Switcher, frame: u64, name: &str, args: serde_json::Value) -> Applied {
+pub(crate) fn send(m: &mut Switcher, frame: u64, name: &str, args: serde_json::Value) -> Applied {
     try_send(m, frame, name, args).unwrap()
 }
 
-fn try_send(
+pub(crate) fn try_send(
     m: &mut Switcher,
     frame: u64,
     name: &str,
     args: serde_json::Value,
 ) -> Result<Applied, CommandError> {
     let command = serde_json::from_value(json!({ "name": name, "args": args })).unwrap();
-    m.apply(command, &at(frame))
+    m.apply(command, frame)
 }
 
 fn on_air(m: &Switcher) -> (String, String) {
@@ -374,60 +366,6 @@ fn the_state_says_the_length_of_the_running_fade() {
     );
     send(&mut m, 500, "take", json!({"kind": "fade"}));
     assert_eq!(lengths(&m), (700, [300, 300]));
-}
-
-#[test]
-fn two_recordings_in_one_second_have_two_files() {
-    let mut m = switcher();
-    let mut files = Vec::new();
-    for frame in 0..3 {
-        let a = send(&mut m, frame, "recording", json!({"active": true}));
-        let [Effect::StartRecording { file }] = &a.effects[..] else {
-            panic!("{a:?}");
-        };
-        assert_eq!(m.state().recording.file.as_ref(), Some(file));
-        files.push(file.clone());
-        send(&mut m, frame, "recording", json!({"active": false}));
-    }
-    let wanted = [
-        "2026-12-22_10-00-05.mkv",
-        "2026-12-22_10-00-05_2.mkv",
-        "2026-12-22_10-00-05_3.mkv",
-    ];
-    assert_eq!(files, wanted);
-
-    let mut later = at(9);
-    later.clock = later
-        .clock
-        .saturating_add(jiff::SignedDuration::from_secs(1));
-    let start = Command::Recording(RecordingArgs { active: true });
-    m.apply(start, &later).unwrap();
-    let file = m.state().recording.file.unwrap();
-    assert_eq!(file, "2026-12-22_10-00-06.mkv");
-}
-
-#[test]
-fn recording_has_a_start_and_a_file() {
-    let mut m = switcher();
-    let a = send(&mut m, 1, "recording", json!({"active": true}));
-    let file = "2026-12-22_10-00-05.mkv".to_string();
-    assert_eq!(a.effects, [Effect::StartRecording { file: file.clone() }]);
-    let r = m.state().recording;
-    assert_eq!(
-        (r.active, r.since, r.file),
-        (
-            true,
-            Some("2026-12-22T10:00:05+01:00".to_string()),
-            Some(file)
-        )
-    );
-    assert_eq!(
-        send(&mut m, 2, "recording", json!({"active": true})).effects,
-        []
-    );
-    let a = send(&mut m, 3, "recording", json!({"active": false}));
-    assert_eq!(a.effects, [Effect::StopRecording]);
-    assert_eq!(m.state().recording, Recording::default());
 }
 
 #[test]

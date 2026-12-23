@@ -10,6 +10,7 @@ mod output;
 mod program;
 mod report;
 mod stand;
+mod takes;
 mod track;
 
 pub use camera::{Camera, Refused};
@@ -20,4 +21,5 @@ pub use mixing::{Mixing, Shelf};
 pub use output::{Output, Sent};
 pub use program::{Came, Program, Shown};
 pub use report::Times;
+pub use stand::Sharing;
 pub use track::{Counts, Track};

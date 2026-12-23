@@ -1,6 +1,5 @@
 //! The owner of the mixing logic. The simulator and the engine both have one: it does what the server
-//! asks for, tells everybody what changed, and stores the settings. What a command wants from the
-//! recorder, it asks of the one who has it.
+//! asks for, tells everybody what changed, and stores the settings.
 //!
 //! It never waits, so it can live in the thread that makes the program.
 
@@ -13,7 +12,7 @@ use anyhow::Context;
 use tokio::sync::{broadcast, oneshot};
 use tracing::{error, info, warn};
 use vs_api::{Change, Done, Failed, Outcome, Signal, SourceId};
-use vs_core::{Applied, CommandError, Effect, Now, Setup, Stored, Switcher};
+use vs_core::{Applied, CommandError, Effect, Setup, Stored, Switcher};
 use vs_server::{Request, Watch};
 
 use saves::Saves;
@@ -98,15 +97,10 @@ impl Desk {
         }
         // An answer nobody waits for any more is no failure, so the results of `send` are left.
         match request {
-            Request::Command {
-                command,
-                clock,
-                reply,
-            } => {
+            Request::Command { command, reply } => {
                 // What ended by this frame is told also when the command is refused.
                 self.step(frame);
-                let now = Now { frame, clock };
-                let applied = self.switcher.apply(command, &now);
+                let applied = self.switcher.apply(command, frame);
                 self.finish(applied, reply, act);
             }
             Request::SetSettings { settings, reply } => {

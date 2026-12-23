@@ -1,0 +1,45 @@
+[package]
+name = "vs-media"
+description = "Records the program and single cameras with the sound of the program"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vswitcher-media"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+ash.workspace = true
+card-encode.workspace = true
+card-share.workspace = true
+clap.workspace = true
+dlink.workspace = true
+jiff.workspace = true
+oxideav-core.workspace = true
+oxideav-mkv.workspace = true
+rtrb.workspace = true
+rustix.workspace = true
+sd-notify.workspace = true
+signal-hook.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+vs-api.workspace = true
+vs-client.workspace = true
+vs-feed.workspace = true
+vs-grid.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+vs-core.workspace = true
+vs-desk.workspace = true
+vs-server.workspace = true
+
+[lints]
+workspace = true

@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 use std::iter;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -13,12 +12,14 @@ use std::time::{Duration, Instant};
 use tracing::{info, warn};
 use vs_api::{Layout, Show, SourceId, State, ViewId};
 use vs_core::Look;
-use vs_gpu::{Error, Field, Inputs, Kept, Overlay, Plan, Scene, Side, Size, Views, ViewsSetup};
+use vs_gpu::{
+    Colours, Error, Field, Inputs, Kept, Offering, Overlay, Plan, Scene, Size, Views, ViewsSetup,
+};
 use vs_look::{Face, Fill, faces, paint, spots};
 
 use crate::mixing::Shelf;
 use crate::program::{Came, Shown};
-use crate::stand::{Goods, Stand};
+use crate::stand::{Goods, Sharing, Stand};
 
 /// The time after a failure before the views are tried again.
 const AGAIN: Duration = Duration::from_secs(1);
@@ -98,11 +99,11 @@ pub struct Taker {
 
 impl Gallery {
     /// `patience` is how long the views of a slot may take before they are prepared again. Other programs on
-    /// this computer find the views under `share`, `None` offers them nothing.
+    /// this computer find the views where `sharing` says, `None` offers them nothing.
     pub fn start(
         shelf: Shelf,
         patience: Duration,
-        share: Option<PathBuf>,
+        sharing: Option<Sharing>,
     ) -> std::io::Result<Self> {
         // No moment waits: it would be drawn at any time, also together with the next program. The thread
         // gets one only while it has nothing else to do, right after a program.
@@ -112,7 +113,7 @@ impl Gallery {
             shelf,
             patience,
             wall: wall.clone(),
-            stand: Stand::new(share),
+            stand: Stand::new(sharing, Colours::Screen),
             open: None,
             rest: None,
         };
@@ -220,7 +221,7 @@ struct Painting {
     shelf: Shelf,
     patience: Duration,
     wall: Wall,
-    stand: Stand,
+    stand: Stand<Subject>,
     open: Option<Open>,
     rest: Option<Rest>,
 }
@@ -375,10 +376,14 @@ impl Painting {
             .zip(wanted)
             .map(|(canvas, wanted)| canvas.scene(wanted, moment, &pictures));
         let scenes = scenes.collect::<Result<Vec<_>, _>>()?;
-        let drawn: Vec<_> = (wanted.iter())
-            .map(|wanted| wanted.is_drawn().then_some(wanted.subject))
-            .collect();
-        let offers = self.stand.offerings(&drawn, moment.grid_ns);
+        let offers = self.stand.taken().filter_map(|(subject, offer)| {
+            Some(Offering {
+                view: place_of(wanted, subject)?,
+                offer,
+                grid_ns: moment.grid_ns,
+            })
+        });
+        let offers = offers.collect();
         open.views.draw(moment.frame, &scenes, offers)?;
         let drawn = open.views.finish(moment.frame, self.patience)?;
         for (number, canvas) in open.canvases.iter().enumerate() {
@@ -395,6 +400,11 @@ impl Painting {
         }
         Ok(())
     }
+}
+
+/// Where something is among the views, if it is drawn now.
+fn place_of(wanted: &[Wanted<'_>], subject: Subject) -> Option<usize> {
+    (wanted.iter()).position(|wanted| wanted.subject == subject && wanted.is_drawn())
 }
 
 impl Open {
@@ -502,29 +512,18 @@ impl<'a> Pictures<'a> {
     /// A camera that is off keeps its last picture, which can be from a card that was open before. Such a
     /// picture is taken over to this one. A layer cannot be taken over, but a new one comes soon.
     fn new(moment: &'a Moment, inputs: &Inputs) -> Result<Self, Error> {
-        let here = |picture: &Kept| {
-            if inputs.has(picture) {
-                Ok(picture.clone())
-            } else {
-                inputs.keep(&picture.picture())
-            }
-        };
-        let mut program = moment.program.clone();
-        for Side { picture, over } in program.sides_mut() {
-            *picture = here(picture)?;
-            over.retain(|(layer, _)| inputs.has_layer(layer));
-        }
         let mut shown = moment.shown.clone();
         for Came { picture, .. } in &mut shown.cameras {
-            *picture = picture.as_ref().map(here).transpose()?;
+            let own = picture.as_ref().map(|picture| inputs.own(picture));
+            *picture = own.transpose()?;
         }
         for Came { picture, .. } in &mut shown.layers {
             picture.take_if(|layer| !inputs.has_layer(layer));
         }
         Ok(Self {
             state: &moment.state,
-            program,
-            black: here(&moment.black)?,
+            program: inputs.with_own(&moment.program)?,
+            black: inputs.own(&moment.black)?,
             shown,
         })
     }
@@ -553,7 +552,7 @@ impl<'a> Pictures<'a> {
 }
 
 /// What other programs can take, and under which names.
-fn goods(state: &State, program: Size) -> Vec<Goods> {
+fn goods(state: &State, program: Size) -> Vec<Goods<Subject>> {
     let named = |name: &str, subject| {
         let size = match subject {
             Subject::Program => program,
@@ -561,7 +560,7 @@ fn goods(state: &State, program: Size) -> Vec<Goods> {
         };
         Some(Goods {
             name: format!("vswitcher/{name}"),
-            subject,
+            what: subject,
             size,
         })
     };
@@ -611,6 +610,25 @@ mod tests {
     };
     const LONG: Duration = Duration::from_secs(20);
 
+    #[test]
+    fn a_view_is_offered_from_its_own_place() {
+        let wanted = |subject, is_shared| Wanted {
+            subject,
+            size: SIZE,
+            layout: None,
+            is_read: false,
+            is_shared,
+        };
+        let [crew, multiview] = [ViewId::Crew, ViewId::Multiview].map(Subject::View);
+        let all = [
+            wanted(Subject::Program, false),
+            wanted(crew, true),
+            wanted(multiview, true),
+        ];
+        let places = [Subject::Program, crew, multiview].map(|subject| place_of(&all, subject));
+        assert_eq!(places, [None, Some(1), Some(2)]);
+    }
+
     /// What is over the picture for the cameramen, after a moment was drawn for these takers.
     fn over(painting: &mut Painting, frame: u64, state: &State, takers: &[ViewId]) -> Arc<Overlay> {
         let picture = SIZE.split(&[128; 16 * 8 * 2]).unwrap();
@@ -650,7 +668,7 @@ mod tests {
             shelf: Mixing::start(setup, LONG, LONG).unwrap().shelf(),
             patience: LONG,
             wall: Wall::default(),
-            stand: Stand::new(None),
+            stand: Stand::new(None, Colours::Screen),
             open: None,
             rest: None,
         }
@@ -712,7 +730,7 @@ mod tests {
         let goods = goods(&state, SIZE);
         let goods: Vec<_> = goods
             .iter()
-            .map(|goods| (goods.name.as_str(), goods.subject, goods.size))
+            .map(|goods| (goods.name.as_str(), goods.what, goods.size))
             .collect();
         let view = Subject::View;
         let multiview = size(2560, 1440);

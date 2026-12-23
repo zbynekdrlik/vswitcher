@@ -1,0 +1,66 @@
+//! A recorder that writes nothing: it says what the real one would say.
+
+use std::collections::BTreeMap;
+
+use jiff::ZonedDateTime;
+use vs_api::{Disk, Recorded, Report, Signal, SourceId, State};
+
+/// The room on the pretended disk.
+const FREE: u64 = 500_000_000_000;
+
+#[derive(Default)]
+pub(crate) struct Recorder {
+    files: BTreeMap<SourceId, Recorded>,
+}
+
+impl Recorder {
+    /// Begins and ends the files that the state asks for. Gives the report when there is news in it.
+    pub fn follow(&mut self, state: &State, clock: &ZonedDateTime) -> Option<Report> {
+        let program = state.recording.active.then(|| SourceId::PROGRAM.into());
+        let cameras = state.camera_recordings.keys().cloned();
+        let wanted: Vec<SourceId> = program.into_iter().chain(cameras).collect();
+        let before = self.files.len();
+        self.files.retain(|source, _| wanted.contains(source));
+        let mut news = self.files.len() != before;
+        for source in wanted {
+            self.files.entry(source).or_insert_with_key(|source| {
+                news = true;
+                Self::begin(source.clone(), clock)
+            });
+        }
+        news.then(|| self.report(state))
+    }
+
+    pub fn report(&self, state: &State) -> Report {
+        let rates = &state.recorder;
+        let rate = |source: &SourceId| match source.as_str() {
+            SourceId::PROGRAM => rates.program_mbps,
+            _ => rates.camera_mbps,
+        };
+        let mbps = match self.files.is_empty() {
+            true => rates.program_mbps + Disk::SOUND_MBPS,
+            false => self.files.keys().map(|s| rate(s) + Disk::SOUND_MBPS).sum(),
+        };
+        Report {
+            wanted: self.files.keys().cloned().collect(),
+            recordings: self.files.values().cloned().collect(),
+            disk: Disk::of(FREE, mbps),
+            sound: Signal::Ok,
+            troubles: Vec::new(),
+            cut: Vec::new(),
+        }
+    }
+
+    fn begin(source: SourceId, clock: &ZonedDateTime) -> Recorded {
+        let start = clock.strftime("%Y-%m-%d %H-%M-%S");
+        let file = match source.as_str() {
+            SourceId::PROGRAM => format!("{start}.mkv"),
+            camera => format!("{start} {camera}.mkv"),
+        };
+        Recorded {
+            source,
+            since: clock.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string(),
+            file,
+        }
+    }
+}

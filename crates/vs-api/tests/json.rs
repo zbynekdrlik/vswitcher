@@ -27,6 +27,15 @@ fn a_command_has_a_name_and_args() {
         json!({"name": "grading", "args": {"source": "program"}}),
         json!({"name": "crew", "args": {"cam4": true}}),
         json!({"name": "recording", "args": {"active": false}}),
+        json!({"name": "camera-recording", "args": {"source": "cam2", "active": true}}),
+        json!({"name": "recorder", "args": {
+            "wanted": ["cam2"],
+            "recordings": [{"source": "cam2", "since": "2026-12-22T10:00:00+01:00", "file": "a.mkv"}],
+            "disk": {"freeGb": 347, "minutesLeft": 380},
+            "sound": "ok",
+            "troubles": [{"source": "program", "reason": "disk_full"}],
+            "cut": [{"source": "cam3", "reason": "cannot_write"}]
+        }}),
         json!({"name": "output", "args": {"output": "HDMI-1", "show": "multiview"}}),
         json!({"name": "reload", "args": {"source": "bible"}}),
     ];
@@ -145,6 +154,27 @@ fn a_new_client_reads_the_state_of_an_older_vswitcher() {
     .unwrap();
     assert!(state.outputs.is_empty());
     assert_eq!(state.moderatori.over, None);
+    assert_eq!(state.camera_recordings, Default::default());
+    assert_eq!(state.recorder, Recorder::default());
+    assert_eq!(
+        to_value(state.sound).unwrap(),
+        json!({"signal": "off", "delayMs": 0})
+    );
+}
+
+#[test]
+fn a_disk_has_room_for_so_many_minutes() {
+    // 120 Mb/s are 900 MB in a minute.
+    let disk = |free, mbps| {
+        let disk = Disk::of(free, mbps);
+        (disk.free_gb, disk.minutes_left)
+    };
+    assert_eq!(disk(347_999_999_999, 120), (347, 384));
+    // The last 2 GB are not for the recordings.
+    assert_eq!(disk(2_899_999_999, 120), (2, 0));
+    assert_eq!(disk(2_900_000_000, 120), (2, 1));
+    assert_eq!(disk(2_007_500_000, 0), (2, 1));
+    assert_eq!(disk(1_999_999_999, 1), (1, 0));
 }
 
 /// The settings on disk and those from an older client know no addresses.

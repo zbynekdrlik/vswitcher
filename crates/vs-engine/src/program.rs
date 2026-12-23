@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc::Receiver;
 use tracing::warn;
-use vs_api::{Command, ErrorCode, Failed, Outcome, Signal, SourceId, State};
+use vs_api::{Signal, SourceId, State};
 use vs_core::{Look, OnAir, Over};
 use vs_desk::Desk;
 use vs_gpu::{Error, Kept, Layer, Picture, Plan, Share, Side, Size};
@@ -105,7 +105,7 @@ impl Program {
             let Ok(request) = self.requests.try_recv() else {
                 break;
             };
-            self.serve(request);
+            self.desk.serve(request, self.frame, |_| None);
         }
         self.desk.step(self.frame);
         let cameras = shown.cameras.iter().map(|c| (&c.source, c.signal));
@@ -158,21 +158,6 @@ impl Program {
         }
     }
 
-    fn serve(&mut self, request: Request) {
-        let missing = match &request {
-            Request::Command { command, .. } => missing(command),
-            _ => None,
-        };
-        match (request, missing) {
-            (Request::Command { reply, .. }, Some(what)) => {
-                let text = format!("this vswitcher has no {what} yet");
-                // An answer nobody waits for any more is no failure.
-                let _ = reply.send(Outcome::Failed(Failed::new(ErrorCode::NotSupported, text)));
-            }
-            (request, _) => self.desk.serve(request, self.frame, |_| None),
-        }
-    }
-
     /// Whether the program goes nowhere, for the alerts.
     pub fn set_unheard(&mut self, unheard: bool) {
         self.desk.set_program_unheard(unheard);
@@ -192,15 +177,6 @@ impl Program {
                 Ok(self.black.insert(black).clone())
             }
         }
-    }
-}
-
-/// What a command needs that the engine does not have yet (#6). Without this the state would show a
-/// recording that nobody makes.
-fn missing(command: &Command) -> Option<&'static str> {
-    match command {
-        Command::Recording(_) => Some("recording"),
-        _ => None,
     }
 }
 

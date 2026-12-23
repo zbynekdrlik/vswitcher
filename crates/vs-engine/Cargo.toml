@@ -21,6 +21,7 @@ anyhow.workspace = true
 av-ndi.workspace = true
 camera-box-jxs.workspace = true
 clap.workspace = true
+nix.workspace = true
 svt-jpegxs-sys.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
@@ -37,10 +38,12 @@ vs-look.workspace = true
 vs-server.workspace = true
 
 [dev-dependencies]
+axum.workspace = true
 futures-util.workspace = true
 quinn-udp.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
+vs-media.workspace = true
 vs-pages.workspace = true
 
 [lints]

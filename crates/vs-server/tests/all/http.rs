@@ -73,6 +73,12 @@ async fn every_command_does_its_own_work() {
             json!(true),
         ),
         (
+            "/recording/cam2",
+            json!({"active": true}),
+            "/cameraRecordings/cam2/active",
+            json!(true),
+        ),
+        (
             "/outputs/HDMI-1",
             json!({"show": "multiview"}),
             "/outputs/HDMI-1/show",

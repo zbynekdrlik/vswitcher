@@ -9,7 +9,7 @@ use card_share::ShareName;
 use tempfile::TempDir;
 use vs_api::{Show, State, ViewId};
 use vs_core::Switcher;
-use vs_engine::{Gallery, Mixing, Moment, Shown};
+use vs_engine::{Gallery, Mixing, Moment, Sharing, Shown};
 use vs_feed::{Follower, Turn};
 use vs_gpu::{Choice, Kept, Plan, Setup, Size};
 use x11rb::connection::Connection;
@@ -48,7 +48,8 @@ impl Engine {
         };
         let mixing = Mixing::start(setup, LONG, LONG).unwrap();
         assert!(mixing.has_card(), "this test needs a card");
-        let gallery = Gallery::start(mixing.shelf(), LONG, Some(share.path().into())).unwrap();
+        let gallery =
+            Gallery::start(mixing.shelf(), LONG, Some(Sharing::under(share.path()))).unwrap();
         Self {
             mixing,
             gallery,

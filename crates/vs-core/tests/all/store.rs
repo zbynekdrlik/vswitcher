@@ -59,6 +59,7 @@ fn what_was_set_comes_back() {
     s.addresses[0].address = "http://bible.example/".into();
     s.addresses[0].zoom = Some(150);
     s.moderatori_over = Some("sp-program".into());
+    (s.program_mbps, s.camera_mbps, s.sound_delay_ms) = (Some(30), Some(60), Some(-5));
     m.set_settings(s).unwrap();
     let mut crew = m.state().views[&ViewId::Crew].clone();
     crew.areas[3].fields[0] = Field::of("cam4");
@@ -67,11 +68,7 @@ fn what_was_set_comes_back() {
         output: "HDMI-1".into(),
         show: Show::Multiview,
     });
-    let now = Now {
-        frame: 1,
-        clock: "2026-12-22T10:00:00+01:00[+01:00]".parse().unwrap(),
-    };
-    assert_eq!(m.apply(show, &now).unwrap().effects, [Effect::Store]);
+    assert_eq!(m.apply(show, 1).unwrap().effects, [Effect::Store]);
     m.stored().save(&dir.file()).unwrap();
     m.stored().save(&dir.file()).unwrap();
 
@@ -85,6 +82,9 @@ fn what_was_set_comes_back() {
     assert_eq!(bible.zoom, Some(150));
     assert_eq!(again.settings().moderatori_over, Some("sp-program".into()));
     assert_eq!(again.state().sources[0].name, "Ľavá");
+    let recorder = again.state().recorder;
+    assert_eq!((recorder.program_mbps, recorder.camera_mbps), (30, 60));
+    assert_eq!(again.state().sound.delay_ms, -5);
     assert_eq!(again.state().outputs["HDMI-1"].show, Show::Multiview);
     assert!(!dir.file().with_extension("new").exists());
 }
@@ -182,6 +182,13 @@ fn a_setting_that_no_longer_fits_is_left_out() {
     stored.settings.addresses[0].address = "bible".into();
     stored.settings.moderatori_over = Some("cam1".into());
     assert_eq!(m.restore(stored).len(), 2);
+    assert_eq!(m.settings(), Switcher::new(setup()).unwrap().settings());
+
+    let mut stored = m.stored();
+    stored.settings.program_mbps = Some(0);
+    stored.settings.camera_mbps = Some(121);
+    stored.settings.sound_delay_ms = Some(1001);
+    assert_eq!(m.restore(stored).len(), 3);
     assert_eq!(m.settings(), Switcher::new(setup()).unwrap().settings());
 
     let mut stored = m.stored();
