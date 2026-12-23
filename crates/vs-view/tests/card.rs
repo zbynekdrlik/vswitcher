@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use vs_api::{Area, Field, Layout, Signal, State, ViewId};
 use vs_core::Switcher;
-use vs_engine::{Gallery, Mixing, Moment, Shown};
+use vs_engine::{Came, Gallery, Mixing, Moment, Shown};
 use vs_gpu::{
     Choice, Kept, Offer, Offering, Overlay, Plan, Scene, Setup, ShareName, Size, ViewsSetup,
 };
@@ -36,6 +36,7 @@ impl Engine {
             choice: Choice::Best,
             size: PICTURE,
             pictures: 24,
+            layers: 0,
             slots: 1,
         };
         let mixing = Mixing::start(setup, LONG, LONG).unwrap();
@@ -64,11 +65,15 @@ impl Engine {
             grid_ns: self.frame as i64,
             state: Arc::clone(state),
             program: Plan::cut(self.grey(235)),
-            shown: vec![Shown {
-                camera: "cam1".into(),
-                picture: Some(camera),
-                signal: Signal::Ok,
-            }],
+            black: self.grey(16),
+            shown: Shown {
+                cameras: vec![Came {
+                    source: "cam1".into(),
+                    picture: Some(camera),
+                    signal: Signal::Ok,
+                }],
+                layers: Vec::new(),
+            },
             has_card: true,
         });
     }
@@ -249,6 +254,7 @@ fn an_offer_fits_its_view_or_nothing_is_drawn() {
         choice: Choice::Best,
         size: PICTURE,
         pictures: 1,
+        layers: 0,
         slots: 1,
     };
     let (inputs, _renderer) = vs_gpu::open(&setup).unwrap();

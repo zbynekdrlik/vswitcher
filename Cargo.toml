@@ -3,25 +3,30 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 publish = false
 license = "LicenseRef-Proprietary"
 
 [workspace.dependencies]
 vs-api = { path = "crates/vs-api" }
+vs-client = { path = "crates/vs-client" }
 vs-core = { path = "crates/vs-core" }
 vs-desk = { path = "crates/vs-desk" }
 vs-feed = { path = "crates/vs-feed" }
 vs-gpu = { path = "crates/vs-gpu" }
+vs-grid = { path = "crates/vs-grid" }
 vs-look = { path = "crates/vs-look" }
 vs-server = { path = "crates/vs-server" }
 vs-sim = { path = "crates/vs-sim" }
 aide = { version = "0.15.1", features = ["axum", "axum-json", "axum-ws", "scalar"] }
 anyhow = "1"
 ash = "0.38"
+av-ndi = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.29" }
 axum = { version = "0.8.9", features = ["ws"] }
 card-share = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.29", features = ["vulkan"] }
+# The number is that of Chromium, too. The program and the files of Chromium beside it are of one version.
+cef = { version = "=158.1.1", default-features = false }
 clap = { version = "4.6", features = ["derive"] }
 futures-util = "0.3"
 jiff = "1.1"
@@ -45,6 +50,7 @@ tokio-tungstenite = "0.30"
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2.5"
 wgpu = { version = "31", default-features = false, features = ["std", "vulkan", "wgsl"] }
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11"] }
 x11-dl = "2.21"

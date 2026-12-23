@@ -4,7 +4,7 @@ mod camera;
 mod common;
 mod engine;
 mod gallery;
-mod grid;
+mod guest;
 mod mixing;
 mod output;
 mod process;

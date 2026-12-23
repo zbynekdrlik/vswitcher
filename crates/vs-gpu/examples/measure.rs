@@ -69,6 +69,7 @@ fn main() -> anyhow::Result<()> {
         size,
         // The views hold what they show for a while longer.
         pictures: args.inputs * 2 * WAITING + 2 * SLOTS,
+        layers: 0,
         slots: SLOTS,
     })?;
     let views = inputs.views(&ViewsSetup {

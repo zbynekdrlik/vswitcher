@@ -11,8 +11,9 @@ use vs_api::{
     AlertCode, Area, Command, Field, Layout, Outcome, Signal, State, TakeArgs, TransitionKind,
     ViewId,
 };
-use vs_engine::{Engine, Slot, Ticks};
+use vs_engine::Engine;
 use vs_gpu::Choice;
+use vs_grid::{Slot, Ticks};
 
 use crate::common::*;
 

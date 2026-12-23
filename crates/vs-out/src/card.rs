@@ -9,7 +9,7 @@ use card_share::ShareName;
 use tempfile::TempDir;
 use vs_api::{Show, State, ViewId};
 use vs_core::Switcher;
-use vs_engine::{Gallery, Mixing, Moment};
+use vs_engine::{Gallery, Mixing, Moment, Shown};
 use vs_feed::{Follower, Turn};
 use vs_gpu::{Choice, Kept, Plan, Setup, Size};
 use x11rb::connection::Connection;
@@ -43,6 +43,7 @@ impl Engine {
             choice: Choice::Best,
             size: PICTURE,
             pictures: 24,
+            layers: 0,
             slots: 1,
         };
         let mixing = Mixing::start(setup, LONG, LONG).unwrap();
@@ -69,7 +70,8 @@ impl Engine {
             grid_ns: self.frame as i64,
             state: Arc::new(state.clone()),
             program: Plan::cut(self.white()),
-            shown: Vec::new(),
+            black: self.white(),
+            shown: Shown::default(),
             has_card: true,
         });
     }

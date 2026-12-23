@@ -1,0 +1,13 @@
+[package]
+name = "vs-grid"
+description = "The genlock grid that every picture has its place on, and the clock that wakes a thread for each slot"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+rig-core.workspace = true
+
+[lints]
+workspace = true

@@ -4,7 +4,6 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::strih::Strih;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
@@ -12,7 +11,8 @@ use tokio::runtime::Runtime;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{WebSocketStream, accept_async};
 use vs_api::{Command, ErrorCode, Signal, State, Warning};
-use vs_view::{News, Remote};
+use vs_client::{News, Remote};
+use vs_sim::Strih;
 
 const LONG: Duration = Duration::from_secs(20);
 
@@ -25,7 +25,7 @@ impl Client {
     fn of(address: &str) -> Self {
         let (sender, news) = channel();
         let tell = move |news| sender.send(news).is_ok();
-        let remote = Remote::start(address.into(), tell).unwrap();
+        let remote = Remote::start("test", address.into(), tell).unwrap();
         Self { remote, news }
     }
 
@@ -167,7 +167,7 @@ fn it_asks_for_the_state_when_it_missed_a_change() {
         let hello = hear(&mut server).await;
         assert_eq!(hello["type"], "hello");
         let client = hello["client"].as_str().unwrap();
-        assert!(client.starts_with("vswitcher-view "), "{client}");
+        assert!(client.starts_with("test "), "{client}");
         // A change before the state, something from a newer vswitcher, and then a change too far.
         let change = |rev: u64, program: &str| json!({"type": "change", "rev": rev, "set": {"program": program, "new": 1}});
         say(&mut server, change(5, "cam2")).await;

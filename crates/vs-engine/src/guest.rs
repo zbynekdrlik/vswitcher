@@ -1,0 +1,232 @@
+//! What lies over the cameras: web pages and NDI sources. Each has a thread that takes its pictures, makes
+//! layers of them on the card and puts them on the same grid as the cameras.
+
+pub(crate) mod ndi;
+pub(crate) mod page;
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use anyhow::anyhow;
+use tracing::{info, warn};
+use vs_api::{Signal, SourceId};
+use vs_gpu::{Layer, Layers};
+use vs_grid::{Grid, Slot, Ticks};
+
+use crate::mixing::Shelf;
+use crate::program::Came;
+use crate::track::Track;
+
+/// The longest wait for a picture, before the thread looks whether something changed.
+pub(crate) const TURN: Duration = Duration::from_millis(100);
+/// The time after a failure before it is tried again.
+const AGAIN: Duration = Duration::from_secs(1);
+/// How long the card may take for one layer. It does the program first.
+const PATIENCE: Duration = Duration::from_millis(100);
+
+/// Where the pictures of a guest come from.
+pub trait Feed: Send {
+    /// Waits for the next picture from `address`, about [`TURN`] at most, and makes a layer of it. With it
+    /// comes its stamp, in 100 ns since the Unix epoch.
+    fn next(&mut self, address: &str, layers: &mut Layers) -> anyhow::Result<Option<(Layer, u64)>>;
+
+    /// Lets go of everything: it is not used now, or the card is another one.
+    fn leave(&mut self);
+}
+
+/// A page or an NDI source as the program uses it.
+pub struct Guest {
+    id: SourceId,
+    shelf: Shelf,
+    /// The slots in a second.
+    rate: u64,
+    held: Arc<Mutex<Held>>,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+    /// The last one told in the log.
+    signal: Signal,
+}
+
+/// What the thread of the guest and the program share.
+struct Held {
+    /// Empty when the guest is not used.
+    address: String,
+    track: Track<Layer>,
+}
+
+struct Reception {
+    id: SourceId,
+    shelf: Shelf,
+    grid: Grid,
+    held: Arc<Mutex<Held>>,
+    stop: Arc<AtomicBool>,
+    feed: Box<dyn Feed>,
+    /// Why nothing came the last time, so that the log tells it once.
+    trouble: String,
+}
+
+impl Guest {
+    pub fn start(
+        id: SourceId,
+        grid: Grid,
+        shelf: Shelf,
+        feed: Box<dyn Feed>,
+    ) -> std::io::Result<Self> {
+        let held = Arc::new(Mutex::new(Held {
+            address: String::new(),
+            track: Track::new(grid.rate()),
+        }));
+        let stop = Arc::new(AtomicBool::new(false));
+        let reception = Reception {
+            id: id.clone(),
+            shelf: shelf.clone(),
+            grid,
+            held: Arc::clone(&held),
+            stop: Arc::clone(&stop),
+            feed,
+            trouble: String::new(),
+        };
+        let thread = thread::Builder::new()
+            .name(id.as_str().to_owned())
+            .spawn(move || reception.run())?;
+        Ok(Self {
+            id,
+            shelf,
+            rate: grid.rate(),
+            held,
+            stop,
+            thread: Some(thread),
+            signal: Signal::Off,
+        })
+    }
+
+    pub fn id(&self) -> &SourceId {
+        &self.id
+    }
+
+    /// From where its pictures come from now on. Never waits. What came from another address is not shown
+    /// any more.
+    pub fn follow(&self, address: &str) {
+        let mut held = lock(&self.held);
+        if held.address != address {
+            address.clone_into(&mut held.address);
+            held.track = Track::new(self.rate);
+        }
+    }
+
+    /// What it has for a slot: its own picture, or the last one before it. A page paints only when
+    /// something changes, so a slot without a new picture is nothing bad; a second without one is.
+    pub fn take(&mut self, wanted: Slot) -> Came<Layer> {
+        let inputs = self.shelf.now();
+        let mut held = lock(&self.held);
+        let mut picture = held.track.take(wanted).cloned();
+        if (picture.as_ref()).is_some_and(|layer| !inputs.has_layer(layer)) {
+            // It was made on a card that was open before, and cannot be shown any more.
+            held.track = Track::new(self.rate);
+            picture = None;
+        }
+        let signal = match &picture {
+            None => Signal::Off,
+            Some(_) if held.track.silence() >= self.rate => Signal::Lost,
+            Some(_) => Signal::Ok,
+        };
+        drop(held);
+        if signal != self.signal {
+            info!("{}: {:?}, was {:?}", self.id, signal, self.signal);
+            self.signal = signal;
+        }
+        Came {
+            source: self.id.clone(),
+            picture,
+            signal,
+        }
+    }
+}
+
+impl Drop for Guest {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            // A panic of the thread is already in the log, and here nothing is left to save.
+            let _ = thread.join();
+        }
+    }
+}
+
+/// It stays whole even when a thread panics while it holds it: at worst one picture is gone.
+fn lock(held: &Mutex<Held>) -> MutexGuard<'_, Held> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Reception {
+    fn run(mut self) {
+        let mut layers = None;
+        while !self.stop.load(Ordering::Relaxed) {
+            let address = lock(&self.held).address.clone();
+            if address.is_empty() {
+                self.feed.leave();
+                layers = None;
+                thread::sleep(TURN);
+                continue;
+            }
+            let turn = AssertUnwindSafe(|| self.turn(&address, &mut layers));
+            // The panic itself is in the log already.
+            let done = catch_unwind(turn).unwrap_or_else(|_| Err(anyhow!("it broke")));
+            if let Err(why) = done {
+                self.tell(format!("{why:#}"));
+                self.feed.leave();
+                layers = None;
+                self.rest(&address);
+            }
+        }
+    }
+
+    fn turn(&mut self, address: &str, layers: &mut Option<Layers>) -> anyhow::Result<()> {
+        let inputs = self.shelf.now();
+        let layers = match layers {
+            Some(open) if open.are_of(&inputs) => open,
+            _ => {
+                self.feed.leave();
+                *layers = None;
+                layers.insert(inputs.layers(PATIENCE)?)
+            }
+        };
+        let Some((layer, stamp)) = self.feed.next(address, layers)? else {
+            return Ok(());
+        };
+        self.tell(String::new());
+        let slot = self.grid.slot_of_stamp(stamp);
+        let now = self.grid.slot_at(Ticks::now());
+        let mut held = lock(&self.held);
+        // It may have been sent elsewhere meanwhile.
+        if held.address == address {
+            held.track.put(slot, now, layer);
+        }
+        Ok(())
+    }
+
+    /// Waits before the next attempt, but not when it gets another address.
+    fn rest(&self, address: &str) {
+        let turns = AGAIN.as_millis() / TURN.as_millis();
+        for _ in 0..turns {
+            if self.stop.load(Ordering::Relaxed) || lock(&self.held).address != address {
+                return;
+            }
+            thread::sleep(TURN);
+        }
+    }
+
+    /// Says once why nothing comes, and that it comes again.
+    fn tell(&mut self, trouble: String) {
+        if self.trouble != trouble {
+            match trouble.as_str() {
+                "" => info!("{}: its pictures come again", self.id),
+                why => warn!("{}: {why}", self.id),
+            }
+            self.trouble = trouble;
+        }
+    }
+}

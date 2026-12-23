@@ -18,7 +18,7 @@ impl Shelf {
     }
 
     /// The way in to the card that is open now.
-    pub(crate) fn now(&self) -> Inputs {
+    pub fn now(&self) -> Inputs {
         self.inputs().clone()
     }
 

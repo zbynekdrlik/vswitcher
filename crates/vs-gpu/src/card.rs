@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use ash::vk;
-use card_share::vulkan::{CardDevice, REQUIRED_EXTENSIONS};
+use card_share::vulkan::{CardDevice, DMA_BUF_EXTENSIONS, REQUIRED_EXTENSIONS};
 
 use crate::{Error, Size};
 
@@ -41,14 +41,25 @@ impl Choice {
     }
 }
 
+/// What a card is opened for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Purpose {
+    /// To mix pictures and to share them, if it can.
+    Mixing,
+    /// To pass on pictures of another program, also those that lie on the card already.
+    Passing,
+}
+
 /// Work items of one group, as written in the shaders.
 const GROUP: u32 = 64;
 
-/// The two kinds of work on the card. Neither waits for the other.
+/// The kinds of work on the card. None waits for another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Work {
     Program,
-    /// Everything else. The card does it when the program leaves it time.
+    /// What will lie over the pictures of a later program.
+    Layers,
+    /// Everything else. The card does it when the others leave it time.
     Views,
 }
 
@@ -61,16 +72,19 @@ pub(crate) struct Card {
     limits: vk::PhysicalDeviceLimits,
     pub(crate) memory: vk::PhysicalDeviceMemoryProperties,
     program: Lane,
+    layers: Lane,
     views: Lane,
     /// For pictures that other programs see. `None` when the card cannot share them.
     pub(crate) sharing: Option<CardDevice>,
+    /// Whether it opens pictures that another program has on the card (DMA-BUF).
+    pub(crate) opens: bool,
     // Outlives the device.
     instance: ManuallyDrop<Instance>,
 }
 
 /// One kind of work: where it is handed to the card, and how far the card is with it.
 pub(crate) struct Lane {
-    /// Both lanes have the same one when the card has only one.
+    /// Lanes share the last one when the card has fewer.
     pub(crate) queue: Arc<Mutex<vk::Queue>>,
     /// Counts the finished submissions.
     pub(crate) timeline: vk::Semaphore,
@@ -125,7 +139,7 @@ impl Instance {
     }
 
     /// The best card for the choice, and the queue family to use on it.
-    fn find(&self, choice: &Choice) -> Result<Found, Error> {
+    fn find(&self, choice: &Choice, purpose: Purpose) -> Result<Found, Error> {
         // SAFETY: the instance is alive.
         let cards = unsafe { self.handle.enumerate_physical_devices()? };
         let mut names = Vec::new();
@@ -146,7 +160,7 @@ impl Instance {
                     .unwrap_or_default();
                 names.push(name.clone());
                 let rank = choice.rank(&name, properties.device_type)?;
-                let family = compute_family(properties.api_version, &families)?;
+                let family = family_for(purpose, properties.api_version, &families)?;
                 let clock = Clock::new(
                     families[family].timestamp_valid_bits,
                     properties.limits.timestamp_period,
@@ -174,15 +188,25 @@ impl Instance {
 }
 
 impl Instance {
-    /// Whether the card has what sharing needs. Its driver can still refuse an offer.
-    fn can_share(&self, card: vk::PhysicalDevice) -> Result<bool, Error> {
+    /// Whether the card can share its pictures, and whether it can open those of other programs, which only one
+    /// for passing on needs. The driver can still refuse it.
+    fn sharing(&self, found: &Found, purpose: Purpose) -> (bool, bool) {
         // SAFETY: the card comes from this instance.
-        let all = unsafe { self.handle.enumerate_device_extension_properties(card)? };
-        let has = |name: &CStr| {
-            all.iter()
-                .any(|extension| extension.extension_name_as_c_str() == Ok(name))
+        let all = unsafe {
+            self.handle
+                .enumerate_device_extension_properties(found.card)
         };
-        Ok(REQUIRED_EXTENSIONS.into_iter().all(has))
+        let all = all.unwrap_or_else(|e| {
+            tracing::warn!("{} does not say what it can do: {e}", found.name);
+            Vec::new()
+        });
+        let has = |name: &&CStr| {
+            all.iter()
+                .any(|extension| extension.extension_name_as_c_str() == Ok(*name))
+        };
+        let shares = REQUIRED_EXTENSIONS.iter().all(has);
+        let opens = purpose == Purpose::Passing && DMA_BUF_EXTENSIONS.iter().all(has);
+        (shares, shares && opens)
     }
 }
 
@@ -203,12 +227,12 @@ struct Found {
 }
 
 impl Card {
-    pub(crate) fn open(choice: &Choice) -> Result<Self, Error> {
+    pub(crate) fn open(choice: &Choice, purpose: Purpose) -> Result<Self, Error> {
         let instance = Instance::load()?;
-        let found = instance.find(choice)?;
+        let found = instance.find(choice, purpose)?;
 
         // The program first, the views when there is time.
-        let priorities = [1.0, 0.0];
+        let priorities = [1.0, 0.5, 0.0];
         let count = priorities.len().min(found.queues as usize);
         let queues = [vk::DeviceQueueCreateInfo::default()
             .queue_family_index(found.family)
@@ -216,14 +240,17 @@ impl Card {
         // Every card with Vulkan 1.3 has these two.
         let mut features12 = vk::PhysicalDeviceVulkan12Features::default().timeline_semaphore(true);
         let mut features13 = vk::PhysicalDeviceVulkan13Features::default().synchronization2(true);
-        let shares = instance.can_share(found.card).unwrap_or_else(|e| {
-            tracing::warn!("{} does not say what it can do: {e}", found.name);
-            false
-        });
-        let extensions = REQUIRED_EXTENSIONS.map(CStr::as_ptr);
+        let (shares, opens) = instance.sharing(&found, purpose);
+        let mut extensions = Vec::new();
+        if shares {
+            extensions.extend(REQUIRED_EXTENSIONS.map(CStr::as_ptr));
+        }
+        if opens {
+            extensions.extend(DMA_BUF_EXTENSIONS.map(CStr::as_ptr));
+        }
         let info = vk::DeviceCreateInfo::default()
             .queue_create_infos(&queues)
-            .enabled_extension_names(if shares { &extensions } else { &[] })
+            .enabled_extension_names(&extensions)
             .push_next(&mut features12)
             .push_next(&mut features13);
         // SAFETY: the card and the family come from this instance, and `info` lives through the call.
@@ -234,7 +261,7 @@ impl Card {
                 handle.create_device(found.card, &info, None)?,
             )
         };
-        let (program, views) = lanes(&device, found.family, count).inspect_err(|_| {
+        let [program, layers, views] = lanes(&device, found.family, count).inspect_err(|_| {
             // SAFETY: nothing is left of what was made on the device, and nobody uses it after this.
             unsafe { device.destroy_device(None) };
         })?;
@@ -252,6 +279,7 @@ impl Card {
             card = found.name,
             queues = count,
             shares,
+            opens,
             "the card is open"
         );
         Ok(Self {
@@ -262,8 +290,10 @@ impl Card {
             limits: found.limits,
             memory,
             program,
+            layers,
             views,
             sharing,
+            opens,
             instance: ManuallyDrop::new(instance),
         })
     }
@@ -271,6 +301,7 @@ impl Card {
     pub(crate) fn lane(&self, work: Work) -> &Lane {
         match work {
             Work::Program => &self.program,
+            Work::Layers => &self.layers,
             Work::Views => &self.views,
         }
     }
@@ -284,9 +315,9 @@ impl Card {
         }
     }
 
-    /// Whether a shader can work with this many bytes at once.
-    pub(crate) fn can_bind(&self, bytes: usize) -> bool {
-        bytes as u64 <= u64::from(self.limits.max_storage_buffer_range)
+    /// The most bytes a shader can work with at once.
+    pub(crate) fn can_bind(&self) -> usize {
+        self.limits.max_storage_buffer_range as usize
     }
 
     /// Whether the shaders can make a view of this size, in groups of `group` x `group` pixels.
@@ -298,18 +329,19 @@ impl Card {
         }
     }
 
-    /// Hands recorded commands to the card and gives the number of the submission. When it is done, the card
-    /// also does `signals`.
+    /// Hands recorded commands to the card and gives the number of the submission. They start after
+    /// `waits`, and when they are done, the card also does `signals`.
     ///
     /// # Safety
     ///
     /// The commands are recorded completely and not on the card already, and everything they use stays
-    /// untouched until the submission is done. The semaphores count up, are of this card, and their values
-    /// are higher than all before.
+    /// untouched until the submission is done. The semaphores count up, are of this card, and the values to
+    /// signal are higher than all before.
     pub(crate) unsafe fn submit(
         &self,
         work: Work,
         commands: vk::CommandBuffer,
+        waits: &[vk::SemaphoreSubmitInfo],
         signals: &[vk::SemaphoreSubmitInfo],
     ) -> Result<u64, Error> {
         let lane = self.lane(work);
@@ -319,6 +351,7 @@ impl Card {
         let own = [counted(lane.timeline, number)];
         let infos = [
             vk::SubmitInfo2::default()
+                .wait_semaphore_infos(waits)
                 .command_buffer_infos(&commands)
                 .signal_semaphore_infos(&own),
             // What is signalled later waits for all that was handed over before.
@@ -374,30 +407,29 @@ pub(crate) fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The lanes of the program and of the views on a device that was made with `queues` queues.
-fn lanes(device: &ash::Device, family: u32, queues: usize) -> Result<(Lane, Lane), Error> {
-    let lane = |queue: &Arc<Mutex<vk::Queue>>| {
-        Ok::<_, Error>(Lane {
-            queue: Arc::clone(queue),
-            timeline: timeline(device)?,
-            submitted: Mutex::new(0),
-        })
-    };
+/// The lanes of the program, of the layers and of the views on a device that was made with `queues` queues.
+fn lanes(device: &ash::Device, family: u32, queues: usize) -> Result<[Lane; 3], Error> {
     let queue = |index| {
         // SAFETY: the device has as many queues of this family.
         let queue = unsafe { device.get_device_queue(family, index) };
         Arc::new(Mutex::new(queue))
     };
     let queues: Vec<_> = (0..queues as u32).map(queue).collect();
-    let (Some(first), Some(last)) = (queues.first(), queues.last()) else {
-        return Err(vk::Result::ERROR_INITIALIZATION_FAILED.into());
-    };
-    let program = lane(first)?;
-    let views = lane(last).inspect_err(|_| {
-        // SAFETY: nobody has used the semaphore, and nobody will.
-        unsafe { device.destroy_semaphore(program.timeline, None) };
-    })?;
-    Ok((program, views))
+    let mut timelines = Vec::new();
+    for _ in 0..3 {
+        let made = timeline(device).inspect_err(|_| {
+            for before in &timelines {
+                // SAFETY: nobody has used the semaphore, and nobody will.
+                unsafe { device.destroy_semaphore(*before, None) };
+            }
+        })?;
+        timelines.push(made);
+    }
+    Ok(std::array::from_fn(|n| Lane {
+        queue: Arc::clone(&queues[n.min(queues.len() - 1)]),
+        timeline: timelines[n],
+        submitted: Mutex::new(0),
+    }))
 }
 
 impl Drop for Card {
@@ -405,7 +437,7 @@ impl Drop for Card {
         // SAFETY: every kit holds the card, so all that was made on it is gone, and whoever handed it work
         // waited for the end of it first. The semaphores go, then the device, then the instance, each once.
         unsafe {
-            for lane in [&self.program, &self.views] {
+            for lane in [&self.program, &self.layers, &self.views] {
                 self.device.destroy_semaphore(lane.timeline, None);
             }
             self.device.destroy_device(None);
@@ -525,9 +557,14 @@ fn view_usable(size: Size, group: u32, limits: &vk::PhysicalDeviceLimits) -> boo
         && size.height.div_ceil(group) <= most[1]
 }
 
-/// The queue family for a card, `None` when the card cannot do what is needed. A family that only computes
-/// comes first: it does not share its time with drawing.
-fn compute_family(version: u32, families: &[vk::QueueFamilyProperties]) -> Option<usize> {
+/// The queue family for a card, `None` when the card cannot do what is needed. For mixing one that only
+/// computes comes first: it does not share its time with drawing. Only one that draws can change the order of
+/// the colours while it copies.
+fn family_for(
+    purpose: Purpose,
+    version: u32,
+    families: &[vk::QueueFamilyProperties],
+) -> Option<usize> {
     if version < vk::API_VERSION_1_3 {
         return None;
     }
@@ -536,8 +573,11 @@ fn compute_family(version: u32, families: &[vk::QueueFamilyProperties]) -> Optio
             family.queue_flags.contains(wanted) && !family.queue_flags.intersects(unwanted)
         })
     };
-    with(vk::QueueFlags::COMPUTE, vk::QueueFlags::GRAPHICS)
-        .or_else(|| with(vk::QueueFlags::COMPUTE, vk::QueueFlags::empty()))
+    match purpose {
+        Purpose::Mixing => with(vk::QueueFlags::COMPUTE, vk::QueueFlags::GRAPHICS)
+            .or_else(|| with(vk::QueueFlags::COMPUTE, vk::QueueFlags::empty())),
+        Purpose::Passing => with(vk::QueueFlags::GRAPHICS, vk::QueueFlags::empty()),
+    }
 }
 
 pub(crate) fn memory_type(types: &[vk::MemoryType], allowed: u32, place: Place) -> Option<u32> {
@@ -583,7 +623,7 @@ mod tests {
     }
 
     #[test]
-    fn a_family_that_only_computes_comes_first() {
+    fn a_family_that_only_computes_comes_first_for_mixing() {
         let family = |flags| vk::QueueFamilyProperties::default().queue_flags(flags);
         let (graphics, compute) = (vk::QueueFlags::GRAPHICS, vk::QueueFlags::COMPUTE);
         let transfer = vk::QueueFlags::TRANSFER;
@@ -594,14 +634,17 @@ mod tests {
             family(compute),
         ];
         let version = vk::API_VERSION_1_3;
-        assert_eq!(compute_family(version, &all), Some(2));
-        assert_eq!(compute_family(version, &all[..2]), Some(0));
-        assert_eq!(compute_family(version, &all[1..2]), None);
-        assert_eq!(
-            compute_family(vk::make_api_version(0, 1, 4, 0), &all),
-            Some(2)
-        );
-        assert_eq!(compute_family(vk::API_VERSION_1_2, &all), None);
+        let mixing = |version, families| family_for(Purpose::Mixing, version, families);
+        assert_eq!(mixing(version, &all), Some(2));
+        assert_eq!(mixing(version, &all[..2]), Some(0));
+        assert_eq!(mixing(version, &all[1..2]), None);
+        assert_eq!(mixing(vk::make_api_version(0, 1, 4, 0), &all), Some(2));
+        assert_eq!(mixing(vk::API_VERSION_1_2, &all), None);
+
+        let passing = |families| family_for(Purpose::Passing, version, families);
+        assert_eq!(passing(&all[1..]), None);
+        assert_eq!(passing(&all[..]), Some(0));
+        assert_eq!(passing(&[all[2], all[0]]), Some(1));
     }
 
     #[test]

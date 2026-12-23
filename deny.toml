@@ -16,6 +16,11 @@ allow = [
     "Zlib",
 ]
 confidence-threshold = 0.9
+# Only while the program for the pages is built: they download and unpack Chromium. Nothing of them is in it.
+exceptions = [
+    { crate = "libbz2-rs-sys", allow = ["bzip2-1.0.6"] },
+    { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+]
 
 [licenses.private]
 ignore = true

@@ -4,8 +4,10 @@ use jiff::ZonedDateTime;
 use serde_json::{Map, Value};
 use vs_api::*;
 
+use crate::address;
 use crate::cg::Layer;
 use crate::layouts::{self, LayoutError};
+use crate::looks::{CG, Look, Over};
 use crate::store::Stored;
 
 /// The id that means the program picture itself.
@@ -18,6 +20,10 @@ pub struct SourceDef {
     pub id: SourceId,
     pub name: String,
     pub kind: SourceKind,
+    /// Of a page or an NDI source. Empty, it is not used.
+    pub address: String,
+    /// How large a page is drawn, in percent.
+    pub zoom: u32,
 }
 
 impl SourceDef {
@@ -26,7 +32,18 @@ impl SourceDef {
             id: id.into(),
             name: name.into(),
             kind,
+            address: String::new(),
+            zoom: 100,
         }
+    }
+
+    fn is_page(&self) -> bool {
+        self.kind == SourceKind::Page
+    }
+
+    /// Whether it comes from an address that can be set.
+    fn has_address(&self) -> bool {
+        matches!(self.kind, SourceKind::Page | SourceKind::Ndi)
     }
 }
 
@@ -42,6 +59,8 @@ pub struct Setup {
     pub preview: SourceId,
     /// The camera in Moderatori.
     pub moderatori: SourceId,
+    /// The page or the NDI source over that camera.
+    pub moderatori_over: SourceId,
     pub grading: SourceId,
     /// The outputs to screens by their connectors, and what they show at the first start.
     pub outputs: BTreeMap<String, Show>,
@@ -103,18 +122,17 @@ impl From<CommandError> for Failed {
     }
 }
 
-/// What the program picture of a frame is made of. A source is named by the camera it shows; None is
-/// a source without one.
+/// What the program picture of a frame is made of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OnAir {
-    pub program: Option<SourceId>,
+    pub program: Look,
     pub fade: Option<Fading>,
 }
 
 /// The source that is just leaving the program.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fading {
-    pub from: Option<SourceId>,
+    pub from: Look,
     /// Frames since the start of the fade, out of all its `frames`.
     pub passed: u64,
     pub frames: u64,
@@ -131,6 +149,18 @@ struct Fade {
 struct Entry {
     def: SourceDef,
     signal: Signal,
+    /// How many times it was asked to be loaded again.
+    reloads: u32,
+}
+
+impl Entry {
+    /// What is not used has no signal, whatever came before.
+    fn signal(&self) -> Signal {
+        match self.def.has_address() && self.def.address.is_empty() {
+            true => Signal::Off,
+            false => self.signal,
+        }
+    }
 }
 
 /// The switcher: what is in program and preview, which layers lie over it, who is seen.
@@ -146,7 +176,7 @@ pub struct Switcher {
     duration_ms: Option<u32>,
     fade: Option<Fade>,
     cg: BTreeMap<CgLayer, Layer>,
-    moderatori: SourceId,
+    moderatori: Moderatori,
     grading: SourceId,
     crew: Crew,
     recording: Recording,
@@ -180,6 +210,7 @@ impl Switcher {
                 .map(|def| Entry {
                     def,
                     signal: Signal::Off,
+                    reloads: 0,
                 })
                 .collect(),
             program: setup.program,
@@ -188,7 +219,10 @@ impl Switcher {
             duration_ms: None,
             fade: None,
             cg: CgLayer::ALL.map(|l| (l, Layer::off())).into(),
-            moderatori: setup.moderatori,
+            moderatori: Moderatori {
+                camera: setup.moderatori,
+                over: Some(setup.moderatori_over),
+            },
             grading: setup.grading,
             crew: Crew { cam4: false },
             recording: Recording::default(),
@@ -206,7 +240,13 @@ impl Switcher {
         };
         switcher.find(&switcher.program)?;
         switcher.find(&switcher.preview)?;
-        switcher.camera(&switcher.moderatori)?;
+        switcher.camera(&switcher.moderatori.camera)?;
+        if let Some(over) = &switcher.moderatori.over {
+            switcher.check_over(over)?;
+        }
+        for (_, id) in CG {
+            switcher.check_over(&id.into())?;
+        }
         switcher.check_grading(&switcher.grading)?;
         for layout in switcher.views.values() {
             switcher.check_layout(layout)?;
@@ -223,6 +263,8 @@ impl Switcher {
             fade_ms,
             cg_fade_ms,
             names,
+            addresses,
+            moderatori_over,
         } = stored.settings;
         match check_fade(fade_ms) {
             Ok(()) => self.fade_ms = fade_ms,
@@ -235,6 +277,18 @@ impl Switcher {
         for name in names {
             match self.check_name(&name) {
                 Ok(()) => self.rename(name),
+                Err(e) => left_out.push(e),
+            }
+        }
+        for address in addresses {
+            match self.check_address(&address) {
+                Ok(()) => self.move_source(address),
+                Err(e) => left_out.push(e),
+            }
+        }
+        if let Some(over) = moderatori_over {
+            match self.check_over(&over) {
+                Ok(_) => self.moderatori.over = Some(over),
                 Err(e) => left_out.push(e),
             }
         }
@@ -277,9 +331,9 @@ impl Switcher {
     /// What the program shows in the current frame.
     pub fn on_air(&self) -> OnAir {
         OnAir {
-            program: self.camera_in(&self.program),
+            program: self.with_cg(&self.program),
             fade: self.fade.as_ref().map(|fade| Fading {
-                from: self.camera_in(&fade.from),
+                from: self.with_cg(&fade.from),
                 passed: self.frame - fade.start,
                 frames: fade.end - fade.start,
             }),
@@ -321,9 +375,7 @@ impl Switcher {
                     (*id, state)
                 })
                 .collect(),
-            moderatori: Moderatori {
-                camera: self.moderatori.clone(),
-            },
+            moderatori: self.moderatori.clone(),
             grading: Grading {
                 source: self.grading.clone(),
             },
@@ -337,6 +389,9 @@ impl Switcher {
                     name: s.def.name.clone(),
                     kind: s.def.kind,
                     signal: self.signal(s),
+                    address: (!s.def.address.is_empty()).then(|| s.def.address.clone()),
+                    zoom: s.def.is_page().then_some(s.def.zoom),
+                    reloads: s.def.is_page().then_some(s.reloads),
                 })
                 .collect(),
             views: self.views.clone(),
@@ -406,10 +461,14 @@ impl Switcher {
                 if on != layer.is_on() || a.fade_ms.is_some() {
                     layer.switch(on, self.frame, frames, ms);
                 }
+                if on {
+                    let source = CG.iter().find(|(layer, _)| *layer == a.layer);
+                    on_air = source.map(|(_, id)| SourceId::from(*id));
+                }
             }
             Command::Moderatori(a) => {
                 self.camera(&a.camera)?;
-                self.moderatori = a.camera;
+                self.moderatori.camera = a.camera;
                 if self.find(&self.program)?.def.kind == SourceKind::Composition {
                     on_air = Some(self.program.clone());
                 }
@@ -431,12 +490,14 @@ impl Switcher {
                 effects.push(Effect::Store);
             }
             Command::Reload(a) => {
-                if self.find(&a.source)?.def.kind != SourceKind::Page {
+                let page = self.entry(&a.source)?;
+                if page.def.kind != SourceKind::Page {
                     return Err(CommandError::WrongKind {
                         source_id: a.source,
                         wanted: "a page",
                     });
                 }
+                page.reloads += 1;
                 effects.push(Effect::ReloadPage(a.source));
             }
         }
@@ -455,6 +516,17 @@ impl Switcher {
                     name: s.def.name.clone(),
                 })
                 .collect(),
+            addresses: self
+                .sources
+                .iter()
+                .filter(|s| s.def.has_address())
+                .map(|s| SourceAddress {
+                    id: s.def.id.clone(),
+                    address: s.def.address.clone(),
+                    zoom: s.def.is_page().then_some(s.def.zoom),
+                })
+                .collect(),
+            moderatori_over: self.moderatori.over.clone(),
         }
     }
 
@@ -464,10 +536,22 @@ impl Switcher {
         for name in &settings.names {
             self.check_name(name)?;
         }
+        for address in &settings.addresses {
+            self.check_address(address)?;
+        }
+        if let Some(over) = &settings.moderatori_over {
+            self.check_over(over)?;
+        }
         self.fade_ms = settings.fade_ms;
         self.cg_fade_ms = settings.cg_fade_ms;
         for name in settings.names {
             self.rename(name);
+        }
+        for address in settings.addresses {
+            self.move_source(address);
+        }
+        if settings.moderatori_over.is_some() {
+            self.moderatori.over = settings.moderatori_over;
         }
         self.settings_incomplete = false;
         Ok(self.applied(None, vec![Effect::Store]))
@@ -486,15 +570,11 @@ impl Switcher {
         source: &SourceId,
         signal: Signal,
     ) -> Result<Option<Change>, CommandError> {
-        let entry = self
-            .sources
-            .iter_mut()
-            .find(|s| s.def.id == *source)
-            .ok_or_else(|| CommandError::UnknownSource(source.clone()))?;
+        let entry = self.entry(source)?;
         if entry.def.kind == SourceKind::Composition {
             return Err(CommandError::WrongKind {
                 source_id: source.clone(),
-                wanted: "a camera or a page",
+                wanted: "a source with a picture of its own",
             });
         }
         // This comes for every source in every frame, and comparing the whole state is not free.
@@ -597,6 +677,13 @@ impl Switcher {
             .ok_or_else(|| CommandError::UnknownSource(id.clone()))
     }
 
+    fn entry(&mut self, id: &SourceId) -> Result<&mut Entry, CommandError> {
+        self.sources
+            .iter_mut()
+            .find(|s| s.def.id == *id)
+            .ok_or_else(|| CommandError::UnknownSource(id.clone()))
+    }
+
     fn camera(&self, id: &SourceId) -> Result<&Entry, CommandError> {
         let entry = self.find(id)?;
         if entry.def.kind != SourceKind::Camera {
@@ -613,6 +700,29 @@ impl Switcher {
             return Ok(());
         }
         self.camera(id).map(|_| ())
+    }
+
+    /// Only what has an address can lie over a camera. Gives its kind.
+    fn check_over(&self, id: &SourceId) -> Result<SourceKind, CommandError> {
+        let entry = self.find(id)?;
+        if !entry.def.has_address() {
+            return Err(CommandError::WrongKind {
+                source_id: id.clone(),
+                wanted: "a page or an NDI source",
+            });
+        }
+        Ok(entry.def.kind)
+    }
+
+    fn check_address(
+        &self,
+        SourceAddress { id, address, zoom }: &SourceAddress,
+    ) -> Result<(), CommandError> {
+        let kind = self.check_over(id)?;
+        address::check(kind, address)
+            .map_err(|why| CommandError::BadValue(format!("the address of '{id}' {why}")))?;
+        zoom.map_or(Ok(()), |zoom| address::check_zoom(kind, zoom))
+            .map_err(|why| CommandError::BadValue(format!("'{id}' {why}")))
     }
 
     fn check_layout(&self, layout: &Layout) -> Result<(), CommandError> {
@@ -647,13 +757,43 @@ impl Switcher {
         }
     }
 
+    fn move_source(&mut self, SourceAddress { id, address, zoom }: SourceAddress) {
+        if let Some(s) = self.sources.iter_mut().find(|s| s.def.id == id) {
+            s.def.address = address;
+            s.def.zoom = zoom.unwrap_or(s.def.zoom);
+        }
+    }
+
+    fn look(&self, id: &SourceId) -> Look {
+        let kind = self.find(id).map_or(SourceKind::Unknown, |s| s.def.kind);
+        Look::new(id, kind, &self.moderatori)
+    }
+
+    /// What a source looks like in the program. CG lies over all of it, but never over Moderatori, which
+    /// has a layer of its own.
+    fn with_cg(&self, id: &SourceId) -> Look {
+        let mut look = self.look(id);
+        if self
+            .find(id)
+            .is_ok_and(|s| s.def.kind == SourceKind::Composition)
+        {
+            return look;
+        }
+        for (layer, source) in CG {
+            let level = self.cg.get(&layer).map_or(0, |l| l.share(self.frame));
+            if level > 0 {
+                look.over.push(Over {
+                    source: source.into(),
+                    level,
+                });
+            }
+        }
+        look
+    }
+
     /// The camera a source shows: itself, or the one inside Moderatori.
     fn camera_in(&self, id: &SourceId) -> Option<SourceId> {
-        match self.find(id).ok()?.def.kind {
-            SourceKind::Camera => Some(id.clone()),
-            SourceKind::Composition => Some(self.moderatori.clone()),
-            SourceKind::Page | SourceKind::Unknown => None,
-        }
+        self.look(id).camera
     }
 
     fn tally(&self) -> Tally {
@@ -671,9 +811,9 @@ impl Switcher {
 
     fn signal(&self, entry: &Entry) -> Signal {
         if entry.def.kind != SourceKind::Composition {
-            return entry.signal;
+            return entry.signal();
         }
-        self.find(&self.moderatori)
+        self.find(&self.moderatori.camera)
             .map_or(Signal::Off, |c| c.signal)
     }
 
@@ -694,8 +834,10 @@ impl Switcher {
             text: "Program nikto neprijíma".into(),
         });
         let sources = self.sources.iter().filter_map(|s| {
-            let (code, text) = match s.signal {
+            let (code, text) = match s.signal() {
                 Signal::Lost => (AlertCode::SourceLost, "nemá obraz"),
+                // A camera may be left at home, but what has an address is wanted.
+                Signal::Off if !s.def.address.is_empty() => (AlertCode::SourceLost, "nemá obraz"),
                 Signal::Late => (AlertCode::SourceLate, "mešká"),
                 Signal::Ok | Signal::Off | Signal::Unknown => return None,
             };
