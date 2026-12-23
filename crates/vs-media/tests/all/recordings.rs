@@ -23,6 +23,8 @@ struct Studio {
     card: Pretend,
     folder: TempDir,
     signal: Arc<Mutex<Signal>>,
+    /// How often the sound comes.
+    every: Duration,
     media: Option<Media>,
     ends: Arc<AtomicBool>,
 }
@@ -37,6 +39,10 @@ impl Ears for Hears {
 
 impl Studio {
     fn open() -> Self {
+        Self::with_sound(Duration::from_millis(2))
+    }
+
+    fn with_sound(every: Duration) -> Self {
         // The first one takes a while, and the card is not to be late with it.
         unit(0);
         let folder = tempdir().unwrap();
@@ -45,6 +51,7 @@ impl Studio {
             card: Pretend::default(),
             folder,
             signal: Arc::new(Mutex::new(Signal::Ok)),
+            every,
             media: None,
             ends: Arc::default(),
         };
@@ -61,7 +68,13 @@ impl Studio {
         let ears = Hears(Arc::clone(&self.signal));
         let _ = fs::create_dir(&setup.folder);
         let card = Arc::new(self.card.clone());
-        let media = Media::start(setup, card, Air::default().air(), hum(&self.ends), ears);
+        let media = Media::start(
+            setup,
+            card,
+            Air::default().air(),
+            hum(&self.ends, self.every),
+            ears,
+        );
         self.media = Some(media.unwrap());
         self.vswitcher
             .wait("the recorder", |state| state.recorder.disk);
@@ -200,6 +213,16 @@ fn the_program_and_a_camera_are_recorded_with_the_sound() {
         }
         studio.check(name, &pictures);
     }
+}
+
+#[test]
+fn sound_that_comes_late_on_a_busy_computer_is_in_the_file() {
+    let mut studio = Studio::with_sound(Duration::from_millis(250));
+    studio.vswitcher.record("program", true);
+    let file = studio.vswitcher.file();
+    studio.pictures("program", 45);
+    studio.stop();
+    studio.check(&file, &studio.encoded(&"program".into()));
 }
 
 #[test]

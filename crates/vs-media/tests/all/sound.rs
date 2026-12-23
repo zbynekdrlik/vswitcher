@@ -21,8 +21,8 @@ pub fn value(place: u64) -> f32 {
     sample(place) as f32 / LOUDEST
 }
 
-/// Writes it to the tape while time goes on, until it `ends`.
-pub fn hum(ends: &Arc<AtomicBool>) -> Arc<Tape> {
+/// Writes it to the tape `every` so often while time goes on, until it `ends`.
+pub fn hum(ends: &Arc<AtomicBool>, every: Duration) -> Arc<Tape> {
     let tape = Arc::new(Tape::default());
     thread::spawn({
         let (tape, ends) = (Arc::clone(&tape), Arc::clone(ends));
@@ -35,7 +35,7 @@ pub fn hum(ends: &Arc<AtomicBool>) -> Arc<Tape> {
                 let sound: Vec<_> = (at..to).map(|at| [value(at), -value(at)]).collect();
                 tape.write(at, &sound);
                 at = to;
-                thread::sleep(Duration::from_millis(2));
+                thread::sleep(every);
             }
         }
     });

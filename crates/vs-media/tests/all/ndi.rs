@@ -37,7 +37,13 @@ impl Studio {
             rate: 30.try_into().unwrap(),
         };
         let card = pretend::Pretend::default();
-        let media = Media::start(setup, Arc::new(card.clone()), air.air(), hum(&ends), Deaf);
+        let media = Media::start(
+            setup,
+            Arc::new(card.clone()),
+            air.air(),
+            hum(&ends, Duration::from_millis(2)),
+            Deaf,
+        );
         let media = media.unwrap();
         vswitcher.wait("the recorder", |state| state.recorder.disk);
         Self {
