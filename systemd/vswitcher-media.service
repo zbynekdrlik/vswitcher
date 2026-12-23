@@ -1,17 +1,18 @@
-# The recordings of vswitcher (vswitcher#6). A user service:
-#   cp systemd/vswitcher-media.service ~/.config/systemd/user/
-#   systemctl --user daemon-reload && systemctl --user enable --now vswitcher-media
+# The recordings of vswitcher and its outputs over NDI (vswitcher#6). How it is installed: docs/INSTALL.md.
 # What is recorded is chosen in vswitcher. Where to, and where the sound comes from, is in the file below.
 [Unit]
 Description=vswitcher: the recordings
+PartOf=vswitcher.target
 StartLimitIntervalSec=0
 
 [Service]
 Type=notify
-# FOLDER=/srv/recordings, and for the sound for example OPTIONS=--dante NAME --dante-interface IFACE --dante-slot 1
-# --dante-state FILE. The names of the Dante device and of its channels are dcontroller's.
+# The network of Dante takes only what comes from this slice, and dstack says who may be in it (dstack#629).
+Slice=dleg.slice
+# FOLDER=/srv/recordings, and for the sound for example OPTIONS=--dante NAME --dante-interface IFACE --dante-slot 2
+# --dante-state FILE. The names of the Dante device and of its channels are dcontroller's, the slot is dstack's.
 EnvironmentFile=%h/.config/vswitcher/media.env
-ExecStart=%h/.local/bin/vswitcher-media $OPTIONS ${FOLDER}
+ExecStart=%h/.local/lib/vswitcher/bin/vswitcher-media $OPTIONS ${FOLDER}
 WatchdogSec=10
 # What was taken already still gets into the files.
 TimeoutStopSec=15
@@ -19,4 +20,4 @@ Restart=always
 RestartSec=1
 
 [Install]
-WantedBy=default.target
+WantedBy=vswitcher.target

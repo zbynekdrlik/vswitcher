@@ -1055,8 +1055,8 @@ dependencies = [
 
 [[package]]
 name = "dlink"
-version = "0.6.324"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.324#0f28f4e191dceac980d37c4f8009648c42301eea"
+version = "0.6.326"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.326#b179e1463a24cdebe3de9ab70b8b9d674ca1739f"
 dependencies = [
  "dstack",
  "dstack-audio-io",
@@ -1108,8 +1108,8 @@ checksum = "669a445ee724c5c69b1b06fe0b63e70a1c84bc9bb7d9696cd4f4e3ec45050408"
 
 [[package]]
 name = "dstack"
-version = "0.6.324"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.324#0f28f4e191dceac980d37c4f8009648c42301eea"
+version = "0.6.326"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.326#b179e1463a24cdebe3de9ab70b8b9d674ca1739f"
 dependencies = [
  "dstack-audio-io",
  "dsync-ptp",
@@ -1132,13 +1132,13 @@ dependencies = [
 
 [[package]]
 name = "dstack-audio-io"
-version = "0.6.324"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.324#0f28f4e191dceac980d37c4f8009648c42301eea"
+version = "0.6.326"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.326#b179e1463a24cdebe3de9ab70b8b9d674ca1739f"
 
 [[package]]
 name = "dstack-resample"
-version = "0.6.324"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.324#0f28f4e191dceac980d37c4f8009648c42301eea"
+version = "0.6.326"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.326#b179e1463a24cdebe3de9ab70b8b9d674ca1739f"
 dependencies = [
  "rubato",
 ]
@@ -2338,7 +2338,7 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 [[package]]
 name = "mdns-sd"
 version = "0.21.6"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.324#0f28f4e191dceac980d37c4f8009648c42301eea"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v0.6.326#b179e1463a24cdebe3de9ab70b8b9d674ca1739f"
 dependencies = [
  "fastrand",
  "flume",
@@ -4799,7 +4799,7 @@ dependencies = [
 
 [[package]]
 name = "vs-api"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "schemars",
  "serde",
@@ -4808,7 +4808,7 @@ dependencies = [
 
 [[package]]
 name = "vs-client"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -4824,10 +4824,11 @@ dependencies = [
 
 [[package]]
 name = "vs-core"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "url",
  "vs-api",
@@ -4835,20 +4836,21 @@ dependencies = [
 
 [[package]]
 name = "vs-desk"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
+ "serde_json",
  "tokio",
  "tracing",
  "tracing-subscriber",
  "vs-api",
  "vs-core",
- "vs-server",
+ "vs-link",
 ]
 
 [[package]]
 name = "vs-engine"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "av-ndi",
@@ -4858,6 +4860,7 @@ dependencies = [
  "futures-util",
  "nix 0.32.0",
  "quinn-udp",
+ "sd-notify",
  "serde_json",
  "svt-jpegxs-sys",
  "tempfile",
@@ -4872,6 +4875,7 @@ dependencies = [
  "vs-feed",
  "vs-gpu",
  "vs-grid",
+ "vs-link",
  "vs-look",
  "vs-media",
  "vs-pages",
@@ -4880,7 +4884,7 @@ dependencies = [
 
 [[package]]
 name = "vs-feed"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "card-share",
@@ -4890,7 +4894,7 @@ dependencies = [
 
 [[package]]
 name = "vs-gpu"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -4903,14 +4907,29 @@ dependencies = [
 
 [[package]]
 name = "vs-grid"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "rig-core",
 ]
 
 [[package]]
+name = "vs-link"
+version = "0.10.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "vs-api",
+ "vs-core",
+ "vs-desk",
+]
+
+[[package]]
 name = "vs-look"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "swash",
  "vs-api",
@@ -4920,7 +4939,7 @@ dependencies = [
 
 [[package]]
 name = "vs-media"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -4952,12 +4971,13 @@ dependencies = [
  "vs-feed",
  "vs-gpu",
  "vs-grid",
+ "vs-link",
  "vs-server",
 ]
 
 [[package]]
 name = "vs-out"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -4980,7 +5000,7 @@ dependencies = [
 
 [[package]]
 name = "vs-pages"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -4993,6 +5013,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "url",
  "vs-api",
  "vs-client",
  "vs-core",
@@ -5005,28 +5026,33 @@ dependencies = [
 
 [[package]]
 name = "vs-server"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aide",
+ "anyhow",
  "axum",
+ "clap",
  "futures-util",
  "reqwest",
  "rust-embed",
  "schemars",
  "serde",
  "serde_json",
+ "serde_path_to_error",
  "tempfile",
  "tokio",
  "tokio-tungstenite 0.30.0",
  "tracing",
  "tracing-subscriber",
  "vs-api",
+ "vs-link",
  "vs-sim",
+ "vs-words",
 ]
 
 [[package]]
 name = "vs-sim"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5041,12 +5067,13 @@ dependencies = [
  "vs-api",
  "vs-core",
  "vs-desk",
+ "vs-link",
  "vs-server",
 ]
 
 [[package]]
 name = "vs-ui"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "console_error_panic_hook",
  "futures-channel",
@@ -5067,7 +5094,7 @@ dependencies = [
 
 [[package]]
 name = "vs-view"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "card-share",
@@ -5095,7 +5122,7 @@ dependencies = [
 
 [[package]]
 name = "vs-words"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "vs-api",
  "vs-core",

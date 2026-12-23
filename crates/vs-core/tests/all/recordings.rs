@@ -62,6 +62,7 @@ fn a_recording_has_a_file_as_long_as_it_is_written() {
         active: true,
         since: Some(SINCE.into()),
         file: Some(file.into()),
+        with_program: false,
     };
     let state = m.state();
     assert_eq!(state.recording, written("program.mkv"));
@@ -95,6 +96,147 @@ fn only_a_camera_is_recorded_alone() {
         assert_eq!(refused.to_string(), wanted);
     }
     assert_eq!(m.state().camera_recordings, Default::default());
+}
+
+/// Those that are recorded, `+` when they end with the program.
+fn recorded(m: &Switcher) -> String {
+    let state = m.state();
+    let cameras = state.camera_recordings.iter();
+    let camera = cameras.map(|(id, r)| format!("{id}{}", if r.with_program { "+" } else { "" }));
+    let program = state.recording.active.then(|| "program".to_string());
+    program
+        .into_iter()
+        .chain(camera)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The recorder has reported already, as it does within a second.
+fn with_program(cameras: &[&str]) -> (Switcher, Result<(), String>) {
+    let (mut m, set) = chosen(cameras);
+    send(&mut m, 0, "recorder", report(&[]));
+    (m, set)
+}
+
+fn chosen(cameras: &[&str]) -> (Switcher, Result<(), String>) {
+    let mut m = switcher();
+    let mut settings = m.settings();
+    settings.record_with_program = Some(cameras.iter().map(|id| (*id).into()).collect());
+    let set = m.set_settings(settings);
+    (m, set.map(drop).map_err(|e| e.to_string()))
+}
+
+#[test]
+fn chosen_cameras_are_recorded_together_with_the_program() {
+    let (mut m, set) = with_program(&["cam2", "cam3", "cam1"]);
+    set.unwrap();
+    assert_eq!(recorded(&m), "", "only with the program");
+    // One of them is recorded by hand already.
+    record(&mut m, 1, "cam3", true);
+    record(&mut m, 2, "program", true);
+    assert_eq!(recorded(&m), "program cam1+ cam2+ cam3");
+    // Asked for again, it changes nothing: neither what was stopped by hand nor how it ends.
+    record(&mut m, 3, "cam1", false);
+    record(&mut m, 3, "cam2", true);
+    record(&mut m, 3, "program", true);
+    assert_eq!(recorded(&m), "program cam2+ cam3");
+    // Begun by hand, it does not end with the program any more.
+    record(&mut m, 4, "cam1", true);
+    assert_eq!(recorded(&m), "program cam1 cam2+ cam3");
+    record(&mut m, 5, "program", false);
+    assert_eq!(recorded(&m), "cam1 cam3");
+    record(&mut m, 6, "cam1", false);
+    record(&mut m, 6, "cam3", false);
+    record(&mut m, 7, "program", true);
+    assert_eq!(recorded(&m), "program cam1+ cam2+ cam3+");
+}
+
+#[test]
+fn another_choice_of_cameras_holds_from_the_next_recording() {
+    let (mut m, _) = with_program(&["cam2"]);
+    record(&mut m, 1, "program", true);
+    let mut settings = m.settings();
+    settings.record_with_program = Some(vec!["cam1".into()]);
+    m.set_settings(settings.clone()).unwrap();
+    assert_eq!(recorded(&m), "program cam2+");
+    record(&mut m, 2, "program", false);
+    record(&mut m, 3, "program", true);
+    assert_eq!(recorded(&m), "program cam1+");
+    settings.record_with_program = None;
+    m.set_settings(settings).unwrap();
+    assert_eq!(m.settings().record_with_program, Some(vec!["cam1".into()]));
+}
+
+#[test]
+fn only_cameras_are_recorded_with_the_program_and_each_once() {
+    for (cameras, wrong) in [
+        (&["cam2", "bible"][..], "'bible' is not a camera"),
+        (&["cam9"], "no source 'cam9'"),
+        (
+            &["cam2", "cam1", "cam2"],
+            "'cam2' is recorded twice with the program",
+        ),
+    ] {
+        let (m, set) = with_program(cameras);
+        assert_eq!(set, Err(wrong.into()));
+        assert_eq!(m.settings().record_with_program, Some(Vec::new()));
+    }
+}
+
+/// The engine may start again while everything is recorded.
+#[test]
+fn what_ends_with_the_program_ends_with_it_after_a_restart_too() {
+    let mut first = report(&["program", "cam2", "cam3"]);
+    first["withProgram"] = json!(["cam2", "cam9"]);
+    let mut m = switcher();
+    send(&mut m, 5, "recorder", first.clone());
+    assert_eq!(recorded(&m), "program cam2+ cam3");
+    record(&mut m, 6, "program", false);
+    assert_eq!(recorded(&m), "cam3");
+
+    // It was stopped before the recorder had said what it does.
+    let mut m = switcher();
+    record(&mut m, 1, "program", false);
+    send(&mut m, 5, "recorder", first.clone());
+    assert_eq!(recorded(&m), "cam3");
+    // Later reports only repeat what they were told.
+    send(&mut m, 6, "recorder", first);
+    assert_eq!(recorded(&m), "cam3");
+}
+
+/// Until the first report nobody knows whether the program is recorded already.
+#[test]
+fn the_cameras_wait_for_the_first_report() {
+    let begin = |first: Value| {
+        let (mut m, set) = chosen(&["cam2", "cam3"]);
+        set.unwrap();
+        record(&mut m, 1, "program", true);
+        assert_eq!(recorded(&m), "program");
+        send(&mut m, 5, "recorder", first);
+        recorded(&m)
+    };
+    assert_eq!(begin(report(&[])), "program cam2+ cam3+");
+    // It was recorded, cam2 with it, and somebody had stopped cam3 by hand.
+    let mut first = report(&["program", "cam2"]);
+    first["withProgram"] = json!(["cam2"]);
+    assert_eq!(begin(first), "program cam2+");
+    // Or somebody had begun it by hand.
+    let mut first = report(&["program", "cam2", "cam3"]);
+    first["withProgram"] = json!(["cam2"]);
+    assert_eq!(begin(first), "program cam2+ cam3");
+
+    let (mut m, _) = chosen(&["cam2", "cam3", "cam1"]);
+    record(&mut m, 1, "program", true);
+    record(&mut m, 2, "cam3", true);
+    record(&mut m, 2, "cam1", false);
+    send(&mut m, 5, "recorder", report(&[]));
+    assert_eq!(recorded(&m), "program cam2+ cam3", "as it was asked for");
+
+    let (mut m, _) = chosen(&["cam2"]);
+    record(&mut m, 1, "program", true);
+    record(&mut m, 2, "program", false);
+    send(&mut m, 5, "recorder", report(&[]));
+    assert_eq!(recorded(&m), "");
 }
 
 /// The recorder needs a moment for a file. After three seconds it is not a moment any more.

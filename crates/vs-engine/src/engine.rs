@@ -6,22 +6,25 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
 use camera_box_jxs::jxs_send::LinkConfig;
+use sd_notify::NotifyState;
 use tracing::{info, warn};
-use vs_api::{Signal, SourceId, SourceKind, State};
+use vs_api::{Reception, Signal, SourceId, SourceKind, State, Way};
 use vs_desk::Desk;
 use vs_gpu::{Choice, Error, Kept, Picture, Size};
 use vs_grid::{Grid, Slot, Ticks};
-use vs_server::Link;
+use vs_link::Link;
 
-use crate::camera::{Arrived, Camera, Origin, Refused};
+use crate::camera::{Arrived, Camera, Origin, Refused, Traffic};
 use crate::gallery::{Gallery, Wall};
 use crate::guest::{Feeds, Guest};
 use crate::mixing::{Mixing, Shelf};
 use crate::output::Output;
 use crate::program::{Came, Program, Shown};
+use crate::pulse::Pulse;
 use crate::report::Report;
 use crate::stand::Sharing;
 use crate::takes::{self, Takes};
+use crate::track::Counts;
 
 /// How many slots can be on the card at once. The engine waits for each before the next one, so the
 /// second place is for a slot that the card did not finish in time.
@@ -118,6 +121,7 @@ impl Engine {
             output,
             gallery,
             takes,
+            pulse: Pulse::new(Instant::now()),
             report: Report::new(config.report, Instant::now()),
         };
         let thread = thread::Builder::new().name("program".into()).spawn({
@@ -179,12 +183,18 @@ fn rooms(guests: usize, delay: u64) -> usize {
 struct Input {
     id: SourceId,
     camera: Camera<Kept>,
+    way: Way,
+    address: String,
     /// The last one told in the log.
     signal: Signal,
 }
 
 impl Input {
     fn start(id: SourceId, origin: Origin, grid: Grid, shelf: Shelf) -> anyhow::Result<Self> {
+        let (way, address) = match &origin {
+            Origin::JpegXs(config) => (Way::JpegXs, config.listen.to_string()),
+            Origin::Ndi(source) => (Way::Ndi, source.clone()),
+        };
         let keep = move |arrived: &Arrived| {
             let kept = shelf.keep(&arrived.picture);
             kept.map_err(|e| refused(&e, arrived.size))
@@ -192,8 +202,27 @@ impl Input {
         Ok(Self {
             camera: Camera::start(id.as_str(), origin, grid, keep)?,
             id,
+            way,
+            address,
             signal: Signal::Off,
         })
+    }
+
+    fn reception(&self) -> Reception {
+        let empty = Reception {
+            camera: self.id.clone(),
+            way: self.way,
+            address: self.address.clone(),
+            signal: self.signal,
+            received: 0,
+            damaged: None,
+            lost: None,
+            shown: 0,
+            repeated: 0,
+            dropped: 0,
+            off_clock: 0,
+        };
+        counted(empty, self.camera.counts(), self.camera.traffic())
     }
 
     fn take(&mut self, wanted: Slot) -> Came<Kept> {
@@ -232,6 +261,7 @@ struct Line {
     output: Output,
     gallery: Gallery,
     takes: Takes,
+    pulse: Pulse,
     report: Report,
 }
 
@@ -250,6 +280,13 @@ impl Line {
             let send = |picture: &Picture| output.send(slot, picture);
             let made = self.program.make(tick.missed, &shown, send);
             self.program.set_unheard(self.output.is_lost());
+            // Once a second is enough for people and for the rig test.
+            if self.pulse.is_due(started) {
+                let cameras = self.cameras.iter().map(Input::reception);
+                self.program.set_cameras(cameras.collect());
+                // This is the thread that must not stand still.
+                let _ = sd_notify::notify(&[NotifyState::Watchdog]);
+            }
             self.report.slot(tick.missed, started.elapsed());
             match made {
                 // Only now: these would share the way to the card with the program (#4).
@@ -302,9 +339,63 @@ impl Line {
     }
 }
 
+/// The same with what was counted on the way and on the grid.
+fn counted(reception: Reception, counts: Counts, traffic: Traffic) -> Reception {
+    Reception {
+        received: traffic.received,
+        damaged: traffic.damaged,
+        lost: traffic.lost,
+        shown: counts.new,
+        repeated: counts.repeated,
+        dropped: counts.dropped + traffic.left_out,
+        off_clock: counts.off_clock,
+        ..reception
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_that_was_never_shown_is_dropped_wherever_it_ended() {
+        let reception = Reception {
+            camera: "cam2".into(),
+            way: Way::JpegXs,
+            address: "0.0.0.0:7002".into(),
+            signal: Signal::Ok,
+            received: 0,
+            damaged: None,
+            lost: None,
+            shown: 0,
+            repeated: 0,
+            dropped: 0,
+            off_clock: 0,
+        };
+        let counts = Counts {
+            new: 90,
+            repeated: 4,
+            dropped: 3,
+            off_clock: 1,
+        };
+        let traffic = Traffic {
+            received: 98,
+            damaged: Some(5),
+            lost: Some(6),
+            left_out: 4,
+        };
+        let expected = Reception {
+            received: 98,
+            damaged: Some(5),
+            lost: Some(6),
+            shown: 90,
+            repeated: 4,
+            dropped: 7,
+            off_clock: 1,
+            ..reception.clone()
+        };
+        assert_eq!(counted(reception, counts, traffic), expected);
+    }
 
     #[test]
     fn every_picture_has_a_place() {

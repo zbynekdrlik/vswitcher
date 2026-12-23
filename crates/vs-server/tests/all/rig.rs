@@ -1,0 +1,723 @@
+//! dcontroller's contract for the services on the rig.
+
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tokio::net::TcpListener;
+use tokio::time::sleep;
+use vs_api::*;
+use vs_link::{Link, Request, Watch};
+use vs_server::{About, Identity, Machine, Parts};
+use vs_sim::Control;
+
+struct Service {
+    url: String,
+    http: reqwest::Client,
+}
+
+impl Service {
+    async fn with(about: About, link: Link) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let router = vs_server::router(about, link);
+        tokio::spawn(vs_server::serve(listener, router, std::future::pending()));
+        let http = reqwest::Client::new();
+        Self { url, http }
+    }
+
+    async fn new() -> Self {
+        let simulator = vs_sim::start(vs_sim::strih("test-box"), None).await;
+        Self::with(about(), simulator.unwrap().link).await
+    }
+
+    async fn get(&self, path: &str) -> Value {
+        let answer = self.http.get(format!("{}{path}", self.url)).send();
+        answer.await.unwrap().json().await.unwrap()
+    }
+
+    async fn put(&self, path: &str, body: &str) -> (StatusCode, Value) {
+        let ask = self
+            .http
+            .request(Method::PUT, format!("{}{path}", self.url));
+        let answer = ask.body(body.to_owned()).send().await.unwrap();
+        (answer.status(), answer.json().await.unwrap())
+    }
+
+    /// The settings and their tag.
+    async fn config(&self) -> (Value, String) {
+        let url = format!("{}/api/config", self.url);
+        let answer = self.http.get(url).send().await.unwrap();
+        let tag = answer.headers()["etag"].to_str().unwrap().to_owned();
+        (answer.json().await.unwrap(), tag)
+    }
+
+    async fn set_config(&self, config: &Value, tag: &str) -> (StatusCode, Value) {
+        let ask = self.http.put(format!("{}/api/config", self.url));
+        let answer = ask.header("if-match", tag).json(config).send();
+        let answer = answer.await.unwrap();
+        (answer.status(), answer.json().await.unwrap())
+    }
+}
+
+fn about() -> About {
+    About::new("9.8.7", "test-box")
+}
+
+/// A vswitcher that always answers with this state.
+fn still(state: State) -> Link {
+    let (link, mut requests) = Link::new();
+    let (changes, _) = tokio::sync::broadcast::channel(1);
+    tokio::spawn(async move {
+        while let Some(request) = requests.recv().await {
+            if let Request::Watch { reply } = request {
+                let state = state.clone();
+                let changes = changes.subscribe();
+                let _ = reply.send(Watch { state, changes });
+            }
+        }
+    });
+    link
+}
+
+async fn state() -> State {
+    let simulator = vs_sim::start(vs_sim::strih("test-box"), None).await;
+    simulator.unwrap().link.watch().await.unwrap().state
+}
+
+#[tokio::test]
+async fn the_status_says_who_it_is_and_what_it_is_connected_to() {
+    let about = About {
+        machine: Identity::Known(Machine {
+            name: "strih-snv".into(),
+            addresses: vec!["10.77.9.22".parse().unwrap()],
+        }),
+        ..about()
+    };
+    let simulator = vs_sim::start(vs_sim::strih("test-box"), None).await;
+    let link = simulator.unwrap().link;
+    let service = Service::with(about, link.clone()).await;
+    let status = service.get("/api/status").await;
+    let whole = json!({
+        "app": "vswitcher", "name": "vswitcher", "version": "9.8.7", "contract": 2,
+        "machine": {"name": "strih-snv", "addresses": ["10.77.9.22"]}, "box": "strih-snv",
+        "state": "on", "switchable": false, "health": "ok", "problems": [],
+    });
+    for (key, value) in whole.as_object().unwrap() {
+        assert_eq!(status[key], *value, "{key}");
+    }
+    let links = status["links"].as_array().unwrap();
+    assert_eq!(links.len(), 7);
+    let cam2 = json!({
+        "id": "camera/cam2", "to": "cam2", "kind": "jpeg-xs", "direction": "up", "health": "ok", "problems": [],
+        "detail": "0.0.0.0:7002: snímky: prijaté 0, poškodené 0, stratené 0, nezobrazené 0, zopakované 0",
+    });
+    assert_eq!(links[1], cam2);
+
+    // With every start it is another one, but not with every question.
+    assert_eq!(service.get("/api/status").await["run_id"], status["run_id"]);
+    let next = Service::with(self::about(), link).await;
+    assert_ne!(next.get("/api/status").await["run_id"], status["run_id"]);
+}
+
+#[tokio::test]
+async fn a_camera_without_a_picture_is_a_problem_of_vswitcher_only_when_it_is_seen() {
+    let simulator = vs_sim::start(vs_sim::strih("test-box"), None)
+        .await
+        .unwrap();
+    let service = Service::with(about(), simulator.link.clone()).await;
+    let control = Control::from(&simulator);
+    control
+        .set_signal("cam3".into(), Signal::Lost)
+        .await
+        .unwrap();
+    let status = service.get("/api/status").await;
+    assert_eq!(
+        (&status["health"], &status["problems"]),
+        (&json!("ok"), &json!([]))
+    );
+    let link = &status["links"][2];
+    assert_eq!(
+        (&link["to"], &link["health"]),
+        (&json!("cam3"), &json!("warn"))
+    );
+    assert_eq!(link["problems"].as_array().unwrap().len(), 1);
+
+    let program = Command::Program(ProgramArgs {
+        source: "cam3".into(),
+        kind: TransitionKind::Cut,
+        duration_ms: None,
+    });
+    let Outcome::Done(_) = simulator.link.command(program).await else {
+        panic!("cam3 is not in program");
+    };
+    let status = service.get("/api/status").await;
+    assert_eq!(status["health"], "warn");
+    let state = simulator.link.watch().await.unwrap().state;
+    let text = &state
+        .alerts
+        .iter()
+        .find(|a| a.source == Some("cam3".into()))
+        .unwrap()
+        .text;
+    assert_eq!(status["problems"], json!([text]));
+}
+
+/// Between the services Resolume and the computers with the pages are off.
+#[tokio::test]
+async fn a_page_or_an_ndi_source_is_a_problem_only_when_it_is_seen() {
+    let mut state = state().await;
+    let sources = ["presenter", "sp-program", "bible", "moderatori-ndi"];
+    let lost = |id: &str| Alert {
+        code: AlertCode::SourceLost,
+        source: Some(id.into()),
+        text: id.into(),
+    };
+    state.alerts = sources.map(lost).into();
+    state.moderatori.over = Some("moderatori-ndi".into());
+    let told = async |state: &State| {
+        let service = Service::with(about(), still(state.clone())).await;
+        let status = service.get("/api/status").await;
+        let is_well = status["problems"] == json!([]);
+        assert_eq!(status["health"], if is_well { "ok" } else { "warn" });
+        status["problems"].clone()
+    };
+    assert_eq!(told(&state).await, json!([]));
+    let layer = |state: &mut State, layer, phase| state.cg.get_mut(&layer).unwrap().state = phase;
+    layer(&mut state, CgLayer::Presenter, CgPhase::On);
+    assert_eq!(told(&state).await, json!(["presenter"]));
+    layer(&mut state, CgLayer::Presenter, CgPhase::Off);
+    layer(&mut state, CgLayer::SpProgram, CgPhase::FadingIn);
+    assert_eq!(told(&state).await, json!(["sp-program"]));
+    state.program = "bible".into();
+    assert_eq!(told(&state).await, json!(["sp-program", "bible"]));
+    // CG is not over Moderatori.
+    state.program = "moderatori".into();
+    layer(&mut state, CgLayer::Presenter, CgPhase::On);
+    assert_eq!(told(&state).await, json!(["moderatori-ndi"]));
+}
+
+#[tokio::test]
+async fn a_recording_that_does_not_run_and_a_vswitcher_that_does_not_answer_are_bad() {
+    let mut state = state().await;
+    let alert = |code, text: &str| Alert {
+        code,
+        source: None,
+        text: text.into(),
+    };
+    state.alerts = vec![
+        alert(AlertCode::RecordingCut, "chýba koniec"),
+        alert(AlertCode::NotRecording, "nenahráva sa"),
+    ];
+    let service = Service::with(about(), still(state)).await;
+    let status = service.get("/api/status").await;
+    assert_eq!(status["health"], "bad");
+    assert_eq!(status["problems"], json!(["chýba koniec", "nenahráva sa"]));
+
+    let service = Service::with(about(), Link::new().0).await;
+    let status = service.get("/api/status").await;
+    assert_eq!(
+        (&status["health"], &status["state"]),
+        (&json!("bad"), &json!("on"))
+    );
+    assert_eq!(status["problems"], json!(["Program strihu neodpovedá"]));
+}
+
+#[tokio::test]
+async fn a_box_that_does_not_say_which_one_it_is_is_told() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("machine.json");
+    let missing = Machine::read(&file).unwrap_err();
+    assert!(
+        format!("{missing:#}").contains("machine.json"),
+        "{missing:#}"
+    );
+    fs::write(
+        &file,
+        r#"{"name":"cam2","venue":"snv","addresses":["10.77.9.2","127.0.0.1","169.254.3.4","0.0.0.0","10.77.7.2"]}"#,
+    )
+    .unwrap();
+    let machine = Machine::read(&file).unwrap();
+    let addresses = ["10.77.9.2", "10.77.7.2"].map(|it| it.parse().unwrap());
+    assert_eq!(
+        (machine.name.as_str(), machine.addresses),
+        ("cam2", addresses.to_vec())
+    );
+    fs::write(&file, r#"{"name":" ","addresses":["10.77.9.2"]}"#).unwrap();
+    let nameless = Machine::read(&file).unwrap_err();
+    assert!(format!("{nameless:#}").contains("no name"), "{nameless:#}");
+
+    let about = About {
+        machine: Identity::In(file.clone()),
+        ..about()
+    };
+    let simulator = vs_sim::start(vs_sim::strih("test-box"), None).await;
+    let service = Service::with(about, simulator.unwrap().link).await;
+    let status = service.get("/api/status").await;
+    assert!(status.get("machine").is_none(), "{status}");
+    assert_eq!(
+        (&status["health"], &status["box"]),
+        (&json!("warn"), &json!(""))
+    );
+    assert_eq!(status["problems"].as_array().unwrap().len(), 1);
+
+    // It is written there later, and the server goes on.
+    fs::write(&file, r#"{"name":"cam2","addresses":["10.77.9.2"]}"#).unwrap();
+    let status = service.get("/api/status").await;
+    assert_eq!(
+        (&status["health"], &status["box"]),
+        (&json!("ok"), &json!("cam2"))
+    );
+}
+
+/// What stands for `systemctl` in the folder: it keeps whether the parts are on in a file, writes down what it was
+/// asked for, and waits as long as there is a file called `wait`. A start also waits while there is one called `hang`,
+/// and with one called `silent` it says nothing at all.
+fn systemctl(folder: &Path) -> Parts {
+    let program = folder.join("systemctl");
+    let text = r#"#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+case "$*" in
+    "--user is-active vswitcher.target") echo $$ > pid; while [ -e silent ]; do sleep 0.02; done; cat is ;;
+    "--user enable --now vswitcher.target") is=active ;;
+    "--user disable --now vswitcher.target") is=deactivating ;;
+    "--user show --property=ConsistsOf --value vswitcher.target") echo engine.service media.service ;;
+    "--user stop vswitcher.target engine.service media.service") is=inactive ;;
+    *) echo "not known: $*" >&2; exit 1 ;;
+esac
+[ -n "$is" ] || exit 0
+echo "$*" >> asked
+while [ -e wait ]; do sleep 0.02; done
+[ "$is" != active ] || while [ -e hang ]; do sleep 0.02; done
+[ ! -e broken ] || { echo "Unit is masked." >&2; exit 1; }
+echo "$is" > is
+"#;
+    fs::write(&program, text).unwrap();
+    fs::set_permissions(&program, Permissions::from_mode(0o755)).unwrap();
+    fs::write(folder.join("is"), "active\n").unwrap();
+    Parts::by(program, "vswitcher.target")
+}
+
+async fn switchable() -> (Service, TempDir) {
+    let folder = tempfile::tempdir().unwrap();
+    let about = About {
+        parts: Some(systemctl(folder.path())),
+        ..about()
+    };
+    let simulator = vs_sim::start(vs_sim::strih("test-box"), None).await;
+    let link = while_on(folder.path().into(), simulator.unwrap().link);
+    (Service::with(about, link).await, folder)
+}
+
+/// A vswitcher that is there as long as the parts are, or as long as there is a file called `by-hand`.
+fn while_on(folder: PathBuf, link: Link) -> Link {
+    let (way, mut requests) = Link::new();
+    tokio::spawn(async move {
+        while let Some(request) = requests.recv().await {
+            let is_on = fs::read_to_string(folder.join("is")).unwrap() == "active\n";
+            if !is_on && !folder.join("by-hand").exists() {
+                continue;
+            }
+            match request {
+                Request::Watch { reply } => drop(reply.send(link.watch().await.unwrap())),
+                Request::Cameras { reply } => drop(reply.send(link.cameras().await.unwrap())),
+                other => panic!("the switch needs no {other:?}"),
+            }
+        }
+    });
+    way
+}
+
+#[tokio::test]
+async fn it_is_turned_off_and_on() {
+    let (service, folder) = switchable().await;
+    let status = service.get("/api/status").await;
+    assert_eq!(
+        (&status["state"], &status["switchable"]),
+        (&json!("on"), &json!(true))
+    );
+    // Systemd knows it.
+    assert_eq!(status["problems"], json!([]));
+
+    let (code, status) = service.put("/api/state", r#"{"state":"off"}"#).await;
+    assert_eq!(code, StatusCode::ACCEPTED);
+    assert_eq!(
+        (&status["state"], &status["health"]),
+        (&json!("off"), &json!("ok"))
+    );
+    assert_eq!(status["links"], json!([]));
+    assert_eq!(service.get("/api/status").await["state"], "off");
+
+    let (code, status) = service.put("/api/state", r#"{"state":"on"}"#).await;
+    assert_eq!(
+        (code, &status["state"]),
+        (StatusCode::ACCEPTED, &json!("on"))
+    );
+    let asked = fs::read_to_string(folder.path().join("asked")).unwrap();
+    let expected = [
+        "--user disable --now vswitcher.target",
+        // It is off when they have ended.
+        "--user stop vswitcher.target engine.service media.service",
+        "--user enable --now vswitcher.target",
+    ];
+    assert_eq!(asked.lines().collect::<Vec<_>>(), expected);
+}
+
+/// So the box can be given back also when vswitcher does not come up.
+#[tokio::test]
+async fn a_start_that_hangs_can_be_turned_off() {
+    let (service, folder) = switchable().await;
+    let (code, _) = service.put("/api/state", r#"{"state":"off"}"#).await;
+    assert_eq!(code, StatusCode::ACCEPTED);
+    let hang = folder.path().join("hang");
+    fs::write(&hang, "").unwrap();
+    let asked = || fs::read_to_string(folder.path().join("asked")).unwrap();
+    let on = service.put("/api/state", r#"{"state":"on"}"#);
+    let off = async {
+        while !asked().contains("enable --now") {
+            sleep(Duration::from_millis(10)).await;
+        }
+        let (code, answer) = service.put("/api/state", r#"{"state":"on"}"#).await;
+        assert_eq!(code, StatusCode::CONFLICT, "{answer}");
+        let start = Instant::now();
+        let answer = service.put("/api/state", r#"{"state":"off"}"#).await;
+        assert!(start.elapsed() < Duration::from_secs(3));
+        answer
+    };
+    let (on, off) = tokio::join!(on, off);
+    assert_eq!(off.0, StatusCode::ACCEPTED, "{}", off.1);
+    assert_eq!(off.1["state"], "off");
+    assert_eq!(on.0, StatusCode::CONFLICT, "{}", on.1);
+    assert!(asked().ends_with("--user stop vswitcher.target engine.service media.service\n"));
+
+    // And then on again, as if nothing had been.
+    fs::remove_file(hang).unwrap();
+    let (code, status) = service.put("/api/state", r#"{"state":"on"}"#).await;
+    assert_eq!(
+        (code, &status["state"]),
+        (StatusCode::ACCEPTED, &json!("on"))
+    );
+}
+
+#[tokio::test]
+async fn a_vswitcher_that_was_started_by_hand_is_not_off() {
+    let (service, folder) = switchable().await;
+    let (_, status) = service.put("/api/state", r#"{"state":"off"}"#).await;
+    assert_eq!(status["state"], "off");
+    fs::write(folder.path().join("by-hand"), "").unwrap();
+    let status = service.get("/api/status").await;
+    assert_eq!(
+        (&status["state"], &status["health"]),
+        (&json!("on"), &json!("warn"))
+    );
+    assert_eq!(status["problems"].as_array().unwrap().len(), 1);
+    assert_eq!(status["links"].as_array().unwrap().len(), 7);
+}
+
+#[tokio::test]
+async fn a_systemd_that_does_not_answer_does_not_hold_the_status() {
+    let (service, folder) = switchable().await;
+    fs::write(folder.path().join("silent"), "").unwrap();
+    let start = Instant::now();
+    let status = service.get("/api/status").await;
+    // dcontroller waits for 2 s.
+    assert!(start.elapsed() < Duration::from_millis(1800));
+    assert_eq!(
+        (&status["state"], &status["health"]),
+        (&json!("on"), &json!("warn"))
+    );
+    assert_eq!(status["problems"].as_array().unwrap().len(), 1);
+    // Nobody is left waiting.
+    let pid = fs::read_to_string(folder.path().join("pid")).unwrap();
+    let process = Path::new("/proc").join(pid.trim());
+    let end = Instant::now() + Duration::from_secs(5);
+    while process.exists() {
+        assert!(Instant::now() < end, "it still waits");
+        sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test]
+async fn it_says_why_it_was_not_turned_off() {
+    let service = Service::new().await;
+    let (code, answer) = service.put("/api/state", r#"{"state":"off"}"#).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert!(answer["error"].is_string(), "{answer}");
+
+    let (service, folder) = switchable().await;
+    for wrong in ["", r#"{"state":"half"}"#, r#"{"state":"off","now":true}"#] {
+        let (code, answer) = service.put("/api/state", wrong).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{wrong}");
+        assert!(answer["error"].is_string(), "{answer}");
+    }
+    fs::write(folder.path().join("broken"), "").unwrap();
+    let (code, answer) = service.put("/api/state", r#"{"state":"off"}"#).await;
+    assert_eq!(code, StatusCode::INTERNAL_SERVER_ERROR);
+    let expected = "disable --now vswitcher.target: Unit is masked.";
+    assert_eq!(answer["error"], expected);
+
+    // Nobody knows whether it runs, so it is asked itself.
+    fs::write(folder.path().join("is"), "").unwrap();
+    fs::write(folder.path().join("by-hand"), "").unwrap();
+    let status = service.get("/api/status").await;
+    assert_eq!(
+        (&status["state"], &status["health"]),
+        (&json!("on"), &json!("warn"))
+    );
+    assert_eq!(status["problems"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn only_one_change_runs_and_it_ends_without_the_client() {
+    let (service, folder) = switchable().await;
+    let wait = folder.path().join("wait");
+    fs::write(&wait, "").unwrap();
+    let url = format!("{}/api/state", service.url);
+    let first = service.http.put(url).body(r#"{"state":"off"}"#).send();
+    let first = tokio::spawn(first);
+    let end = Instant::now() + Duration::from_secs(10);
+    while !folder.path().join("asked").exists() {
+        assert!(Instant::now() < end, "systemctl was not asked");
+        sleep(Duration::from_millis(10)).await;
+    }
+    first.abort();
+    // The server hears that the client left before the next question.
+    let _ = first.await;
+    sleep(Duration::from_millis(100)).await;
+    let (code, answer) = service.put("/api/state", r#"{"state":"on"}"#).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{answer}");
+    assert!(answer["error"].is_string(), "{answer}");
+
+    fs::remove_file(wait).unwrap();
+    while service.get("/api/status").await["state"] != "off" {
+        assert!(Instant::now() < end, "it is not off");
+        sleep(Duration::from_millis(10)).await;
+    }
+    let end = Instant::now() + Duration::from_secs(10);
+    while service.put("/api/state", r#"{"state":"on"}"#).await.0 != StatusCode::ACCEPTED {
+        assert!(Instant::now() < end, "the change never ends");
+        sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test]
+async fn the_settings_are_written_only_over_those_that_were_read() {
+    let service = Service::new().await;
+    let (mut config, tag) = service.config().await;
+    assert_eq!(
+        (&config["version"], &config["names"]["cam1"]),
+        (&json!(1), &json!("Cam 1"))
+    );
+    config["names"]["cam1"] = json!("Ľavá");
+    config["fadeMs"] = json!(700);
+    config["ndi"]["program"]["on"] = json!(true);
+    config["ndi"]["stage"] = json!({"name": "PODIUM", "show": "multiview", "on": false});
+
+    let (code, answer) = service.put("/api/config", &config.to_string()).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert!(
+        answer["error"].as_str().unwrap().contains("If-Match"),
+        "{answer}"
+    );
+    let (code, _) = service.set_config(&config, "\"another\"").await;
+    assert_eq!(code, StatusCode::PRECONDITION_FAILED);
+    assert_eq!(service.config().await.1, tag);
+
+    let (code, applied) = service.set_config(&config, &tag).await;
+    assert_eq!((code, &applied), (StatusCode::OK, &config));
+    let state = service.get("/api/v1/state").await;
+    assert_eq!(state["sources"][0]["name"], "Ľavá");
+    assert_eq!(state["fades"]["sourcesMs"], 700);
+    assert_eq!(state["ndi"]["program"]["on"], true);
+    assert_eq!(state["ndi"]["stage"]["name"], "PODIUM");
+
+    let (now, new) = service.config().await;
+    assert_eq!(now, config);
+    assert_ne!(new, tag);
+    let (code, _) = service.set_config(&config, &tag).await;
+    assert_eq!(code, StatusCode::PRECONDITION_FAILED);
+}
+
+/// What the page of vswitcher or a key changes between the reading and the writing must not be lost.
+#[tokio::test]
+async fn a_change_that_is_faster_than_the_writing_is_kept() {
+    let simulator = vs_sim::start(vs_sim::strih("test-box"), None).await;
+    let own = simulator.unwrap().link;
+    let (link, mut requests) = Link::new();
+    let there = own.clone();
+    let faster = tokio::spawn(async move {
+        let mut count = 0;
+        while let Some(request) = requests.recv().await {
+            match request {
+                Request::Settings { reply } => {
+                    drop(reply.send(there.settings().await.unwrap()));
+                    count += 1;
+                    // The second time it is read to be written.
+                    if count == 2 {
+                        let mut settings = there.settings().await.unwrap();
+                        settings.fade_ms = 900;
+                        there.set_settings(settings).await;
+                    }
+                }
+                Request::Replace { read, new, reply } => {
+                    drop(reply.send(there.replace_settings(*read, *new).await));
+                }
+                other => panic!("nobody needs {other:?}"),
+            }
+        }
+    });
+    let service = Service::with(about(), link).await;
+    let (mut config, tag) = service.config().await;
+    config["cgFadeMs"] = json!(100);
+    let (code, answer) = service.set_config(&config, &tag).await;
+    assert_eq!(code, StatusCode::PRECONDITION_FAILED, "{answer}");
+    let settings = own.settings().await.unwrap();
+    assert_eq!((settings.fade_ms, settings.cg_fade_ms), (900, 500));
+
+    let (mut config, tag) = service.config().await;
+    config["cgFadeMs"] = json!(100);
+    let (code, _) = service.set_config(&config, &tag).await;
+    assert_eq!(code, StatusCode::OK);
+    let settings = own.settings().await.unwrap();
+    assert_eq!((settings.fade_ms, settings.cg_fade_ms), (900, 100));
+    faster.abort();
+}
+
+#[tokio::test]
+async fn of_two_who_write_at_once_one_reads_again() {
+    let service = Service::new().await;
+    let (config, tag) = service.config().await;
+    let mut other = config.clone();
+    other["fadeMs"] = json!(100);
+    let mut one = config;
+    one["fadeMs"] = json!(200);
+    let (one, other) = tokio::join!(
+        service.set_config(&one, &tag),
+        service.set_config(&other, &tag)
+    );
+    let mut codes = [one.0.as_u16(), other.0.as_u16()];
+    codes.sort_unstable();
+    assert_eq!(codes, [200, 412]);
+}
+
+#[tokio::test]
+async fn wrong_settings_are_refused_with_the_reason() {
+    let service = Service::new().await;
+    let (config, tag) = service.config().await;
+    let with = |key: &str, value: Value| {
+        let mut config = config.clone();
+        config[key] = value;
+        config
+    };
+    for (wrong, why) in [
+        (with("version", json!(2)), "version"),
+        (with("colour", json!("red")), "colour"),
+        (
+            with("fadeMs", json!("long")),
+            "fadeMs: invalid type: string",
+        ),
+        (
+            with("names", json!({"cam1": 1})),
+            "names.cam1: invalid type",
+        ),
+        (with("names", json!({"cam9": "Nobody"})), "cam9"),
+        (with("cgFadeMs", json!(60_000)), "60000"),
+        (with("programMbps", json!(121)), "121"),
+        (with("moderatoriOver", json!("cam1")), "cam1"),
+    ] {
+        let (code, answer) = service.set_config(&wrong, &tag).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{why}");
+        assert!(answer["error"].as_str().unwrap().contains(why), "{answer}");
+    }
+    assert_eq!(service.config().await, (config, tag));
+
+    // The engine ends in the middle of the change.
+    let own = vs_sim::start(vs_sim::strih("test-box"), None).await;
+    let own = own.unwrap().link;
+    let (link, mut requests) = Link::new();
+    tokio::spawn(async move {
+        while let Some(request) = requests.recv().await {
+            if let Request::Settings { reply } = request {
+                drop(reply.send(own.settings().await.unwrap()));
+            }
+        }
+    });
+    let service = Service::with(about(), link).await;
+    let (config, tag) = service.config().await;
+    let (code, answer) = service.set_config(&config, &tag).await;
+    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{answer}");
+
+    let service = Service::with(about(), Link::new().0).await;
+    for path in ["/api/config", "/api/schema", "/api/sources"] {
+        let answer = service.http.get(format!("{}{path}", service.url)).send();
+        let answer = answer.await.unwrap();
+        assert_eq!(answer.status(), StatusCode::SERVICE_UNAVAILABLE, "{path}");
+        let answer: Value = answer.json().await.unwrap();
+        assert!(answer["error"].is_string(), "{answer}");
+    }
+}
+
+/// Goes through the settings along the schema, and through every value to its end.
+fn fits(config: &Value, schema: &Value, sources: &Value, at: &str) {
+    let Some(parts) = config.as_object() else {
+        let kind = match config {
+            Value::String(_) => "string",
+            Value::Bool(_) => "boolean",
+            Value::Array(_) => "array",
+            _ => "integer",
+        };
+        assert_eq!(schema["type"], kind, "{at}");
+        if let Some(number) = config.as_i64().filter(|_| schema.get("const").is_none()) {
+            let among = schema["minimum"].as_i64().unwrap()..=schema["maximum"].as_i64().unwrap();
+            assert!(among.contains(&number), "{at}");
+            assert!(schema["unit"].is_string(), "{at}");
+        }
+        if let Some(list) = schema["x-options"].as_str() {
+            let mut choices = sources[list].as_array().unwrap().iter();
+            let field = schema["x-option-value"].as_str().unwrap();
+            assert!(
+                choices.any(|choice| choice[field] == *config),
+                "{at}: {config}"
+            );
+        }
+        let is_seen = schema["readOnly"] != true;
+        assert!(!is_seen || schema["title"].is_string(), "{at}");
+        return;
+    };
+    assert_eq!(schema["type"], "object", "{at}");
+    let named = schema["properties"].as_object();
+    for (key, value) in parts {
+        let schema = named
+            .and_then(|all| all.get(key))
+            .unwrap_or(&schema["additionalProperties"]);
+        fits(value, schema, sources, &format!("{at}.{key}"));
+    }
+    for key in named.into_iter().flat_map(|all| all.keys()) {
+        assert!(parts.contains_key(key), "{at}: there is no {key}");
+    }
+}
+
+#[tokio::test]
+async fn the_schema_describes_every_setting() {
+    let service = Service::new().await;
+    let schema = service.get("/api/schema").await;
+    let sources = service.get("/api/sources").await;
+    let (config, _) = service.config().await;
+    fits(&config, &schema, &sources, "");
+    let pages = &schema["properties"]["addresses"]["properties"];
+    let page = pages["bible"]["properties"].as_object().unwrap();
+    assert_eq!(page.keys().collect::<Vec<_>>(), ["address", "zoom"]);
+    let titles = ["bible", "sp-program"].map(|id| &pages[id]["title"]);
+    assert_eq!(titles, ["Bible", "SP-program"]);
+    let ndi = pages["sp-program"]["properties"].as_object();
+    assert_eq!(
+        ndi.map(|it| it.len()),
+        Some(1),
+        "an NDI source has no zoom: {pages}"
+    );
+    assert_eq!(sources["errors"], json!([]));
+}

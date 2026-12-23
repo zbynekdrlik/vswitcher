@@ -38,15 +38,28 @@ impl Line {
     }
 }
 
-/// The program, the cameras, the sound and the disk.
-pub fn whole(state: &State) -> Vec<Line> {
+/// The program, the cameras, the sound, the recordings, the disk and the version. `server` is the version of the server.
+pub fn whole(state: &State, server: Option<&str>) -> Vec<Line> {
     vec![
         program(state),
         missed(state.health.missed),
         cameras(state),
         sound(state.sound.signal),
+        recording(&state.recording),
+        camera_recordings(state),
         disk(state.recorder.disk),
+        version(&state.version, server),
     ]
+}
+
+/// The server and what makes the pictures are installed together, so two versions mean that one of them was not
+/// started again.
+fn version(engine: &str, server: Option<&str>) -> Line {
+    let (value, mood) = match server {
+        Some(server) if server != engine => (format!("strih {engine}, server {server}"), Mood::Bad),
+        _ => (engine.into(), Mood::Plain),
+    };
+    Line::new("Verzia", value, mood)
 }
 
 fn program(state: &State) -> Line {
@@ -97,6 +110,35 @@ fn sound(signal: Signal) -> Line {
         Signal::Off | Signal::Unknown => ("nepoužíva sa", Mood::Plain),
     };
     Line::new("Zvuk z pultu", value, mood)
+}
+
+fn recording(recording: &Recording) -> Line {
+    let (value, mood) = match (recording.active, begun(recording)) {
+        (false, _) => ("nenahráva sa".into(), Mood::Plain),
+        (true, None) => ("začína sa".into(), Mood::Plain),
+        (true, Some(time)) => (format!("od {time}"), Mood::Good),
+    };
+    Line::new("Nahrávanie programu", value, mood)
+}
+
+fn camera_recordings(state: &State) -> Line {
+    let label = "Nahrávanie kamier";
+    let recorded = |source: &Source| {
+        let recording = state.camera_recordings.get(&source.id)?;
+        let time = begun(recording).map_or("sa začína".into(), |time| format!("od {time}"));
+        Some(format!("{} {time}", source.name))
+    };
+    let all: Vec<String> = state.sources.iter().filter_map(recorded).collect();
+    if all.is_empty() {
+        Line::new(label, "nenahráva sa žiadna", Mood::Plain)
+    } else {
+        Line::new(label, all.join(", "), Mood::Good)
+    }
+}
+
+/// The hour and the minute at the strih, which are written in the time itself.
+fn begun(recording: &Recording) -> Option<&str> {
+    recording.since.as_ref()?.get(11..16)
 }
 
 fn disk(disk: Option<Disk>) -> Line {

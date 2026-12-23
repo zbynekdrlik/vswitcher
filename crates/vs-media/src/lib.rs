@@ -150,9 +150,13 @@ fn run(
     loop {
         match wakes.recv_timeout(due.saturating_duration_since(Instant::now())) {
             Ok(Wake::News(News::State(state))) => {
-                recorder.follow(&state);
                 outputs.follow(&state);
-                continue;
+                // One that has not heard of the recordings yet has to hear first what runs already. What somebody
+                // asked for meanwhile begins after that: in the same report nobody could tell the two apart.
+                if state.recorder.disk.is_some() {
+                    recorder.follow(&state);
+                    continue;
+                }
             }
             // What is recorded and what goes out goes on without vswitcher.
             Ok(Wake::News(_)) => continue,

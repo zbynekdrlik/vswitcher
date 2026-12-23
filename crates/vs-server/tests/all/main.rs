@@ -5,4 +5,6 @@ mod documentation;
 mod http;
 mod log;
 mod page;
+mod process;
+mod rig;
 mod ws;

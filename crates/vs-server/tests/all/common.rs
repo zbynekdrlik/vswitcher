@@ -10,7 +10,8 @@ use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
-use vs_server::{Identity, Link};
+use vs_link::Link;
+use vs_server::About;
 use vs_sim::{Control, Simulator};
 
 pub struct Server {
@@ -32,12 +33,9 @@ pub fn listen_narrow(link: Link) -> SocketAddr {
 }
 
 fn serve(link: Link, listener: TcpListener) -> SocketAddr {
-    let identity = Identity {
-        version: "9.8.7".into(),
-        box_name: "test-box".into(),
-    };
+    let about = About::new("9.8.7", "test-box");
     let address = listener.local_addr().unwrap();
-    let router = vs_server::router(identity, link);
+    let router = vs_server::router(about, link);
     tokio::spawn(vs_server::serve(listener, router, std::future::pending()));
     address
 }

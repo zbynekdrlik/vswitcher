@@ -39,6 +39,19 @@ impl Pages {
         self.pages.contains_key(id)
     }
 
+    /// The addresses of the pages that are shown.
+    pub fn shown(&self) -> Vec<(SourceId, String)> {
+        let address = |(id, page): (&SourceId, &Page)| Some((id.clone(), page.address()?.into()));
+        self.pages.iter().filter_map(address).collect()
+    }
+
+    /// Somebody tried to reach the server of the page that a source shows at this address.
+    pub fn tried(&mut self, source: &SourceId, address: &str, is_there: bool) {
+        if let Some(page) = self.pages.get_mut(source) {
+            page.tried(address, is_there);
+        }
+    }
+
     /// Whether the browser draws nothing any more.
     pub fn are_too_silent(&self) -> bool {
         self.pages.values().any(Page::is_too_silent)
@@ -192,6 +205,34 @@ mod tests {
         bible.unwrap().reloads = Some(1);
         pages.follow(&state);
         assert_eq!(opened(pages.step(now)).len(), 1);
+    }
+
+    #[test]
+    fn only_the_page_whose_server_was_away_is_loaded_again() {
+        let mut now = Instant::now();
+        let mut pages = Pages::default();
+        pages.follow(&state(&[
+            ("bible", "http://bible/"),
+            ("ableset", "http://ableset/"),
+        ]));
+        assert_eq!(opened(pages.step(now)).len(), 2);
+        assert_eq!(pages.shown(), []);
+        pages.answered(Tab(2), 200, now);
+        pages.loaded(Tab(2), now);
+        pages.step(now);
+        let bible = ("bible".into(), "http://bible/".into());
+        assert_eq!(pages.shown(), [bible]);
+        pages.answered(Tab(1), 200, now);
+        pages.loaded(Tab(1), now);
+        pages.step(now);
+        assert_eq!(pages.shown().len(), 2);
+        for is_there in [false, false, true] {
+            pages.tried(&"bible".into(), "http://bible/", is_there);
+            pages.tried(&"presenter".into(), "http://presenter/", is_there);
+        }
+        now += std::time::Duration::from_millis(100);
+        let again = opened(pages.step(now));
+        assert_eq!(again, [(3, "http://bible/".into(), 100)]);
     }
 
     #[test]

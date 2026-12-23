@@ -4,11 +4,11 @@ use std::path::PathBuf;
 
 use clap::Parser;
 use tracing_subscriber::EnvFilter;
-use vs_server::Identity;
+use vs_server::About;
 
 /// vswitcher without pictures: its real API and mixing logic, for making clients.
 #[derive(Parser)]
-#[command(version)]
+#[command(name = env!("CARGO_BIN_NAME"), version)]
 struct Args {
     /// The address to listen at.
     #[arg(long, default_value = "0.0.0.0:8780")]
@@ -31,13 +31,10 @@ async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
 
     let setup = vs_sim::strih(&args.box_name);
-    let identity = Identity {
-        version: setup.version.clone(),
-        box_name: setup.box_name.clone(),
-    };
+    let about = About::new(&setup.version, &setup.box_name);
     let simulator = vs_sim::start(setup, args.store).await?;
     let control = vs_sim::control_router(vs_sim::Control::from(&simulator));
-    let router = vs_server::router(identity, simulator.link).merge(control);
+    let router = vs_server::router(about, simulator.link).merge(control);
     vs_server::run(args.listen, router).await?;
     Ok(())
 }

@@ -23,6 +23,8 @@ struct Studio {
     card: Pretend,
     folder: TempDir,
     signal: Arc<Mutex<Signal>>,
+    /// How often the sound comes.
+    every: Duration,
     media: Option<Media>,
     ends: Arc<AtomicBool>,
 }
@@ -37,6 +39,10 @@ impl Ears for Hears {
 
 impl Studio {
     fn open() -> Self {
+        Self::with_sound(Duration::from_millis(2))
+    }
+
+    fn with_sound(every: Duration) -> Self {
         // The first one takes a while, and the card is not to be late with it.
         unit(0);
         let folder = tempdir().unwrap();
@@ -45,6 +51,7 @@ impl Studio {
             card: Pretend::default(),
             folder,
             signal: Arc::new(Mutex::new(Signal::Ok)),
+            every,
             media: None,
             ends: Arc::default(),
         };
@@ -61,7 +68,13 @@ impl Studio {
         let ears = Hears(Arc::clone(&self.signal));
         let _ = fs::create_dir(&setup.folder);
         let card = Arc::new(self.card.clone());
-        let media = Media::start(setup, card, Air::default().air(), hum(&self.ends), ears);
+        let media = Media::start(
+            setup,
+            card,
+            Air::default().air(),
+            hum(&self.ends, self.every),
+            ears,
+        );
         self.media = Some(media.unwrap());
         self.vswitcher
             .wait("the recorder", |state| state.recorder.disk);
@@ -203,6 +216,16 @@ fn the_program_and_a_camera_are_recorded_with_the_sound() {
 }
 
 #[test]
+fn sound_that_comes_late_on_a_busy_computer_is_in_the_file() {
+    let mut studio = Studio::with_sound(Duration::from_millis(250));
+    studio.vswitcher.record("program", true);
+    let file = studio.vswitcher.file();
+    studio.pictures("program", 45);
+    studio.stop();
+    studio.check(&file, &studio.encoded(&"program".into()));
+}
+
+#[test]
 fn a_recording_goes_on_when_vswitcher_starts_again() {
     let mut studio = Studio::open();
     studio.vswitcher.record("program", true);
@@ -220,6 +243,75 @@ fn a_recording_goes_on_when_vswitcher_starts_again() {
     studio.vswitcher.record("program", false);
     studio.stop();
     studio.check(&file, &studio.encoded(&"program".into()));
+}
+
+#[test]
+fn a_camera_that_is_recorded_with_the_program_ends_with_it_also_after_vswitcher_started_again() {
+    let mut studio = Studio::open();
+    let mut settings = studio.vswitcher.settings();
+    settings.record_with_program = Some(vec!["cam2".into()]);
+    studio.vswitcher.set(settings);
+    studio.vswitcher.record("cam3", true);
+    studio.vswitcher.record("program", true);
+    let files = |state: &State| {
+        let cameras = state.camera_recordings.iter();
+        let camera =
+            cameras.filter_map(|(id, r)| Some((id.clone(), r.with_program, r.file.clone()?)));
+        let cameras: Vec<_> = camera.collect();
+        (cameras.len() == 2 && state.recording.file.is_some()).then_some(cameras)
+    };
+    let before = studio.vswitcher.wait("the files", files);
+    let ends = |n: usize| (before[n].0.as_str(), before[n].1);
+    assert_eq!([ends(0), ends(1)], [("cam2", true), ("cam3", false)]);
+
+    studio.vswitcher.restart();
+    // The new one does not even know which cameras are chosen.
+    assert_eq!(studio.vswitcher.wait("the files", files), before);
+    studio.vswitcher.record("program", false);
+    let left = studio.vswitcher.wait("the end", |state| {
+        let ids: Vec<_> = state.camera_recordings.keys().cloned().collect();
+        state.recording.file.is_none().then_some(ids)
+    });
+    assert_eq!(left, ["cam3".into()]);
+    studio.stop();
+    assert_eq!(studio.files().len(), 3);
+    studio.check(&before[0].2, &studio.encoded(&"cam2".into()));
+}
+
+/// Presses the button while vswitcher has not heard of the recorder yet, and waits for the chosen camera.
+fn press_early(studio: &Studio) {
+    assert_eq!(studio.vswitcher.state().recorder.disk, None);
+    let mut settings = studio.vswitcher.settings();
+    settings.record_with_program = Some(vec!["cam2".into()]);
+    studio.vswitcher.set(settings);
+    studio.vswitcher.record("program", true);
+}
+
+fn camera_with_program(studio: &Studio) -> String {
+    studio.vswitcher.wait("the camera", |state| {
+        let camera = state.camera_recordings.get(&"cam2".into())?;
+        assert!(camera.with_program);
+        camera.file.clone()
+    })
+}
+
+/// As after the box was switched on.
+#[test]
+fn a_chosen_camera_is_recorded_also_when_the_recorder_comes_after_the_press() {
+    let mut studio = Studio::open();
+    studio.stop();
+    studio.vswitcher.restart();
+    press_early(&studio);
+    studio.start();
+    camera_with_program(&studio);
+}
+
+#[test]
+fn a_chosen_camera_is_recorded_also_right_after_vswitcher_started_again() {
+    let mut studio = Studio::open();
+    studio.vswitcher.restart();
+    press_early(&studio);
+    camera_with_program(&studio);
 }
 
 #[test]

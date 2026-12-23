@@ -256,9 +256,13 @@ pub struct CameraRecordingArgs {
 
 /// What the recorder of vswitcher does now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct Report {
     /// Everything it was asked to record, also what has no file yet: a camera, or `program`.
     pub wanted: Vec<SourceId>,
+    /// The cameras among them that end with the program.
+    #[serde(default)]
+    pub with_program: Vec<SourceId>,
     /// The files that are being written.
     pub recordings: Vec<Recorded>,
     pub disk: Disk,

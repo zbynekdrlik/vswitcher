@@ -38,6 +38,11 @@ fn what_was_written_is_there_afterwards() {
         form.cg_fade = " 0.3 ".into();
         form.program_mbps = " 30 ".into();
         form.camera_mbps = "60".into();
+        form.record(&"cam2".into(), true);
+        form.record(&"cam3".into(), true);
+        form.record(&"cam2".into(), false);
+        form.record(&"cam3".into(), true);
+        form.record(&"cam5".into(), true);
         form.sound_delay_ms = "-12".into();
         form.ndi[0].name = " Kameramani ".into();
     });
@@ -51,12 +56,14 @@ fn what_was_written_is_there_afterwards() {
     assert_eq!(now.moderatori_over, Some("sp-program".into()));
     let numbers = (now.program_mbps, now.camera_mbps, now.sound_delay_ms);
     assert_eq!(numbers, (Some(30), Some(60), Some(-12)));
+    assert_eq!(now.record_with_program, Some(ids(&["cam3", "cam5"])));
     assert_eq!(now.ndi.unwrap()[0].name, "Kameramani");
     // It is read as it is written.
     let read = Form::of(&switcher.settings());
     assert_eq!(read.fade, "1,25");
     let numbers = [read.program_mbps, read.camera_mbps, read.sound_delay_ms];
     assert_eq!(numbers, ["30", "60", "-12"]);
+    assert_eq!(read.recorded, ids(&["cam3", "cam5"]));
 }
 
 #[test]
@@ -151,6 +158,32 @@ fn a_change_made_by_somebody_else_meanwhile_stays() {
     let on: Vec<_> = state.ndi.iter().filter(|it| it.1.on).collect();
     assert!(on.len() == 1 && on[0].0 == "program", "{on:?}");
     assert_eq!(state.ndi.len(), 6);
+}
+
+#[test]
+fn the_cameras_that_somebody_else_has_chosen_stay() {
+    let mut switcher = switcher();
+    let mut set = |cameras: &[&str]| {
+        let mut settings = switcher.settings();
+        settings.record_with_program = Some(ids(cameras));
+        switcher.set_settings(settings).unwrap();
+        (Form::of(&switcher.settings()), switcher.state())
+    };
+    let (before, _) = set(&["cam1", "cam2", "cam3"]);
+    let (_, state) = set(&["cam3", "cam2", "cam5"]);
+    let changed = |change: &[(&str, bool)]| {
+        let mut now = before.clone();
+        for (camera, is_on) in change {
+            now.record(&(*camera).into(), *is_on);
+        }
+        now.changes(&before, &state).unwrap().record_with_program
+    };
+    assert_eq!(changed(&[]), None);
+    let both = changed(&[("cam2", false), ("cam6", true)]);
+    assert_eq!(both, Some(ids(&["cam3", "cam5", "cam6"])));
+    // The other one had the same thought.
+    let same = changed(&[("cam5", true), ("cam1", false)]);
+    assert_eq!(same, Some(ids(&["cam3", "cam2", "cam5"])));
 }
 
 #[test]

@@ -162,6 +162,12 @@ pub enum CgLayer {
 
 impl CgLayer {
     pub const ALL: [CgLayer; 2] = [CgLayer::Presenter, CgLayer::SpProgram];
+
+    /// The layers from below, and the sources that are in them.
+    pub const SOURCES: [(CgLayer, &'static str); 2] = [
+        (CgLayer::SpProgram, "sp-program"),
+        (CgLayer::Presenter, "presenter"),
+    ];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -249,6 +255,7 @@ pub struct NdiOutput {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct Recording {
     /// It was asked for. Whether it is really being written, says `file`.
     pub active: bool,
@@ -258,16 +265,22 @@ pub struct Recording {
     /// The name of the file, only while it is being written.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub file: Option<String>,
+    /// Of a camera: it began with the recording of the program and ends with it. Left out when it is not so.
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub with_program: bool,
 }
 
 /// The part of vswitcher that writes the recordings.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Recorder {
     /// The rate of the program's recording in Mb/s. A part of the settings.
     pub program_mbps: u32,
     /// The rate of the recording of a camera in Mb/s. A part of the settings.
     pub camera_mbps: u32,
+    /// The cameras that are recorded together with the program. A part of the settings.
+    #[serde(default)]
+    pub with_program: Vec<SourceId>,
     /// Not here while the recorder does not run.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub disk: Option<Disk>,
@@ -347,6 +360,55 @@ pub enum SourceKind {
     /// A web page.
     Page,
     /// A picture that comes over NDI.
+    Ndi,
+    /// Something a newer vswitcher knows and this version of the types does not.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
+}
+
+impl SourceKind {
+    /// Whether CG is shown over it. A composition has a layer of its own.
+    pub fn has_cg(self) -> bool {
+        self != Self::Composition
+    }
+}
+
+/// How the pictures of a camera come. It is asked for apart from the state, because it changes all the time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Reception {
+    pub camera: SourceId,
+    pub way: Way,
+    /// Of JPEG XS, where the box waits for it, for example `0.0.0.0:7001`. Of NDI the name of the source or a
+    /// part of it.
+    pub address: String,
+    pub signal: Signal,
+    /// Since the start of vswitcher, as the numbers below: the pictures that came and were read.
+    pub received: u64,
+    /// Those of them that came with a part missing. Not here for NDI, which does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub damaged: Option<u64>,
+    /// The pictures that never came or could not be read. The camera may have left some of them out itself. Not here
+    /// for NDI either.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost: Option<u64>,
+    /// The slots of the program with a new picture.
+    pub shown: u64,
+    /// The slots without one, so that the last picture stayed.
+    pub repeated: u64,
+    /// The pictures that came and were never shown: too late, or another one took their place, or vswitcher did not
+    /// manage to read them.
+    pub dropped: u64,
+    /// The pictures whose time was far from the clock of the box.
+    pub off_clock: u64,
+}
+
+/// How a camera sends its pictures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Way {
+    JpegXs,
     Ndi,
     /// Something a newer vswitcher knows and this version of the types does not.
     #[serde(other)]

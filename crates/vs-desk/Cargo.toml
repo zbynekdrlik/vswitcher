@@ -12,9 +12,10 @@ tokio.workspace = true
 tracing.workspace = true
 vs-api.workspace = true
 vs-core.workspace = true
-vs-server.workspace = true
+vs-link.workspace = true
 
 [dev-dependencies]
+serde_json.workspace = true
 tracing-subscriber.workspace = true
 
 [lints]

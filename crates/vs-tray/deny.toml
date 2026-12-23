@@ -1,0 +1,25 @@
+# cargo-deny: every exception names its reason.
+
+[advisories]
+ignore = [
+    # It only builds code, for GTK 3.
+    "RUSTSEC-2024-0370",
+    # Of a type for lists of texts that neither the icon nor GTK's part of it uses.
+    "RUSTSEC-2024-0429",
+]
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-3-Clause", "ISC", "Unicode-3.0", "Unlicense", "Zlib"]
+confidence-threshold = 0.9
+# It finds the folder for the picture of the icon. It is used as it comes.
+exceptions = [{ crate = "option-ext", allow = ["MPL-2.0"] }]
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+
+[sources]
+unknown-git = "deny"
+unknown-registry = "deny"

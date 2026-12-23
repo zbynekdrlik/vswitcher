@@ -21,7 +21,7 @@ use crate::h265::Colour;
 use crate::held;
 use crate::slots::{Due, Slots};
 use crate::tape::{Frame, Tape};
-use crate::track::{Track, now_ns};
+use crate::track::Track;
 
 /// How long one wait for a picture or a packet is.
 const TURN: Duration = Duration::from_millis(100);
@@ -29,6 +29,8 @@ const TURN: Duration = Duration::from_millis(100);
 const PATIENCE: Duration = Duration::from_secs(2);
 /// How long the last packets may take. It is for a card that hangs.
 const LAST: Duration = Duration::from_secs(2);
+/// So many ns the sound may come too late. The encoder keeps the packets of two seconds meanwhile.
+const LATE: i64 = 500_000_000;
 
 /// The graphics card, as far as a recording needs it.
 pub trait Card: Send + Sync {
@@ -294,10 +296,12 @@ fn record(
     let mut reel = place.card.reel(&source).because(CannotEncode)?;
     let asked = Instant::now();
     let first = loop {
+        let came = reel.next(TURN).because(CannotEncode)?;
+        // It may have been asked to end meanwhile. Nobody wants a file with one picture.
         if stop.load(Ordering::Relaxed) {
             return Ok(());
         }
-        if let Some(time) = reel.next(TURN).because(CannotEncode)? {
+        if let Some(time) = came {
             break time;
         }
         if asked.elapsed() >= PATIENCE {
@@ -463,7 +467,7 @@ impl Binding {
     /// The sound that belongs to the picture of this time.
     fn sound(&self, grid_ns: i64) -> Vec<Frame> {
         let slot = slot_of(&self.track.grid, grid_ns);
-        thread::sleep(self.track.wait(slot, now_ns()));
+        self.track.settle(slot, LATE);
         self.track.of(slot)
     }
 }

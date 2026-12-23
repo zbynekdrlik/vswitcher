@@ -25,6 +25,7 @@ fn the_cameras_and_moderatori_have_a_button_until_people_choose() {
         "ableset",
         "presenter",
         "moderatori-page",
+        "moderatori-ndi",
         "sp-program",
     ];
     assert_eq!(hidden(&state), ids(&others));
@@ -33,7 +34,7 @@ fn the_cameras_and_moderatori_have_a_button_until_people_choose() {
     let tiles = tiles(&state);
     let seen: Vec<_> = tiles.iter().map(|it| (it.name.as_str(), it.look)).collect();
     assert_eq!(seen, [("Bible", Look::Plain), ("Cam 2", Look::Preview)]);
-    assert_eq!(hidden(&state).len(), 12);
+    assert_eq!(hidden(&state).len(), 13);
     let with = with_button(&state, &ids(&["cam2", "cam9", "bible"]));
     let named = [("cam2", "Cam 2"), ("bible", "Bible")];
     assert_eq!(with, named.map(|(id, name)| (id.into(), name.into())));

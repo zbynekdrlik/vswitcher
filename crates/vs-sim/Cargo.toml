@@ -24,6 +24,7 @@ tracing-subscriber.workspace = true
 vs-api.workspace = true
 vs-core.workspace = true
 vs-desk.workspace = true
+vs-link.workspace = true
 vs-server.workspace = true
 
 [dev-dependencies]

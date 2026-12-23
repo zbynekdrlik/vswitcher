@@ -1,5 +1,6 @@
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -54,6 +55,15 @@ class Git(unittest.TestCase):
         self.commit("README.md", "x")
         with self.assertRaises(subprocess.CalledProcessError):
             version_check.manifest_at("nowhere", self.root)
+
+
+class Tray(unittest.TestCase):
+    def test_the_icon_in_the_bar_has_the_version_of_the_other_programs(self):
+        """It has a workspace of its own, and so a version of its own."""
+        root = version_check.ROOT
+        icon = tomllib.loads((root / "crates/vs-tray/Cargo.toml").read_text())
+        here = version_check.version((root / "Cargo.toml").read_text())
+        self.assertEqual(icon["package"]["version"], ".".join(map(str, here)))
 
 
 if __name__ == "__main__":

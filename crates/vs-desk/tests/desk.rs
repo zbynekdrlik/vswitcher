@@ -10,7 +10,7 @@ use tokio::sync::oneshot::{self, Receiver};
 use vs_api::*;
 use vs_core::{Effect, Stored};
 use vs_desk::{Desk, strih};
-use vs_server::{Request, Watch};
+use vs_link::{Request, Watch};
 
 fn desk(store: Option<PathBuf>) -> Desk {
     Desk::open(strih("test", "0.0.0"), store).unwrap()
@@ -185,6 +185,57 @@ fn settings_and_layouts_are_there_after_a_start() {
     assert_eq!(state.alerts, []);
 }
 
+/// The engine can end in the middle of a service.
+#[test]
+fn what_is_on_air_is_there_after_a_start() {
+    let folder = Folder::new("on-air");
+    let mut first = desk(Some(folder.store()));
+    for command in [
+        Command::Program(ProgramArgs {
+            source: "cam5".into(),
+            kind: TransitionKind::Cut,
+            duration_ms: None,
+        }),
+        Command::Cg(CgArgs {
+            layer: CgLayer::Presenter,
+            on: Switch::Set(true),
+            fade_ms: None,
+        }),
+    ] {
+        let (request, answer) = self::command(command);
+        first.serve(request, 0, |effect| panic!("nobody else does {effect:?}"));
+        done(answer);
+    }
+    drop(first);
+    let state = desk(Some(folder.store())).switcher().state();
+    assert_eq!(state.program, "cam5".into());
+    assert_eq!(state.cg[&CgLayer::Presenter].state, CgPhase::On);
+}
+
+#[test]
+fn settings_are_replaced_only_when_they_are_those_that_were_read() {
+    let mut desk = desk(None);
+    let read = settings(&mut desk);
+    let mut new = read.clone();
+    new.fade_ms = 700;
+    let mut replace = |read: &Settings, new: &Settings| {
+        let (reply, mut answer) = oneshot::channel();
+        let (read, new) = (Box::new(read.clone()), Box::new(new.clone()));
+        let request = Request::Replace { read, new, reply };
+        desk.serve(request, 0, |effect| panic!("nobody else does {effect:?}"));
+        (answer.try_recv().unwrap(), settings(&mut desk).fade_ms)
+    };
+    let (done, fade_ms) = replace(&read, &new);
+    assert!(matches!(done, Some(Outcome::Done(_))), "{done:?}");
+    assert_eq!(fade_ms, 700);
+    assert_eq!(replace(&read, &read), (None, 700));
+    let mut wrong = new.clone();
+    wrong.fade_ms = 99_999;
+    let (refused, fade_ms) = replace(&new, &wrong);
+    assert!(matches!(refused, Some(Outcome::Failed(_))), "{refused:?}");
+    assert_eq!(fade_ms, 700);
+}
+
 #[test]
 fn a_store_that_cannot_be_read_is_told() {
     let folder = Folder::new("unreadable");
@@ -354,6 +405,38 @@ fn settings_that_could_not_be_read_are_kept_every_time() {
     assert!(!folder.store().with_extension("unread-3").exists());
 }
 
+/// Such as after the way back to an older version. Every cut is stored, and must not take the rest with it.
+#[test]
+fn settings_that_could_be_used_only_in_part_are_kept() {
+    let folder = Folder::new("in-part");
+    let mut first = desk(Some(folder.store()));
+    rename(&mut first, "Years of work");
+    drop(first);
+    let mut stored = Stored::load(&folder.store()).unwrap().unwrap();
+    let outputs = stored.settings.ndi.as_mut().unwrap();
+    outputs[0].name = "My program".into();
+    // A source of the newer version.
+    outputs[1].show = "cam12".into();
+    stored.save(&folder.store()).unwrap();
+    let alerts = |desk: &Desk| -> Vec<_> {
+        let alerts = desk.switcher().state().alerts.into_iter();
+        alerts.map(|alert| alert.code).collect()
+    };
+
+    let mut second = desk(Some(folder.store()));
+    assert_eq!(alerts(&second), [AlertCode::SettingsIncomplete]);
+    for _ in 0..2 {
+        let (request, answer) = command(cut());
+        second.serve(request, 0, nothing);
+        done(answer);
+    }
+    drop(second);
+    let kept = Stored::load(&folder.store().with_extension("unread-1"));
+    assert_eq!(kept.unwrap().unwrap(), stored);
+    assert_eq!(stored_name(&folder), "Years of work");
+    assert!(!folder.store().with_extension("unread-2").exists());
+}
+
 #[test]
 fn settings_that_could_not_be_read_stay_until_the_new_ones_are_there() {
     let folder = Folder::new("stay");
@@ -414,4 +497,68 @@ fn the_end_of_a_fade_is_told_also_when_a_command_fails_just_then() {
     desk.step(130);
     let end = watch.changes.try_recv().expect("nobody hears of the end");
     assert_eq!(end.set["transition"]["active"], false);
+}
+
+#[test]
+fn who_asks_for_the_cameras_hears_how_their_pictures_come() {
+    let mut desk = Desk::open(strih("test-box", "9.8.7"), None).unwrap();
+    let camera = Reception {
+        camera: "cam2".into(),
+        way: Way::Ndi,
+        address: "CAM2".into(),
+        signal: Signal::Ok,
+        received: 45,
+        damaged: None,
+        lost: None,
+        shown: 40,
+        repeated: 3,
+        dropped: 2,
+        off_clock: 1,
+    };
+    desk.set_cameras(vec![camera.clone()]);
+    let (reply, answer) = oneshot::channel();
+    desk.serve(Request::Cameras { reply }, 0, nothing);
+    assert_eq!(answer.blocking_recv().unwrap(), [camera]);
+}
+
+/// Starts with a stored file that somebody has changed, and stores something. Whether the changed one is kept.
+fn is_kept(name: &str, change: impl FnOnce(&mut serde_json::Value)) -> bool {
+    let folder = Folder::new(name);
+    let mut first = desk(Some(folder.store()));
+    rename(&mut first, "Years of work");
+    drop(first);
+    let mut json = serde_json::from_slice(&fs::read(folder.store()).unwrap()).unwrap();
+    change(&mut json);
+    fs::write(folder.store(), json.to_string()).unwrap();
+    let mut second = desk(Some(folder.store()));
+    assert_eq!(second.switcher().state().alerts, []);
+    rename(&mut second, "Another");
+    drop(second);
+    assert_eq!(stored_name(&folder), "Another");
+    let kept = fs::read(folder.store().with_extension("unread-1"));
+    kept.is_ok_and(|kept| {
+        assert_eq!(kept, json.to_string().into_bytes());
+        true
+    })
+}
+
+#[test]
+fn what_only_a_newer_vswitcher_knows_is_kept() {
+    assert!(!is_kept("the-same", |_| {}));
+    // From before the outputs.
+    assert!(!is_kept("older", |json| {
+        json.as_object_mut().unwrap().remove("outputs");
+    }));
+    assert!(is_kept("newer", |json| json["settings"]["newThing"] = 7.into()));
+    assert!(is_kept("newer-name", |json| {
+        json["settings"]["names"][0]["colour"] = "red".into();
+    }));
+}
+
+/// A connector can be left out of the options for one start.
+#[test]
+fn what_an_output_showed_that_this_start_does_not_have_is_kept() {
+    assert!(is_kept("output", |json| {
+        json["outputs"]["HDMI-9"] = "multiview".into();
+    }));
 }

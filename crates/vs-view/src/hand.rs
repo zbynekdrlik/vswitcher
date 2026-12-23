@@ -34,8 +34,8 @@ pub enum Key {
 /// What the operator does with the mouse and the keyboard, made into commands.
 #[derive(Debug, Default)]
 pub struct Hand {
-    /// The field that was clicked last, and when at the earliest.
-    last: Option<(usize, Instant)>,
+    /// The field that was clicked last, what it showed, and when at the earliest.
+    last: Option<(usize, SourceId, Instant)>,
     is_choosing: bool,
 }
 
@@ -55,6 +55,11 @@ impl Hand {
         since: Instant,
         now: Instant,
     ) -> Option<Command> {
+        // Grading is no source, but the one that shading looks at is.
+        let source = match source.as_str() {
+            "grading" => &state.grading.source,
+            _ => source,
+        };
         let known = state.sources.iter().find(|s| s.id == *source)?;
         if self.is_choosing {
             if known.kind != SourceKind::Camera {
@@ -62,14 +67,16 @@ impl Hand {
             }
             return Some(self.choose(source));
         }
-        // Two clicks that waited together may have been far apart. They must not cut.
-        let is_second = self.last.take().is_some_and(|(before, at)| {
-            before == field && now.saturating_duration_since(at) <= DOUBLE_CLICK
+        // Two clicks that waited together may have been far apart. They must not cut, and neither must one on a
+        // field that shows something else by now.
+        let is_second = self.last.take().is_some_and(|(before, shown, at)| {
+            let is_same = before == field && shown == *source;
+            is_same && now.saturating_duration_since(at) <= DOUBLE_CLICK
         });
         if is_second {
             return Some(to_program(source));
         }
-        self.last = Some((field, since));
+        self.last = Some((field, source.clone(), since));
         Some(to_preview(source))
     }
 

@@ -6,24 +6,13 @@ use axum::http::StatusCode;
 use axum::middleware::from_fn;
 use axum::{Json, Router};
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use tracing::{info, warn};
 use vs_api::*;
 
-use crate::page::{self, Files};
+use crate::page;
 use crate::reply::{Answer, Body, OneLine, Place, Read, Who};
-use crate::{App, docs, origin, ws};
-
-/// What runs here and since when.
-#[derive(Serialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct Status {
-    name: &'static str,
-    version: String,
-    #[serde(rename = "box")]
-    box_name: String,
-    uptime_s: u64,
-}
+use crate::{App, docs, origin, rig, ws};
 
 #[derive(Deserialize, JsonSchema)]
 struct LayerPlace {
@@ -56,12 +45,19 @@ fn about(tag: &'static str, summary: &'static str) -> impl FnOnce(Op<'_>) -> Op<
     move |op| op.tag(tag).summary(summary)
 }
 
-pub(crate) fn routes(app: App, files: Option<Files>) -> Router {
-    let mut description = docs::description(&app.identity.version);
+pub(crate) fn routes(app: App) -> Router {
+    let mut description = docs::description(&app.about.version);
     let v1 = ApiRouter::new()
         .api_route(
             "/state",
             get_with(state, about("State", "The whole state of vswitcher")),
+        )
+        .api_route(
+            "/cameras",
+            get_with(
+                cameras,
+                about("State", "How the pictures of the cameras come"),
+            ),
         )
         .api_route(
             "/ws",
@@ -175,11 +171,12 @@ pub(crate) fn routes(app: App, files: Option<Files>) -> Router {
         );
     let api = ApiRouter::new().nest("/api/v1", v1).api_route(
         "/api/status",
-        get_with(status, about("State", "What runs here and since when")),
+        get_with(rig::status, about("State", "What runs here and how it is")),
     );
     let api = api.finish_api_with(&mut description, docs::finish);
     api.merge(docs::routes(&description))
-        .merge(page::routes(files))
+        .merge(rig::routes())
+        .merge(page::routes(app.about.page))
         .method_not_allowed_fallback(wrong_method)
         .layer(from_fn(origin::guard))
         .with_state(app)
@@ -195,13 +192,8 @@ async fn wrong_method() -> (StatusCode, Json<Failed>) {
     (StatusCode::METHOD_NOT_ALLOWED, Json(failed))
 }
 
-async fn status(Shared(app): Shared<App>) -> Json<Status> {
-    Json(Status {
-        name: "vswitcher",
-        version: app.identity.version.clone(),
-        box_name: app.identity.box_name.clone(),
-        uptime_s: app.started.elapsed().as_secs(),
-    })
+async fn cameras(Shared(app): Shared<App>) -> Read<Vec<Reception>> {
+    Read(app.link.cameras().await)
 }
 
 async fn state(Shared(app): Shared<App>) -> Read<State> {

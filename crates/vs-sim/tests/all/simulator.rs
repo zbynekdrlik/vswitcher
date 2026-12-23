@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use tokio::time::{Instant, timeout};
 use vs_api::*;
-use vs_server::Watch;
+use vs_link::Watch;
 use vs_sim::{Control, start, strih};
 
 fn done(outcome: Outcome) -> Done {
@@ -116,4 +116,19 @@ async fn an_output_over_ndi_that_is_on_goes_out() {
     };
     assert_eq!(turned(Switch::Set(true)).await, (Signal::Ok, 1, vec![]));
     assert_eq!(turned(Switch::Set(false)).await, (Signal::Off, 0, vec![]));
+}
+
+#[tokio::test]
+async fn it_has_the_seven_cameras_at_their_ports() {
+    let simulator = start(strih("test"), None).await.unwrap();
+    let cameras = simulator.link.cameras().await.unwrap();
+    let said = cameras
+        .iter()
+        .map(|it| (it.camera.as_str(), it.address.as_str()));
+    let expected = (1..=7).map(|n| (format!("cam{n}"), format!("0.0.0.0:{}", 7000 + n)));
+    let expected = expected.collect::<Vec<_>>();
+    let expected = expected
+        .iter()
+        .map(|(id, address)| (id.as_str(), address.as_str()));
+    assert!(said.eq(expected), "{cameras:?}");
 }

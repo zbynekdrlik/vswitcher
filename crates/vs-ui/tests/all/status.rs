@@ -5,7 +5,7 @@ use crate::strih::{state, switcher};
 
 /// The line with this label.
 fn line(state: &State, label: &str) -> (String, Mood) {
-    let line = whole(state).into_iter().find(|it| it.label == label);
+    let line = whole(state, None).into_iter().find(|it| it.label == label);
     let line = line.unwrap_or_else(|| panic!("no line '{label}'"));
     (line.value, line.mood)
 }
@@ -29,6 +29,23 @@ fn the_program_is_bad_when_nobody_takes_it_or_the_card_is_away() {
     switcher.set_health(health);
     let missed = line(&switcher.state(), "Vynechané snímky");
     assert_eq!(missed, is("4", Mood::Plain));
+}
+
+#[test]
+fn two_versions_at_once_are_told() {
+    let state = state();
+    let own = state.version.clone();
+    let version = |server| whole(&state, server).pop().unwrap();
+    assert_eq!(version(None).label, "Verzia");
+    for server in [None, Some(own.as_str())] {
+        assert_eq!(
+            (version(server).value, version(server).mood),
+            is(&own, Mood::Plain)
+        );
+    }
+    let other = version(Some("99.0.0"));
+    let both = format!("strih {own}, server 99.0.0");
+    assert_eq!((other.value, other.mood), is(&both, Mood::Bad));
 }
 
 #[test]
@@ -74,6 +91,34 @@ fn the_sound_and_the_disk_have_their_lines() {
     state.recorder.disk = None;
     let none = is("nahrávanie nebeží", Mood::Plain);
     assert_eq!(line(&state, "Miesto na nahrávky"), none);
+}
+
+#[test]
+fn it_says_since_when_something_is_recorded() {
+    let mut state = state();
+    let program = |state: &State| line(state, "Nahrávanie programu");
+    let cameras = |state: &State| line(state, "Nahrávanie kamier");
+    assert_eq!(program(&state), is("nenahráva sa", Mood::Plain));
+    let none = is("nenahráva sa žiadna", Mood::Plain);
+    assert_eq!(cameras(&state), none);
+
+    let since = |time: &str| Recording {
+        active: true,
+        since: Some(format!("2026-12-24T{time}:07+01:00")),
+        ..Recording::default()
+    };
+    state.recording.active = true;
+    assert_eq!(program(&state), is("začína sa", Mood::Plain));
+    state.recording = since("09:58");
+    assert_eq!(program(&state), is("od 09:58", Mood::Good));
+    let late = Recording {
+        active: true,
+        ..Recording::default()
+    };
+    let recordings = [("cam4", late), ("cam2", since("10:05"))];
+    state.camera_recordings = recordings.map(|(id, it)| (id.into(), it)).into();
+    let both = is("Cam 2 od 10:05, Cam 4 sa začína", Mood::Good);
+    assert_eq!(cameras(&state), both);
 }
 
 #[test]

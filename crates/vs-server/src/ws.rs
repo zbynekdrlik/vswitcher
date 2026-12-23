@@ -8,12 +8,12 @@ use axum::response::{IntoResponse, Response};
 use serde_json::Value;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::time::{Instant, interval, sleep_until, timeout};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 use vs_api::{Change, ClientMessage, ErrorCode, Failed, Outcome, ServerMessage};
 
-use crate::link::Watch;
 use crate::reply::{Answer, OneLine, Who};
 use crate::{App, http};
+use vs_link::Watch;
 
 const ALIVE: Duration = Duration::from_secs(1);
 /// A client answers a ping by itself. One that has not been heard for so long, or takes nothing, is behind a
@@ -37,10 +37,7 @@ pub(crate) async fn upgrade(
     socket
         .max_message_size(LARGEST)
         .on_upgrade(move |socket| async move {
-            info!(client = %who, "connected");
-            let mut session = Session { app, who, socket };
-            let end = session.run().await;
-            info!(client = %session.who, "disconnected: {end}");
+            Session { app, who, socket }.run().await;
         })
 }
 
@@ -54,15 +51,21 @@ struct Session {
 type End = &'static str;
 
 impl Session {
-    async fn run(&mut self) -> End {
-        match self.talk().await {
+    async fn run(mut self) {
+        let watch = match self.start().await {
+            Ok(watch) => watch,
+            // Everybody comes back twice a second, and vswitcher may be off for days.
+            Err(end) => return debug!(client = %self.who, "not connected: {end}"),
+        };
+        info!(client = %self.who, "connected");
+        let end = match self.talk(watch).await {
             Ok(()) => "closed by the client",
             Err(end) => end,
-        }
+        };
+        info!(client = %self.who, "disconnected: {end}");
     }
 
-    async fn talk(&mut self) -> Result<(), End> {
-        let mut watch = self.start().await?;
+    async fn talk(&mut self, mut watch: Watch) -> Result<(), End> {
         let mut alive = interval(ALIVE);
         let mut heard = Instant::now();
         loop {

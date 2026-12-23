@@ -12,6 +12,7 @@ mod card;
 pub mod chromium;
 mod page;
 mod pages;
+pub mod server;
 #[cfg(any(feature = "chromium", test))]
 mod stuck;
 #[cfg(any(feature = "chromium", test))]
