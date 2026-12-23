@@ -825,6 +825,40 @@ fn the_bars_stand_beside_their_scale() {
     }
 }
 
+/// Rows and columns of the letters and the lines at a hundredth of 20 pixels.
+#[test]
+fn the_meter_can_be_read() {
+    let with = plate(Meter::Level(LEVEL));
+    let is_light = |[r, g, b, _]: [u8; 4]| [r, g, b] == [0xea, 0xea, 0xf0];
+    let is_muted = |[r, g, b, _]: [u8; 4]| [r, g, b] == [0xa6, 0xa6, 0xbf];
+    let is_dark = |p: [u8; 4]| p == [0x07, 0x07, 0x0c, 255];
+    let foot = with.height - 6 - 23 - 35;
+    let high = |[_, top, _, bottom]: [u32; 4]| bottom + 1 - top;
+    let number = high(ink(&with, foot..foot + 35, is_light));
+    let unit = high(ink(&with, foot + 35..with.height, is_muted));
+    let scale = high(ink(&with, 0..26, is_muted));
+    let lost = high(ink(&plate(Meter::Lost), foot..foot + 32, is_dark));
+    assert_eq!([number, unit, scale, lost], [22, 13, 12, 16]);
+    // The highest value of the last moments is a line of two rows. The bars are under half of a number.
+    let silent = ChannelLevel {
+        peak_db: -60.0,
+        held_db: 0.0,
+    };
+    let held = plate(Meter::Level(Level {
+        channels: [silent; 2],
+        ..LEVEL
+    }));
+    let is_lit = |[r, g, b, _]: [u8; 4]| [r, g, b] == RED[..3] || [r, g, b] == GREEN[..3];
+    let [_, top, _, bottom] = ink(&held, 0..foot, is_lit);
+    assert_eq!([top, bottom], [16, 17]);
+    // At the lowest value there is none.
+    let lowest = plate(Meter::Level(Level {
+        channels: [channel(-60.0); 2],
+        ..LEVEL
+    }));
+    assert_eq!(ink(&lowest, 0..foot, is_lit)[0], u32::MAX);
+}
+
 #[test]
 fn the_loudness_stands_under_the_bars() {
     let with = |lufs| plate(Meter::Level(Level { lufs, ..LEVEL }));

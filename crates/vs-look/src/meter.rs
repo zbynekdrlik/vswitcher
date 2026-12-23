@@ -17,6 +17,8 @@ const GAP: f32 = 0.18;
 const HELD: f32 = 0.12;
 /// The sizes of the letters: of the scale, of the loudness and of its unit.
 const SCALE: f32 = 0.85;
+/// Half of the height of a line of the scale.
+const HALF: f32 = 0.5;
 const NUMBER: f32 = 1.45;
 const UNIT: f32 = 0.95;
 const WARNED: f32 = 1.2;
@@ -139,9 +141,9 @@ impl Meter {
         };
 
         // Half of the highest number of the scale stands above the bars, and half of the lowest one under them.
-        let letters = pixels(SCALE * LINE * unit);
-        let top = padding + letters / 2;
-        let long = (foot.y - letters / 2 - padding).saturating_sub(top).max(1);
+        let half = pixels(HALF * unit);
+        let top = padding + half;
+        let long = (foot.y - half - padding).saturating_sub(top).max(1);
         let [bar, gap] = [BAR, GAP].map(|length| pixels(length * unit));
         for (n, channel) in (0..).zip(channels) {
             let rect = Rect {
@@ -156,8 +158,8 @@ impl Meter {
         let right = (whole.width - padding - 2 * bar - 2 * gap) as f32;
         for db in (0..=60).step_by(10) {
             let row = Rect {
-                y: top + long * db / 60 - letters / 2,
-                height: letters,
+                y: top + long * db / 60 - half,
+                height: 2 * half,
                 ..whole
             };
             let text = db.to_string();
@@ -174,10 +176,7 @@ fn bar_of(canvas: &mut Canvas, rect: Rect, thickness: u32, channel: Option<Chann
         Some(ChannelLevel { peak_db, held_db }) => {
             let row = held_db / ChannelLevel::BOTTOM_DB * f64::from(rect.height);
             // As a whole number it is never above the bar.
-            (
-                peak_db,
-                (held_db > ChannelLevel::BOTTOM_DB).then_some(row as u32),
-            )
+            (peak_db, Some(row as u32))
         }
     };
     canvas.fill_with(rect, |_, y| {
