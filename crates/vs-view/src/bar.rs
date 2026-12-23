@@ -145,9 +145,10 @@ impl Bar {
             let Some(cg) = state.cg.get(&layer) else {
                 continue;
             };
-            let look = match cg.state {
-                CgPhase::On | CgPhase::FadingIn => Look::On,
-                _ => Look::Plain,
+            let look = if cg.state.is_on() {
+                Look::On
+            } else {
+                Look::Plain
             };
             let note = vs_words::cg(cg.state);
             // As wide for every note, so that nothing moves under the mouse.
@@ -443,9 +444,7 @@ fn seconds(ms: u32) -> String {
     format!("{} s", text.replace('.', ","))
 }
 
-/// `00:42:10`
 fn elapsed(since: Timestamp, now: Timestamp) -> String {
-    let seconds = now.duration_since(since).as_secs().max(0);
-    let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
-    format!("{hours:02}:{minutes:02}:{:02}", seconds % 60)
+    let seconds = now.duration_since(since).as_secs();
+    vs_words::clock(seconds.try_into().unwrap_or_default())
 }

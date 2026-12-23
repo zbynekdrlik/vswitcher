@@ -15,11 +15,9 @@ fn the_cameras_and_moderatori_have_a_button_until_people_choose() {
     let mut usual = ids(&cameras);
     usual.push("moderatori".into());
     assert_eq!(shown(&state), usual);
-    let hidden_ids = |state: &State| {
-        hidden(state)
-            .into_iter()
-            .map(|it| it.id)
-            .collect::<Vec<_>>()
+    let hidden = |state: &State| {
+        let hidden = without_button(state, &shown(state)).into_iter();
+        hidden.map(|(id, _)| id).collect::<Vec<_>>()
     };
     let others = [
         "bible",
@@ -29,13 +27,20 @@ fn the_cameras_and_moderatori_have_a_button_until_people_choose() {
         "moderatori-page",
         "sp-program",
     ];
-    assert_eq!(hidden_ids(&state), ids(&others));
+    assert_eq!(hidden(&state), ids(&others));
 
     state.buttons = ids(&["bible", "cam2"]);
     let tiles = tiles(&state);
     let seen: Vec<_> = tiles.iter().map(|it| (it.name.as_str(), it.look)).collect();
     assert_eq!(seen, [("Bible", Look::Plain), ("Cam 2", Look::Preview)]);
-    assert_eq!(hidden_ids(&state).len(), 12);
+    assert_eq!(hidden(&state).len(), 12);
+    let with = with_button(&state, &ids(&["cam2", "cam9", "bible"]));
+    let named = [("cam2", "Cam 2"), ("bible", "Bible")];
+    assert_eq!(with, named.map(|(id, name)| (id.into(), name.into())));
+    assert_eq!(
+        without_button(&state, &[])[0],
+        ("cam1".into(), "Cam 1".into())
+    );
 }
 
 #[test]
@@ -149,12 +154,4 @@ fn only_cameras_can_be_chosen_for_moderatori_shading_and_a_recording() {
     ];
     state.camera_recordings = recordings.into();
     assert_eq!(names(&recorded(&state)), ["Cam 2"]);
-}
-
-#[test]
-fn the_time_of_a_recording_is_read_as_on_a_clock() {
-    assert_eq!(clock(0), "00:00:00");
-    assert_eq!(clock(59), "00:00:59");
-    assert_eq!(clock(42 * 60 + 10), "00:42:10");
-    assert_eq!(clock(3600 * 11 + 60), "11:01:00");
 }

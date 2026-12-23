@@ -2,7 +2,7 @@ use leptos::prelude::*;
 use vs_api::{Area, FalseColor, Field, Layout, SourceId, ViewId};
 
 use super::parts::{Options, Select};
-use crate::layouts::{MOST, divide, place, with_area, with_field};
+use crate::layouts::{MOST, after_divide, divide, place, with_area, with_field};
 use crate::remote::Remote;
 
 /// The colours of false colour that can be chosen.
@@ -31,17 +31,18 @@ pub fn Layouts() -> impl IntoView {
             </button>
         }
     });
-    let all = remote.show(|state| state.views.clone());
-    let layout = Memo::new(move |_| all.get()?.get(&view.get()).cloned());
+    let layout = Memo::new(move |_| remote.layout(view.get()));
     let change = Callback::new(move |new: Layout| remote.set_layout(view.get_untracked(), new));
     view! {
         <a class="row" href="#nastavenia"><span>"← Nastavenia"</span></a>
         <div class="tabs">{tabs.collect_view()}</div>
         <Sketch layout picked/>
-        {move || match picked.get() {
-            Some(place) => view! { <Edit layout place change/> }.into_any(),
-            None => view! { <p class="hint">"Ťukni na pole, ktoré chceš zmeniť."</p> }.into_any(),
-        }}
+        <Show
+            when=move || picked.get().is_some()
+            fallback=|| view! { <p class="hint">"Ťukni na pole, ktoré chceš zmeniť."</p> }
+        >
+            <Edit layout picked change/>
+        </Show>
     }
 }
 
@@ -99,17 +100,28 @@ fn Sketch(layout: Memo<Option<Layout>>, picked: RwSignal<Option<(usize, usize)>>
 #[component]
 fn Edit(
     layout: Memo<Option<Layout>>,
-    place: (usize, usize),
+    picked: RwSignal<Option<(usize, usize)>>,
     change: Callback<Layout>,
 ) -> impl IntoView {
     let remote = expect_context::<Remote>();
     let options = remote.show(vs_words::pictures);
     let options = Signal::derive(move || options.get().unwrap_or_default());
-    let area = Memo::new(move |_| layout.with(|it| it.as_ref()?.areas.get(place.0).cloned()));
-    let field = Memo::new(move |_| area.with(|it| it.as_ref()?.fields.get(place.1).cloned()));
+    let area = Memo::new(move |_| {
+        let (n, _) = picked.get()?;
+        layout.with(|it| it.as_ref()?.areas.get(n).cloned())
+    });
+    let field = Memo::new(move |_| {
+        let (_, m) = picked.get()?;
+        area.with(|it| it.as_ref()?.fields.get(m).cloned())
+    });
     let with = move |new: &dyn Fn(Field) -> Field| {
-        if let (Some(layout), Some(field)) = (layout.get_untracked(), field.get_untracked()) {
-            change.run(with_field(&layout, place.0, place.1, new(field)));
+        let all = (
+            layout.get_untracked(),
+            field.get_untracked(),
+            picked.get_untracked(),
+        );
+        if let (Some(layout), Some(field), Some((n, m))) = all {
+            change.run(with_field(&layout, n, m, new(field)));
         }
     };
     let choose = move |source: Option<SourceId>| {
@@ -133,8 +145,14 @@ fn Edit(
         }
     });
     let split = move |cols: u32, rows: u32| {
-        if let (Some(layout), Some(area)) = (layout.get_untracked(), area.get_untracked()) {
-            change.run(with_area(&layout, place.0, divide(&area, cols, rows)));
+        let all = (
+            layout.get_untracked(),
+            area.get_untracked(),
+            picked.get_untracked(),
+        );
+        if let (Some(layout), Some(area), Some((n, m))) = all {
+            change.run(with_area(&layout, n, divide(&area, cols, rows)));
+            picked.set(after_divide(&area, m, cols, rows).map(|m| (n, m)));
         }
     };
     let sides =

@@ -68,3 +68,61 @@ test('a field of a view shows something else, in false colour, and its area is d
   expect((await area(2)).fields).toHaveLength(6);
   await expect(page.locator('.area').nth(2).getByRole('button')).toHaveCount(6);
 });
+
+test('after an area is divided the same field is picked', async ({ page, vswitcher, press }) => {
+  await page.goto(`${vswitcher.address}/#rozlozenie`);
+  await press(page.getByRole('button', { name: 'Obraz pre shading' }));
+  const area = page.locator('.area').nth(2);
+  await press(area.getByRole('button').nth(3));
+  const what = page.getByLabel('V poli je');
+  await expect(what).toHaveValue('program');
+  await press(page.getByRole('button', { name: 'Stĺpce v tejto časti: viac' }));
+  await expect(area.getByRole('button')).toHaveCount(6);
+  await expect(what).toHaveValue('program');
+  await press(page.getByRole('button', { name: 'Riadky v tejto časti: menej' }));
+  await expect(area.getByRole('button')).toHaveCount(3);
+  // The field is not there any more.
+  await expect(what).toHaveCount(0);
+});
+
+test('an output that somebody else has added meanwhile stays', async ({ page, vswitcher, press }) => {
+  await press(page.getByRole('link', { name: 'Nastavenia' }));
+  await press(page.getByText('Výstupy cez NDI'));
+  const name = page.getByLabel('Meno v sieti').first();
+  await expect(name).toBeVisible();
+  const settings = await vswitcher.settings();
+  settings.ndi.push({ id: 'output-1', name: 'Projektor', show: 'program', on: true });
+  await vswitcher.setSettings(settings);
+  await name.fill('Zmenené');
+  await press(page.getByRole('button', { name: 'Uložiť' }));
+  await expect(page.getByRole('status')).toHaveText('Uložené');
+  const { ndi } = await vswitcher.state();
+  expect(ndi['output-1']).toMatchObject({ name: 'Projektor', on: true });
+  expect(Object.values(ndi).map((output) => (output as { name: string }).name)).toContain('Zmenené');
+});
+
+test('settings that did not come are asked for again', async ({ page, press }) => {
+  let isLost = true;
+  await page.route('**/api/v1/settings', (route) =>
+    isLost ? route.fulfill({ status: 200, body: 'half of an ans' }) : route.continue(),
+  );
+  await press(page.getByRole('link', { name: 'Nastavenia' }));
+  await expect(page.getByText('Čakám na nastavenia')).toBeVisible();
+  isLost = false;
+  await expect(page.getByText('Názvy zdrojov')).toBeVisible();
+});
+
+test('nothing is written into settings that are being saved', async ({ page, press }) => {
+  await press(page.getByRole('link', { name: 'Nastavenia' }));
+  await press(page.getByText('Názvy zdrojov'));
+  await page.getByLabel('cam1', { exact: true }).fill('Prvá');
+  await page.route('**/api/v1/settings', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    await route.continue();
+  });
+  await press(page.getByRole('button', { name: 'Uložiť' }));
+  await expect(page.getByLabel('cam2', { exact: true })).toBeDisabled();
+  await expect(page.getByRole('status')).toHaveText('Uložené');
+  await press(page.getByText('Názvy zdrojov'));
+  await expect(page.getByLabel('cam2', { exact: true })).toBeEnabled();
+});

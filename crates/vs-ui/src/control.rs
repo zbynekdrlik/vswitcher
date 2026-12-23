@@ -25,6 +25,17 @@ impl Look {
     }
 }
 
+impl Look {
+    /// For who does not see the colour.
+    pub fn words(self) -> Option<&'static str> {
+        match self {
+            Self::Program => Some("v programe"),
+            Self::Preview => Some("v náhľade"),
+            Self::Plain | Self::On => None,
+        }
+    }
+}
+
 /// The button of a source.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tile {
@@ -55,11 +66,22 @@ pub fn shown(state: &State) -> Vec<SourceId> {
     usual.map(|s| s.id.clone()).collect()
 }
 
-/// The sources without a button.
-pub fn hidden(state: &State) -> Vec<Tile> {
-    let shown = shown(state);
+/// Sources with the names that people see.
+pub type Names = Vec<(SourceId, String)>;
+
+/// The names of these sources, in this order.
+pub fn with_button(state: &State, shown: &[SourceId]) -> Names {
+    let named = |id: &SourceId| {
+        let source = state.sources.iter().find(|s| s.id == *id)?;
+        Some((id.clone(), source.name.clone()))
+    };
+    shown.iter().filter_map(named).collect()
+}
+
+/// The names of all other sources.
+pub fn without_button(state: &State, shown: &[SourceId]) -> Names {
     let hidden = state.sources.iter().filter(|s| !shown.contains(&s.id));
-    hidden.map(|source| tile(state, source)).collect()
+    hidden.map(|s| (s.id.clone(), s.name.clone())).collect()
 }
 
 fn tile(state: &State, source: &Source) -> Tile {
@@ -75,16 +97,7 @@ fn tile(state: &State, source: &Source) -> Tile {
         id: source.id.clone(),
         name: source.name.clone(),
         look,
-        trouble: trouble(source),
-    }
-}
-
-/// A camera that was left at home is no trouble, and neither is a page that is not used.
-pub fn trouble(source: &Source) -> Option<&'static str> {
-    match source.signal {
-        Signal::Ok => None,
-        Signal::Late => Some("mešká"),
-        Signal::Lost | Signal::Off | Signal::Unknown => Some("bez obrazu"),
+        trouble: vs_words::trouble(source.signal),
     }
 }
 
@@ -133,7 +146,7 @@ pub fn cg(state: &State) -> Vec<CgButton> {
             layer,
             name,
             note: vs_words::cg(phase),
-            is_on: matches!(phase, CgPhase::On | CgPhase::FadingIn),
+            is_on: phase.is_on(),
         })
     };
     names.into_iter().filter_map(button).collect()
@@ -182,10 +195,4 @@ pub fn recorded(state: &State) -> Vec<Choice> {
     cameras(state, |id| {
         state.camera_recordings.get(id).is_some_and(|r| r.active)
     })
-}
-
-/// How long something goes on, as `00:42:10`.
-pub fn clock(seconds: u64) -> String {
-    let (minutes, seconds) = (seconds / 60, seconds % 60);
-    format!("{:02}:{:02}:{seconds:02}", minutes / 60, minutes % 60)
 }

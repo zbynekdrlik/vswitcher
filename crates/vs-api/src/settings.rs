@@ -14,6 +14,9 @@ pub const SOUND_DELAY_MS: RangeInclusive<i32> = -500..=1000;
 /// How large Chromium can draw a page, in percent.
 pub const PAGE_ZOOM: RangeInclusive<u32> = 25..=500;
 
+/// How many letters a name of a source or of an output over NDI can have.
+pub const LONGEST_NAME: usize = 64;
+
 /// What stays the same between two starts of vswitcher.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

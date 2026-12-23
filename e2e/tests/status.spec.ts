@@ -34,3 +34,14 @@ test('a screen at the strih shows something else', async ({ page, vswitcher, pre
   await screen.selectOption('Multiview');
   await expect.poll(async () => (await vswitcher.state()).outputs['HDMI-1'].show).toBe('multiview');
 });
+
+test('a choice always shows what is true', async ({ page, vswitcher, press }) => {
+  await press(page.getByRole('link', { name: 'Stav', exact: true }));
+  const screen = page.getByLabel('HDMI-1');
+  for (const show of ['Multiview', 'Program']) {
+    await screen.selectOption(show);
+    await expect.poll(async () => (await vswitcher.state()).outputs['HDMI-1'].show).toBe(show.toLowerCase());
+  }
+  await vswitcher.command('outputs/HDMI-1', { show: 'multiview' });
+  await expect(screen).toHaveValue('multiview');
+});

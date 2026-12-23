@@ -72,7 +72,12 @@ impl Switcher {
                 Err(e) => left_out.push(e),
             }
         }
-        if let Some(buttons) = buttons {
+        if let Some(mut buttons) = buttons {
+            // The others keep their order.
+            buttons.retain(|id| {
+                let found = self.find(id).map(drop);
+                found.map_err(|e| left_out.push(e)).is_ok()
+            });
             match self.check_buttons(&buttons) {
                 Ok(()) => self.buttons = buttons,
                 Err(e) => left_out.push(e),

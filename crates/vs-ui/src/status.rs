@@ -2,8 +2,6 @@
 
 use vs_api::*;
 
-use crate::control::trouble;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mood {
     Good,
@@ -86,7 +84,7 @@ fn cameras(state: &State) -> Line {
             .filter(|s| s.kind == SourceKind::Camera)
     };
     let names: Vec<&str> = cameras()
-        .filter(|s| trouble(s).is_some())
+        .filter(|s| vs_words::trouble(s.signal).is_some())
         .map(|s| s.name.as_str())
         .collect();
     let all = cameras().count();

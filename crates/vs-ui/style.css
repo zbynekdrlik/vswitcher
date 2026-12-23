@@ -4,7 +4,7 @@
 :root {
     color-scheme: dark;
     --bg: #07070c; --page: #0b0b12; --bar: #11111b; --panel: #1a1a28; --hi: #20203a; --line: #2a2a44;
-    --accent: #4ecdc4; --text: #eaeaf0; --muted: #a6a6bf; --pgm: #ff3b30; --pvw: #36d67a; --warn: #f5a623;
+    --accent: #4ecdc4; --text: #eaeaf0; --muted: #a6a6bf; --pgm: #ff3b30; --pgm-deep: #d8281e; --pvw: #36d67a; --warn: #f5a623;
 }
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
@@ -21,6 +21,7 @@ button:disabled { opacity: 0.4; cursor: default; filter: none; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 a { color: var(--accent); }
 ul { list-style: none; padding: 0; }
+fieldset { border: 0; padding: 0; min-width: 0; }
 h2 { font-size: 15px; font-weight: 600; color: var(--muted); margin: 24px 0 4px; }
 small { display: block; font-size: 12px; }
 
@@ -39,12 +40,13 @@ nav a[aria-current] { color: var(--text); border-color: var(--accent); }
 .away main { opacity: 0.45; }
 
 .alerts li { background: #3a2a10; color: var(--warn); border-radius: 8px; padding: 10px 12px; margin-bottom: 6px; }
+/* Over the menu, where no command is, and nothing under it stops working. */
 .notice {
-    position: fixed; z-index: 1; left: 12px; right: 12px; bottom: calc(16px + env(safe-area-inset-bottom));
+    position: fixed; z-index: 1; left: 12px; right: 12px; top: calc(6px + env(safe-area-inset-top)); pointer-events: none;
     max-width: 480px; margin: auto; padding: 12px 16px; border-radius: 10px;
     background: var(--text); color: var(--bg); text-align: center;
 }
-.notice:empty { display: none; }
+.notice:empty { opacity: 0; }
 
 .onair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px; }
 .onair p {
@@ -61,8 +63,8 @@ nav a[aria-current] { color: var(--text); border-color: var(--accent); }
 .tile { min-height: 64px; padding: 2px; font-size: 16px; overflow-wrap: anywhere; }
 .tile small, .big small { color: var(--warn); }
 .tile.preview { background: var(--pvw); color: var(--bg); }
-.tile.program { background: var(--pgm); color: #fff; }
-.tile.preview small { color: var(--bg); }
+.tile.program { background: var(--pgm-deep); color: #fff; }
+.tile.preview small, .tile.on small { color: var(--bg); }
 .tile.program small { color: #fff; }
 .on { background: var(--accent); color: var(--bg); }
 
@@ -70,7 +72,7 @@ nav a[aria-current] { color: var(--text); border-color: var(--accent); }
 .big { min-height: 64px; font-size: 18px; }
 .big small { color: var(--muted); }
 .big.on small { color: var(--bg); }
-.take { background: var(--pgm); color: #fff; }
+.take { background: var(--pgm-deep); color: #fff; }
 
 .row, .lines li, .settings label, .edit label {
     display: flex; justify-content: space-between; align-items: center; gap: 12px;
