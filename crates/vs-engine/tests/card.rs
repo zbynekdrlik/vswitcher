@@ -117,8 +117,10 @@ fn a_page_lies_over_the_camera_and_never_the_one_from_before() {
         }
     });
 
+    // Gives how many pictures were different before that.
     let mut until = |what: &str, wanted: [[u8; 3]; 3]| {
         let end = Instant::now() + LONG;
+        let mut others = 0;
         loop {
             let frame = viewer.poll(LONG).unwrap().expect("no program");
             let row = (HEIGHT / 2 * WIDTH) as usize;
@@ -139,8 +141,9 @@ fn a_page_lies_over_the_camera_and_never_the_one_from_before() {
                 .zip(wanted.as_flattened())
                 .all(near)
             {
-                return;
+                return others;
             }
+            others += 1;
             assert!(Instant::now() < end, "never {what}, the last was {seen:?}");
         }
     };
@@ -173,7 +176,8 @@ fn a_page_lies_over_the_camera_and_never_the_one_from_before() {
     until("the camera alone again", [CAMERA; 3]);
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(1) {
-        until("nothing of the page from before", [CAMERA; 3]);
+        let others = until("nothing of the page from before", [CAMERA; 3]);
+        assert_eq!(others, 0, "the page from before came back");
     }
     assert_eq!(signal(), Signal::Off);
     show(Page::Painted(THERE, PAINT_BLUE));

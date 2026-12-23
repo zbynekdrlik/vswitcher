@@ -17,11 +17,15 @@ use anyhow::{Context, anyhow, ensure};
 use cef::args::Args;
 use cef::*;
 use sd_notify::NotifyState;
+use signal_hook::consts::{SIGINT, SIGTERM};
+use signal_hook::iterator::Signals;
+use signal_hook::low_level::emulate_default_handler;
 use tracing::{info, warn};
 use vs_api::{SourceId, State};
 use vs_client::{News, Remote};
 use vs_grid::{Grid, Ticks};
 
+use crate::stuck::Stuck;
 use crate::trial::Trial;
 use crate::{Order, Pages, Shot, Tab, Wall};
 
@@ -74,8 +78,7 @@ struct Shared {
     pages: Mutex<Pages>,
     browsers: Mutex<BTreeMap<Tab, Browser>>,
     wall: Mutex<Box<dyn Wall>>,
-    /// The pages whose pictures cannot be passed on, and since when.
-    stuck: Mutex<BTreeMap<SourceId, Instant>>,
+    stuck: Mutex<Stuck>,
     /// The state of vswitcher that was not looked at yet.
     news: Mutex<Option<Arc<State>>>,
     /// Why the program has to end.
@@ -113,9 +116,7 @@ pub fn run(setup: &Setup, wall: impl Wall) -> anyhow::Result<Infallible> {
     let card = if setup.on_processor {
         None
     } else if trial.failed_last_time() {
-        warn!(
-            "the card gave no pictures the last time, so until the next start the processor draws"
-        );
+        warn!("the card was of no use the last time, so until the next start the processor draws");
         None
     } else {
         Some(trial)
@@ -147,6 +148,11 @@ pub fn run(setup: &Setup, wall: impl Wall) -> anyhow::Result<Infallible> {
     thread::Builder::new()
         .name("clock".into())
         .spawn(move || clock.keep_time())?;
+    let stop = Arc::clone(&shared);
+    let signals = Signals::new([SIGINT, SIGTERM])?;
+    thread::Builder::new()
+        .name("stop".into())
+        .spawn(move || stop.wait_for_the_end(signals))?;
     let _ = sd_notify::notify(&[NotifyState::Ready]);
     run_message_loop();
     let why = held(&shared.trouble).take();
@@ -172,7 +178,7 @@ fn start_chromium(setup: &Setup, on_card: bool) -> anyhow::Result<()> {
         // Its own sandbox needs a program with the rights of root, and Ubuntu forbids the other way. The
         // pages are our own.
         no_sandbox: 1,
-        // The end of the program is the end of the pages.
+        // The end of the program is the end of the pages: `wait_for_the_end`.
         disable_signal_handlers: 1,
         log_severity: LogSeverity::ERROR,
         log_file: text(setup.store.join("chromium.log"))?,
@@ -214,13 +220,23 @@ impl Shared {
         }
     }
 
+    /// The program ends as if nobody listened, only without a doubt about the card.
+    fn wait_for_the_end(&self, mut signals: Signals) {
+        for signal in signals.forever() {
+            if let Some(card) = &self.card {
+                card.stopped();
+            }
+            let _ = emulate_default_handler(signal);
+        }
+    }
+
     fn step(self: &Arc<Self>) {
         self.busy.store(false, Ordering::Relaxed);
         let _ = sd_notify::notify(&[NotifyState::Watchdog]);
         let slot = self.slots.fetch_add(1, Ordering::Relaxed);
         for order in self.orders() {
             match order {
-                Order::Open { tab, address, zoom } => self.open(tab, &address, zoom),
+                Order::Open { tab, address, zoom } => self.open_new(tab, address, zoom),
                 Order::DrawAgain(tab) => {
                     if let Some(host) = self.host(tab) {
                         host.invalidate(PaintElementType::VIEW);
@@ -255,18 +271,32 @@ impl Shared {
         if let Some(state) = news {
             pages.follow(&state);
             held(&self.wall).keep_only(&|source| pages.is_wanted(source));
-            held(&self.stuck).retain(|source, _| pages.is_wanted(source));
         }
         let are_too_silent = pages.are_too_silent();
         let orders = pages.step(Instant::now());
         drop(pages);
         if are_too_silent {
+            self.card_failed();
             self.end(anyhow!("Chromium draws nothing any more"));
         }
         orders
     }
 
+    /// Opens a page as it is now, and not as it was when its server was asked the last time. A header for that
+    /// would do harm: with it Chromium first asks every other server from which the page takes something, and
+    /// many say no.
+    fn open_new(self: &Arc<Self>, tab: Tab, address: String, zoom: u32) {
+        let mut then = handlers::Emptied::new(Arc::clone(self), tab, address, zoom);
+        match request_context_get_global_context() {
+            Some(context) => context.clear_http_cache(Some(&mut then)),
+            None => self.end(anyhow!("Chromium has no place for what it loads")),
+        }
+    }
+
     fn open(self: &Arc<Self>, tab: Tab, address: &str, zoom: u32) {
+        if !held(&self.pages).has(tab) {
+            return;
+        }
         if let Some(card) = &self.card {
             card.begin();
         }
@@ -308,9 +338,6 @@ impl Shared {
     }
 
     fn show(&self, tab: Tab, picture: &Shot) {
-        if let Some(card) = &self.card {
-            card.pass();
-        }
         let Some((source, address)) = held(&self.pages).drawn(tab, Instant::now()) else {
             return;
         };
@@ -322,7 +349,10 @@ impl Shared {
         let shown = held(&self.wall).show(&source, &address, picture, grid_ns);
         match shown {
             Ok(()) => {
-                held(&self.stuck).remove(&source);
+                held(&self.stuck).works(&source);
+                if let Some(card) = &self.card {
+                    card.works(Instant::now());
+                }
             }
             Err(why) => self.not_shown(source, why),
         }
@@ -330,18 +360,20 @@ impl Shared {
 
     /// The card may be too busy for one picture, and the next one is there soon.
     fn not_shown(&self, source: SourceId, why: anyhow::Error) {
-        let now = Instant::now();
-        let mut stuck = held(&self.stuck);
-        let since = *stuck.entry(source.clone()).or_insert_with(|| {
-            warn!("{source}: a picture cannot be passed on: {why:#}");
-            now
-        });
-        drop(stuck);
-        if now - since >= STUCK {
-            if let Some(card) = &self.card {
-                card.fail();
+        let time = held(&self.stuck).fails(&source, Instant::now());
+        match time {
+            None => warn!("{source}: a picture cannot be passed on: {why:#}"),
+            Some(time) if time >= STUCK => {
+                self.card_failed();
+                self.end(why.context(format!("no picture of {source} can be passed on")));
             }
-            self.end(why.context(format!("no picture of {source} can be passed on")));
+            Some(_) => {}
+        }
+    }
+
+    fn card_failed(&self) {
+        if let Some(card) = &self.card {
+            card.fail();
         }
     }
 

@@ -64,7 +64,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - `cg.*.state` is `off`, `fading-in`, `on` or `fading-out`.
 - CG is made of the sources `presenter` and `sp-program`, which have a signal like any other. It lies over the program, but never over `moderatori`, which has a layer of its own: `moderatori.over`, a page or an NDI source.
 - `kind` is `camera`, `composition` (Moderatori), `page` or `ndi`. A page and an NDI source have an `address`; one without it is not used.
-- `signal` is `ok`, `late`, `lost`, or `off` for a source of which nothing has come yet: since the start, since it has another address, or since the graphics card was opened again. A page or an NDI source that has an address and is `off` raises the alert `source_lost` too; a camera does not, because it may be left at home.
+- `signal` is `ok`, `late`, `lost`, or `off` for a source of which nothing has come yet: since the start, and of a page or an NDI source also since it has another address or the graphics card was opened again. A page or an NDI source that has an address and is `off` raises the alert `source_lost` too; a camera does not, because it may be left at home.
 - `views` are the layouts of the pictures put together from fields: `multiview`, `crew` (for the cameramen) and `shading`. A field shows a source, or `program`, `preview`, `grading`, `cg`.
 - `outputs` are the screens connected to the strih outside of its desktop, by the names of their connectors. Each shows `program` or `multiview`.
 

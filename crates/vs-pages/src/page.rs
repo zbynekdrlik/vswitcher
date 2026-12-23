@@ -144,6 +144,13 @@ impl Page {
         }
     }
 
+    /// The page sends the browser to another one, whose server has not answered yet.
+    pub(crate) fn leaves(&mut self, tab: Tab) {
+        if let Some(next) = self.next.as_mut().filter(|it| it.tab == tab) {
+            next.loaded = None;
+        }
+    }
+
     pub(crate) fn loaded(&mut self, tab: Tab, now: Instant) {
         if let Some(next) = self.next.as_mut().filter(|it| it.tab == tab && it.answered) {
             next.loaded = Some(now);
@@ -487,10 +494,17 @@ mod tests {
         let mut t = Test::with_a_page();
         t.want("http://a/", 1);
         t.opens();
+        // Nothing of the page that is shown.
+        t.page.leaves(Tab(1));
+        t.page.leaves(Tab(2));
         t.loads(Tab(2));
         t.wait(Duration::from_millis(400));
+        t.page.leaves(Tab(2));
+        // Its server takes its time.
+        t.wait(Duration::from_millis(1500));
+        assert_eq!(t.step(), None);
         t.page.answered(Tab(2), 200, t.now);
-        t.wait(Duration::from_secs(3));
+        t.wait(Duration::from_millis(1500));
         t.page.loaded(Tab(2), t.now);
         t.wait(SETTLED);
         assert_eq!(t.step(), Some(Order::DrawAgain(Tab(2))));

@@ -1,0 +1,53 @@
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+use vs_api::SourceId;
+
+/// A page gives several pictures every second. After a longer time its trouble is a new one.
+const ANOTHER: Duration = Duration::from_secs(1);
+
+/// The pages whose pictures cannot be passed on, with the first and the last time in a row.
+#[derive(Default)]
+pub(crate) struct Stuck(BTreeMap<SourceId, (Instant, Instant)>);
+
+impl Stuck {
+    /// A picture was passed on.
+    pub(crate) fn works(&mut self, source: &SourceId) {
+        self.0.remove(source);
+    }
+
+    /// A picture was not passed on. Gives for how long that is so, and nothing for the first one.
+    pub(crate) fn fails(&mut self, source: &SourceId, now: Instant) -> Option<Duration> {
+        let row = self.0.get_mut(source);
+        let Some((first, last)) = row.filter(|(_, last)| now - *last < ANOTHER) else {
+            self.0.insert(source.clone(), (now, now));
+            return None;
+        };
+        *last = now;
+        Some(now - *first)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_failures_in_a_row_count() {
+        let (page, other) = (SourceId::from("bible"), SourceId::from("ableset"));
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let ms = |ms| Some(Duration::from_millis(ms));
+        let mut stuck = Stuck::default();
+        assert_eq!(stuck.fails(&page, at(0)), None);
+        assert_eq!(stuck.fails(&page, at(999)), ms(999));
+        assert_eq!(stuck.fails(&other, at(1500)), None);
+        assert_eq!(stuck.fails(&page, at(1998)), ms(1998));
+        // For a second it was not asked for anything, for example because the page was closed.
+        assert_eq!(stuck.fails(&page, at(2998)), None);
+        assert_eq!(stuck.fails(&page, at(3000)), ms(2));
+        stuck.works(&page);
+        assert_eq!(stuck.fails(&page, at(3100)), None);
+        assert_eq!(stuck.fails(&other, at(2499)), ms(999));
+    }
+}
