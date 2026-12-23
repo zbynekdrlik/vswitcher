@@ -144,6 +144,7 @@ fn every_picture_of_the_program_and_of_a_camera_gets_into_the_file() {
         vswitcher: address.to_string(),
         folder: folder.path().into(),
         rate: 30.try_into().unwrap(),
+        memory: None,
     };
     let card = Arc::new(GraphicsCard::new(None, share.path().into()));
     let network = Network::default();
