@@ -4,4 +4,5 @@ mod common;
 mod documentation;
 mod http;
 mod log;
+mod page;
 mod ws;

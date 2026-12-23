@@ -21,7 +21,7 @@ use crate::feed::Feed;
 use crate::frame::Frame;
 use crate::glass::{Glass, Sheet};
 use crate::keyboard::Keyboard;
-use crate::{Bar, Hand, Key, Shown, notice};
+use crate::{Bar, Hand, Key, Shown};
 use vs_client::{News, Remote};
 
 /// How long the answer to a command stays on the bar.
@@ -109,8 +109,8 @@ impl Known {
                 *self = Self::default();
                 return;
             }
-            News::Refused(code) => notice::refused(code),
-            News::Warned(warning) => notice::warned(warning),
+            News::Refused(code) => vs_words::refused(code),
+            News::Warned(warning) => vs_words::warned(warning),
         };
         self.notice = Some((words, now + NOTICE));
     }
@@ -400,7 +400,7 @@ mod tests {
         assert_eq!(known.notice(now), None);
         known.hear(News::Warned(Warning::NoSignal), now);
         known.hear(News::Refused(ErrorCode::TransitionActive), now);
-        let words = Some(notice::refused(ErrorCode::TransitionActive));
+        let words = Some(vs_words::refused(ErrorCode::TransitionActive));
         assert_eq!(known.notice(now), words);
         assert_eq!(known.notice(now + NOTICE - Duration::from_nanos(1)), words);
         assert_eq!(known.notice(now + NOTICE), None);

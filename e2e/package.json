@@ -1,0 +1,14 @@
+{
+  "name": "vswitcher-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "22.19.3",
+    "typescript": "5.9.3"
+  }
+}

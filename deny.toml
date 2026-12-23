@@ -3,6 +3,10 @@
 [graph]
 all-features = true
 
+[advisories]
+# `paste` is finished rather than faulty, and only builds code. Leptos 0.8 brings it.
+ignore = ["RUSTSEC-2024-0436"]
+
 [licenses]
 allow = [
     "MIT",
@@ -16,10 +20,13 @@ allow = [
     "Zlib",
 ]
 confidence-threshold = 0.9
-# Only while the program for the pages is built: they download and unpack Chromium. Nothing of them is in it.
 exceptions = [
+    # Only while the program for the pages is built: they download and unpack Chromium. Nothing of them is in it.
     { crate = "libbz2-rs-sys", allow = ["bzip2-1.0.6"] },
     { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+    # Of Leptos; both licenses ask for nothing in a program that is not given out as source.
+    { crate = "base16", allow = ["CC0-1.0"] },
+    { crate = "xxhash-rust", allow = ["BSL-1.0"] },
 ]
 
 [licenses.private]

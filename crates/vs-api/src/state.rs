@@ -86,6 +86,10 @@ pub struct State {
     /// It came in 0.8.0.
     #[serde(default)]
     pub health: Health,
+    /// The sources that have a button on the control screen in a browser, in their order. Empty, the cameras and
+    /// the compositions have one. A part of the settings. It came in 0.9.0.
+    #[serde(default)]
+    pub buttons: Vec<SourceId>,
     pub alerts: Vec<Alert>,
 }
 
@@ -179,6 +183,13 @@ pub enum CgPhase {
     #[serde(other)]
     #[schemars(skip)]
     Unknown,
+}
+
+impl CgPhase {
+    /// Whether the layer is wanted. What fades in counts as on.
+    pub fn is_on(self) -> bool {
+        matches!(self, Self::On | Self::FadingIn)
+    }
 }
 
 /// The composition for the moderators: a camera with a page or an NDI picture on top.

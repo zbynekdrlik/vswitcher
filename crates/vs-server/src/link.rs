@@ -14,10 +14,6 @@ pub enum Request {
         command: Command,
         reply: oneshot::Sender<Outcome>,
     },
-    SetSettings {
-        settings: Settings,
-        reply: oneshot::Sender<Outcome>,
-    },
     SetView {
         view: ViewId,
         layout: Layout,
@@ -36,9 +32,7 @@ impl Request {
     /// request must not be done: the operator has pressed the button again meanwhile.
     pub fn is_abandoned(&self) -> bool {
         match self {
-            Self::Command { reply, .. }
-            | Self::SetSettings { reply, .. }
-            | Self::SetView { reply, .. } => reply.is_closed(),
+            Self::Command { reply, .. } | Self::SetView { reply, .. } => reply.is_closed(),
             Self::Settings { reply } => reply.is_closed(),
             Self::Watch { reply } => reply.is_closed(),
         }
@@ -77,8 +71,7 @@ impl Link {
     }
 
     pub async fn set_settings(&self, settings: Settings) -> Outcome {
-        self.change(|reply| Request::SetSettings { settings, reply })
-            .await
+        self.command(Command::Settings(Box::new(settings))).await
     }
 
     pub async fn set_view(&self, view: ViewId, layout: Layout) -> Outcome {

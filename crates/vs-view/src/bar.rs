@@ -145,14 +145,20 @@ impl Bar {
             let Some(cg) = state.cg.get(&layer) else {
                 continue;
             };
-            let (note, look) = match cg.state {
-                CgPhase::On => ("v programe", Look::On),
-                CgPhase::FadingIn => ("zapína sa", Look::On),
-                CgPhase::FadingOut => ("vypína sa", Look::Plain),
-                CgPhase::Off | CgPhase::Unknown => ("vypnuté", Look::Plain),
+            let look = if cg.state.is_on() {
+                Look::On
+            } else {
+                Look::Plain
             };
+            let note = vs_words::cg(cg.state);
             // As wide for every note, so that nothing moves under the mouse.
-            let widest = ["v programe", "zapína sa", "vypína sa", "vypnuté"];
+            let widest = [
+                CgPhase::On,
+                CgPhase::FadingIn,
+                CgPhase::FadingOut,
+                CgPhase::Off,
+            ]
+            .map(vs_words::cg);
             let place = plate.button_right(label, &widest);
             self.buttons.push(Button {
                 place,
@@ -438,9 +444,7 @@ fn seconds(ms: u32) -> String {
     format!("{} s", text.replace('.', ","))
 }
 
-/// `00:42:10`
 fn elapsed(since: Timestamp, now: Timestamp) -> String {
-    let seconds = now.duration_since(since).as_secs().max(0);
-    let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
-    format!("{hours:02}:{minutes:02}:{:02}", seconds % 60)
+    let seconds = now.duration_since(since).as_secs();
+    vs_words::clock(seconds.try_into().unwrap_or_default())
 }

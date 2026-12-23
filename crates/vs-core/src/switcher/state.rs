@@ -86,6 +86,7 @@ impl Switcher {
                 .collect(),
             ndi: self.ndi.state(self.recordings.ndi(self.frame)),
             health: self.health,
+            buttons: self.buttons.clone(),
             alerts: self.alerts(),
         }
     }

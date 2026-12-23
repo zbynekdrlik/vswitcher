@@ -7,6 +7,7 @@ mod docs;
 mod http;
 mod link;
 mod origin;
+mod page;
 mod reply;
 mod ws;
 
@@ -22,6 +23,7 @@ use tokio::time::sleep;
 use tracing::{info, warn};
 
 pub use link::{Link, Request, Watch};
+pub use page::Files;
 
 /// Who the server says it is at `/api/status`.
 #[derive(Clone, Debug)]
@@ -38,13 +40,19 @@ pub(crate) struct Shared {
 
 pub(crate) type App = Arc<Shared>;
 
+/// With the page that this program was built with.
 pub fn router(identity: Identity, link: Link) -> Router {
+    router_with(identity, link, page::built_in())
+}
+
+/// With another page, or without one.
+pub fn router_with(identity: Identity, link: Link, page: Option<Files>) -> Router {
     let app: App = Arc::new(Shared {
         link,
         identity,
         started: Instant::now(),
     });
-    http::routes(app)
+    http::routes(app, page)
 }
 
 /// Listens at the address and serves until the process is asked to stop.

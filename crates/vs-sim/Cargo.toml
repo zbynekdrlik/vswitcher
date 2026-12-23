@@ -9,6 +9,9 @@ license.workspace = true
 name = "vswitcher-sim"
 path = "src/main.rs"
 
+[features]
+ui = ["vs-server/ui"]
+
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true

@@ -61,6 +61,7 @@ fn what_was_set_comes_back() {
     s.addresses[0].zoom = Some(150);
     s.moderatori_over = Some("sp-program".into());
     (s.program_mbps, s.camera_mbps, s.sound_delay_ms) = (Some(30), Some(60), Some(-5));
+    s.buttons = Some(vec!["moderatori".into(), "cam2".into()]);
     m.set_settings(s).unwrap();
     let mut crew = m.state().views[&ViewId::Crew].clone();
     crew.areas[3].fields[0] = Field::of("cam4");
@@ -86,6 +87,9 @@ fn what_was_set_comes_back() {
     let recorder = again.state().recorder;
     assert_eq!((recorder.program_mbps, recorder.camera_mbps), (30, 60));
     assert_eq!(again.state().sound.delay_ms, -5);
+    let buttons = ["moderatori", "cam2"].map(SourceId::from);
+    assert_eq!(again.state().buttons, buttons);
+    assert_eq!(again.settings().buttons, Some(buttons.into()));
     assert_eq!(again.state().outputs["HDMI-1"].show, Show::Multiview);
     assert!(!dir.file().with_extension("new").exists());
 }
@@ -182,10 +186,19 @@ fn a_setting_that_no_longer_fits_is_left_out() {
     let mut stored = m.stored();
     stored.settings.addresses[0].address = "bible".into();
     stored.settings.moderatori_over = Some("cam1".into());
-    assert_eq!(m.restore(stored).len(), 2);
+    stored.settings.buttons = Some(vec!["cam9".into()]);
+    assert_eq!(m.restore(stored).len(), 3);
+    assert_eq!(m.state().buttons, []);
     assert_eq!(m.settings(), Switcher::new(setup()).unwrap().settings());
 
     let mut stored = m.stored();
+    // The other buttons keep their order.
+    stored.settings.buttons = Some(["cam2", "cam9", "cam1"].map(SourceId::from).into());
+    assert_eq!(m.restore(stored.clone()).len(), 1);
+    assert_eq!(m.state().buttons, ["cam2", "cam1"].map(SourceId::from));
+
+    let mut m = Switcher::new(setup()).unwrap();
+    stored.settings.buttons = None;
     stored.settings.program_mbps = Some(0);
     stored.settings.camera_mbps = Some(121);
     stored.settings.sound_delay_ms = Some(1001);
@@ -198,4 +211,26 @@ fn a_setting_that_no_longer_fits_is_left_out() {
     assert_eq!((m.settings().fade_ms, m.settings().cg_fade_ms), (500, 200));
     m.set_settings(m.settings()).unwrap();
     assert_eq!(m.state().alerts, []);
+}
+
+#[test]
+fn a_source_has_one_button_or_none() {
+    let mut m = Switcher::new(setup()).unwrap();
+    let mut set = |buttons: Option<&[&str]>| {
+        let mut settings = m.settings();
+        settings.buttons = buttons.map(|ids| ids.iter().map(|id| SourceId::from(*id)).collect());
+        let answer = m.set_settings(settings).map(|_| ());
+        let ids: Vec<String> = m.state().buttons.into_iter().map(|id| id.0).collect();
+        (answer, ids.join(" "))
+    };
+    assert_eq!(set(Some(&["cam2", "cam1"])), (Ok(()), "cam2 cam1".into()));
+    let (answer, buttons) = set(Some(&["cam3", "cam2", "cam3"]));
+    let text = answer.unwrap_err().to_string();
+    assert_eq!(text, "'cam3' has two buttons");
+    assert_eq!(buttons, "cam2 cam1");
+    let unknown = Err(CommandError::UnknownSource("cam9".into()));
+    assert_eq!(set(Some(&["cam9"])), (unknown, "cam2 cam1".into()));
+    // A client that does not know them changes nothing.
+    assert_eq!(set(None), (Ok(()), "cam2 cam1".into()));
+    assert_eq!(set(Some(&[])), (Ok(()), "".into()));
 }

@@ -10,13 +10,15 @@ exclude_re = [
     'Packer::take',
     # And an output that shows what the engine offers.
     'vs-out/.* replace (Stage::(sharing|draw)|next) ',
+    # The page is a part of the program only with the feature `ui`, and the job with the browsers has it.
+    'page.rs.* replace built_in ',
     # Only a power failure shows whether a file was made sure of.
     'Target for File>::make_sure',
 ]
 # Pictures for other programs need a real card, and CI has none. The tests called `card` of vs-engine, vs-view
 # and vs-out cover them; they run by hand (CLAUDE.md). A connector of a card (`screen.rs`) needs a strih, and so
 # do NDI itself and `Canvas::take`, a picture that comes from Chromium over the card. What draws the pages is
-# tested with the real Chromium, in a CI job of its own.
+# tested with the real Chromium, in a CI job of its own, and so is what draws the page for a browser.
 exclude_globs = [
     "crates/vs-engine/src/camera/ndi.rs",
     "crates/vs-engine/src/guest/ndi.rs",
@@ -35,5 +37,9 @@ exclude_globs = [
     "crates/vs-pages/src/chromium.rs",
     "crates/vs-pages/src/chromium/*.rs",
     "crates/vs-pages/src/main.rs",
+    "crates/vs-ui/src/app.rs",
+    "crates/vs-ui/src/app/*.rs",
+    "crates/vs-ui/src/lib.rs",
+    "crates/vs-ui/src/remote.rs",
     "crates/vs-view/src/feed.rs",
 ]

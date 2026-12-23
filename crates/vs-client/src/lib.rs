@@ -12,7 +12,7 @@ use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 use tracing::{debug, info, warn};
-use vs_api::{Change, ClientMessage, Command, ErrorCode, Outcome, ServerMessage, State, Warning};
+use vs_api::{ClientMessage, Command, ErrorCode, Follower, Heard, Outcome, State, Warning};
 
 /// vswitcher sends something every second.
 const SILENCE: Duration = Duration::from_secs(3);
@@ -107,7 +107,7 @@ async fn talk(
     while commands.try_recv().is_ok() {}
     info!("connected to {url}");
 
-    let mut state: Option<Arc<State>> = None;
+    let mut follower = Follower::default();
     let mut number: u64 = 0;
     let mut heard = Instant::now();
     loop {
@@ -134,33 +134,23 @@ async fn talk(
             Message::Text(text) => text,
             _ => continue,
         };
-        let new = match serde_json::from_str(&text)? {
-            ServerMessage::State { state } => Arc::new(*state),
-            ServerMessage::Change(change) => {
-                let Some(before) = state.as_ref().filter(|s| s.rev + 1 == change.rev) else {
-                    say(&mut socket, &ClientMessage::State).await?;
-                    continue;
-                };
-                Arc::new(changed(before, change)?)
-            }
-            ServerMessage::Result { id, outcome } => {
-                let wanted = match outcome {
-                    Outcome::Done(done) => done.warning.is_none_or(|w| news(News::Warned(w))),
-                    Outcome::Failed(failed) => {
-                        warn!("command {id} refused: {}", failed.error.message);
-                        news(News::Refused(failed.error.code))
-                    }
-                };
-                if !wanted {
-                    return Ok(());
-                }
+        let is_wanted = match follower.hear(&text)? {
+            Heard::State(state) => news(News::State(state)),
+            Heard::Gap => {
+                say(&mut socket, &ClientMessage::State).await?;
                 continue;
             }
-            ServerMessage::Error { error } => bail!("{}", error.message),
-            ServerMessage::Alive { .. } | ServerMessage::Unknown => continue,
+            Heard::Answer { id, outcome } => match outcome {
+                Outcome::Done(done) => done.warning.is_none_or(|w| news(News::Warned(w))),
+                Outcome::Failed(failed) => {
+                    warn!("command {id} refused: {}", failed.error.message);
+                    news(News::Refused(failed.error.code))
+                }
+            },
+            Heard::Error(error) => bail!("{}", error.message),
+            Heard::Nothing => continue,
         };
-        state = Some(Arc::clone(&new));
-        if !news(News::State(new)) {
+        if !is_wanted {
             return Ok(());
         }
     }
@@ -169,15 +159,6 @@ async fn talk(
 async fn say(socket: &mut Socket, message: &ClientMessage) -> anyhow::Result<()> {
     let text = serde_json::to_string(message)?;
     Ok(socket.send(Message::text(text)).await?)
-}
-
-fn changed(before: &State, change: Change) -> serde_json::Result<State> {
-    let mut state = serde_json::to_value(before)?;
-    for (field, value) in change.set {
-        state[field] = value;
-    }
-    state["rev"] = change.rev.into();
-    serde_json::from_value(state)
 }
 
 #[cfg(test)]

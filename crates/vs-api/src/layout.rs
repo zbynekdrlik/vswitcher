@@ -1,3 +1,5 @@
+use std::ops::RangeInclusive;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -48,6 +50,9 @@ pub struct Layout {
     pub height: u32,
     pub areas: Vec<Area>,
 }
+
+/// Into how many columns and into how many rows an area can be divided.
+pub const AREA_SPLIT: RangeInclusive<u32> = 1..=8;
 
 /// A rectangle of the picture, divided into `cols` x `rows` equal fields.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

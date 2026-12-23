@@ -28,6 +28,7 @@ vs-api.workspace = true
 vs-client.workspace = true
 vs-feed.workspace = true
 vs-look.workspace = true
+vs-words.workspace = true
 wgpu.workspace = true
 winit.workspace = true
 
