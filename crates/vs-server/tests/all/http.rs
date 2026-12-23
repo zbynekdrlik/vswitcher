@@ -383,7 +383,7 @@ async fn a_field_is_made_empty_only_by_somebody_who_says_so() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_disk_that_never_answers_is_given_up() {
+async fn the_disk_has_the_last_word_and_is_given_up_when_it_says_none() {
     let done = || {
         Outcome::Done(Done {
             ok: true,
@@ -398,6 +398,12 @@ async fn a_disk_that_never_answers_is_given_up() {
     };
     // What is not stored needs no disk.
     assert_eq!(reply(None).last().await, done());
+    let full = Failed::new(ErrorCode::NotStored, "no space left");
+    for said in [done(), Outcome::Failed(full)] {
+        let (disk, stored) = oneshot::channel();
+        disk.send(said.clone()).unwrap();
+        assert_eq!(reply(Some(stored)).last().await, said);
+    }
     // The disk is held, and then its thread is gone.
     let started = Instant::now();
     let slow = reply(Some(stored)).last().await;
