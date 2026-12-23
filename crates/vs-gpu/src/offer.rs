@@ -9,14 +9,41 @@ use crate::kept::Home;
 use crate::views::check;
 use crate::{Error, Form, Inputs, Layer, Layers, Size};
 
-/// One is written, one is the newest, and one is what a program took just before.
-const SLOTS: usize = card_share::MIN_SLOTS;
+/// How a picture is offered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Colours {
+    /// Of a screen, for one who shows the newest picture.
+    Screen,
+    /// Of the cameras, for one who needs every picture and may be late.
+    Cameras,
+}
 
-/// A view for other programs on this computer: they take it straight from the card.
+impl Colours {
+    fn format(self) -> PixelFormat {
+        match self {
+            Self::Screen => PixelFormat::Rgba,
+            Self::Cameras => PixelFormat::Yuv422,
+        }
+    }
+
+    fn slots(self) -> usize {
+        match self {
+            // One is written, one is the newest, and one is what a program took just before.
+            Self::Screen => card_share::MIN_SLOTS,
+            Self::Cameras => card_share::MAX_SLOTS,
+        }
+    }
+}
+
+/// A buffer with the pixels of a plane, and where they start in it.
+pub(crate) type Plane = (vk::Buffer, u64);
+
+/// A picture for other programs on this computer: they take it straight from the card.
 pub struct Offer {
     // Waits for the last picture before it lets the memory go, so the card must still be there.
     writer: CardWriter,
     size: Size,
+    colours: Colours,
     home: Arc<Home>,
 }
 
@@ -28,21 +55,28 @@ pub(crate) struct Turn<'a> {
 }
 
 impl Inputs {
-    /// Offers views of this size under a name. It ends when the offer is dropped, and then the name is
-    /// free again.
-    pub fn offer(&self, name: &ShareName, size: Size) -> Result<Offer, Error> {
+    /// Offers pictures of this size under a name, to all programs of this user and of the `group` with this
+    /// number. It ends when the offer is dropped, and then the name is free again.
+    pub fn offer(
+        &self,
+        name: &ShareName,
+        size: Size,
+        colours: Colours,
+        group: Option<u32>,
+    ) -> Result<Offer, Error> {
         let home = self.home().ok_or(Error::WithoutCard)?;
         let sharing = home.card.sharing.as_ref().ok_or(Error::CannotShare)?;
         check(&home.card, size)?;
         let spec = ShareSpec {
             width: size.width,
             height: size.height,
-            format: PixelFormat::Rgba,
-            slots: SLOTS,
+            format: colours.format(),
+            slots: colours.slots(),
         };
         Ok(Offer {
-            writer: CardWriter::bind(sharing, name, &spec, None)?,
+            writer: CardWriter::bind(sharing, name, &spec, group)?,
             size,
+            colours,
             home: Arc::clone(home),
         })
     }
@@ -113,6 +147,10 @@ impl Offer {
         self.size
     }
 
+    pub(crate) fn is_of_cameras(&self) -> bool {
+        self.colours == Colours::Cameras
+    }
+
     /// Whether it is on the card of these pictures.
     pub fn is_of(&self, inputs: &Inputs) -> bool {
         inputs.home().is_some_and(|home| self.is_on(home))
@@ -134,26 +172,27 @@ impl Offer {
 }
 
 impl Turn<'_> {
-    /// Copies a finished view into the picture.
+    /// Copies the planes of a finished picture into the offer.
     ///
     /// # Safety
     ///
-    /// The commands are being recorded for the card of the offer, `view` has all pixels of its size, and
-    /// what comes later in the transfer stage sees them.
-    pub(crate) unsafe fn record(&self, commands: vk::CommandBuffer, view: vk::Buffer) {
+    /// The commands are being recorded for the card of the offer, the buffers have all pixels of the planes that
+    /// its colours have, and what comes later in the transfer stage sees them.
+    pub(crate) unsafe fn record(&self, commands: vk::CommandBuffer, from: &[Plane]) {
         let card = &self.offer.home.card;
         let writer = &self.offer.writer;
-        // SAFETY: the image has the size of the offer and is in `GENERAL` between the two calls of the
+        // SAFETY: the images have the size of the offer and are in `GENERAL` between the two calls of the
         // writer. The caller answers for the commands and the view.
         unsafe {
             writer.record_begin(commands, &self.drawing);
-            for plane in self.drawing.planes() {
+            for (plane, (buffer, start)) in self.drawing.planes().iter().zip(from) {
+                let vk::Extent2D { width, height } = plane.extent;
                 card.device.cmd_copy_buffer_to_image(
                     commands,
-                    view,
+                    *buffer,
                     plane.image,
                     vk::ImageLayout::GENERAL,
-                    &[whole(self.offer.size)],
+                    &[whole(Size { width, height }).buffer_offset(*start)],
                 );
             }
             writer.record_end(commands, &self.drawing, card.family);

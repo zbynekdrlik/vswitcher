@@ -12,7 +12,8 @@ use vs_api::{Area, Field, Layout, Signal, State, ViewId};
 use vs_core::Switcher;
 use vs_engine::{Came, Gallery, Mixing, Moment, Shown};
 use vs_gpu::{
-    Choice, Kept, Offer, Offering, Overlay, Plan, Scene, Setup, ShareName, Size, ViewsSetup,
+    Choice, Colours, Kept, Offer, Offering, Overlay, Plan, Scene, Setup, ShareName, Size,
+    ViewsSetup,
 };
 use vs_view::{Card, Feed, Shot};
 
@@ -288,13 +289,19 @@ fn an_offer_fits_its_view_or_nothing_is_drawn() {
         let drawn = views.draw(slot, &scenes, offers);
         views.finish(slot, LONG).is_ok() && drawn.is_ok()
     };
-    let mut right = inputs.offer(&name("right"), PICTURE).unwrap();
+    let mut right = inputs
+        .offer(&name("right"), PICTURE, Colours::Screen, None)
+        .unwrap();
     assert!(draw(1, 0, &mut right));
     assert!(!draw(2, 1, &mut right), "this view is not drawn");
     assert!(!draw(3, 2, &mut right), "there is no such view");
-    let mut wrong = inputs.offer(&name("small"), small).unwrap();
+    let mut wrong = inputs
+        .offer(&name("small"), small, Colours::Screen, None)
+        .unwrap();
     assert!(!draw(4, 0, &mut wrong), "another size");
-    let mut foreign = others.offer(&name("foreign"), PICTURE).unwrap();
+    let mut foreign = others
+        .offer(&name("foreign"), PICTURE, Colours::Screen, None)
+        .unwrap();
     assert!(!draw(5, 0, &mut foreign), "another opening of the card");
     assert!(draw(6, 0, &mut right));
 }

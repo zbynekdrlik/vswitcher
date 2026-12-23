@@ -7,7 +7,7 @@ use ash::vk;
 
 use crate::card::{Card, Mapped, Work};
 use crate::in_use::InUse;
-use crate::job::{Access, Job, STAMPS, Stamps};
+use crate::job::{DOWNLOADING, DRAWING, DRAWN, Job, READING, STAMPS, Stamps, UPLOADED};
 use crate::kept::Home;
 use crate::kit::Kit;
 use crate::layer::{Over, finished};
@@ -26,27 +26,6 @@ const BLACK: u32 = 0xFF00_0000;
 /// The settings of the shader for one field, in the order in which it has them.
 type FieldSettings = [u32; 10 + size_of::<Over>() / 4];
 type OverSettings = [u32; 2];
-
-const UPLOADED: Access = (
-    vk::PipelineStageFlags2::ALL_TRANSFER,
-    vk::AccessFlags2::TRANSFER_WRITE,
-);
-const DRAWN: Access = (
-    vk::PipelineStageFlags2::COMPUTE_SHADER,
-    vk::AccessFlags2::SHADER_STORAGE_WRITE,
-);
-const DRAWING: Access = (
-    vk::PipelineStageFlags2::COMPUTE_SHADER,
-    vk::AccessFlags2::from_raw(
-        vk::AccessFlags2::SHADER_STORAGE_READ.as_raw()
-            | vk::AccessFlags2::SHADER_STORAGE_WRITE.as_raw(),
-    ),
-);
-const DOWNLOADING: Access = (
-    vk::PipelineStageFlags2::ALL_TRANSFER,
-    vk::AccessFlags2::TRANSFER_READ,
-);
-const READING: Access = (vk::PipelineStageFlags2::HOST, vk::AccessFlags2::HOST_READ);
 
 /// What the views need room for.
 #[derive(Debug, Clone)]
@@ -331,7 +310,7 @@ impl Views {
                 }
             }
             for (view, turn) in &turns {
-                turn.record(commands, place.canvases[*view].view);
+                turn.record(commands, &[(place.canvases[*view].view, 0)]);
             }
             job.barrier(UPLOADED, READING);
             job.stamp(3);
@@ -378,6 +357,7 @@ impl Views {
         let Offering { view, offer, .. } = offering;
         matches!(scenes.get(*view), Some(Some(_)))
             && offer.is_on(&self.home)
+            && !offer.is_of_cameras()
             && offer.size() == self.sizes[*view]
     }
 
@@ -732,13 +712,6 @@ mod tests {
             assert_eq!(middle.touches(&other), touches, "{other:?}");
             assert_eq!(other.touches(&middle), touches, "{other:?}");
         }
-    }
-
-    #[test]
-    fn drawing_is_reading_and_writing() {
-        use vk::AccessFlags2 as Access;
-        assert!(DRAWING.1.contains(Access::SHADER_STORAGE_READ));
-        assert!(DRAWING.1.contains(Access::SHADER_STORAGE_WRITE));
     }
 
     #[test]

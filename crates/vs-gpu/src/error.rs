@@ -48,7 +48,7 @@ pub enum Error {
     /// The slot stays on the card, so a later [`finish`](crate::Renderer::finish) can still get it.
     #[error("the card did not finish slot {slot} in time")]
     TimedOut { slot: u64 },
-    #[error("the card did not finish a layer in time")]
+    #[error("the card did not finish its work in time")]
     Late,
     /// It takes new work of this kind only when it is done with the old.
     #[error("the card still works on what is not needed any more")]

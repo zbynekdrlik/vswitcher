@@ -9,6 +9,27 @@ use crate::card::Card;
 
 pub(crate) type Access = (vk::PipelineStageFlags2, vk::AccessFlags2);
 
+pub(crate) const UPLOADED: Access = (
+    vk::PipelineStageFlags2::ALL_TRANSFER,
+    vk::AccessFlags2::TRANSFER_WRITE,
+);
+pub(crate) const DRAWN: Access = (
+    vk::PipelineStageFlags2::COMPUTE_SHADER,
+    vk::AccessFlags2::SHADER_STORAGE_WRITE,
+);
+pub(crate) const DRAWING: Access = (
+    vk::PipelineStageFlags2::COMPUTE_SHADER,
+    vk::AccessFlags2::from_raw(
+        vk::AccessFlags2::SHADER_STORAGE_READ.as_raw()
+            | vk::AccessFlags2::SHADER_STORAGE_WRITE.as_raw(),
+    ),
+);
+pub(crate) const DOWNLOADING: Access = (
+    vk::PipelineStageFlags2::ALL_TRANSFER,
+    vk::AccessFlags2::TRANSFER_READ,
+);
+pub(crate) const READING: Access = (vk::PipelineStageFlags2::HOST, vk::AccessFlags2::HOST_READ);
+
 /// The commands of one slot while they are being recorded.
 pub(crate) struct Job<'a> {
     pub(crate) card: &'a Card,
@@ -111,6 +132,13 @@ impl Job<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drawing_is_reading_and_writing() {
+        use vk::AccessFlags2 as Access;
+        assert!(DRAWING.1.contains(Access::SHADER_STORAGE_READ));
+        assert!(DRAWING.1.contains(Access::SHADER_STORAGE_WRITE));
+    }
 
     #[test]
     fn every_place_has_stamps_of_its_own() {

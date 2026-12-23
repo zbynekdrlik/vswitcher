@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use tracing::{info, warn};
-use vs_gpu::{Inputs, Offer, Offering, ShareName, Size};
+use vs_gpu::{Colours, Inputs, Offer, Offering, ShareName, Size};
 
 use crate::gallery::{Subject, is_ahead};
 
@@ -98,7 +98,11 @@ impl Stall {
     fn new(inputs: &Inputs, base: &Path, name: &str, size: Size, trouble: &str) -> Self {
         let offer = ShareName::under(base, name)
             .map_err(|e| e.to_string())
-            .and_then(|name| inputs.offer(&name, size).map_err(|e| e.to_string()));
+            .and_then(|name| {
+                inputs
+                    .offer(&name, size, Colours::Screen, None)
+                    .map_err(|e| e.to_string())
+            });
         match offer {
             Ok(offer) => {
                 info!("other programs can take {name}, {size}");
