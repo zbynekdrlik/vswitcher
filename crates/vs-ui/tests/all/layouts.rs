@@ -1,77 +1,43 @@
 use vs_api::*;
+use vs_core::Switcher;
 use vs_ui::layouts::*;
 
 use crate::strih::{state, switcher};
 
-fn names(area: &Area) -> Vec<&str> {
-    let fields = area.fields.iter();
-    fields
-        .map(|it| it.source.as_ref().map_or("-", SourceId::as_str))
-        .collect()
-}
-
-#[test]
-fn a_field_stays_in_its_place_when_its_area_is_divided_again() {
-    let shading = &state().views[&ViewId::Shading];
-    let two_by_two = &shading.areas[2];
-    assert_eq!(names(two_by_two), ["cam1", "cam2", "cam3", "program"]);
-    let wider = divide(two_by_two, 3, 2);
-    assert_eq!((wider.cols, wider.rows), (3, 2));
-    assert_eq!(names(&wider), ["cam1", "cam2", "-", "cam3", "program", "-"]);
-    assert_eq!(names(&divide(&wider, 1, 3)), ["cam1", "cam3", "-"]);
-    assert_eq!(names(&divide(two_by_two, 1, 1)), ["cam1"]);
-    let place = |area: &Area| (area.x, area.y, area.width, area.height);
-    assert_eq!(place(&wider), place(two_by_two));
-}
-
 #[test]
 fn the_picked_field_is_the_same_one_after_its_area_is_divided_again() {
-    let layout = &state().views[&ViewId::Shading];
-    let two_by_two = &layout.areas[2];
-    for (cols, rows) in [(3, 2), (2, 3), (2, 2), (1, 2), (2, 1), (1, 1)] {
-        let new = divide(two_by_two, cols, rows);
-        for (field, name) in names(two_by_two).into_iter().enumerate() {
-            let there = after_divide(two_by_two, field, cols, rows);
-            assert_eq!(
-                there.is_some(),
-                names(&new).contains(&name),
-                "{name}, {cols}x{rows}"
-            );
-            if let Some(there) = there {
-                assert_eq!(names(&new)[there], name, "{cols}x{rows}");
-            }
+    let mut switcher = switcher();
+    // Of 2 x 2: cam1 and cam2 over cam3 and the program.
+    let picked = [0, 1, 2, 3].map(|field| Picked::new(2, field, 2));
+    let shown = |switcher: &Switcher| {
+        let layout = switcher.state().views[&ViewId::Shading].clone();
+        picked.map(|picked| {
+            let (area, field) = picked.find(&layout)?;
+            Some(area.fields[field].source.clone()?.to_string())
+        })
+    };
+    let all = ["cam1", "cam2", "cam3", "program"].map(|name| Some(name.to_string()));
+    assert_eq!(shown(&switcher), all);
+    for (cols, rows, there) in [
+        (3, 2, [true, true, true, true]),
+        (2, 3, [true, true, true, true]),
+        (2, 1, [true, true, false, false]),
+        (1, 1, [true, false, false, false]),
+    ] {
+        let divide = Command::Divide(DivideArgs {
+            view: ViewId::Shading,
+            area: 2,
+            cols,
+            rows,
+        });
+        switcher.apply(divide, 1).unwrap();
+        for (n, shown) in shown(&switcher).into_iter().enumerate() {
+            let expected = all[n].clone().filter(|_| there[n]);
+            assert_eq!(shown, expected, "{cols}x{rows}");
         }
     }
-}
-
-#[test]
-fn vswitcher_takes_every_layout_that_can_be_made() {
-    let mut switcher = switcher();
-    let layout = switcher.state().views[&ViewId::Shading].clone();
-    for (cols, rows) in [(1, 1), (MOST, MOST), (2, 3)] {
-        let new = with_area(&layout, 2, divide(&layout.areas[2], cols, rows));
-        switcher.set_view(ViewId::Shading, new.clone()).unwrap();
-        assert_eq!(switcher.state().views[&ViewId::Shading], new);
-    }
-    let too_many = with_area(&layout, 2, divide(&layout.areas[2], MOST + 1, 1));
-    assert!(switcher.set_view(ViewId::Shading, too_many).is_err());
-}
-
-#[test]
-fn only_the_field_that_was_picked_changes() {
     let layout = &state().views[&ViewId::Shading];
-    let bible = Field {
-        source: Some("bible".into()),
-        false_color: FalseColor::Arri,
-    };
-    let new = with_field(layout, 2, 1, bible.clone());
-    assert_eq!(new.areas[2].fields[1], bible);
-    let back = with_field(&new, 2, 1, layout.areas[2].fields[1].clone());
-    assert_eq!(&back, layout);
-    // It may be gone, when somebody else has divided the area.
-    assert_eq!(&with_field(layout, 2, 99, bible.clone()), layout);
-    assert_eq!(&with_field(layout, 99, 0, bible), layout);
-    assert_eq!(&with_area(layout, 99, layout.areas[0].clone()), layout);
+    assert_eq!(Picked::new(9, 0, 1).find(layout), None);
 }
 
 #[test]

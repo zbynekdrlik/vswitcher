@@ -60,7 +60,7 @@ impl Form {
         const MBPS: &str = "Nahrávka má 1 až 120 Mb/s";
         const DELAY: &str = "Oneskorenie zvuku je -500 až 1000 ms";
         const ZOOM: &str = "Veľkosť stránky je 25 až 500 %";
-        const NAME: &str = "Názov zdroja má 1 až 64 písmen";
+        const NAME: &str = "Názov zdroja má 1 až 64 znakov";
         const PAGE: &str = "Adresa stránky začína http:// alebo https://";
         fn read<T: FromStr + PartialOrd>(text: &str, among: &RangeInclusive<T>) -> Option<T> {
             let number = text.trim().parse().ok();
@@ -92,16 +92,26 @@ impl Form {
             let name = as_name(name).ok_or(NAME)?;
             Ok(SourceName { id, name })
         };
+        let old = |id: &SourceId| before.addresses.iter().find(|it| it.id == *id);
         let addresses = self.addresses.iter();
         let addresses = addresses.filter(|address| !before.addresses.contains(address));
         let address = |it: &Address| -> Result<_, &'static str> {
-            let zoom = it.zoom.as_deref();
+            let old = old(&it.id);
+            let zoom = it.zoom.as_ref();
+            let zoom = zoom.filter(|_| old.is_none_or(|old| old.zoom != it.zoom));
             let zoom = zoom.map(|zoom| read(zoom, &PAGE_ZOOM).ok_or(ZOOM));
-            let address = it.address.trim();
-            let starts = ["http://", "https://"].map(|start| address.starts_with(start));
-            if it.zoom.is_some() && !address.is_empty() && !starts.contains(&true) {
-                return Err(PAGE);
-            }
+            let address = if old.is_none_or(|old| old.address != it.address) {
+                let address = it.address.trim();
+                if it.zoom.is_some() && !address.is_empty() && !is_of_page(address) {
+                    return Err(PAGE);
+                }
+                address
+            } else {
+                // It cannot be left out, so it is the one that vswitcher has now.
+                let now = state.sources.iter().find(|source| source.id == it.id);
+                now.and_then(|now| now.address.as_deref())
+                    .unwrap_or_default()
+            };
             Ok(SourceAddress {
                 id: it.id.clone(),
                 address: address.into(),
@@ -144,7 +154,7 @@ impl Form {
         before: &Self,
         state: &State,
     ) -> Result<Option<Vec<NdiSetting>>, &'static str> {
-        const NAME: &str = "Výstup cez NDI má meno z 1 až 64 písmen";
+        const NAME: &str = "Výstup cez NDI má meno z 1 až 64 znakov";
         const TWICE: &str = "Dva výstupy cez NDI majú rovnaké meno";
         if self.ndi == before.ndi {
             return Ok(None);
@@ -163,17 +173,25 @@ impl Form {
         for new in self.ndi.iter().filter(|it| !before.ndi.contains(it)) {
             let name = as_name(&new.name).ok_or(NAME)?;
             let show = new.show.clone();
-            let is_known = is_in(&before.ndi, &new.id);
-            match all.iter_mut().find(|it| is_known && it.id == new.id) {
-                Some(own) => (own.name, own.show) = (name, show),
-                None => all.push(NdiSetting {
-                    // Somebody else may have added one too.
-                    id: free_id(&new.id, |id| state.ndi.contains_key(id)),
-                    name,
-                    show,
-                    on: false,
-                }),
+            let old = before.ndi.iter().find(|it| it.id == new.id);
+            let own = all.iter_mut().find(|it| it.id == new.id);
+            if let Some((old, own)) = old.zip(own) {
+                if new.name != old.name {
+                    own.name = name;
+                }
+                if show != old.show {
+                    own.show = show;
+                }
+                continue;
             }
+            // Somebody else may have added some too.
+            let is_taken = |id: &str| state.ndi.contains_key(id) || is_in(&all, id);
+            all.push(NdiSetting {
+                id: free_id(&new.id, is_taken),
+                name,
+                show,
+                on: false,
+            });
         }
         let is_twice = |(n, it): (usize, &NdiSetting)| all[..n].iter().any(|o| o.name == it.name);
         if all.iter().enumerate().any(is_twice) {
@@ -181,6 +199,16 @@ impl Form {
         }
         Ok(Some(all))
     }
+}
+
+/// Whether a page can have this address. How the letters are written does not matter, as vswitcher has it too.
+fn is_of_page(address: &str) -> bool {
+    let start = address.split_once("://").map(|(start, _)| start);
+    start.is_some_and(|start| {
+        ["http", "https"]
+            .iter()
+            .any(|it| start.eq_ignore_ascii_case(it))
+    })
 }
 
 /// As it is written, when it can be a name.

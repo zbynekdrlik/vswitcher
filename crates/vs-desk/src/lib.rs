@@ -115,10 +115,6 @@ impl Desk {
                 let applied = self.switcher.apply(command, frame);
                 self.finish(applied, reply, act);
             }
-            Request::SetSettings { settings, reply } => {
-                let applied = self.switcher.set_settings(settings);
-                self.finish(applied, reply, act);
-            }
             Request::SetView {
                 view,
                 layout,

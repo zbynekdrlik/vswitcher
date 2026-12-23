@@ -1,7 +1,8 @@
 use gloo_timers::future::sleep;
+use leptos::attr::custom::custom_attribute;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use vs_api::{NdiSetting, SourceId};
+use vs_api::{Command, NdiSetting, SourceId};
 
 use super::parts::{Options, Select};
 use crate::remote::{AGAIN, Remote};
@@ -17,7 +18,8 @@ struct Paper {
 #[component]
 pub fn Settings() -> impl IntoView {
     let remote = expect_context::<Remote>();
-    let paper = RwSignal::new(None::<Paper>);
+    // The settings as they came.
+    let form = RwSignal::new(None::<Form>);
     let load = move || {
         spawn_local(async move {
             let settings = loop {
@@ -26,29 +28,34 @@ pub fn Settings() -> impl IntoView {
                 }
                 sleep(AGAIN).await;
                 // The screen may be gone by now.
-                if paper.is_disposed() {
+                if form.is_disposed() {
                     return;
                 }
             };
-            let form = Form::of(&settings);
-            paper.try_set(Some(Paper {
-                now: RwSignal::new(form.clone()),
-                before: RwSignal::new(form),
-            }));
+            form.try_set(Some(Form::of(&settings)));
         });
     };
     load();
     view! {
         <a class="row" href="#rozlozenie"><span>"Rozloženie obrazov"</span> <b>"upraviť"</b></a>
-        {move || match paper.get() {
-            Some(paper) => view! { <Fields paper load/> }.into_any(),
+        {move || match form.get() {
+            Some(own) => view! { <Fields own form load/> }.into_any(),
             None => view! { <p class="wait">"Čakám na nastavenia…"</p> }.into_any(),
         }}
     }
 }
 
 #[component]
-fn Fields(paper: Paper, #[prop(into)] load: Callback<()>) -> impl IntoView {
+fn Fields(
+    own: Form,
+    /// Set again, it begins anew.
+    form: RwSignal<Option<Form>>,
+    #[prop(into)] load: Callback<()>,
+) -> impl IntoView {
+    let paper = Paper {
+        now: RwSignal::new(own.clone()),
+        before: RwSignal::new(own),
+    };
     let remote = expect_context::<Remote>();
     let is_same = move || {
         paper
@@ -68,7 +75,7 @@ fn Fields(paper: Paper, #[prop(into)] load: Callback<()>) -> impl IntoView {
             Ok(new) => {
                 is_saving.set(true);
                 spawn_local(async move {
-                    if remote.set_settings(&new).await {
+                    if remote.ask(Command::Settings(Box::new(new))).await {
                         remote.tell("Uložené");
                         load.run(());
                     } else {
@@ -78,6 +85,8 @@ fn Fields(paper: Paper, #[prop(into)] load: Callback<()>) -> impl IntoView {
             }
         }
     };
+    // It needs no connection, and what is written next is not lost when an answer comes.
+    let forget = move |_| form.set(Some(paper.before.get_untracked()));
     view! {
         <form class="settings" on:submit=save>
             <fieldset disabled=move || is_saving.get()>
@@ -87,7 +96,7 @@ fn Fields(paper: Paper, #[prop(into)] load: Callback<()>) -> impl IntoView {
                 <Senders paper/>
                 <div class="pair save">
                     <button class="big" type="submit" disabled=is_same>"Uložiť"</button>
-                    <button class="big" type="button" disabled=is_same on:click=move |_| load.run(())>
+                    <button class="big" type="button" disabled=is_same on:click=forget>
                         "Zahodiť zmeny"
                     </button>
                 </div>
@@ -103,10 +112,15 @@ fn Write(
     /// The label is only read out, because it is clear from what is around.
     #[prop(optional)]
     is_quiet: bool,
+    /// The keyboard of a phone must not begin it with a capital letter or correct it.
+    #[prop(optional)]
+    is_exact: bool,
     text: String,
     #[prop(into)] write: Callback<String>,
 ) -> impl IntoView {
     let quiet = is_quiet.then(|| label.clone());
+    // Leptos does not know its name.
+    let correct = custom_attribute("autocorrect", is_exact.then_some("off"));
     let loud = (!is_quiet).then(|| view! { <span>{label}</span> });
     view! {
         <label>
@@ -115,8 +129,11 @@ fn Write(
                 type="text"
                 aria-label=quiet
                 autocomplete="off"
+                autocapitalize=is_exact.then_some("none")
+                spellcheck=is_exact.then_some("false")
                 prop:value=text
                 on:input=move |event| write.run(event_target_value(&event))
+                {..correct}
             />
         </label>
     }
@@ -160,7 +177,7 @@ fn Addresses(paper: Paper) -> impl IntoView {
         });
         view! {
             <div class="address" class:zoomed=is_page>
-                <Write label=name text=it.address write/>
+                <Write label=name is_exact=true text=it.address write/>
                 {zoom}
             </div>
         }

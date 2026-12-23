@@ -63,6 +63,8 @@ fn a_button_shows_program_and_preview_as_they_are_on_the_strih() {
     }
     assert_eq!(looks(&switcher.state()), ["preview", "program", ""]);
     assert_eq!(Look::On.class(), "on");
+    let words = [Look::Program, Look::Preview, Look::Plain, Look::On].map(Look::words);
+    assert_eq!(words, [Some("v programe"), Some("v náhľade"), None, None]);
 }
 
 #[test]

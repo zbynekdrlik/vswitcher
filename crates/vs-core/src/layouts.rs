@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 
-use vs_api::{Area, FalseColor, Field, Layout, SourceId, ViewId};
+use vs_api::{AREA_SPLIT, Area, FalseColor, Field, Layout, SourceId, ViewId};
+
+use crate::CommandError;
 
 /// What a field can show besides a source.
 pub(crate) const SPECIAL: [&str; 4] = ["preview", "program", "grading", "cg"];
 const MAX_SIDE: u32 = 7680;
-const MAX_SPLIT: u32 = 8;
 /// In a whole layout. The layouts are a part of the state that goes to every client.
 const MAX_FIELDS: usize = 256;
 
@@ -98,6 +99,52 @@ pub(crate) enum LayoutError {
     UnknownSource(SourceId),
 }
 
+impl From<LayoutError> for CommandError {
+    fn from(e: LayoutError) -> Self {
+        match e {
+            LayoutError::Wrong(text) => Self::BadValue(text),
+            LayoutError::UnknownSource(id) => Self::UnknownSource(id),
+        }
+    }
+}
+
+pub(crate) fn field(
+    layout: &mut Layout,
+    area: usize,
+    field: usize,
+) -> Result<&mut Field, CommandError> {
+    let area = layout.areas.get_mut(area);
+    let field = area.and_then(|area| area.fields.get_mut(field));
+    field.ok_or(CommandError::NotFound("field in this view"))
+}
+
+fn check_split(area: usize, cols: u32, rows: u32) -> Result<(), LayoutError> {
+    if [cols, rows].iter().all(|n| AREA_SPLIT.contains(n)) {
+        return Ok(());
+    }
+    let most = AREA_SPLIT.end();
+    let text = format!("area {area} is not split into 1 to {most}");
+    Err(LayoutError::Wrong(text))
+}
+
+/// Divides an area again. A field stays in its column and its row as long as there is one.
+pub(crate) fn divide(
+    number: usize,
+    area: &mut Area,
+    cols: u32,
+    rows: u32,
+) -> Result<(), LayoutError> {
+    check_split(number, cols, rows)?;
+    let field = |(row, col): (u32, u32)| {
+        let old = area.fields.get((row * area.cols + col) as usize);
+        old.filter(|_| col < area.cols).cloned().unwrap_or_default()
+    };
+    let places = (0..rows).flat_map(|row| (0..cols).map(move |col| (row, col)));
+    area.fields = places.map(field).collect();
+    (area.cols, area.rows) = (cols, rows);
+    Ok(())
+}
+
 pub(crate) fn check(layout: &Layout, known: impl Fn(&SourceId) -> bool) -> Result<(), LayoutError> {
     let wrong = |text: String| Err(LayoutError::Wrong(text));
     let side = 1..=MAX_SIDE;
@@ -119,10 +166,7 @@ pub(crate) fn check(layout: &Layout, known: impl Fn(&SourceId) -> bool) -> Resul
         if !inside(a.x, a.width, layout.width) || !inside(a.y, a.height, layout.height) {
             return wrong(format!("area {n} is empty or reaches out of the picture"));
         }
-        let split = 1..=MAX_SPLIT;
-        if !split.contains(&a.cols) || !split.contains(&a.rows) {
-            return wrong(format!("area {n} is not split into 1 to {MAX_SPLIT}"));
-        }
+        check_split(n, a.cols, a.rows)?;
         if a.fields.len() != (a.cols * a.rows) as usize {
             return wrong(format!(
                 "area {n} has {} fields, {} x {} needs {}",

@@ -19,7 +19,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::sleep;
 use tracing::{debug, info, warn};
-use vs_api::{Command, ErrorCode, Failed, Layout, Outcome, Settings, ViewId};
+use vs_api::{Command, ErrorCode, Failed, Layout, Outcome, ViewId};
 
 use crate::{Link, Request, Watch};
 
@@ -28,7 +28,6 @@ use crate::{Link, Request, Watch};
 #[serde(rename_all = "camelCase")]
 enum Ask {
     Command(Command),
-    SetSettings(Settings),
     SetView { view: ViewId, layout: Layout },
     Settings,
     Cameras,
@@ -100,7 +99,6 @@ async fn answer(connection: UnixStream, link: Link) -> io::Result<()> {
 async fn reply(line: &str, link: Link, to: &mut OwnedWriteHalf) -> io::Result<()> {
     let outcome = match serde_json::from_str(line) {
         Ok(Ask::Command(command)) => link.command(command).await,
-        Ok(Ask::SetSettings(settings)) => link.set_settings(settings).await,
         Ok(Ask::SetView { view, layout }) => link.set_view(view, layout).await,
         Ok(Ask::Settings) => match link.settings().await {
             Ok(settings) => return say(to, &settings).await,
@@ -151,9 +149,6 @@ pub(crate) async fn carry(path: PathBuf, mut requests: mpsc::Receiver<Request>) 
             match request {
                 Request::Command { command, reply } => {
                     way.ask(&Ask::Command(command), reply).await;
-                }
-                Request::SetSettings { settings, reply } => {
-                    way.ask(&Ask::SetSettings(settings), reply).await;
                 }
                 Request::SetView {
                     view,

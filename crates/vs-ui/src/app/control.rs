@@ -1,9 +1,13 @@
+use std::mem::replace;
 use std::time::Duration;
 
+use leptos::html::Button;
 use leptos::prelude::*;
+use leptos::wasm_bindgen::JsCast;
 use vs_api::*;
 use web_sys::HtmlElement;
 
+use super::News;
 use crate::control::{self, Choice, Look, Move, Names, Tile};
 use crate::remote::Remote;
 
@@ -30,6 +34,8 @@ pub fn Control() -> impl IntoView {
             <button class="big" on:click=move |_| take(TransitionKind::Fade)>"Prelínačka"</button>
             <Cg/>
         </section>
+        // Under what cuts, so that nothing moves under the finger when one comes or goes.
+        <News/>
         <section class="more">
             <Choose
                 label="Kamera Moderatori"
@@ -117,7 +123,7 @@ fn Source(id: SourceId) -> impl IntoView {
             aria-description=move || look().words()
             on:click=move |_| remote.send(Command::Preview(PreviewArgs { source: id.clone() }))
         >
-            {move || of(|tile| tile.name)}
+            <span>{move || of(|tile| tile.name)}</span>
             <small>{move || tile.get().flatten().and_then(|tile| tile.trouble)}</small>
         </button>
     }
@@ -157,37 +163,43 @@ fn Cg() -> impl IntoView {
 
 /// Something that only a second press does.
 #[derive(Clone, Copy)]
-struct Twice(RwSignal<Option<f64>>);
+struct Twice {
+    /// When it was pressed the last time, while the second press is waited for.
+    pressed: RwSignal<Option<f64>>,
+    wait: StoredValue<Option<TimeoutHandle>>,
+}
 
 impl Twice {
     /// How long the second press is waited for.
     const LONG: Duration = Duration::from_secs(4);
-    /// The second half of a double tap comes sooner, in milliseconds. It is not the answer to a question.
+    /// The next of quick taps comes sooner, in milliseconds. It is not the answer to a question.
     const TAP: f64 = 600.0;
 
     fn new() -> Self {
-        Self(RwSignal::new(None))
+        Self {
+            pressed: RwSignal::new(None),
+            wait: StoredValue::new(None),
+        }
     }
 
     fn asks(self) -> bool {
-        self.0.with(Option::is_some)
+        self.pressed.with(Option::is_some)
     }
 
     /// Whether this is the second press.
     fn press(self) -> bool {
         let now = js_sys::Date::now();
-        let first = self.0.get_untracked();
-        if first.is_none() {
-            self.0.set(Some(now));
-            let forget = move || {
-                // The button may be gone by now.
-                let _ = self.0.try_set(None);
-            };
-            set_timeout(forget, Self::LONG);
-        }
-        let is_second = first.is_some_and(|first| now - first >= Self::TAP);
-        if is_second {
-            self.0.set(None);
+        let last = self.pressed.get_untracked();
+        let is_second = last.is_some_and(|last| now - last >= Self::TAP);
+        self.pressed.set((!is_second).then_some(now));
+        let forget = move || {
+            // The button may be gone by now.
+            let _ = self.pressed.try_set(None);
+        };
+        let wait = set_timeout_with_handle(forget, Self::LONG).ok();
+        let old = self.wait.try_update_value(|own| replace(own, wait));
+        if let Some(old) = old.flatten() {
+            old.clear();
         }
         is_second
     }
@@ -204,6 +216,7 @@ fn Choose(
     #[prop(into)] choose: Callback<Choice>,
 ) -> impl IntoView {
     let is_open = RwSignal::new(false);
+    let row = NodeRef::<Button>::new();
     let chosen = move || {
         let all = choices.get().unwrap_or_default();
         let names = all.into_iter().filter(|c| c.is_chosen).map(|c| c.name);
@@ -225,10 +238,14 @@ fn Choose(
             }
             choose.run(choice.clone());
             is_open.set(many);
+            if let Some(row) = row.get_untracked().filter(|_| !many) {
+                // This button is gone now, and the next Enter would be for another one.
+                let _ = row.focus();
+            }
         };
         view! {
             <button class=class aria-pressed=pressed on:click=click>
-                {name}
+                <span>{name}</span>
                 <small>{move || back.asks().then_some("naozaj zastaviť?")}</small>
             </button>
         }
@@ -236,6 +253,7 @@ fn Choose(
     view! {
         <button
             class="row"
+            node_ref=row
             aria-expanded=move || is_open.get().to_string()
             on:click=move |_| is_open.update(|is| *is = !*is)
         >
@@ -319,7 +337,7 @@ fn Arrange() -> impl IntoView {
     let remote = expect_context::<Remote>();
     let shown = Memo::new(move |_| {
         let usual = || Some(control::shown(remote.state.read().as_deref()?));
-        remote.buttons.now.get().or_else(usual).unwrap_or_default()
+        remote.buttons.get().or_else(usual).unwrap_or_default()
     });
     let names = move |of: fn(&State, &[SourceId]) -> Names| {
         let state = remote.state.read();
@@ -329,17 +347,27 @@ fn Arrange() -> impl IntoView {
     let button =
         move |(id, name): &(SourceId, String), how: Move, sign: &'static str, does: &str| {
             let (id, label) = (id.clone(), format!("{name}: {does}"));
+            let value = id.to_string();
             let press = move |event: leptos::ev::MouseEvent| {
                 let Some(new) = control::moved(&shown.get_untracked(), &id, how) else {
                     return;
                 };
                 remote.set_buttons(new);
-                // A button that was moved in the page has no focus any more, and the next Enter would be for another.
                 let button: HtmlElement = event_target(&event);
-                request_animation_frame(move || drop(button.focus()));
+                let same = format!(".arrange [value='{id}']");
+                request_animation_frame(move || {
+                    // A button that was moved in the page has no focus any more, and the next Enter would be for
+                    // another one. One that is gone has left the source in the other half of the list.
+                    let there = document().query_selector(&same).ok().flatten();
+                    let there = there.and_then(|there| there.dyn_into().ok());
+                    let next = Some(button).filter(|it| it.is_connected()).or(there);
+                    if let Some(next) = next {
+                        let _ = next.focus();
+                    }
+                });
             };
             view! {
-                <button class="small" aria-label=label on:click=press>{sign}</button>
+                <button class="small" value=value aria-label=label on:click=press>{sign}</button>
             }
         };
     let with = move |tile: (SourceId, String)| {

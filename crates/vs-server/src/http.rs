@@ -148,6 +148,23 @@ pub(crate) fn routes(app: App) -> Router {
             ),
         )
         .api_route(
+            "/views/{view}/field",
+            post_with(
+                field,
+                about("Commands", "Chooses what a field of a view shows"),
+            ),
+        )
+        .api_route(
+            "/views/{view}/divide",
+            post_with(
+                divide,
+                about(
+                    "Commands",
+                    "Divides an area of a view into other columns and rows",
+                ),
+            ),
+        )
+        .api_route(
             "/settings",
             get_with(settings, about("Settings", "Names and lengths of fades"))
                 .put_with(set_settings, about("Settings", "Changes the settings")),
@@ -338,12 +355,45 @@ async fn false_color(
     Answer(run(&app, &who, command).await)
 }
 
+async fn field(
+    Shared(app): Shared<App>,
+    who: Who,
+    Place(ViewPlace { view }): Place<ViewPlace>,
+    Body(body): Body<FieldBody>,
+) -> Answer {
+    let FieldBody {
+        area,
+        field,
+        source,
+    } = body;
+    let command = Command::Field(FieldArgs {
+        view,
+        area,
+        field,
+        source,
+    });
+    Answer(run(&app, &who, command).await)
+}
+
+async fn divide(
+    Shared(app): Shared<App>,
+    who: Who,
+    Place(ViewPlace { view }): Place<ViewPlace>,
+    Body(DivideBody { area, cols, rows }): Body<DivideBody>,
+) -> Answer {
+    let command = Command::Divide(DivideArgs {
+        view,
+        area,
+        cols,
+        rows,
+    });
+    Answer(run(&app, &who, command).await)
+}
+
 async fn settings(Shared(app): Shared<App>) -> Read<Settings> {
     Read(app.link.settings().await)
 }
 
 async fn set_settings(Shared(app): Shared<App>, who: Who, Body(s): Body<Settings>) -> Answer {
-    let said = format!("{s:?}");
-    let asked = async move { app.link.set_settings(s).await };
-    Answer(to_the_end(&who, said, asked).await)
+    Answer(run(&app, &who, Command::Settings(Box::new(s))).await)
 }

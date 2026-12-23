@@ -2,52 +2,30 @@
 
 use vs_api::*;
 
-/// The most columns and rows of an area.
-pub const MOST: u32 = 8;
-
-/// Divides an area again. A field stays in its column and its row as long as there is one.
-pub fn divide(area: &Area, cols: u32, rows: u32) -> Area {
-    let field = |row: u32, col: u32| {
-        let old = area.fields.get((row * area.cols + col) as usize);
-        old.filter(|_| col < area.cols).cloned().unwrap_or_default()
-    };
-    let places = (0..rows).flat_map(|row| (0..cols).map(move |col| (row, col)));
-    Area {
-        cols,
-        rows,
-        fields: places.map(|(row, col)| field(row, col)).collect(),
-        ..area.clone()
-    }
+/// The field that is picked. It stays the same one when its area is divided again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Picked {
+    pub area: usize,
+    pub col: u32,
+    pub row: u32,
 }
 
-/// The same layout with another field.
-pub fn with_field(layout: &Layout, area: usize, field: usize, new: Field) -> Layout {
-    let mut layout = layout.clone();
-    let place = layout
-        .areas
-        .get_mut(area)
-        .and_then(|a| a.fields.get_mut(field));
-    if let Some(place) = place {
-        *place = new;
+impl Picked {
+    pub fn new(area: usize, field: usize, cols: u32) -> Self {
+        let cols = cols.max(1) as usize;
+        Self {
+            area,
+            col: (field % cols) as u32,
+            row: (field / cols) as u32,
+        }
     }
-    layout
-}
 
-/// The same layout with another area.
-pub fn with_area(layout: &Layout, number: usize, new: Area) -> Layout {
-    let mut layout = layout.clone();
-    if let Some(area) = layout.areas.get_mut(number) {
-        *area = new;
+    /// Its area with the number of the field in it. `None` when there is no such field now.
+    pub fn find(self, layout: &Layout) -> Option<(&Area, usize)> {
+        let area = layout.areas.get(self.area)?;
+        let is_there = self.col < area.cols && self.row < area.rows;
+        is_there.then_some((area, (self.row * area.cols + self.col) as usize))
     }
-    layout
-}
-
-/// The number of a field after its area is divided another way. `None` when it is cut off.
-pub fn after_divide(area: &Area, field: usize, cols: u32, rows: u32) -> Option<usize> {
-    let before = area.cols.max(1) as usize;
-    let (col, row) = (field % before, field / before);
-    let is_there = col < cols as usize && row < rows as usize;
-    is_there.then_some(row * cols as usize + col)
 }
 
 /// Where an area is, in percent of the picture: from the left and the top, and how wide and high it is.

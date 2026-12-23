@@ -1,14 +1,15 @@
 //! The connection to vswitcher. It comes back by itself.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_channel::mpsc;
+use futures_channel::{mpsc, oneshot};
 use futures_util::future::{Either, select};
 use futures_util::{SinkExt, StreamExt, pin_mut};
 use gloo_net::http::{Request, Response};
-use gloo_net::websocket::Message;
 use gloo_net::websocket::futures::WebSocket;
+use gloo_net::websocket::{Message, State as SocketState};
 use gloo_timers::future::sleep;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -20,13 +21,12 @@ use crate::settings::of_buttons;
 
 /// vswitcher sends something every second.
 const SILENCE: Duration = Duration::from_secs(3);
-/// The state is a moment behind the answer over HTTP.
-const SOON: Duration = Duration::from_millis(10);
 pub const AGAIN: Duration = Duration::from_millis(500);
 /// How long the operator reads what went wrong.
 const NOTICE: Duration = Duration::from_secs(6);
 
-type Commands = mpsc::UnboundedSender<Command>;
+/// A command, and who waits for its answer: whether vswitcher did it.
+type Wanted = (Command, oneshot::Sender<bool>);
 
 /// vswitcher as the page has it.
 #[derive(Clone, Copy)]
@@ -39,66 +39,20 @@ pub struct Remote {
     pub is_away: RwSignal<bool>,
     /// How many milliseconds the clock of this computer is ahead of the one of vswitcher.
     pub ahead: RwSignal<f64>,
-    /// The new order of the buttons.
-    pub buttons: Draft<Vec<SourceId>>,
-    layouts: [Draft<Layout>; ViewId::ALL.len()],
+    /// The order of the buttons that was made here and that vswitcher does not have yet. The next change is made to
+    /// it, so quick presses on a slow line are all kept.
+    pub buttons: RwSignal<Option<Vec<SourceId>>>,
+    /// How many times it was made.
+    arranged: StoredValue<u32>,
     /// What went wrong with the last thing that was asked for.
     pub notice: RwSignal<Option<&'static str>>,
     /// How many notices there were, so that an old one does not take away a new one.
     notices: StoredValue<u32>,
-    commands: StoredValue<Commands>,
+    commands: StoredValue<mpsc::UnboundedSender<Wanted>>,
     /// How many commands have no answer yet.
     open: StoredValue<u32>,
     /// When something came the last time.
     heard: StoredValue<f64>,
-}
-
-/// A part of the settings that was changed here and that vswitcher does not have yet. The next change is made to it,
-/// and one is sent after another, so quick presses on a slow line are all kept.
-pub struct Draft<T: Send + Sync + 'static> {
-    /// `None` when vswitcher has it all.
-    pub now: RwSignal<Option<T>>,
-    is_sending: StoredValue<bool>,
-}
-
-// Derived, they would want the same of `T`.
-impl<T: Send + Sync + 'static> Copy for Draft<T> {}
-
-impl<T: Send + Sync + 'static> Clone for Draft<T> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<T: Clone + PartialEq + Send + Sync + 'static> Draft<T> {
-    fn new() -> Self {
-        Self {
-            now: RwSignal::new(None),
-            is_sending: StoredValue::new(false),
-        }
-    }
-
-    /// `send` says whether vswitcher has taken it.
-    fn change(self, new: T, send: impl AsyncFn(T) -> bool + 'static) {
-        self.now.set(Some(new));
-        if self.is_sending.get_value() {
-            return;
-        }
-        self.is_sending.set_value(true);
-        spawn_local(async move {
-            while let Some(now) = self.now.get_untracked() {
-                let is_done = send(now.clone()).await;
-                let is_last = self
-                    .now
-                    .with_untracked(|newest| newest.as_ref() == Some(&now));
-                // What was made of something refused goes with it.
-                if is_last || !is_done {
-                    self.now.set(None);
-                }
-            }
-            self.is_sending.set_value(false);
-        });
-    }
 }
 
 impl Remote {
@@ -109,8 +63,8 @@ impl Remote {
             server: RwSignal::new(None),
             is_away: RwSignal::new(false),
             ahead: RwSignal::new(0.0),
-            buttons: Draft::new(),
-            layouts: ViewId::ALL.map(|_| Draft::new()),
+            buttons: RwSignal::new(None),
+            arranged: StoredValue::new(0),
             notice: RwSignal::new(None),
             notices: StoredValue::new(0),
             commands: StoredValue::new(commands),
@@ -135,16 +89,22 @@ impl Remote {
         Memo::new(move |_| self.state.with(|state| state.as_deref().map(&what)))
     }
 
-    /// Without a connection the command is dropped. It must not be done later, when nobody expects it.
+    /// The state shows what came of it.
     pub fn send(self, command: Command) {
-        if !self.is_there() {
-            return;
-        }
-        self.open.update_value(|open| *open += 1);
-        self.commands.with_value(|commands| {
+        drop(self.ask(command));
+    }
+
+    /// Says whether vswitcher did it. Then the state has it too. Without a connection the command is dropped: it must
+    /// not be done later, when nobody expects it.
+    pub fn ask(self, command: Command) -> impl Future<Output = bool> {
+        let (done, answer) = oneshot::channel();
+        if self.is_there() {
+            self.open.update_value(|open| *open += 1);
             // The other end lives as long as the page.
-            let _ = commands.unbounded_send(command);
-        });
+            self.commands
+                .with_value(|commands| drop(commands.unbounded_send((command, done))));
+        }
+        async { answer.await.unwrap_or(false) }
     }
 
     fn is_silent(self) -> bool {
@@ -173,24 +133,27 @@ impl Remote {
         });
     }
 
-    async fn keep(self, mut wanted: mpsc::UnboundedReceiver<Command>) {
+    async fn keep(self, mut wanted: mpsc::UnboundedReceiver<Wanted>) {
         loop {
             let was_open = self.talk(&mut wanted).await;
             self.is_away.set(true);
-            // vswitcher may have done it or not. The state will say.
+            // Nobody expects any more what was not sent.
+            while wanted.try_recv().is_ok() {}
+            // vswitcher may have done the others or not. The state will say.
             if self.open.get_value() > 0 {
+                self.open.set_value(0);
                 self.tell(vs_words::refused(ErrorCode::Unavailable));
             }
             sleep(AGAIN).await;
-            if !was_open && must_sign_in().await {
-                // The new page is the one where that is done. An installed page has no button for it.
-                let _ = window().location().reload();
+            if !was_open {
+                // It says when the operator has to sign in again. A connection only fails then.
+                get("/api/status").await;
             }
         }
     }
 
     /// One connection, until it ends. Says whether there was one at all.
-    async fn talk(self, wanted: &mut mpsc::UnboundedReceiver<Command>) -> bool {
+    async fn talk(self, wanted: &mut mpsc::UnboundedReceiver<Wanted>) -> bool {
         let Ok(mut socket) = WebSocket::open(&address()) else {
             return false;
         };
@@ -204,12 +167,15 @@ impl Remote {
         ) {
             return false;
         }
-        // Nobody expects any more what the last connection did not send.
-        while wanted.try_recv().is_ok() {}
-        self.open.set_value(0);
+        // A browser takes what is said into a connection that was refused, too.
+        if !matches!(socket.state(), SocketState::Open) {
+            return false;
+        }
         self.heard.set_value(now());
         let mut follower = Follower::default();
         let mut number: u64 = 0;
+        // Those who wait hear of the end, too: then nobody holds their answers any more.
+        let mut waiting = HashMap::new();
         let mut silence = Box::pin(sleep(SILENCE));
         loop {
             let next = async {
@@ -225,9 +191,10 @@ impl Remote {
             let text = match select(next, &mut silence).await {
                 Either::Left((Either::Left(Some(Ok(Message::Text(text)))), _)) => text,
                 Either::Left((Either::Left(Some(Ok(_))), _)) => continue,
-                Either::Left((Either::Right(Some(command)), _)) => {
+                Either::Left((Either::Right(Some((command, done))), _)) => {
                     number += 1;
                     let id = number.to_string();
+                    waiting.insert(id.clone(), done);
                     if !say(&mut socket, &ClientMessage::Command { id, command }).await {
                         return true;
                     }
@@ -256,10 +223,14 @@ impl Remote {
                         return true;
                     }
                 }
-                Ok(Heard::Answer { outcome, .. }) => {
+                Ok(Heard::Answer { id, outcome }) => {
                     self.open
                         .update_value(|open| *open = open.saturating_sub(1));
                     self.answered(&outcome);
+                    if let Some(done) = waiting.remove(&id) {
+                        // Mostly nobody waits: the state shows it.
+                        let _ = done.send(matches!(outcome, Outcome::Done(_)));
+                    }
                 }
                 Ok(Heard::Nothing) => {}
                 Ok(Heard::Error(_)) | Err(_) => return true,
@@ -301,67 +272,22 @@ impl Remote {
         get("/api/v1/settings").await?.json().await.ok()
     }
 
-    /// Stores the settings. Says whether it was done.
-    pub async fn set_settings(self, settings: &Settings) -> bool {
-        self.put("/api/v1/settings", settings).await
-    }
-
     pub fn set_buttons(self, new: Vec<SourceId>) {
-        self.buttons.change(new, async move |new| {
-            let state = self.state.get_untracked();
-            match state.map(|state| of_buttons(&state, new)) {
-                Some(settings) => self.set_settings(&settings).await,
-                None => false,
+        let settings = self
+            .state
+            .with_untracked(|state| state.as_deref().map(|state| of_buttons(state, new.clone())));
+        let Some(settings) = settings else { return };
+        self.buttons.set(Some(new));
+        self.arranged.update_value(|n| *n += 1);
+        let number = self.arranged.get_value();
+        let done = self.ask(Command::Settings(Box::new(settings)));
+        spawn_local(async move {
+            done.await;
+            // A newer order was made from this one, and has an answer of its own.
+            if self.arranged.get_value() == number {
+                self.buttons.set(None);
             }
         });
-    }
-
-    /// A layout as it will be with the changes made here.
-    pub fn layout(self, view: ViewId) -> Option<Layout> {
-        let draft = self.draft(view)?.now.get();
-        draft.or_else(|| {
-            let state = self.state.read();
-            state.as_deref()?.views.get(&view).cloned()
-        })
-    }
-
-    pub fn set_layout(self, view: ViewId, new: Layout) {
-        let Some(draft) = self.draft(view) else {
-            return;
-        };
-        draft.change(new, async move |new| {
-            let address = format!("/api/v1/views/{}", view.as_str());
-            self.put(&address, &new).await
-        });
-    }
-
-    fn draft(self, view: ViewId) -> Option<Draft<Layout>> {
-        let at = ViewId::ALL.iter().position(|one| *one == view)?;
-        Some(self.layouts[at])
-    }
-
-    /// Says whether it was done. Then the state has it too.
-    async fn put(self, address: &str, body: &impl serde::Serialize) -> bool {
-        if !self.is_there() {
-            return false;
-        }
-        let limit = limit();
-        let sent = async {
-            let request = Request::put(address).abort_signal(Some(&limit));
-            let request = request.json(body).ok()?;
-            request.send().await.ok()?.json::<Outcome>().await.ok()
-        };
-        let unavailable = || Outcome::Failed(Failed::new(ErrorCode::Unavailable, ""));
-        let outcome = sent.await.unwrap_or_else(unavailable);
-        self.answered(&outcome);
-        let Outcome::Done(done) = outcome else {
-            return false;
-        };
-        let is_old = |state: &Option<Arc<State>>| state.as_ref().is_some_and(|s| s.rev < done.rev);
-        while !self.is_away.get_untracked() && self.state.with_untracked(is_old) {
-            sleep(SOON).await;
-        }
-        true
     }
 }
 
@@ -370,21 +296,19 @@ fn now() -> f64 {
     js_sys::Date::now()
 }
 
-/// What is asked for over HTTP is given up as soon as a connection is.
-fn limit() -> AbortSignal {
-    AbortSignal::timeout_with_u32(SILENCE.as_millis() as u32)
-}
-
+/// It is given up as soon as a connection is. Somebody between the page and vswitcher, such as Cloudflare Access,
+/// may want the operator to sign in again: then the page is loaded anew, and the new one is where that is done.
+/// An installed page has no button for it.
 async fn get(address: &str) -> Option<Response> {
-    let request = Request::get(address).abort_signal(Some(&limit()));
-    request.redirect(RequestRedirect::Manual).send().await.ok()
-}
-
-/// Somebody between the page and vswitcher, such as Cloudflare Access, wants the operator to sign in again.
-/// A connection does not say that, it only fails.
-async fn must_sign_in() -> bool {
-    let answer = get("/api/status").await;
-    answer.is_some_and(|answer| answer.type_() == ResponseType::Opaqueredirect)
+    let limit = AbortSignal::timeout_with_u32(SILENCE.as_millis() as u32);
+    let request = Request::get(address).abort_signal(Some(&limit));
+    let request = request.redirect(RequestRedirect::Manual);
+    let answer = request.send().await.ok()?;
+    if answer.type_() == ResponseType::Opaqueredirect {
+        let _ = window().location().reload();
+        return None;
+    }
+    Some(answer)
 }
 
 async fn say(socket: &mut WebSocket, message: &ClientMessage) -> bool {

@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{CgLayer, Disk, FalseColor, Show, Signal, SourceId, TransitionKind, ViewId};
+use crate::{CgLayer, Disk, FalseColor, Settings, Show, Signal, SourceId, TransitionKind, ViewId};
 
 /// The longest fade vswitcher accepts.
 pub const MAX_FADE_MS: u32 = 10_000;
@@ -29,6 +29,12 @@ pub enum Command {
     Crew(CrewArgs),
     /// Shows a field of a view in false colour, or as it is.
     FalseColor(FalseColorArgs),
+    /// Chooses what a field of a view shows.
+    Field(FieldArgs),
+    /// Divides an area of a view into other columns and rows. Every field that is still there keeps its place.
+    Divide(DivideArgs),
+    /// Changes the settings, as `PUT /settings` does.
+    Settings(Box<Settings>),
     /// Starts or stops the recording of the program.
     Recording(RecordingArgs),
     /// Starts or stops the recording of a camera alone, without CG.
@@ -149,6 +155,50 @@ pub struct FalseColorBody {
     /// The number of the field in the area, from 0.
     pub field: usize,
     pub false_color: FalseColorWish,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FieldArgs {
+    pub view: ViewId,
+    /// The number of the area in the view, from 0.
+    pub area: usize,
+    /// The number of the field in the area, from 0.
+    pub field: usize,
+    /// The id of a source, or one of `preview`, `program`, `grading` and `cg`. Left out, the field is empty.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub source: Option<SourceId>,
+}
+
+/// The body of `POST /views/{view}/field`, where the view is in the address.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FieldBody {
+    /// The number of the area in the view, from 0.
+    pub area: usize,
+    /// The number of the field in the area, from 0.
+    pub field: usize,
+    /// The id of a source, or one of `preview`, `program`, `grading` and `cg`. Left out, the field is empty.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub source: Option<SourceId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DivideArgs {
+    pub view: ViewId,
+    /// The number of the area in the view, from 0.
+    pub area: usize,
+    /// 1 to 8, and so are the rows.
+    pub cols: u32,
+    pub rows: u32,
+}
+
+/// The body of `POST /views/{view}/divide`, where the view is in the address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DivideBody {
+    /// The number of the area in the view, from 0.
+    pub area: usize,
+    /// 1 to 8, and so are the rows.
+    pub cols: u32,
+    pub rows: u32,
 }
 
 /// A type of false colour, `off`, or `next` for the one after the present one.

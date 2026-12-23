@@ -31,8 +31,8 @@ fn settings(desk: &mut Desk) -> Settings {
 }
 
 fn set_settings(desk: &mut Desk, settings: Settings) -> Receiver<Outcome> {
-    let (reply, answer) = oneshot::channel();
-    desk.serve(Request::SetSettings { settings, reply }, 0, nothing);
+    let (request, answer) = command(Command::Settings(Box::new(settings)));
+    desk.serve(request, 0, nothing);
     answer
 }
 

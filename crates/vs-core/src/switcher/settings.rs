@@ -1,9 +1,9 @@
 //! What stays the same between two starts.
 
-use vs_api::{Layout, NdiSetting, Settings, Show, SourceAddress, SourceId, SourceName, ViewId};
+use vs_api::*;
 
 use super::{Switcher, check_delay, check_fade, check_mbps};
-use crate::layouts::{self, LayoutError};
+use crate::layouts;
 use crate::ndi::Outputs;
 use crate::{Applied, CommandError, Effect, Stored};
 
@@ -204,6 +204,25 @@ impl Switcher {
         Ok(self.applied(None, vec![Effect::Store]))
     }
 
+    pub(super) fn set_field(&mut self, a: FieldArgs) -> Result<Applied, CommandError> {
+        let mut layout = self.view(a.view)?;
+        layouts::field(&mut layout, a.area, a.field)?.source = a.source;
+        self.set_view(a.view, layout)
+    }
+
+    pub(super) fn divide(&mut self, a: DivideArgs) -> Result<Applied, CommandError> {
+        let mut layout = self.view(a.view)?;
+        let area = layout.areas.get_mut(a.area);
+        let area = area.ok_or(CommandError::NotFound("area in this view"))?;
+        layouts::divide(a.area, area, a.cols, a.rows)?;
+        self.set_view(a.view, layout)
+    }
+
+    fn view(&self, view: ViewId) -> Result<Layout, CommandError> {
+        let layout = self.views.get(&view).cloned();
+        layout.ok_or(CommandError::NotFound("layout"))
+    }
+
     pub(super) fn check_ndi(&self, all: &[NdiSetting]) -> Result<(), CommandError> {
         Outputs::check(all, |id| self.find(id).is_ok())
     }
@@ -220,10 +239,7 @@ impl Switcher {
     }
 
     pub(super) fn check_layout(&self, layout: &Layout) -> Result<(), CommandError> {
-        layouts::check(layout, |id| self.find(id).is_ok()).map_err(|e| match e {
-            LayoutError::Wrong(text) => CommandError::BadValue(text),
-            LayoutError::UnknownSource(id) => CommandError::UnknownSource(id),
-        })
+        Ok(layouts::check(layout, |id| self.find(id).is_ok())?)
     }
 
     fn check_view(&self, view: ViewId, layout: &Layout) -> Result<(), CommandError> {

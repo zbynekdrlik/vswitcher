@@ -1,4 +1,4 @@
-import { expect, test } from '../vswitcher.ts';
+import { expect, pause, slow, test } from '../vswitcher.ts';
 
 test('a tap puts a source in preview, and Strih and Prelínačka in program', async ({ page, vswitcher, press }) => {
   const preview = page.getByLabel('Náhľad', { exact: true });
@@ -131,10 +131,7 @@ test('the buttons are arranged for everybody', async ({ page, vswitcher, press }
 });
 
 test('quick presses on a slow line are all kept', async ({ page, vswitcher, press }) => {
-  await page.route('**/api/v1/settings', async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    await route.continue();
-  });
+  await slow(page, () => pause(400));
   await press(page.getByRole('button', { name: 'Upraviť tlačidlá' }));
   await press(page.getByRole('button', { name: 'Cam 1: neskôr' }));
   await press(page.getByRole('button', { name: 'Cam 7: skryť' }));
@@ -170,4 +167,91 @@ test('a notice stops no press', async ({ page, vswitcher, press }) => {
     return document.elementFromPoint(x + width / 2, y + height / 2) === notice;
   });
   expect(isHit).toBe(false);
+});
+
+test('a notice never lies over something that changes the program', async ({ page, vswitcher, press }) => {
+  await press(page.getByRole('button', { name: /^Nahrávať samotnú kameru/ }));
+  await press(page.getByRole('button', { name: 'Upraviť tlačidlá' }));
+  await vswitcher.signal('cam2', 'lost');
+  await press(page.getByRole('button', { name: 'Strih' }));
+  const notice = page.getByRole('status');
+  await expect(notice).not.toBeEmpty();
+  const under = await notice.evaluate((notice) => {
+    const seen = new Set<string>();
+    for (let top = 0; top < document.body.scrollHeight; top += 20) {
+      window.scrollTo(0, top);
+      const { x, y, width, height } = notice.getBoundingClientRect();
+      for (const down of [1, height / 2, height - 1]) {
+        for (const right of [0.02, 0.25, 0.5, 0.75, 0.98]) {
+          const button = document.elementFromPoint(x + width * right, y + down)?.closest('main button');
+          if (button) seen.add(button.textContent ?? '');
+        }
+      }
+    }
+    return [...seen];
+  });
+  expect(under).toEqual([]);
+});
+
+test('nothing moves under the finger when something comes or goes', async ({ page, vswitcher }) => {
+  const settings = await vswitcher.settings();
+  settings.names[4].name = 'Kamera na žeriave nad celým pódiom vľavo';
+  await vswitcher.setSettings(settings);
+  await expect(page.getByRole('button', { name: 'Kamera na žeriave' })).toBeVisible();
+  const cut = page.getByRole('button', { name: 'Strih' });
+  const before = await cut.boundingBox();
+  await vswitcher.signal('cam5', 'lost');
+  await expect(page.getByRole('alert')).toContainText('pódiom vľavo nemá obraz');
+  expect(await cut.boundingBox()).toEqual(before);
+  await vswitcher.command('program', { source: 'cam5', kind: 'cut' });
+  await expect(page.getByLabel('Program', { exact: true })).toContainText('Kamera na žeriave');
+  expect(await cut.boundingBox()).toEqual(before);
+});
+
+test('quick taps, however many, end no recording', async ({ page, vswitcher }) => {
+  await vswitcher.command('recording', { active: true });
+  await expect(page.getByRole('button', { name: /^Program sa nahráva/ })).toContainText(/00:00:0[1-9]/);
+  const { since } = (await vswitcher.state()).recording;
+  await page.locator('button.records').evaluate(async (row: HTMLElement) => {
+    for (let n = 0; n < 5; n++) {
+      row.click();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+  });
+  await expect(page.getByRole('button', { name: /^Naozaj zastaviť/ })).toBeVisible();
+  // It is still the same one.
+  expect((await vswitcher.state()).recording).toMatchObject({ active: true, since });
+});
+
+test('each question waits its whole time for the answer', async ({ page, vswitcher }) => {
+  await vswitcher.command('recording', { active: true });
+  const row = page.locator('button.records');
+  const sure = page.getByRole('button', { name: /^Naozaj zastaviť/ });
+  await row.click();
+  await expect(sure).toBeVisible();
+  await page.waitForTimeout(700);
+  await row.click();
+  await page.getByRole('button', { name: /^Nahrávať program/ }).click();
+  await expect(row).toBeVisible();
+  await page.waitForTimeout(2000);
+  await row.click();
+  await expect(sure).toBeVisible();
+  // The time of the first question is over by now.
+  await page.waitForTimeout(2000);
+  await expect(sure).toBeVisible();
+  await expect(sure).toHaveCount(0);
+});
+
+test('the keyboard stays where something was chosen or hidden', async ({ page, vswitcher }) => {
+  const row = page.getByRole('button', { name: /^Kamera Moderatori/ });
+  await row.click();
+  await page.getByRole('group').getByRole('button', { name: 'Cam 6' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(row).toContainText('Cam 6');
+  await expect(row).toBeFocused();
+  await page.getByRole('button', { name: 'Upraviť tlačidlá' }).click();
+  await page.getByRole('button', { name: 'Cam 7: skryť' }).focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await vswitcher.state()).buttons).not.toContain('cam7');
+  await expect(page.getByRole('button', { name: 'Cam 7: ukázať' })).toBeFocused();
 });

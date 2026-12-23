@@ -4,8 +4,8 @@
 use std::borrow::Cow;
 
 use axum::Router;
-use axum::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE};
-use axum::http::{Method, StatusCode, Uri};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use axum::http::{Method, Uri};
 use axum::response::{IntoResponse, Redirect};
 
 use crate::http::nothing;
@@ -39,13 +39,8 @@ pub(crate) fn routes(files: Option<Files>) -> Router<App> {
         };
         match files.and_then(|files| files(name)) {
             Some(file) => {
-                let headers = [
-                    (CONTENT_TYPE, kind(name)),
-                    (CACHE_CONTROL, keep(name)),
-                    // A foreign page could lay it under something else that people click on.
-                    (CONTENT_SECURITY_POLICY, "frame-ancestors 'self'"),
-                ];
-                (StatusCode::OK, headers, file.into_owned()).into_response()
+                let headers = [(CONTENT_TYPE, kind(name)), (CACHE_CONTROL, keep(name))];
+                (docs::OWN_FRAMES, headers, file.into_owned()).into_response()
             }
             None if uri.path() == "/" => Redirect::temporary(docs::PAGE).into_response(),
             None => nothing().await.into_response(),
