@@ -3596,6 +3596,7 @@ dependencies = [
  "vs-gpu",
  "vs-grid",
  "vs-look",
+ "vs-pages",
  "vs-server",
 ]
 
@@ -3679,6 +3680,7 @@ dependencies = [
  "vs-client",
  "vs-core",
  "vs-desk",
+ "vs-feed",
  "vs-gpu",
  "vs-grid",
  "vs-sim",

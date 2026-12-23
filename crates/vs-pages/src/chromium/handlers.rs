@@ -4,6 +4,7 @@
 
 use std::os::fd::BorrowedFd;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use cef::rc::Rc;
@@ -54,10 +55,11 @@ wrap_task! {
 pub(super) fn client(shared: &Arc<Shared>, tab: Tab, zoom: u32) -> Client {
     let shared = || Arc::clone(shared);
     let view = View::new(shared().size, zoom);
+    let loads = Arc::new(AtomicBool::new(true));
     TabClient::new(
         Drawn::new(shared(), tab, view),
-        Loading::new(shared(), tab),
-        Requests::new(shared(), tab),
+        Loading::new(shared(), tab, Arc::clone(&loads)),
+        Requests::new(shared(), tab, loads),
         Life::new(shared(), tab),
         Downloads::new(),
         Console::new(tab),
@@ -194,6 +196,7 @@ wrap_load_handler! {
     struct Loading {
         shared: Arc<Shared>,
         tab: Tab,
+        loads: Arc<AtomicBool>,
     }
 
     impl LoadHandler {
@@ -206,6 +209,7 @@ wrap_load_handler! {
             if frame.is_none_or(|frame| frame.is_main() == 0) {
                 return;
             }
+            self.loads.store(true, Ordering::Relaxed);
             let host = browser.and_then(|browser| browser.host());
             let page = host.and_then(|host| host.visible_navigation_entry());
             let status = page.map_or(0, |page| page.http_status_code());
@@ -219,6 +223,7 @@ wrap_load_handler! {
             status: i32,
         ) {
             if frame.is_some_and(|frame| frame.is_main() == 1) {
+                self.loads.store(false, Ordering::Relaxed);
                 let mut pages = held(&self.shared.pages);
                 pages.answered(self.tab, status, Instant::now());
                 pages.loaded(self.tab, Instant::now());
@@ -247,9 +252,25 @@ wrap_request_handler! {
     struct Requests {
         shared: Arc<Shared>,
         tab: Tab,
+        // Whether the page is still loaded. What it asks for later is up to the page.
+        loads: Arc<AtomicBool>,
     }
 
     impl RequestHandler {
+        fn resource_request_handler(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
+            is_navigation: i32,
+            _is_download: i32,
+            _from: Option<&CefString>,
+            _no_default: Option<&mut i32>,
+        ) -> Option<ResourceRequestHandler> {
+            let loads = is_navigation == 1 || self.loads.load(Ordering::Relaxed);
+            loads.then(FromTheServer::new)
+        }
+
         fn on_render_process_unresponsive(
             &self,
             _browser: Option<&mut Browser>,
@@ -271,6 +292,28 @@ wrap_request_handler! {
         ) {
             let text = text.map(ToString::to_string).unwrap_or_default();
             self.shared.failed(self.tab, &format!("its process ended with {code} {text}"));
+        }
+    }
+}
+
+wrap_resource_request_handler! {
+    // A page is loaded to be shown as it is now, and not as it was when its server was asked the last time.
+    struct FromTheServer {}
+
+    impl ResourceRequestHandler {
+        fn on_before_resource_load(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _callback: Option<&mut Callback>,
+        ) -> ReturnValue {
+            if let Some(request) = request {
+                // As when somebody presses Ctrl+F5. The flag for the same makes the request invalid.
+                let (name, value) = ("Cache-Control", "no-cache");
+                request.set_header_by_name(Some(&name.into()), Some(&value.into()), 1);
+            }
+            ReturnValue::CONTINUE
         }
     }
 }

@@ -41,6 +41,7 @@ futures-util.workspace = true
 quinn-udp.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
+vs-pages.workspace = true
 
 [lints]
 workspace = true

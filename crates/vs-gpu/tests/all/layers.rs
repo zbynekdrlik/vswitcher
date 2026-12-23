@@ -163,7 +163,10 @@ fn a_layer_covers_as_much_as_it_says_and_as_much_as_it_is_turned_on() {
         assert!(colour.iter().all(|byte| *byte == 128), "{got:?}");
         luma[0]
     };
+    // Each is somewhere else on the card.
+    assert_ne!(format!("{page:?}"), format!("{ndi:?}"));
     for layer in [&page, &ndi] {
+        assert!(format!("{layer:?}").starts_with("Layer(at "));
         assert_eq!(level(layer, whole()), 35 + 80);
         assert_eq!(level(layer, Share::of(1, 2)), 35 + 40);
         assert_eq!(level(layer, Share::of(0, 2)), 35);
@@ -190,6 +193,7 @@ fn a_layer_with_nothing_in_it_changes_no_byte() {
     let kept = [camera(&inputs, size, 0), camera(&inputs, size, 1)];
     let bare = Plan::fade(kept[0].clone(), kept[1].clone(), Share::of(1, 3));
     let mut plan = bare.clone();
+    assert_eq!(plan.sides_mut().count(), 2);
     for side in plan.sides_mut() {
         side.over = vec![(clear.clone(), whole()); Side::OVER];
     }

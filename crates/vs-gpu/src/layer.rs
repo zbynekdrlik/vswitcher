@@ -108,6 +108,11 @@ impl Inputs {
         use vk::BufferUsageFlags as Usage;
         let places = self.places();
         let home = self.home().ok_or(Error::WithoutCard)?;
+        // As with the views: on a card that hangs, each new one would leave its memory there. Others may be at
+        // work here, so it is waited for them.
+        if !home.card.finished(Work::Layers, patience) {
+            return Err(Error::Hanging);
+        }
         let bytes = pixels(places.size);
         let mut kit = Kit::new(&home.card);
         let commands = kit.command_buffers(1)?[0];
@@ -200,9 +205,7 @@ impl Layers {
             card.submit(Work::Layers, commands, &[], &[])?
         };
         self.writes = Some(room);
-        if !card.wait(Work::Layers, self.submission, self.patience)? {
-            return Err(Error::Late);
-        }
+        card.wait_for(Work::Layers, self.submission, self.patience)?;
         let room = self.writes.take().ok_or(Error::Late)?;
         Ok(Layer(Arc::new(Made {
             room,

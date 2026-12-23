@@ -394,6 +394,21 @@ impl Card {
         }
     }
 
+    /// The same for one who goes on only when the card is done. With every trouble but a lost card, which does
+    /// nothing any more, it may still work, and that is [`Error::Late`].
+    pub(crate) fn wait_for(
+        &self,
+        work: Work,
+        submission: u64,
+        timeout: Duration,
+    ) -> Result<(), Error> {
+        match self.wait(work, submission, timeout) {
+            Ok(true) => Ok(()),
+            Err(Error::Lost) => Err(Error::Lost),
+            Ok(false) | Err(_) => Err(Error::Late),
+        }
+    }
+
     /// Whether the card finishes all work of this kind within `patience`. What a lost card was doing
     /// counts as done.
     pub(crate) fn finished(&self, work: Work, patience: Duration) -> bool {

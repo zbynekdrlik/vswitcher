@@ -13,6 +13,8 @@ pub mod chromium;
 mod page;
 mod pages;
 #[cfg(any(feature = "chromium", test))]
+mod trial;
+#[cfg(any(feature = "chromium", test))]
 mod view;
 mod wall;
 

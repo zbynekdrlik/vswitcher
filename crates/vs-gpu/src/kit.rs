@@ -52,6 +52,8 @@ impl Kit {
         bytes: usize,
         usage: vk::BufferUsageFlags,
     ) -> Result<vk::Buffer, Error> {
+        // Vulkan forbids it, but no driver says so.
+        debug_assert!(!usage.is_empty(), "a buffer for nothing");
         let (buffer, _) = self.buffer(bytes, usage, Place::Card)?;
         Ok(buffer)
     }

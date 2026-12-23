@@ -15,7 +15,7 @@ use crate::{Error, Inputs, Picture, Plan, Setup, Size};
 const MIX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mix.spv"));
 
 /// The settings of the shader: how much of the second picture, the bytes of a picture, and the layers.
-const SETTINGS: usize = size_of::<[u32; 2]>() + size_of::<Over>();
+const SETTINGS: usize = size_of::<([u32; 2], Over)>();
 
 /// Makes the program on the card. It belongs to one thread.
 pub struct Renderer {

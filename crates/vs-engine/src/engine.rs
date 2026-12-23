@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
@@ -17,9 +17,7 @@ use vs_server::Link;
 
 use crate::camera::{Camera, Refused};
 use crate::gallery::{Gallery, Wall};
-use crate::guest::ndi::Ndi;
-use crate::guest::page::Page;
-use crate::guest::{Feed, Guest};
+use crate::guest::{Feeds, Guest};
 use crate::mixing::{Mixing, Shelf};
 use crate::output::Output;
 use crate::program::{Came, Program, Shown};
@@ -45,6 +43,8 @@ pub struct Config {
     pub program: LinkConfig,
     /// The file for settings and layouts.
     pub store: Option<PathBuf>,
+    /// Where the pictures of the pages and the NDI sources come from.
+    pub feeds: Feeds,
     /// The directory in which other programs on this computer find the views. `None` offers them nothing.
     pub share: Option<PathBuf>,
     /// The time between two reports in the log.
@@ -68,7 +68,9 @@ impl Engine {
         let slot = Duration::from_nanos(grid.slot_length() * 100);
         let delay = config.delay.as_nanos() / slot.as_nanos();
         let delay = u64::try_from(delay).context("the delay is too long")?;
-        let guests = guests(&config.setup, config.share.as_deref())?;
+        let guests: Vec<_> = (config.setup.sources.iter())
+            .filter_map(|source| Some((source.id.clone(), (config.feeds)(source)?)))
+            .collect();
         let mixing = Mixing::start(
             vs_gpu::Setup {
                 choice: config.card,
@@ -158,28 +160,8 @@ fn places(cameras: usize, delay: u64) -> usize {
 /// The same for the pages and the NDI sources. The slots on the card and those of the views can each hold
 /// one that is not shown any more.
 fn rooms(guests: usize, delay: u64) -> usize {
-    guests * (delay as usize + 4 + SLOTS + VIEWED)
-}
-
-/// The pages and the NDI sources, and where their pictures come from. Without a `share` there are no pages.
-fn guests(
-    setup: &vs_core::Setup,
-    share: Option<&Path>,
-) -> anyhow::Result<Vec<(SourceId, Box<dyn Feed>)>> {
-    let mut guests: Vec<(SourceId, Box<dyn Feed>)> = Vec::new();
-    for source in &setup.sources {
-        match (source.kind, share) {
-            (SourceKind::Page, Some(share)) => {
-                let page = Page::new(share, &source.id)?;
-                guests.push((source.id.clone(), Box::new(page)));
-            }
-            (SourceKind::Ndi, _) => {
-                guests.push((source.id.clone(), Box::new(Ndi::default())));
-            }
-            _ => {}
-        }
-    }
-    Ok(guests)
+    let of_each: usize = [delay as usize, 4, SLOTS, VIEWED].iter().sum();
+    guests * of_each
 }
 
 /// A camera as the program uses it.
@@ -330,25 +312,6 @@ mod tests {
         // The same six of each guest, and one for each of the slots of the program and of the views.
         assert_eq!(rooms(6, 2), 6 * 6 + 6 * 4);
         assert_eq!(rooms(0, 2), 0);
-    }
-
-    #[test]
-    fn pages_need_a_place_where_they_are_offered() {
-        let setup = vs_desk::strih("test", "0.0.0");
-        let ids = |share| -> Vec<String> {
-            let guests = guests(&setup, share).unwrap();
-            guests.into_iter().map(|(id, _)| id.0).collect()
-        };
-        let pages = [
-            "bible",
-            "camera-info",
-            "ableset",
-            "presenter",
-            "moderatori-page",
-        ];
-        let all = [&pages[..], &["sp-program"]].concat();
-        assert_eq!(ids(Some(Path::new("/run/vstack/share"))), all);
-        assert_eq!(ids(None), ["sp-program"]);
     }
 
     #[test]

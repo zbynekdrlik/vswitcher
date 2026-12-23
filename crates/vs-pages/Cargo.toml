@@ -30,6 +30,7 @@ tracing.workspace = true
 tracing-subscriber = { workspace = true, optional = true }
 vs-api.workspace = true
 vs-client = { workspace = true, optional = true }
+vs-feed.workspace = true
 vs-gpu.workspace = true
 vs-grid = { workspace = true, optional = true }
 

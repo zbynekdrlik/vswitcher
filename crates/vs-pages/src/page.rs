@@ -4,7 +4,8 @@ use tracing::{info, warn};
 
 /// How long a server may take to begin its answer.
 const ANSWER: Duration = Duration::from_secs(15);
-/// How long the rest of a page may take. Some never end, and what they have is shown.
+/// How long the rest of a page may take, together with all others that it sends the browser to. Some never end,
+/// and what they have is shown.
 const REST: Duration = Duration::from_secs(5);
 /// Many pages get what they show only after they are loaded. While an older tab is shown, a new one has this
 /// time for it.
@@ -134,25 +135,27 @@ impl Page {
         if status >= 400 {
             self.failed(tab, &format!("the server says {status}"), now);
         } else if let Some(next) = self.next.as_mut().filter(|it| it.tab == tab) {
-            next.answered = true;
-            next.until = now + REST;
+            if !next.answered {
+                next.answered = true;
+                next.until = now + REST;
+            }
+            // It can be another page, to which the one before has sent the browser.
+            next.loaded = None;
         }
     }
 
     pub(crate) fn loaded(&mut self, tab: Tab, now: Instant) {
         if let Some(next) = self.next.as_mut().filter(|it| it.tab == tab && it.answered) {
-            next.loaded.get_or_insert(now);
+            next.loaded = Some(now);
         }
     }
 
-    /// The tab has drawn a picture. Gives whether it is to be shown.
-    pub(crate) fn drawn(&mut self, tab: Tab, now: Instant) -> bool {
-        let Some(shown) = self.shown.as_mut().filter(|it| it.tab == tab) else {
-            return false;
-        };
+    /// The tab has drawn a picture. Gives the address that it is shown for, if it is.
+    pub(crate) fn drawn(&mut self, tab: Tab, now: Instant) -> Option<&str> {
+        let shown = self.shown.as_mut().filter(|it| it.tab == tab)?;
         shown.drawn = now;
         self.silent = 0;
-        true
+        Some(&shown.of.address)
     }
 
     /// The tab cannot be used, or not any more.
@@ -171,8 +174,7 @@ impl Page {
     fn try_later(&mut self, why: &str, now: Instant) {
         self.failures += 1;
         let wait = if self.failures == 1 { SOON } else { LATER };
-        // The first time, and then about once in five minutes.
-        if self.failures % 60 == 1 {
+        if is_told(self.failures) {
             warn!("{}: {why}, it is tried again and again", self.name);
         }
         self.not_before = Some(now + wait);
@@ -221,20 +223,19 @@ impl Page {
     /// Shows the next tab when it works, and gives it up when that takes too long. Gives a tab that is shown
     /// from now on: its picture was drawn before that, so it is not here.
     fn change(&mut self, now: Instant) -> Option<Tab> {
-        let next = self.next.as_mut()?;
-        if now >= next.until {
-            if !next.answered {
-                let tab = next.tab;
-                self.failed(tab, "there is no answer", now);
-                return None;
-            }
-            next.loaded.get_or_insert(now);
-        }
+        let next = self.next.as_ref()?;
         let settled = match self.shown {
             Some(_) => SETTLED,
             None => Duration::ZERO,
         };
-        next.loaded.filter(|&loaded| now - loaded >= settled)?;
+        if now >= next.until {
+            if !next.answered {
+                self.failed(next.tab, "there is no answer", now);
+                return None;
+            }
+        } else if next.loaded.is_none_or(|loaded| now - loaded < settled) {
+            return None;
+        }
         let Next { tab, of, .. } = self.next.take()?;
         info!("{} is shown from tab {}", self.name, tab.0);
         self.shown = Some(Shown {
@@ -245,6 +246,12 @@ impl Page {
         });
         Some(tab)
     }
+}
+
+/// Whether the log says something after so many failures in a row: after the first one, and then about once in
+/// five minutes.
+fn is_told(failures: u32) -> bool {
+    failures % 60 == 1
 }
 
 #[cfg(test)]
@@ -326,6 +333,12 @@ mod tests {
     }
 
     #[test]
+    fn a_page_that_never_comes_does_not_fill_the_log() {
+        let told: Vec<_> = (1..=130).filter(|it| is_told(*it)).collect();
+        assert_eq!(told, [1, 61, 121]);
+    }
+
+    #[test]
     fn a_page_is_shown_when_it_is_loaded() {
         let mut t = Test::new();
         assert_eq!(t.step(), None);
@@ -341,7 +354,7 @@ mod tests {
             })
         );
         assert!(t.page.has(Tab(1)) && !t.page.has(Tab(2)));
-        assert!(!t.page.drawn(Tab(1), t.now), "it is white until then");
+        assert_eq!(t.page.drawn(Tab(1), t.now), None, "it is white until then");
         // Chromium's own page about an error is loaded too.
         t.page.loaded(Tab(1), t.now);
         assert_eq!(t.step(), None);
@@ -349,7 +362,8 @@ mod tests {
         assert_eq!(t.step(), None);
         t.page.loaded(Tab(1), t.now);
         assert_eq!(t.step(), Some(Order::DrawAgain(Tab(1))));
-        assert!(t.page.drawn(Tab(1), t.now) && t.page.has(Tab(1)));
+        assert_eq!(t.page.drawn(Tab(1), t.now), Some("http://a/"));
+        assert!(t.page.has(Tab(1)));
         t.page.want(None);
         assert!(!t.page.has(Tab(1)) && !t.page.is_wanted());
         assert_eq!(t.step(), None);
@@ -373,11 +387,12 @@ mod tests {
         let mut t = Test::with_a_page();
         t.want("http://a/", 1);
         assert_eq!(t.opens().0, Tab(2));
-        assert!(t.page.drawn(Tab(1), t.now) && !t.page.drawn(Tab(2), t.now));
+        assert!(t.page.drawn(Tab(1), t.now).is_some());
+        assert_eq!(t.page.drawn(Tab(2), t.now), None);
         t.loads(Tab(2));
         t.wait(SETTLED);
         assert_eq!(t.step(), Some(Order::DrawAgain(Tab(2))));
-        assert!(t.page.drawn(Tab(2), t.now) && !t.page.has(Tab(1)));
+        assert!(t.page.drawn(Tab(2), t.now).is_some() && !t.page.has(Tab(1)));
         t.wait(Duration::from_secs(60));
     }
 

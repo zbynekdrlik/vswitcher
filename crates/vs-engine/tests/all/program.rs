@@ -2,7 +2,7 @@
 
 use std::pin::pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::FutureExt;
 use vs_api::{AlertCode, Command, ErrorCode, Outcome, ProgramArgs, Signal, TransitionKind};
@@ -25,14 +25,17 @@ fn program(choice: Choice) -> (Program, Link) {
         slots: 2,
     };
     let long = Duration::from_secs(20);
-    let mixing = Mixing::start(setup, long, long).unwrap();
+    of(Mixing::start(setup, long, long).unwrap(), SIZE)
+}
+
+fn of(mixing: Mixing, size: Size) -> (Program, Link) {
     let mut strih = vs_desk::strih("test", "0.0.0");
     let mut sources = strih.sources.iter_mut();
     let bible = sources.find(|source| source.id.as_str() == "bible");
     bible.unwrap().address = "http://bible.example/".into();
     let desk = Desk::open(strih, None).unwrap();
     let (link, requests) = Link::new();
-    (Program::new(desk, requests, mixing, SIZE), link)
+    (Program::new(desk, requests, mixing, size), link)
 }
 
 /// What camera `n` captured in a slot: every byte is another one.
@@ -239,6 +242,32 @@ async fn the_views_get_what_the_program_was_made_of() {
     program.make(0, &shown, |_| ()).unwrap();
     let third = program.moment(700, shown).unwrap();
     assert_eq!(third.state.preview.as_str(), "cam5");
+}
+
+#[test]
+fn black_has_one_place_on_each_card() {
+    let size = Size::FULL_HD;
+    let setup = Setup {
+        choice: Choice::Software,
+        size,
+        pictures: 1,
+        layers: 0,
+        slots: 2,
+    };
+    // Without any patience the card is given up soon.
+    let again = Duration::from_millis(50);
+    let mixing = Mixing::start(setup, Duration::ZERO, again).unwrap();
+    let (mut program, _link) = of(mixing, size);
+    let end = Instant::now() + Duration::from_secs(20);
+    for has_card in [false, true] {
+        while program.mixing().has_card() != has_card {
+            assert!(Instant::now() < end, "never: {has_card}");
+            program.make(0, &Shown::default(), |_| {}).unwrap();
+        }
+    }
+    program.make(0, &Shown::default(), |_| {}).unwrap();
+    let black = program.moment(0, Shown::default()).unwrap().black;
+    assert!(program.mixing().shelf().now().has(&black));
 }
 
 /// A page that is white where `covers`, 0 to 255, and black under it.

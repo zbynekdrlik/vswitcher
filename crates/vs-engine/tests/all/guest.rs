@@ -23,6 +23,8 @@ const LONG: Duration = Duration::from_secs(20);
 enum Step {
     /// A picture of this slot.
     Picture(Slot),
+    /// Nothing. With it the step before is over for good.
+    Nothing,
     Fail(&'static str),
     Break,
 }
@@ -67,6 +69,7 @@ impl Feed for Script {
             }
             Some(Step::Fail(why)) => bail!(why),
             Some(Step::Break) => panic!("on purpose"),
+            Some(Step::Nothing) => Ok(None),
             None => {
                 sleep(Duration::from_millis(1));
                 Ok(None)
@@ -133,6 +136,7 @@ fn a_picture_is_shown_from_its_slot_on() {
     guest.follow("http://bible.example/");
     let slot = now();
     script.then(Step::Picture(slot));
+    script.then(Step::Nothing);
     until("it is taken", || script.steps.lock().unwrap().is_empty());
     // It belongs to this slot, not to the one before.
     let early = guest.take(slot.back(1));
@@ -184,6 +188,7 @@ fn another_address_begins_anew() {
 fn it_goes_on_after_every_trouble() {
     let mixing = mixing(SIZE, LONG);
     let (mut guest, script) = guest(&mixing, SIZE);
+    let start = Instant::now();
     guest.follow("here");
     for trouble in [Step::Fail("no such source"), Step::Break] {
         script.then(trouble);
@@ -193,6 +198,8 @@ fn it_goes_on_after_every_trouble() {
         script.steps.lock().unwrap().is_empty()
     });
     picture(&mut guest, now().next());
+    let rested = start.elapsed();
+    assert!(rested > Duration::from_millis(1900), "only {rested:?}");
     // Everything is let go after each of them.
     assert_eq!(script.told(), ["here", "left", "here", "left", "here"]);
     // Another address does not wait until the last trouble is forgotten.
@@ -202,6 +209,17 @@ fn it_goes_on_after_every_trouble() {
     guest.follow("there");
     script.until("there");
     assert!(start.elapsed() < Duration::from_millis(900));
+}
+
+#[test]
+fn a_guest_that_is_gone_leaves_nothing_behind() {
+    let mixing = mixing(SIZE, LONG);
+    let (guest, script) = guest(&mixing, SIZE);
+    guest.follow("here");
+    script.until("here");
+    assert_eq!(Arc::strong_count(&script.told), 2);
+    drop(guest);
+    assert_eq!(Arc::strong_count(&script.told), 1);
 }
 
 /// The pictures of a card that was given up cannot be shown on the next one.

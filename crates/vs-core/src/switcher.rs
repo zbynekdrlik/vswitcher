@@ -80,6 +80,7 @@ pub enum Effect {
         file: String,
     },
     StopRecording,
+    /// For one who only pretends. The real pages see it in the state, as another number of `reloads`.
     ReloadPage(SourceId),
     /// The settings, a layout or an output changed and belong on disk.
     Store,

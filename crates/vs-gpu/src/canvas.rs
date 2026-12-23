@@ -230,12 +230,7 @@ impl Canvas {
             let signal = counted(writer.timeline(), drawing.signal());
             card.submit(Work::Program, self.commands, &[], &[signal])?
         };
-        match card.wait(Work::Program, self.submission, self.patience) {
-            Ok(true) => {}
-            // A lost card does nothing any more.
-            Err(Error::Lost) => return Err(Error::Lost),
-            Ok(false) | Err(_) => return Err(Error::Late),
-        }
+        card.wait_for(Work::Program, self.submission, self.patience)?;
         writer.commit(drawing, grid_ns)?;
         Ok(())
     }

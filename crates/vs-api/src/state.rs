@@ -250,7 +250,8 @@ pub enum Signal {
     Late,
     /// Pictures came and stopped.
     Lost,
-    /// Nothing has come since vswitcher started, so the source is not connected.
+    /// Nothing has come yet: since vswitcher started, since the source has another address, or since the graphics
+    /// card was opened again.
     Off,
     /// Something a newer vswitcher knows and this version of the types does not.
     #[serde(other)]

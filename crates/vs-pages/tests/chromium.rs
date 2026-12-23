@@ -43,8 +43,10 @@ struct Kept(Arc<Mutex<HashMap<SourceId, Page>>>);
 
 #[derive(Clone, Default)]
 struct Page {
+    address: String,
     size: Option<Size>,
     bgra: Vec<u8>,
+    refused_until: Option<Instant>,
     grid_ns: i64,
     drawn: u32,
     /// The longest time without a picture.
@@ -67,12 +69,25 @@ impl Page {
 }
 
 impl Wall for Kept {
-    fn show(&mut self, source: &SourceId, picture: &Shot, grid_ns: i64) -> anyhow::Result<()> {
+    fn show(
+        &mut self,
+        source: &SourceId,
+        address: &str,
+        picture: &Shot,
+        grid_ns: i64,
+    ) -> anyhow::Result<()> {
         let Shot::Memory { size, bgra } = picture else {
             anyhow::bail!("it comes from a card");
         };
         let mut pages = self.0.lock().unwrap();
         let page = pages.entry(source.clone()).or_default();
+        if page
+            .refused_until
+            .is_some_and(|until| Instant::now() < until)
+        {
+            anyhow::bail!("not now");
+        }
+        page.address = address.into();
         page.size = Some(*size);
         page.bgra.clear();
         page.bgra.extend_from_slice(bgra);
@@ -108,7 +123,7 @@ impl Kept {
     }
 }
 
-fn wait(what: &str, is: impl Fn() -> bool) -> Duration {
+fn wait(what: &str, mut is: impl FnMut() -> bool) -> Duration {
     let start = Instant::now();
     while !is() {
         assert!(start.elapsed() < LONG, "waited in vain: {what}");
@@ -181,7 +196,8 @@ async fn answer(State(web): State<Web>, Path(page): Path<String>) -> Response {
             return (StatusCode::BAD_GATEWAY, page).into_response();
         }
         ("sturdy", 1..) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-        ("broken" | "late" | "sturdy", _) => colour("blue"),
+        ("broken", _) => colour("lime"),
+        ("late" | "sturdy", _) => colour("blue"),
         ("hangs", 0) => script("setTimeout(() => { while (true) {} }, 1000)"),
         ("hangs", _) => colour("blue"),
         ("talks", _) => script(
@@ -241,6 +257,13 @@ fn renderers() -> Vec<u32> {
         .collect()
 }
 
+/// Whether the first thread of a process has work just now.
+fn is_running(id: u32) -> bool {
+    let stat = std::fs::read_to_string(format!("/proc/{id}/stat")).unwrap_or_default();
+    // After the name, which can be anything, comes the state.
+    (stat.rsplit_once(')')).is_some_and(|(_, rest)| rest.starts_with(" R"))
+}
+
 fn pages_do_what_vswitcher_wants(strih: &Strih, wall: &Kept) {
     let web = Web::default();
     let at = web.serve("127.0.0.1:0");
@@ -261,6 +284,7 @@ fn pages_do_what_vswitcher_wants(strih: &Strih, wall: &Kept) {
     set("bible", "half");
     shows("bible", [0, 0, 128, 128]);
     assert_eq!(wall.get("bible").size, Some(SIZE));
+    assert_eq!(wall.get("bible").address, format!("{at}/half"));
     wall.start_again("bible");
     sleep(Duration::from_secs(3));
     let still = wall.get("bible");
@@ -285,10 +309,9 @@ fn pages_do_what_vswitcher_wants(strih: &Strih, wall: &Kept) {
     wait("a large box", || {
         let page = wall.get("ableset");
         page.size.is_some_and(|size| size.width > SIZE.width)
+            && [page.at(0, 0), page.at(359, 179)] == [BLUE; 2]
+            && [page.at(361, 100), page.at(100, 181)] == [CLEAR; 2]
     });
-    let page = wall.get("ableset");
-    assert_eq!((page.at(359, 179), page.at(361, 100)), (BLUE, CLEAR));
-    assert_eq!((page.at(0, 0), page.at(100, 181)), (BLUE, CLEAR));
 
     println!("A page that is longer than the picture has no scroll bar.");
     strih.set_address("camera-info", &format!("{at}/long"), None);
@@ -323,8 +346,9 @@ fn pages_do_what_vswitcher_wants(strih: &Strih, wall: &Kept) {
     let later = closed.local_addr().unwrap().to_string();
     drop(closed);
     strih.set_address("moderatori-page", &format!("http://{later}/late"), None);
-    shows("camera-info", BLUE);
+    shows("camera-info", GREEN);
     assert!(!wall.get("camera-info").seen.contains(&WHITE));
+    assert_eq!(web.asked("broken").load(Ordering::Relaxed), 3);
     assert_eq!(wall.get("moderatori-page").drawn, 0);
     web.serve(&later);
     shows("moderatori-page", BLUE);
@@ -342,7 +366,19 @@ fn pages_do_what_vswitcher_wants(strih: &Strih, wall: &Kept) {
     assert_eq!(sturdy.seen, [BLUE]);
     assert!(sturdy.gap < Duration::from_millis(500), "{:?}", sturdy.gap);
 
+    println!("Pictures that cannot be passed on for a while.");
+    let refused = Duration::from_secs(1);
+    let mut pages = wall.0.lock().unwrap();
+    let page = pages.get_mut(&"moderatori-page".into()).unwrap();
+    page.refused_until = Some(Instant::now() + refused);
+    drop(pages);
+    wall.start_again("moderatori-page");
+    let back = wait("the next one", || wall.get("moderatori-page").drawn > 0);
+    assert!(back > refused / 2, "{back:?}");
+
     println!("Windows that wait for an answer, and pages that never end.");
+    set("bible", "half");
+    shows("bible", [0, 0, 128, 128]);
     set("bible", "talks");
     shows("bible", BLUE);
     set("bible", "half");
@@ -351,10 +387,10 @@ fn pages_do_what_vswitcher_wants(strih: &Strih, wall: &Kept) {
     shows("bible", BLUE);
 
     println!("What a page stores is there when it is loaded again.");
-    set("camera-info", "keeps");
-    shows("camera-info", GREEN);
-    reload("camera-info");
-    shows("camera-info", BLUE);
+    set("presenter", "keeps");
+    shows("presenter", GREEN);
+    reload("presenter");
+    shows("presenter", BLUE);
 
     println!("Pages whose processes are killed come back.");
     wall.start_again("bible");
@@ -376,13 +412,23 @@ fn pages_do_what_vswitcher_wants(strih: &Strih, wall: &Kept) {
     println!("A page that hangs is loaded again, and its process does not stay.");
     set("ableset", "hangs");
     shows("ableset", RED);
+    sleep(Duration::from_secs(2));
+    let mut hanging = renderers();
+    // It runs all the time, and the others only now and then.
+    wait("one that hangs", || {
+        hanging.retain(|&id| is_running(id));
+        assert!(!hanging.is_empty(), "none of them hangs");
+        hanging.len() == 1
+    });
     shows("ableset", BLUE);
+    wait("the end of the one that hangs", || {
+        !renderers().contains(&hanging[0])
+    });
 
     for source in ["ableset", "camera-info", "presenter", "moderatori-page"] {
         strih.set_address(source, "", None);
     }
     wait("only the Bible", || wall.get("presenter").drawn == 0);
-    wait("one process for one page", || renderers().len() == 1);
     shows("bible", BLUE);
 }
 
@@ -390,16 +436,21 @@ fn main() -> ExitCode {
     if let Some(code) = chromium::helper() {
         return code;
     }
-    let store = tempfile::tempdir().unwrap();
+    tracing_subscriber::fmt().with_ansi(false).init();
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("store");
+    std::fs::create_dir(&store).unwrap();
+    // The last start had nothing from the card, so this one draws on the processor.
+    std::fs::write(store.join("card-in-doubt"), "").unwrap();
     let strih = Strih::start("127.0.0.1:0");
     // They are where the program is, and the tests are somewhere deeper.
     let own = std::env::current_exe().unwrap();
     let files = (own.ancestors()).find(|place| place.join("icudtl.dat").exists());
     let setup = Setup {
         vswitcher: strih.address.clone(),
-        store: store.path().join("store"),
+        store,
         files: Some(files.expect("the files of Chromium").into()),
-        on_processor: true,
+        on_processor: false,
         size: SIZE,
     };
     let wall = Kept::default();
@@ -407,7 +458,7 @@ fn main() -> ExitCode {
     thread::spawn(move || {
         let test = || pages_do_what_vswitcher_wants(&strih, &kept);
         let test = std::panic::catch_unwind(std::panic::AssertUnwindSafe(test));
-        drop(store);
+        drop(dir);
         println!(
             "{}",
             if test.is_ok() {

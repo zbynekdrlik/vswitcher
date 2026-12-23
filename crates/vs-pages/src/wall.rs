@@ -3,8 +3,15 @@ use vs_gpu::{Foreign, Size};
 
 /// Where the pictures of the pages go.
 pub trait Wall: Send + 'static {
-    /// Shows a picture of a page for the slot that starts at `grid_ns`. The one before is gone then.
-    fn show(&mut self, source: &SourceId, picture: &Shot, grid_ns: i64) -> anyhow::Result<()>;
+    /// Shows a picture of the page at this address for the slot that starts at `grid_ns`. The one before is gone
+    /// then.
+    fn show(
+        &mut self,
+        source: &SourceId,
+        address: &str,
+        picture: &Shot,
+        grid_ns: i64,
+    ) -> anyhow::Result<()>;
 
     /// Nobody wants the other pages any more.
     fn keep_only(&mut self, is_wanted: &dyn Fn(&SourceId) -> bool);

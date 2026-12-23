@@ -17,6 +17,7 @@ vs-feed = { path = "crates/vs-feed" }
 vs-gpu = { path = "crates/vs-gpu" }
 vs-grid = { path = "crates/vs-grid" }
 vs-look = { path = "crates/vs-look" }
+vs-pages = { path = "crates/vs-pages" }
 vs-server = { path = "crates/vs-server" }
 vs-sim = { path = "crates/vs-sim" }
 aide = { version = "0.15.1", features = ["axum", "axum-json", "axum-ws", "scalar"] }

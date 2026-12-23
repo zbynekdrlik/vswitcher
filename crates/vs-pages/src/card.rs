@@ -4,19 +4,20 @@ use std::time::Duration;
 
 use tracing::info;
 use vs_api::SourceId;
-use vs_gpu::{Canvas, Choice, Easel, ShareName, Size};
+use vs_gpu::{Canvas, Choice, Easel, Size};
 
 use crate::{Shot, Wall};
 
 /// How long the card may take for one picture. It has only to copy it.
 const PATIENCE: Duration = Duration::from_millis(500);
 
-/// Offers the pictures on the graphics card as `vswitcher/page-<source>`. The engine takes them there.
+/// Offers the pictures on the graphics card under the names of [`vs_feed::page`]. The engine takes them there.
 pub struct CardWall {
     easel: Easel,
     share: PathBuf,
     size: Size,
-    canvases: HashMap<SourceId, Canvas>,
+    /// With the address of each.
+    canvases: HashMap<SourceId, (String, Canvas)>,
 }
 
 impl CardWall {
@@ -33,15 +34,23 @@ impl CardWall {
 }
 
 impl Wall for CardWall {
-    fn show(&mut self, source: &SourceId, picture: &Shot, grid_ns: i64) -> anyhow::Result<()> {
-        if !self.canvases.contains_key(source) {
-            let name = ShareName::under(&self.share, &format!("vswitcher/page-{source}"))?;
+    fn show(
+        &mut self,
+        source: &SourceId,
+        address: &str,
+        picture: &Shot,
+        grid_ns: i64,
+    ) -> anyhow::Result<()> {
+        let open = self.canvases.get(source);
+        if open.is_none_or(|(of, _)| of != address) {
+            let name = vs_feed::page(&self.share, source.as_str(), address)?;
             let canvas = self.easel.canvas(&name, self.size)?;
             info!("{} is offered", name.as_str());
-            self.canvases.insert(source.clone(), canvas);
+            let open = (address.to_owned(), canvas);
+            self.canvases.insert(source.clone(), open);
         }
-        let canvas = self.canvases.get_mut(source);
-        let shown = canvas.map_or(Ok(()), |canvas| match picture {
+        let open = self.canvases.get_mut(source);
+        let shown = open.map_or(Ok(()), |(_, canvas)| match picture {
             Shot::Card(foreign) => canvas.take(foreign, grid_ns),
             Shot::Memory { size, bgra } => canvas.copy(*size, bgra, grid_ns),
         });

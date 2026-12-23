@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, bail};
 use av_ndi::ndi::{HeldVideo, NdiReceiver};
 use tracing::info;
-use vs_gpu::{Form, Layer, Layers, Size};
+use vs_gpu::{Error, Form, Layer, Layers, Size};
 
 use super::{Feed, TURN};
 
@@ -44,7 +44,7 @@ impl Feed for Ndi {
         };
         open.useful = Instant::now();
         let stamp = u64::try_from(video.timecode_100ns()).context("a picture from before 1970")?;
-        Ok(Some((layer(&video, layers)?, stamp)))
+        Ok(layer(&video, layers)?.map(|layer| (layer, stamp)))
     }
 
     fn leave(&mut self) {
@@ -52,7 +52,9 @@ impl Feed for Ndi {
     }
 }
 
-fn layer(video: &HeldVideo, layers: &mut Layers) -> anyhow::Result<Layer> {
+/// `None` when the card is too busy for this one. The next one is there soon, and to look for the source anew
+/// would take much longer.
+fn layer(video: &HeldVideo, layers: &mut Layers) -> anyhow::Result<Option<Layer>> {
     let form = match &video.fourcc().to_le_bytes() {
         b"BGRA" => Form::BgraStraight,
         b"BGRX" => Form::Bgrx,
@@ -62,6 +64,8 @@ fn layer(video: &HeldVideo, layers: &mut Layers) -> anyhow::Result<Layer> {
         width: video.width(),
         height: video.height(),
     };
-    let made = layers.make(size, form, video.stride() as usize, video.data());
-    made.with_context(|| format!("a picture of {size}"))
+    match layers.make(size, form, video.stride() as usize, video.data()) {
+        Err(Error::Late) => Ok(None),
+        made => Ok(Some(made.with_context(|| format!("a picture of {size}"))?)),
+    }
 }

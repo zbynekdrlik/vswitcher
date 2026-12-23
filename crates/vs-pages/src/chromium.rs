@@ -1,5 +1,5 @@
 //! Chromium, through CEF. Everything here runs on its main thread, but for the clock, the news of vswitcher
-//! and the certificate checks of Chromium itself.
+//! and what a page asks its server for.
 
 mod handlers;
 
@@ -11,23 +11,26 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, ensure};
 use cef::args::Args;
 use cef::*;
 use sd_notify::NotifyState;
 use tracing::{info, warn};
-use vs_api::State;
+use vs_api::{SourceId, State};
 use vs_client::{News, Remote};
 use vs_grid::{Grid, Ticks};
 
+use crate::trial::Trial;
 use crate::{Order, Pages, Shot, Tab, Wall};
 
 /// Pictures per second, as all of vswitcher.
 const RATE: NonZeroU32 = NonZeroU32::new(30).unwrap();
 /// Every so many slots a tab has to answer something. Chromium says it when it does not.
 const ASK: u64 = 60;
+/// When no picture of a page can be passed on for so long, a new start is the only thing left.
+const STUCK: Duration = Duration::from_secs(3);
 
 /// Chromium gives its pictures on NVIDIA's card only in this way (Chromium 158, driver 595, measured on
 /// strih-snv on 22.12.2026).
@@ -60,7 +63,7 @@ pub struct Setup {
     pub store: PathBuf,
     /// The directory with the files of Chromium. Without it, it is the one of the program.
     pub files: Option<PathBuf>,
-    /// Chromium draws on the processor.
+    /// Chromium draws on the processor. Otherwise it does so only after a start in which the card gave nothing.
     pub on_processor: bool,
     pub size: vs_gpu::Size,
 }
@@ -71,6 +74,8 @@ struct Shared {
     pages: Mutex<Pages>,
     browsers: Mutex<BTreeMap<Tab, Browser>>,
     wall: Mutex<Box<dyn Wall>>,
+    /// The pages whose pictures cannot be passed on, and since when.
+    stuck: Mutex<BTreeMap<SourceId, Instant>>,
     /// The state of vswitcher that was not looked at yet.
     news: Mutex<Option<Arc<State>>>,
     /// Why the program has to end.
@@ -80,7 +85,8 @@ struct Shared {
     slots: AtomicU64,
     grid: Grid,
     size: vs_gpu::Size,
-    on_processor: bool,
+    /// `None` when Chromium draws on the processor.
+    card: Option<Trial>,
 }
 
 /// Chromium starts this program again for its other processes. In one of them this does its work and gives how
@@ -101,19 +107,33 @@ pub fn helper() -> Option<ExitCode> {
 /// Draws the pages that vswitcher wants until something goes wrong for good. It needs the first thread of the
 /// process.
 pub fn run(setup: &Setup, wall: impl Wall) -> anyhow::Result<Infallible> {
+    std::fs::create_dir_all(&setup.store)
+        .with_context(|| format!("no place for {}", setup.store.display()))?;
+    let trial = Trial::new(&setup.store);
+    let card = if setup.on_processor {
+        None
+    } else if trial.failed_last_time() {
+        warn!(
+            "the card gave no pictures the last time, so until the next start the processor draws"
+        );
+        None
+    } else {
+        Some(trial)
+    };
+    start_chromium(setup, card.is_some())?;
     let shared = Arc::new(Shared {
         pages: Mutex::default(),
         browsers: Mutex::default(),
         wall: Mutex::new(Box::new(wall)),
+        stuck: Mutex::default(),
         news: Mutex::default(),
         trouble: Mutex::default(),
         busy: AtomicBool::new(false),
         slots: AtomicU64::new(0),
         grid: Grid::new(RATE),
         size: setup.size,
-        on_processor: setup.on_processor,
+        card,
     });
-    start_chromium(setup)?;
     let news = Arc::clone(&shared);
     // It lives as long as the process.
     let _remote = Remote::start("vswitcher-pages", setup.vswitcher.clone(), move |new| {
@@ -133,12 +153,8 @@ pub fn run(setup: &Setup, wall: impl Wall) -> anyhow::Result<Infallible> {
     Err(why.unwrap_or_else(|| anyhow!("Chromium has ended")))
 }
 
-fn start_chromium(setup: &Setup) -> anyhow::Result<()> {
-    let way = if setup.on_processor {
-        ON_PROCESSOR
-    } else {
-        ON_CARD
-    };
+fn start_chromium(setup: &Setup, on_card: bool) -> anyhow::Result<()> {
+    let way = if on_card { ON_CARD } else { ON_PROCESSOR };
     let switches = way.iter().chain(ALWAYS).map(|it| (*it).into()).collect();
     let files = match &setup.files {
         Some(files) => files.clone(),
@@ -151,8 +167,6 @@ fn start_chromium(setup: &Setup) -> anyhow::Result<()> {
         let path = path.to_str().context("the path is not UTF-8")?;
         anyhow::Ok(CefString::from(path))
     };
-    std::fs::create_dir_all(&setup.store)
-        .with_context(|| format!("no place for {}", setup.store.display()))?;
     let settings = Settings {
         windowless_rendering_enabled: 1,
         // Its own sandbox needs a program with the rights of root, and Ubuntu forbids the other way. The
@@ -241,17 +255,24 @@ impl Shared {
         if let Some(state) = news {
             pages.follow(&state);
             held(&self.wall).keep_only(&|source| pages.is_wanted(source));
+            held(&self.stuck).retain(|source, _| pages.is_wanted(source));
         }
-        if pages.are_too_silent() {
+        let are_too_silent = pages.are_too_silent();
+        let orders = pages.step(Instant::now());
+        drop(pages);
+        if are_too_silent {
             self.end(anyhow!("Chromium draws nothing any more"));
         }
-        pages.step(Instant::now())
+        orders
     }
 
     fn open(self: &Arc<Self>, tab: Tab, address: &str, zoom: u32) {
+        if let Some(card) = &self.card {
+            card.begin();
+        }
         let window = WindowInfo {
             windowless_rendering_enabled: 1,
-            shared_texture_enabled: i32::from(!self.on_processor),
+            shared_texture_enabled: i32::from(self.card.is_some()),
             // It draws when it is told to, so that every picture belongs to a slot.
             external_begin_frame_enabled: 1,
             ..Default::default()
@@ -287,7 +308,10 @@ impl Shared {
     }
 
     fn show(&self, tab: Tab, picture: &Shot) {
-        let Some(source) = held(&self.pages).drawn(tab, Instant::now()) else {
+        if let Some(card) = &self.card {
+            card.pass();
+        }
+        let Some((source, address)) = held(&self.pages).drawn(tab, Instant::now()) else {
             return;
         };
         let (is, wanted) = (picture.size(), self.size);
@@ -295,9 +319,29 @@ impl Shared {
             return self.failed(tab, &format!("it draws only {is}"));
         }
         let grid_ns = self.grid.start_ns(self.grid.slot_at(Ticks::now()));
-        let shown = held(&self.wall).show(&source, picture, grid_ns);
-        if let Err(why) = shown {
-            self.end(why.context("the pictures cannot be passed on"));
+        let shown = held(&self.wall).show(&source, &address, picture, grid_ns);
+        match shown {
+            Ok(()) => {
+                held(&self.stuck).remove(&source);
+            }
+            Err(why) => self.not_shown(source, why),
+        }
+    }
+
+    /// The card may be too busy for one picture, and the next one is there soon.
+    fn not_shown(&self, source: SourceId, why: anyhow::Error) {
+        let now = Instant::now();
+        let mut stuck = held(&self.stuck);
+        let since = *stuck.entry(source.clone()).or_insert_with(|| {
+            warn!("{source}: a picture cannot be passed on: {why:#}");
+            now
+        });
+        drop(stuck);
+        if now - since >= STUCK {
+            if let Some(card) = &self.card {
+                card.fail();
+            }
+            self.end(why.context(format!("no picture of {source} can be passed on")));
         }
     }
 

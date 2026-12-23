@@ -1,10 +1,11 @@
 //! What lies over the cameras: web pages and NDI sources. Each has a thread that takes its pictures, makes
 //! layers of them on the card and puts them on the same grid as the cameras.
 
-pub(crate) mod ndi;
-pub(crate) mod page;
+mod ndi;
+mod page;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -12,10 +13,13 @@ use std::time::Duration;
 
 use anyhow::anyhow;
 use tracing::{info, warn};
-use vs_api::{Signal, SourceId};
+use vs_api::{Signal, SourceId, SourceKind};
+use vs_core::SourceDef;
 use vs_gpu::{Layer, Layers};
 use vs_grid::{Grid, Slot, Ticks};
 
+use self::ndi::Ndi;
+use self::page::Page;
 use crate::mixing::Shelf;
 use crate::program::Came;
 use crate::track::Track;
@@ -35,6 +39,18 @@ pub trait Feed: Send {
 
     /// Lets go of everything: it is not used now, or the card is another one.
     fn leave(&mut self);
+}
+
+/// Gives a source its feed, when it is a page or an NDI source.
+pub type Feeds = Box<dyn Fn(&SourceDef) -> Option<Box<dyn Feed>>>;
+
+/// The real ones. `share` is where `vswitcher-pages` offers its pictures; without it there are no pages.
+pub fn feeds(share: Option<PathBuf>) -> Feeds {
+    Box::new(move |source| match (source.kind, &share) {
+        (SourceKind::Page, Some(share)) => Some(Box::new(Page::new(share, &source.id))),
+        (SourceKind::Ndi, _) => Some(Box::new(Ndi::default())),
+        _ => None,
+    })
 }
 
 /// A page or an NDI source as the program uses it.
@@ -228,5 +244,29 @@ impl Reception {
             }
             self.trouble = trouble;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pages_need_a_place_where_they_are_offered() {
+        let setup = vs_desk::strih("test", "0.0.0");
+        let ids = |feeds: Feeds| -> Vec<&str> {
+            let with = setup.sources.iter().filter(|it| feeds(it).is_some());
+            with.map(|it| it.id.as_str()).collect()
+        };
+        let pages = [
+            "bible",
+            "camera-info",
+            "ableset",
+            "presenter",
+            "moderatori-page",
+        ];
+        let all = [&pages[..], &["sp-program"]].concat();
+        assert_eq!(ids(feeds(Some("/run/vstack/share".into()))), all);
+        assert_eq!(ids(feeds(None)), ["sp-program"]);
     }
 }

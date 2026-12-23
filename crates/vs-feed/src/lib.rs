@@ -1,7 +1,9 @@
 //! Takes one of the pictures that vswitcher offers on the graphics card. The programs that show one use it:
-//! each copies the picture in its own way, and everything around that is here.
+//! each copies the picture in its own way, and everything around that is here. Also the names of the pictures of
+//! the web pages, which another program offers to the engine.
 
 mod ages;
+mod page;
 
 use std::mem::forget;
 use std::time::{Duration, Instant};
@@ -12,6 +14,7 @@ use card_share::{Event, Picture, PixelFormat, Reconnecting, ShareName};
 use tracing::{info, warn};
 
 pub use ages::Ages;
+pub use page::page;
 
 /// The time between two attempts to connect.
 const AGAIN: Duration = Duration::from_millis(100);

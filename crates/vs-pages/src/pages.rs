@@ -71,10 +71,10 @@ impl Pages {
         self.each(|page| page.failed(tab, why, now));
     }
 
-    /// The tab has drawn a picture. Gives the source that it is to be shown for.
-    pub fn drawn(&mut self, tab: Tab, now: Instant) -> Option<SourceId> {
+    /// The tab has drawn a picture. Gives the source and the address that it is shown for, if it is.
+    pub fn drawn(&mut self, tab: Tab, now: Instant) -> Option<(SourceId, String)> {
         let mut pages = self.pages.iter_mut();
-        pages.find_map(|(id, page)| page.drawn(tab, now).then(|| id.clone()))
+        pages.find_map(|(id, page)| Some((id.clone(), page.drawn(tab, now)?.to_owned())))
     }
 
     /// A page knows its own tabs.
@@ -149,7 +149,8 @@ mod tests {
         pages.loaded(Tab(2), now);
         assert_eq!(pages.step(now), [Order::DrawAgain(Tab(2))]);
         assert_eq!(pages.drawn(Tab(1), now), None);
-        assert_eq!(pages.drawn(Tab(2), now), Some("bible".into()));
+        let bible = ("bible".into(), "http://bible/".into());
+        assert_eq!(pages.drawn(Tab(2), now), Some(bible));
         assert!(!pages.are_too_silent());
 
         pages.follow(&state(&[("ableset", "http://ableset/")]));

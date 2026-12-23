@@ -77,8 +77,7 @@ impl Inputs {
         layers: usize,
     ) -> Result<(Self, Arc<Home>), Error> {
         let bytes = size.bytes();
-        // The Vulkan on the processor of Ubuntu 24.04 has room for 16 in full HD.
-        let layers = layers.min(card.can_bind() / layer::bytes(size));
+        let layers = layers.min(fitting(card.can_bind(), size));
         let for_layers = layer::bytes(size) * layers.max(1);
         let usage = vk::BufferUsageFlags::TRANSFER_SRC;
         let mut kit = Kit::new(&card);
@@ -219,5 +218,24 @@ impl Kept {
 impl fmt::Debug for Kept {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "Kept({} at {})", self.size(), self.place().offset)
+    }
+}
+
+/// How many layers fit into the one buffer that a card can give to a shader. The Vulkan on the processor of
+/// Ubuntu 24.04 has room for 16 in full HD.
+fn fitting(can_bind: usize, size: Size) -> usize {
+    can_bind / layer::bytes(size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn as_many_layers_as_fit_into_a_buffer() {
+        // The least that Vulkan promises, what Ubuntu 24.04 has, and what NVIDIA has.
+        let of = |megabytes: usize| fitting(megabytes << 20, Size::FULL_HD);
+        assert_eq!([of(128), of(4096)], [16, 517]);
+        assert_eq!(fitting(layer::bytes(Size::FULL_HD) - 1, Size::FULL_HD), 0);
     }
 }
