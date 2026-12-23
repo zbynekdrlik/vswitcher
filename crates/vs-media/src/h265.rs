@@ -78,18 +78,19 @@ pub(crate) fn description(first: &[u8], colour: Colour) -> anyhow::Result<Vec<u8
     let layers = sps.get(2).map(|byte| byte >> 1 & 7);
     ensure!(layers == Some(0), "a stream with layers: {layers:?}");
 
+    // In the last two bits. Those before a value are always set.
     let chroma = match colour {
-        Colour::Quarter => 1,
-        Colour::Full => 3,
+        Colour::Quarter => 0b1111_1101,
+        Colour::Full => 0b1111_1111,
     };
     let mut out = vec![1];
     out.extend(profile.context("its SPS is too short")?);
     // Nothing is known about slices that can be decoded at once: 4 bits set and 12 zeros, 6 set and 2 zeros.
     out.extend([0xf0, 0, 0xfc]);
-    // The bits before a value are set. Then 8 bits for brightness and colour, and no mean rate of the pictures.
-    out.extend([0xfc | chroma, 0xf8, 0xf8, 0, 0]);
+    // 8 bits for brightness and colour, and no mean rate of the pictures.
+    out.extend([chroma, 0xf8, 0xf8, 0, 0]);
     // One layer in time, which is nested, and lengths of 4 bytes.
-    out.push(1 << 3 | 1 << 2 | 3);
+    out.push(0b0000_1111);
     out.push(sets.len() as u8);
     for (kind, unit) in sets {
         out.push(kind);

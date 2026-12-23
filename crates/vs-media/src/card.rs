@@ -19,6 +19,7 @@ use card_share::{Event, PixelFormat, Reconnecting, ShareName};
 use tracing::{info, warn};
 use vs_api::SourceId;
 
+use crate::Said;
 use crate::h265::Colour;
 use crate::recording::{Card, Encoding, Packet, Packets, Quality, Reel};
 use device::Device;
@@ -53,7 +54,7 @@ impl Card for GraphicsCard {
             name: name.as_str().to_owned(),
             connection: Reconnecting::new(name, AGAIN),
             last: 0,
-            trouble: String::new(),
+            trouble: Said::default(),
             works: Some(Works {
                 encoder: None,
                 pictures: None,
@@ -79,8 +80,8 @@ struct CardReel {
     connection: Reconnecting,
     /// The number of the last picture of this connection.
     last: u64,
-    /// Why there is no connection, as it was said last.
-    trouble: String,
+    /// Why there is no connection.
+    trouble: Said,
     /// None after the card hung.
     works: Option<Works>,
 }
@@ -105,10 +106,8 @@ impl Reel for CardReel {
                 Event::Fresh | Event::Quiet => {}
                 Event::Down(why) => {
                     self.works()?.pictures = None;
-                    let why = why.to_string();
-                    if self.trouble != why {
+                    if self.trouble.is_new(&why.to_string()) {
                         warn!("{} does not come: {why}", self.name);
-                        self.trouble = why;
                     }
                 }
             }
@@ -196,7 +195,7 @@ impl CardReel {
             None => works.shots = Some(Shots::new(&works.device, size)?),
             Some(shots) => ensure!(shots.size() == size, "the picture has another size now"),
         }
-        self.trouble.clear();
+        self.trouble = Said::default();
         info!("{} comes", self.name);
         Ok(())
     }

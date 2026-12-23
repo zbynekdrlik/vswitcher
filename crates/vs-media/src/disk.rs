@@ -26,6 +26,43 @@ const SURE: Duration = Duration::from_secs(1);
 /// A disk that takes longer for that is worth a line in the log.
 const SLOW: Duration = Duration::from_millis(500);
 
+/// A disk with less room gets nothing more. The rest is for the box itself.
+const FULL: u64 = 2_000_000_000;
+/// After it was full there has to be this much before a recording begins.
+const ROOM: u64 = 3_000_000_000;
+
+/// The bytes that are left on the disk, and what they are good for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Room {
+    /// The folder is not there.
+    #[default]
+    Away,
+    Full(u64),
+    Free(u64),
+}
+
+impl Room {
+    /// What it is now, with so many bytes left.
+    fn then(self, left: u64) -> Self {
+        let least = match self {
+            Self::Full(_) => ROOM,
+            _ => FULL,
+        };
+        if left < least {
+            Self::Full(left)
+        } else {
+            Self::Free(left)
+        }
+    }
+
+    pub fn left(self) -> u64 {
+        match self {
+            Self::Away => 0,
+            Self::Full(left) | Self::Free(left) => left,
+        }
+    }
+}
+
 pub(crate) struct Folder(PathBuf);
 
 impl Folder {
@@ -33,10 +70,10 @@ impl Folder {
         Self(path.to_owned())
     }
 
-    /// The bytes that can still be written.
-    pub fn free(&self) -> io::Result<u64> {
+    /// What is left after it was as `before`.
+    pub fn room(&self, before: Room) -> io::Result<Room> {
         let disk = statvfs(&self.0)?;
-        Ok(disk.f_bavail * disk.f_frsize)
+        Ok(before.then(disk.f_bavail * disk.f_frsize))
     }
 
     /// Begins a file for the source. When its name is taken, it gets the one of the next second. A file that is
@@ -248,8 +285,29 @@ mod tests {
         let start = at("2026-12-20T10:00:00+01:00[Europe/Bratislava]");
         let why = folder.begin(&"program".into(), &start).unwrap_err();
         assert_eq!(why.kind(), ErrorKind::NotFound, "the disk may be away");
-        assert_eq!(folder.free().unwrap_err().kind(), ErrorKind::NotFound);
-        assert!(Folder::new(dir.path()).free().unwrap() > 0);
+        let why = folder.room(Room::Away).unwrap_err();
+        assert_eq!(why.kind(), ErrorKind::NotFound);
+        let room = Folder::new(dir.path()).room(Room::Away).unwrap();
+        assert!(room.left() > 0, "{room:?}");
+    }
+
+    #[test]
+    fn a_full_disk_needs_more_room_to_begin_again() {
+        let mut room = Room::Away;
+        assert_eq!(room.left(), 0);
+        for (left, is_full) in [
+            (FULL, false),
+            (FULL - 1, true),
+            (FULL, true),
+            (ROOM - 1, true),
+            (ROOM, false),
+            (FULL, false),
+        ] {
+            room = room.then(left);
+            assert_eq!(room.left(), left);
+            assert_eq!(room == Room::Full(left), is_full, "{room:?}");
+            assert_eq!(room == Room::Free(left), !is_full, "{room:?}");
+        }
     }
 
     #[test]

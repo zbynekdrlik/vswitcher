@@ -4030,6 +4030,7 @@ dependencies = [
  "tracing-subscriber",
  "vs-api",
  "vs-client",
+ "vs-core",
  "vs-desk",
  "vs-feed",
  "vs-grid",

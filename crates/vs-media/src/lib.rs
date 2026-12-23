@@ -153,3 +153,28 @@ fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // Whoever holds one only puts whole values there, so a panic has broken nothing.
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+/// A trouble that is said once and not with every attempt.
+#[derive(Default)]
+struct Said(String);
+
+impl Said {
+    /// Whether it is another one than the last time. An empty one is said when the trouble is over.
+    fn is_new(&mut self, trouble: &str) -> bool {
+        let is_new = self.0 != trouble;
+        self.0 = trouble.to_owned();
+        is_new
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_same_trouble_is_said_once() {
+        let mut said = Said::default();
+        let new = ["", "away", "away", "full", "away", "", ""].map(|it| said.is_new(it));
+        assert_eq!(new, [false, true, false, true, true, true, false]);
+    }
+}
