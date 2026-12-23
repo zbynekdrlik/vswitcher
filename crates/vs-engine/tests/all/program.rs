@@ -9,7 +9,7 @@ use vs_api::{AlertCode, Command, Outcome, ProgramArgs, Signal, TransitionKind};
 use vs_desk::Desk;
 use vs_engine::{Came, Mixing, Program, Shown};
 use vs_gpu::{Choice, Form, Kept, Layer, Setup, Size};
-use vs_server::Link;
+use vs_link::Link;
 
 const SIZE: Size = Size {
     width: 64,

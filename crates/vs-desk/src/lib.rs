@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use tokio::sync::{broadcast, oneshot};
 use tracing::{error, info, warn};
-use vs_api::{Change, Done, Failed, Health, Outcome, Signal, SourceId};
+use vs_api::{Change, Done, Failed, Health, Outcome, Reception, Signal, SourceId};
 use vs_core::{Applied, CommandError, Effect, Setup, Stored, Switcher};
-use vs_server::{Request, Watch};
+use vs_link::{Request, Watch};
 
 use saves::Saves;
 
@@ -24,6 +24,7 @@ pub struct Desk {
     changes: broadcast::Sender<Change>,
     /// None when the settings are not kept.
     saves: Option<Saves>,
+    cameras: Vec<Reception>,
 }
 
 impl Desk {
@@ -34,6 +35,7 @@ impl Desk {
             switcher,
             changes: broadcast::channel(256).0,
             saves: None,
+            cameras: Vec::new(),
         };
         if let Some(path) = store {
             desk.restore(&path);
@@ -88,6 +90,11 @@ impl Desk {
         self.tell(change);
     }
 
+    /// How the pictures of the cameras come. Only whoever asks for it hears it.
+    pub fn set_cameras(&mut self, cameras: Vec<Reception>) {
+        self.cameras = cameras;
+    }
+
     /// Does what the server asks for in the frame that is made now. `act` does the part outside the logic
     /// (never [`Effect::Store`]), and says when that changed the signal of a source at once.
     pub fn serve(
@@ -122,6 +129,9 @@ impl Desk {
             }
             Request::Settings { reply } => {
                 let _ = reply.send(self.switcher.settings());
+            }
+            Request::Cameras { reply } => {
+                let _ = reply.send(self.cameras.clone());
             }
             Request::Watch { reply } => {
                 let _ = reply.send(Watch {

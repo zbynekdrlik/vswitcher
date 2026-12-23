@@ -400,20 +400,19 @@ fn unknown_transition() -> CommandError {
     CommandError::BadValue("the kind of the change is not cut or fade".into())
 }
 
-/// `HIGHEST_RATE` of vstack's encoder.
-const HIGHEST_MBPS: u32 = 120;
-
 fn check_mbps(mbps: u32) -> Result<(), CommandError> {
-    if !(1..=HIGHEST_MBPS).contains(&mbps) {
-        let text = format!("a recording with {mbps} Mb/s is not between 1 and {HIGHEST_MBPS}");
+    if !RECORDING_MBPS.contains(&mbps) {
+        let (least, most) = RECORDING_MBPS.into_inner();
+        let text = format!("a recording with {mbps} Mb/s is not between {least} and {most}");
         return Err(CommandError::BadValue(text));
     }
     Ok(())
 }
 
 fn check_delay(ms: i32) -> Result<(), CommandError> {
-    if !(-500..=1000).contains(&ms) {
-        let text = format!("a sound {ms} ms later is not between -500 and 1000");
+    if !SOUND_DELAY_MS.contains(&ms) {
+        let (least, most) = SOUND_DELAY_MS.into_inner();
+        let text = format!("a sound {ms} ms later is not between {least} and {most}");
         return Err(CommandError::BadValue(text));
     }
     Ok(())

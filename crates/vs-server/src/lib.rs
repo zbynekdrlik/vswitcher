@@ -1,58 +1,82 @@
 //! The door to vswitcher for everybody else: HTTP, WebSocket and the description of both.
 //!
-//! The server owns nothing of the state. It passes requests through a [`Link`] to whoever owns
-//! vswitcher: the simulator now, the engine later.
+//! The server owns nothing of the state. It passes requests through a [`Link`] to whoever owns vswitcher: the
+//! engine in another process, or the simulator in the same one.
 
 mod docs;
 mod http;
-mod link;
+mod machine;
 mod origin;
 mod page;
+mod parts;
 mod reply;
+mod rig;
 mod ws;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::Router;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
-use tokio::sync::oneshot;
+use tokio::sync::{Mutex, oneshot};
 use tokio::time::sleep;
 use tracing::{info, warn};
+use vs_link::Link;
 
-pub use link::{Link, Request, Watch};
+pub use machine::Machine;
 pub use page::Files;
+pub use parts::Parts;
 
-/// Who the server says it is at `/api/status`.
-#[derive(Clone, Debug)]
-pub struct Identity {
+/// What the server says about itself, and what it has beside the link.
+pub struct About {
     pub version: String,
-    pub box_name: String,
+    /// `None` when the box does not say which one it is.
+    pub machine: Option<Machine>,
+    /// What can be switched off here. `None` when nothing can.
+    pub parts: Option<Parts>,
+    /// The page for a browser.
+    pub page: Option<Files>,
+}
+
+impl About {
+    /// On a machine with this name, with the page that this program was built with.
+    pub fn new(version: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            version: version.into(),
+            machine: Some(Machine {
+                name: name.into(),
+                addresses: Vec::new(),
+            }),
+            parts: None,
+            page: page::built_in(),
+        }
+    }
 }
 
 pub(crate) struct Shared {
     link: Link,
-    identity: Identity,
+    about: About,
+    /// Another one with every start.
+    run_id: String,
     started: Instant,
+    /// Whoever has it may write the settings that were read before.
+    settings: Mutex<()>,
 }
 
 pub(crate) type App = Arc<Shared>;
 
-/// With the page that this program was built with.
-pub fn router(identity: Identity, link: Link) -> Router {
-    router_with(identity, link, page::built_in())
-}
-
-/// With another page, or without one.
-pub fn router_with(identity: Identity, link: Link, page: Option<Files>) -> Router {
+pub fn router(about: About, link: Link) -> Router {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
     let app: App = Arc::new(Shared {
         link,
-        identity,
+        about,
+        run_id: format!("{:x}", since.unwrap_or_default().as_nanos()),
         started: Instant::now(),
+        settings: Mutex::default(),
     });
-    http::routes(app, page)
+    http::routes(app)
 }
 
 /// Listens at the address and serves until the process is asked to stop.

@@ -9,19 +9,20 @@ use camera_box_jxs::jxs_recv::ReceiverConfig;
 use camera_box_jxs::jxs_send::{BppMode, LinkConfig, SenderOptions};
 use clap::Parser;
 use nix::unistd::{Gid, Group};
+use tokio::signal::unix::{SignalKind, signal};
+use tracing::info;
 use tracing_subscriber::EnvFilter;
 use vs_api::{Show, SourceId};
 use vs_engine::{Config, Engine, Origin, Sharing};
 use vs_gpu::{Choice, Size};
-use vs_server::Identity;
 
 /// vswitcher: takes the cameras, mixes them and sends the program.
 #[derive(Parser)]
 #[command(version)]
 struct Args {
-    /// The address of the server.
-    #[arg(long, default_value = "0.0.0.0:8780")]
-    listen: SocketAddr,
+    /// The unix socket where `vswitcher-server` finds it.
+    #[arg(long)]
+    link: PathBuf,
     /// The name of this box.
     #[arg(long = "box")]
     box_name: String,
@@ -197,19 +198,19 @@ async fn main() -> anyhow::Result<()> {
         .with_ansi(std::io::stdout().is_terminal())
         .init();
     let args = Args::parse();
-    let listen = args.listen;
-    let config = args.config();
-    let identity = Identity {
-        version: config.setup.version.clone(),
-        box_name: config.setup.box_name.clone(),
-    };
-    let engine = Engine::start(config).context("the engine does not start")?;
-    let router = vs_server::router(identity, engine.link.clone());
+    let socket = vs_link::bind(&args.link).context("the server cannot be let in")?;
+    let path = args.link.clone();
+    let engine = Engine::start(args.config()).context("the engine does not start")?;
+    info!("the server finds it at {}", path.display());
+    let mut stop = signal(SignalKind::terminate())?;
     tokio::select! {
-        served = vs_server::run(listen, router) => Ok(served?),
         // Whoever started this process starts it again.
-        () = engine.link.closed() => bail!("the thread that makes the program ended"),
+        () = vs_link::serve(socket, engine.link.clone()) => bail!("the thread that makes the program ended"),
+        _ = stop.recv() => {}
+        _ = tokio::signal::ctrl_c() => {}
     }
+    info!("stopping");
+    Ok(())
 }
 
 #[cfg(test)]
@@ -219,6 +220,7 @@ mod tests {
     fn config(more: &[&str]) -> Config {
         let needed = [
             "vswitcher-engine",
+            "--link=/nowhere/engine.sock",
             "--box=test",
             "--camera=cam1=0.0.0.0:7001",
             "--camera=cam5=127.0.0.1:7000",

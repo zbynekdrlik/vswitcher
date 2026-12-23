@@ -2,11 +2,11 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc::Receiver;
 use tracing::warn;
-use vs_api::{Health, Signal, SourceId, State};
+use vs_api::{Health, Reception, Signal, SourceId, State};
 use vs_core::{Look, OnAir, Over};
 use vs_desk::Desk;
 use vs_gpu::{Error, Kept, Layer, Picture, Plan, Share, Side, Size};
-use vs_server::Request;
+use vs_link::Request;
 
 use crate::mixing::Mixing;
 use crate::moment::Moment;
@@ -168,6 +168,11 @@ impl Program {
             Some(state) if state.rev == switcher.rev() => Arc::clone(state),
             _ => Arc::clone(self.state.insert(Arc::new(switcher.state()))),
         }
+    }
+
+    /// How the pictures of the cameras come, for whoever asks.
+    pub fn set_cameras(&mut self, cameras: Vec<Reception>) {
+        self.desk.set_cameras(cameras);
     }
 
     /// Whether the program goes nowhere, for the alerts.

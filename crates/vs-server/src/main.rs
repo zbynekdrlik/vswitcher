@@ -1,0 +1,49 @@
+use std::io::IsTerminal;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+use clap::Parser;
+use tracing::error;
+use tracing_subscriber::EnvFilter;
+use vs_link::Link;
+use vs_server::{About, Machine, Parts};
+
+/// The API of vswitcher and its page for a browser. The engine makes the pictures in a process of its own, so a new
+/// start of either does not stop the other.
+#[derive(Parser)]
+#[command(version)]
+struct Args {
+    /// The address to listen at.
+    #[arg(long, default_value = "0.0.0.0:8780")]
+    listen: SocketAddr,
+    /// The socket of the engine.
+    #[arg(long)]
+    link: PathBuf,
+    /// The file that says which machine of the rig this is.
+    #[arg(long, default_value = "/etc/mediabox/machine.json")]
+    machine: PathBuf,
+    /// The target of systemd with the other parts of vswitcher, for example `vswitcher.target`. Without it they
+    /// cannot be switched off from here.
+    #[arg(long)]
+    parts: Option<String>,
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_ansi(std::io::stdout().is_terminal())
+        .init();
+    let args = Args::parse();
+    let machine = Machine::read(&args.machine);
+    let about = About {
+        // It is told in the status too. The cameras are cut without it.
+        machine: machine.inspect_err(|e| error!("{e:#}")).ok(),
+        parts: args.parts.map(Parts::new),
+        ..About::new(env!("CARGO_PKG_VERSION"), "")
+    };
+    let router = vs_server::router(about, Link::to(args.link));
+    vs_server::run(args.listen, router).await?;
+    Ok(())
+}

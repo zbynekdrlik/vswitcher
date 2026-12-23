@@ -1,0 +1,240 @@
+//! dcontroller's contract for the services on the rig, version 2 (`docs/rig-service-contract.md` there): how
+//! vswitcher is, its settings, and a switch. dcontroller's Map reads every service in this one way. Whoever wants
+//! more has API v1.
+
+pub(crate) mod config;
+
+use std::fmt;
+
+use axum::body::Bytes;
+use axum::extract::State as Shared;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, put};
+use axum::{Json, Router};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tracing::{info, warn};
+use vs_api::*;
+
+use crate::reply::Who;
+use crate::{App, Machine};
+
+/// What runs here and how it is.
+#[derive(Debug, Serialize, JsonSchema)]
+pub(crate) struct Status {
+    app: &'static str,
+    version: String,
+    /// Another one with every start of the server.
+    run_id: String,
+    health: Health,
+    /// Sentences for people, in Slovak.
+    problems: Vec<String>,
+    /// The version of the contract.
+    contract: u32,
+    /// Not here when the box does not say which one it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    machine: Option<Machine>,
+    state: OnOff,
+    /// Whether `PUT /api/state` can turn it off and on.
+    switchable: bool,
+    links: Vec<Link>,
+    /// The same as `app`, and the one below is the name of the machine: they were here before the contract.
+    name: &'static str,
+    #[serde(rename = "box")]
+    box_name: String,
+    #[serde(rename = "uptimeS")]
+    uptime_s: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum Health {
+    Ok,
+    Warn,
+    Bad,
+}
+
+/// Whether vswitcher does its work. The server answers in both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum OnOff {
+    On,
+    Off,
+}
+
+/// A connection to another machine of the rig.
+#[derive(Debug, Serialize, JsonSchema)]
+struct Link {
+    id: String,
+    /// The other machine.
+    to: String,
+    kind: Way,
+    /// `up` when pictures come from there.
+    direction: &'static str,
+    health: Health,
+    problems: Vec<String>,
+    detail: String,
+}
+
+impl Link {
+    fn of(camera: &Reception) -> Self {
+        let Reception {
+            address,
+            shown,
+            repeated,
+            dropped,
+            ..
+        } = camera;
+        let is_well = camera.signal == Signal::Ok;
+        Self {
+            id: format!("camera/{}", camera.camera),
+            to: camera.camera.to_string(),
+            kind: camera.way,
+            direction: "up",
+            health: if is_well { Health::Ok } else { Health::Warn },
+            problems: match is_well {
+                true => Vec::new(),
+                false => vec![vs_words::signal(camera.signal).into()],
+            },
+            detail: format!(
+                "{address}: {shown} nových snímok, {repeated} zopakovaných, {dropped} zahodených"
+            ),
+        }
+    }
+}
+
+/// How vswitcher is, and why. That a camera sends nothing is told at its link, and here only when it is seen:
+/// between the services the cameras are off.
+fn judge(state: &State) -> (Health, Vec<String>) {
+    let is_quiet = |alert: &&Alert| {
+        let source = state
+            .sources
+            .iter()
+            .find(|s| Some(&s.id) == alert.source.as_ref());
+        let camera = source.filter(|source| source.kind == SourceKind::Camera);
+        let is_signal = matches!(alert.code, AlertCode::SourceLost | AlertCode::SourceLate);
+        is_signal && camera.is_some_and(|camera| !state.tally.program.contains(&camera.id))
+    };
+    let told: Vec<_> = state.alerts.iter().filter(|a| !is_quiet(a)).collect();
+    let health = told.iter().map(|alert| match alert.code {
+        // It cannot be made good afterwards.
+        AlertCode::NotRecording => Health::Bad,
+        _ => Health::Warn,
+    });
+    let texts = told.iter().map(|alert| alert.text.clone()).collect();
+    (health.max().unwrap_or(Health::Ok), texts)
+}
+
+pub(crate) fn routes() -> Router<App> {
+    Router::new()
+        .route("/api/state", put(switch))
+        .route("/api/config", get(config::read).put(config::write))
+        .route("/api/schema", get(config::schema))
+        .route("/api/sources", get(config::sources))
+}
+
+pub(crate) async fn status(Shared(app): Shared<App>) -> Json<Status> {
+    Json(look(&app).await)
+}
+
+async fn look(app: &App) -> Status {
+    let mut problems = Vec::new();
+    let mut health = Health::Ok;
+    let mut is_on = true;
+    if let Some(parts) = &app.about.parts {
+        is_on = parts.are_on().await.unwrap_or_else(|e| {
+            health = Health::Warn;
+            problems.push(format!("Nevedno, či vswitcher beží: {e:#}"));
+            true
+        });
+    }
+    let mut links = Vec::new();
+    if is_on {
+        let (state, cameras) = tokio::join!(app.link.watch(), app.link.cameras());
+        let (now, why) = match state {
+            Ok(watch) => judge(&watch.state),
+            Err(_) => (Health::Bad, vec!["Program strihu neodpovedá".into()]),
+        };
+        health = health.max(now);
+        problems.extend(why);
+        links.extend(cameras.unwrap_or_default().iter().map(Link::of));
+    }
+    let machine = app.about.machine.clone();
+    if machine.is_none() {
+        health = health.max(Health::Warn);
+        problems.push("Počítač nehovorí, ktorý to je (/etc/mediabox/machine.json)".into());
+    }
+    Status {
+        app: "vswitcher",
+        version: app.about.version.clone(),
+        run_id: app.run_id.clone(),
+        health,
+        problems,
+        contract: 2,
+        name: "vswitcher",
+        box_name: machine.as_ref().map(|m| m.name.clone()).unwrap_or_default(),
+        machine,
+        state: if is_on { OnOff::On } else { OnOff::Off },
+        switchable: app.about.parts.is_some(),
+        links,
+        uptime_s: app.started.elapsed().as_secs(),
+    }
+}
+
+/// Why something was not done, as the contract wants it.
+#[derive(Debug)]
+pub(crate) struct Refused(StatusCode, String);
+
+impl Refused {
+    fn wrong(why: impl fmt::Display) -> Self {
+        Self(StatusCode::BAD_REQUEST, why.to_string())
+    }
+}
+
+impl IntoResponse for Refused {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({"error": self.1}))).into_response()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Wanted {
+    state: OnOff,
+}
+
+/// Turns vswitcher on or off and answers how it is afterwards.
+pub(crate) async fn switch(
+    Shared(app): Shared<App>,
+    who: Who,
+    body: Bytes,
+) -> Result<(StatusCode, Json<Status>), Refused> {
+    let Wanted { state } = serde_json::from_slice(&body).map_err(Refused::wrong)?;
+    to_the_end(async move { turn(&app, &who, state).await }).await
+}
+
+/// Goes on also when the client leaves before that.
+async fn to_the_end<T: Send + 'static>(
+    work: impl Future<Output = Result<T, Refused>> + Send + 'static,
+) -> Result<T, Refused> {
+    let broken = |e| Err(Refused(StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")));
+    tokio::spawn(work).await.unwrap_or_else(broken)
+}
+
+async fn turn(app: &App, who: &Who, state: OnOff) -> Result<(StatusCode, Json<Status>), Refused> {
+    let Some(parts) = &app.about.parts else {
+        return Err(Refused::wrong("this vswitcher cannot be switched off"));
+    };
+    let running = |_| Refused(StatusCode::CONFLICT, "another change runs".into());
+    let change = parts.change().map_err(running)?;
+    info!(client = %who, "vswitcher is turned {state:?}");
+    if let Err(e) = change.switch(state == OnOff::On).await {
+        warn!(client = %who, "it was not turned {state:?}: {e:#}");
+        return Err(Refused(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")));
+    }
+    let status = look(app).await;
+    info!(client = %who, "vswitcher is {:?} now, {:?}", status.state, status.health);
+    Ok((StatusCode::ACCEPTED, Json(status)))
+}

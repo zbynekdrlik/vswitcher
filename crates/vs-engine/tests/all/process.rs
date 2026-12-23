@@ -1,57 +1,72 @@
 //! The engine as it is started on a box: a process of its own.
 
-use std::io::{self, BufRead, BufReader, Lines, Read, Write};
-use std::net::TcpStream;
+use std::io::{BufRead, BufReader, Lines, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
+use tempfile::TempDir;
+use tokio::runtime::Runtime;
+use vs_api::{Signal, Way};
+use vs_link::Link;
 
 use crate::common::*;
 
 const LONG: Duration = Duration::from_secs(20);
 
-struct Process(Child);
+struct Process {
+    child: Child,
+    /// Where its socket is.
+    folder: TempDir,
+}
 
 impl Drop for Process {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
 fn start(camera: &str, program: &str) -> Process {
+    let folder = tempfile::tempdir().unwrap();
     let child = Command::new(env!("CARGO_BIN_EXE_vswitcher-engine"))
-        .args(["--listen", "127.0.0.1:0", "--box", "test-box"])
-        .args(["--card", "software", "--patience-ms", "20000"])
+        .arg("--link")
+        .arg(folder.path().join("engine.sock"))
+        .args([
+            "--box",
+            "test-box",
+            "--card",
+            "software",
+            "--patience-ms",
+            "20000",
+        ])
         .args(["--camera", camera, "--program", program])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn();
-    Process(child.unwrap())
+    Process {
+        child: child.unwrap(),
+        folder,
+    }
 }
 
-/// Reads the log until it says where the server listens.
-fn listening(process: &mut Process) -> (String, Lines<BufReader<ChildStdout>>) {
-    let mut lines = BufReader::new(process.0.stdout.take().unwrap()).lines();
-    let address = lines.find_map(|line| {
-        let line = line.unwrap();
-        let (_, address) = line.split_once("listening at http://")?;
-        Some(address.to_string())
-    });
-    (address.expect("it ended without listening"), lines)
-}
+impl Process {
+    /// Reads the log until it says that the server finds it.
+    fn ready(&mut self) -> Lines<BufReader<ChildStdout>> {
+        let mut lines = BufReader::new(self.child.stdout.take().unwrap()).lines();
+        let mut said = lines.by_ref().map(Result::unwrap);
+        assert!(
+            said.any(|line| line.contains("the server finds it at")),
+            "it ended"
+        );
+        lines
+    }
 
-fn ask(address: &str, what: &str, body: &str) -> io::Result<String> {
-    let mut client = TcpStream::connect(address)?;
-    client.set_read_timeout(Some(Duration::from_secs(5)))?;
-    let head = "Host: x\r\nConnection: close\r\nContent-Type: application/json";
-    let length = body.len();
-    let ask = format!("{what} HTTP/1.1\r\n{head}\r\nContent-Length: {length}\r\n\r\n{body}");
-    client.write_all(ask.as_bytes())?;
-    let mut answer = String::new();
-    client.read_to_string(&mut answer)?;
-    Ok(answer)
+    fn socket(&self) -> PathBuf {
+        self.folder.path().join("engine.sock")
+    }
 }
 
 #[test]
@@ -60,14 +75,21 @@ fn a_log_that_nobody_reads_holds_nothing_up() {
     let mut viewer = JxsReceiver::bind(ReceiverConfig::new(target)).unwrap();
     let camera = format!("cam1={}", free_port());
     let mut process = start(&camera, &target.to_string());
-    let (address, lines) = listening(&mut process);
+    let lines = process.ready();
+    let path = process.socket();
     let mut works = |when: &str| {
-        // Every command is told in the log, together three times as much as a pipe holds.
-        let long = format!(r#"{{"source":"{}"}}"#, "x".repeat(2000));
+        // Every unknown question is told in the log, together three times as much as a pipe holds.
+        let long = format!("\"{}\"\n", "x".repeat(2000));
         for n in 0..100 {
-            let answer = ask(&address, "POST /api/v1/preview", &long);
-            let answer = answer.unwrap_or_else(|e| panic!("{when}, command {n}: {e}"));
-            assert!(answer.contains("unknown_source"), "{answer}");
+            let mut server = UnixStream::connect(&path).unwrap();
+            server
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            server.write_all(long.as_bytes()).unwrap();
+            let mut answer = String::new();
+            let read = BufReader::new(server).read_line(&mut answer);
+            read.unwrap_or_else(|e| panic!("{when}, question {n}: {e}"));
+            assert!(answer.contains("not_supported"), "{answer}");
         }
         // Those made before do not count.
         while viewer.poll(Duration::ZERO).unwrap().is_some() {}
@@ -75,33 +97,56 @@ fn a_log_that_nobody_reads_holds_nothing_up() {
     };
     works("nobody reads");
     // Whoever read the log and the errors is gone.
-    drop((lines, process.0.stderr.take()));
+    drop((lines, process.child.stderr.take()));
     works("nobody is there");
-    assert!(process.0.try_wait().unwrap().is_none(), "it ended");
+    assert!(process.child.try_wait().unwrap().is_none(), "it ended");
 }
 
 #[test]
 fn it_serves_and_sends_the_program_until_it_is_stopped() {
     let target = free_port();
     let mut viewer = JxsReceiver::bind(ReceiverConfig::new(target)).unwrap();
-    let mut process = start(&format!("cam1={}", free_port()), &target.to_string());
-    let (address, lines) = listening(&mut process);
+    let camera = free_port();
+    let mut process = start(&format!("cam1={camera}"), &target.to_string());
+    let lines = process.ready();
     std::thread::spawn(move || lines.for_each(drop));
-    let answer = ask(&address, "GET /api/status", "").unwrap();
-    for wanted in ["200 OK", env!("CARGO_PKG_VERSION"), "test-box"] {
-        assert!(answer.contains(wanted), "{answer}");
-    }
+    let runtime = Runtime::new().unwrap();
+    let (state, cameras) = runtime.block_on(async {
+        let link = Link::to(process.socket());
+        let state = link.watch().await.unwrap().state;
+        // They are counted once a second.
+        let start = Instant::now();
+        loop {
+            let cameras = link.cameras().await.unwrap();
+            if !cameras.is_empty() {
+                break (state, cameras);
+            }
+            assert!(start.elapsed() < LONG, "nothing is counted");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+    assert_eq!(
+        (state.version.as_str(), state.box_name.as_str()),
+        (env!("CARGO_PKG_VERSION"), "test-box")
+    );
+    assert_eq!(cameras.len(), 1);
+    let cam1 = &cameras[0];
+    assert_eq!((cam1.camera.as_str(), cam1.way), ("cam1", Way::JpegXs));
+    assert_eq!(
+        (cam1.address.clone(), cam1.signal),
+        (camera.to_string(), Signal::Off)
+    );
 
     // Black, because the camera sends nothing.
     let frame = viewer.poll(LONG).unwrap().expect("no program");
     assert_eq!((frame.planes.width(), frame.planes.height()), (1920, 1080));
     assert!(frame.planes.y()[0].abs_diff(16) <= 2);
 
-    let id = process.0.id().to_string();
+    let id = process.child.id().to_string();
     assert!(Command::new("kill").arg(id).status().unwrap().success());
     let start = Instant::now();
     let status = loop {
-        if let Some(status) = process.0.try_wait().unwrap() {
+        if let Some(status) = process.child.try_wait().unwrap() {
             break status;
         }
         assert!(start.elapsed() < Duration::from_secs(5), "it does not stop");
@@ -121,9 +166,9 @@ fn it_refuses_what_it_does_not_understand() {
     ] {
         let mut process = start(&camera, "127.0.0.1:9");
         let mut said = String::new();
-        let mut errors = process.0.stderr.take().unwrap();
+        let mut errors = process.child.stderr.take().unwrap();
         errors.read_to_string(&mut said).unwrap();
-        assert!(!process.0.wait().unwrap().success());
+        assert!(!process.child.wait().unwrap().success());
         assert!(said.contains(reason), "{said}");
     }
 }

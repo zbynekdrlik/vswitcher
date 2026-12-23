@@ -4,10 +4,10 @@ use std::time::Duration;
 use jiff::ZonedDateTime;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, MissedTickBehavior, interval};
-use vs_api::{Command, Failed, Report, Signal, SourceId, SourceKind};
+use vs_api::*;
 use vs_core::{Effect, Setup};
 use vs_desk::Desk;
-use vs_server::{Link, Request};
+use vs_link::{Link, Request};
 
 use crate::recorder::Recorder;
 
@@ -37,12 +37,32 @@ pub async fn start(setup: Setup, store: Option<PathBuf>) -> anyhow::Result<Simul
             desk.set_signal(&source.id, Signal::Ok)?;
         }
     }
+    desk.set_cameras(cameras(&desk.switcher().state()));
     let report = Recorder::default().report(&desk.switcher().state());
     tell(&mut desk, report, 0);
     let (link, requests) = Link::new();
     let (pretend, pretends) = mpsc::channel(8);
     tokio::spawn(run(desk, rate, requests, pretends));
     Ok(Simulator { link, pretend })
+}
+
+/// The cameras as they are pretended. Nobody counts their pictures.
+fn cameras(state: &State) -> Vec<Reception> {
+    let cameras = state
+        .sources
+        .iter()
+        .filter(|s| s.kind == SourceKind::Camera);
+    let reception = |(source, port): (&Source, u32)| Reception {
+        camera: source.id.clone(),
+        way: Way::JpegXs,
+        address: format!("0.0.0.0:{port}"),
+        signal: source.signal,
+        shown: 0,
+        repeated: 0,
+        dropped: 0,
+        off_clock: 0,
+    };
+    cameras.zip(7001..).map(reception).collect()
 }
 
 async fn run(
@@ -75,6 +95,7 @@ async fn run(
             }
             Some(p) = pretends.recv() => {
                 let done = desk.set_signal(&p.source, p.signal);
+                desk.set_cameras(cameras(&desk.switcher().state()));
                 // The one who asked may be gone.
                 let _ = p.reply.send(done.map_err(Failed::from));
             }

@@ -347,6 +347,38 @@ pub enum SourceKind {
     Unknown,
 }
 
+/// How the pictures of a camera come. It is asked for apart from the state, because it changes all the time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Reception {
+    pub camera: SourceId,
+    pub way: Way,
+    /// Of JPEG XS, where the box waits for it, for example `0.0.0.0:7001`. Of NDI the name of the source or a
+    /// part of it.
+    pub address: String,
+    pub signal: Signal,
+    /// Since the start of vswitcher, as the numbers below: the slots of the program with a new picture.
+    pub shown: u64,
+    /// The slots without one, so that the last picture stayed.
+    pub repeated: u64,
+    /// The pictures that were never shown: they came too late, or another one took their place.
+    pub dropped: u64,
+    /// The pictures whose time was far from the clock of the box.
+    pub off_clock: u64,
+}
+
+/// How a camera sends its pictures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Way {
+    JpegXs,
+    Ndi,
+    /// Something a newer vswitcher knows and this version of the types does not.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Signal {

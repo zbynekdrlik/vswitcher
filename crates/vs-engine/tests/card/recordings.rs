@@ -16,7 +16,7 @@ use vs_engine::{Engine, Sharing};
 use vs_gpu::Choice;
 use vs_grid::Ticks;
 use vs_media::{Air, CardFeeds, Deaf, GraphicsCard, Media, NdiSender, Packed, Setup, SoundSender};
-use vs_server::Identity;
+use vs_server::About;
 
 use crate::common::*;
 
@@ -133,11 +133,8 @@ fn every_picture_of_the_program_and_of_a_camera_gets_into_the_file() {
     });
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let identity = Identity {
-        version: "0.0.0".into(),
-        box_name: "test".into(),
-    };
-    let router = vs_server::router(identity, engine.link.clone());
+    let about = About::new("0.0.0", "test");
+    let router = vs_server::router(about, engine.link.clone());
     let listener = runtime.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
     let address = listener.local_addr().unwrap();
     runtime.spawn(async move { axum::serve(listener, router).await });

@@ -66,21 +66,3 @@ fn an_area_is_drawn_where_it_is_in_the_picture() {
         [0.0, 50.0, 100.0, 50.0]
     );
 }
-
-#[test]
-fn a_field_shows_a_source_or_what_vswitcher_makes_and_an_output_also_a_view() {
-    let state = state();
-    let pictures = pictures(&state);
-    let own: Vec<_> = pictures.iter().take(4).map(|it| it.1.as_str()).collect();
-    assert_eq!(own, ["Náhľad", "Program", "Grading", "CG"]);
-    assert_eq!(pictures.len(), 4 + state.sources.len());
-    assert_eq!(pictures[4], ("cam1".into(), "Cam 1".into()));
-    let outputs = outputs(&state);
-    assert_eq!(outputs[..pictures.len()], pictures);
-    let views: Vec<_> = outputs[pictures.len()..]
-        .iter()
-        .map(|it| it.1.as_str())
-        .collect();
-    let expected = ["Multiview", "Obraz pre kameramanov", "Obraz pre shading"];
-    assert_eq!(views, expected);
-}

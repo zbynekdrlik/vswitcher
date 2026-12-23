@@ -4,18 +4,18 @@ use std::borrow::Cow;
 
 use reqwest::{Method, StatusCode};
 use tokio::net::TcpListener;
-use vs_server::{Files, Identity, router_with};
+use vs_server::{About, Files, router};
 
 /// A server with this page. Gives where it is.
 async fn server(page: Option<Files>) -> String {
     let simulator = vs_sim::start(vs_sim::strih("test-box"), None).await;
-    let identity = Identity {
-        version: "9.8.7".into(),
-        box_name: "test-box".into(),
+    let about = About {
+        page,
+        ..About::new("9.8.7", "test-box")
     };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let router = router_with(identity, simulator.unwrap().link, page);
+    let router = router(about, simulator.unwrap().link);
     tokio::spawn(vs_server::serve(listener, router, std::future::pending()));
     format!("http://{address}")
 }

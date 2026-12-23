@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use tokio::time::{Instant, timeout};
 use vs_api::*;
-use vs_server::Watch;
+use vs_link::Watch;
 use vs_sim::{Control, start, strih};
 
 fn done(outcome: Outcome) -> Done {

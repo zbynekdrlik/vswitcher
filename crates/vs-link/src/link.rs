@@ -1,8 +1,11 @@
+use std::path::PathBuf;
 use std::time::Duration;
 
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::timeout;
-use vs_api::{Change, Command, ErrorCode, Failed, Layout, Outcome, Settings, State, ViewId};
+use vs_api::*;
+
+use crate::socket;
 
 /// The longest wait for the owner of the switcher. It answers within a frame when it is well.
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -26,6 +29,9 @@ pub enum Request {
     Settings {
         reply: oneshot::Sender<Settings>,
     },
+    Cameras {
+        reply: oneshot::Sender<Vec<Reception>>,
+    },
     Watch {
         reply: oneshot::Sender<Watch>,
     },
@@ -40,6 +46,7 @@ impl Request {
             | Self::SetSettings { reply, .. }
             | Self::SetView { reply, .. } => reply.is_closed(),
             Self::Settings { reply } => reply.is_closed(),
+            Self::Cameras { reply } => reply.is_closed(),
             Self::Watch { reply } => reply.is_closed(),
         }
     }
@@ -53,7 +60,7 @@ pub struct Watch {
     pub changes: broadcast::Receiver<Change>,
 }
 
-/// The server's end of the channel to the owner of the switcher.
+/// The server's end of the way to the owner of vswitcher.
 #[derive(Clone, Debug)]
 pub struct Link {
     requests: mpsc::Sender<Request>,
@@ -64,6 +71,14 @@ impl Link {
     pub fn new() -> (Self, mpsc::Receiver<Request>) {
         let (requests, taken) = mpsc::channel(64);
         (Self { requests }, taken)
+    }
+
+    /// The link to an owner in another process, which listens at `path`. It need not be there yet, and it can go
+    /// and come again: whoever asks meanwhile hears that vswitcher does not answer.
+    pub fn to(path: PathBuf) -> Self {
+        let (link, requests) = Self::new();
+        tokio::spawn(socket::carry(path, requests));
+        link
     }
 
     /// Waits until the owner is gone. Nothing works any more then.
@@ -92,6 +107,10 @@ impl Link {
 
     pub async fn settings(&self) -> Result<Settings, Failed> {
         self.ask(|reply| Request::Settings { reply }).await
+    }
+
+    pub async fn cameras(&self) -> Result<Vec<Reception>, Failed> {
+        self.ask(|reply| Request::Cameras { reply }).await
     }
 
     pub async fn watch(&self) -> Result<Watch, Failed> {

@@ -8,7 +8,7 @@ use tokio_tungstenite::tungstenite::Error;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::StatusCode;
 use vs_api::{Outcome, ViewId};
-use vs_server::Link;
+use vs_link::Link;
 
 #[tokio::test]
 async fn the_state_comes_first_then_the_change_then_the_result() {

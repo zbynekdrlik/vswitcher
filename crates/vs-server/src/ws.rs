@@ -10,9 +10,9 @@ use tokio::time::{interval, timeout};
 use tracing::{info, warn};
 use vs_api::{Change, ClientMessage, ErrorCode, Failed, Outcome, ServerMessage};
 
-use crate::link::Watch;
 use crate::reply::{Answer, OneLine, Who};
 use crate::{App, http};
+use vs_link::Watch;
 
 const ALIVE: Duration = Duration::from_secs(1);
 /// A client that takes nothing for so long is gone.

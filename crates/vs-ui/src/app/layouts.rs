@@ -2,7 +2,7 @@ use leptos::prelude::*;
 use vs_api::{Area, FalseColor, Field, Layout, SourceId, ViewId};
 
 use super::parts::{Options, Select};
-use crate::layouts::{MOST, divide, pictures, place, with_area, with_field};
+use crate::layouts::{MOST, divide, place, with_area, with_field};
 use crate::remote::Remote;
 
 /// The colours of false colour that can be chosen.
@@ -49,7 +49,7 @@ pub fn Layouts() -> impl IntoView {
 #[component]
 fn Sketch(layout: Memo<Option<Layout>>, picked: RwSignal<Option<(usize, usize)>>) -> impl IntoView {
     let remote = expect_context::<Remote>();
-    let names = remote.show(pictures);
+    let names = remote.show(vs_words::pictures);
     let name = move |id: &SourceId| {
         let known = |all: &Options| all.iter().find(|it| it.0 == *id).map(|it| it.1.clone());
         names
@@ -103,7 +103,7 @@ fn Edit(
     change: Callback<Layout>,
 ) -> impl IntoView {
     let remote = expect_context::<Remote>();
-    let options = remote.show(pictures);
+    let options = remote.show(vs_words::pictures);
     let options = Signal::derive(move || options.get().unwrap_or_default());
     let area = Memo::new(move |_| layout.with(|it| it.as_ref()?.areas.get(place.0).cloned()));
     let field = Memo::new(move |_| area.with(|it| it.as_ref()?.fields.get(place.1).cloned()));

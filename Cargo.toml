@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.9.0"
+version = "0.10.0"
 edition = "2024"
 publish = false
 license = "LicenseRef-Proprietary"
@@ -16,6 +16,7 @@ vs-desk = { path = "crates/vs-desk" }
 vs-feed = { path = "crates/vs-feed" }
 vs-gpu = { path = "crates/vs-gpu" }
 vs-grid = { path = "crates/vs-grid" }
+vs-link = { path = "crates/vs-link" }
 vs-look = { path = "crates/vs-look" }
 vs-media = { path = "crates/vs-media" }
 vs-pages = { path = "crates/vs-pages" }
@@ -66,7 +67,7 @@ signal-hook = "0.4"
 serde_json = "1"
 tempfile = "3"
 thiserror = "2"
-tokio = { version = "1.55", features = ["fs", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1.55", features = ["fs", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-tungstenite = "0.30"
 tracing = "0.1"
 tracing-appender = "0.2"

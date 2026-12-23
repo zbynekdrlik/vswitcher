@@ -8,7 +8,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::time::{Instant, sleep, timeout};
 use vs_api::{Signal, SourceId};
-use vs_server::{Identity, Link};
+use vs_link::Link;
+use vs_server::About;
 
 #[tokio::test]
 async fn a_command_changes_the_state_everybody_reads() {
@@ -327,11 +328,8 @@ async fn a_vswitcher_that_hangs_is_given_up() {
 async fn it_runs_until_the_process_is_asked_to_stop() {
     let at = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = at.local_addr().unwrap();
-    let identity = Identity {
-        version: "9.8.7".into(),
-        box_name: "test-box".into(),
-    };
-    let router = vs_server::router(identity, Link::new().0);
+    let about = About::new("9.8.7", "test-box");
+    let router = vs_server::router(about, Link::new().0);
     let taken = vs_server::run(address, router.clone()).await.unwrap_err();
     assert!(
         taken

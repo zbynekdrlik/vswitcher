@@ -11,7 +11,7 @@ use tokio::net::TcpStream;
 use tokio::time::sleep;
 use tracing_subscriber::fmt::MakeWriter;
 use vs_api::{Done, Outcome};
-use vs_server::{Link, Request};
+use vs_link::{Link, Request};
 
 #[derive(Clone, Default)]
 struct Log(Arc<Mutex<Vec<u8>>>);

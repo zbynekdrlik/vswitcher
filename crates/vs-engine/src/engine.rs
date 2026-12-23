@@ -7,11 +7,11 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, bail, ensure};
 use camera_box_jxs::jxs_send::LinkConfig;
 use tracing::{info, warn};
-use vs_api::{Signal, SourceId, SourceKind, State};
+use vs_api::{Reception, Signal, SourceId, SourceKind, State, Way};
 use vs_desk::Desk;
 use vs_gpu::{Choice, Error, Kept, Picture, Size};
 use vs_grid::{Grid, Slot, Ticks};
-use vs_server::Link;
+use vs_link::Link;
 
 use crate::camera::{Arrived, Camera, Origin, Refused};
 use crate::gallery::{Gallery, Wall};
@@ -179,12 +179,18 @@ fn rooms(guests: usize, delay: u64) -> usize {
 struct Input {
     id: SourceId,
     camera: Camera<Kept>,
+    way: Way,
+    address: String,
     /// The last one told in the log.
     signal: Signal,
 }
 
 impl Input {
     fn start(id: SourceId, origin: Origin, grid: Grid, shelf: Shelf) -> anyhow::Result<Self> {
+        let (way, address) = match &origin {
+            Origin::JpegXs(config) => (Way::JpegXs, config.listen.to_string()),
+            Origin::Ndi(source) => (Way::Ndi, source.clone()),
+        };
         let keep = move |arrived: &Arrived| {
             let kept = shelf.keep(&arrived.picture);
             kept.map_err(|e| refused(&e, arrived.size))
@@ -192,8 +198,24 @@ impl Input {
         Ok(Self {
             camera: Camera::start(id.as_str(), origin, grid, keep)?,
             id,
+            way,
+            address,
             signal: Signal::Off,
         })
+    }
+
+    fn reception(&self) -> Reception {
+        let counts = self.camera.counts();
+        Reception {
+            camera: self.id.clone(),
+            way: self.way,
+            address: self.address.clone(),
+            signal: self.signal,
+            shown: counts.new,
+            repeated: counts.repeated,
+            dropped: counts.dropped,
+            off_clock: counts.off_clock,
+        }
     }
 
     fn take(&mut self, wanted: Slot) -> Came<Kept> {
@@ -250,6 +272,11 @@ impl Line {
             let send = |picture: &Picture| output.send(slot, picture);
             let made = self.program.make(tick.missed, &shown, send);
             self.program.set_unheard(self.output.is_lost());
+            // Once a second is enough for people and for the rig test.
+            if tick.slot.0.is_multiple_of(self.grid.rate()) {
+                let cameras = self.cameras.iter().map(Input::reception);
+                self.program.set_cameras(cameras.collect());
+            }
             self.report.slot(tick.missed, started.elapsed());
             match made {
                 // Only now: these would share the way to the card with the program (#4).

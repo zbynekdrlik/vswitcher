@@ -7,7 +7,7 @@ use tokio::sync::oneshot::{self, Receiver, error::TryRecvError};
 use vs_api::*;
 use vs_core::Effect;
 use vs_desk::{Desk, strih};
-use vs_server::{Request, Watch};
+use vs_link::{Request, Watch};
 
 fn desk(store: Option<PathBuf>) -> Desk {
     Desk::open(strih("test", "0.0.0"), store).unwrap()

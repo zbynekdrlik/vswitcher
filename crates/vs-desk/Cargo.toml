@@ -12,7 +12,7 @@ tokio.workspace = true
 tracing.workspace = true
 vs-api.workspace = true
 vs-core.workspace = true
-vs-server.workspace = true
+vs-link.workspace = true
 
 [lints]
 workspace = true

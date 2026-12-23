@@ -3,7 +3,6 @@ use leptos::task::spawn_local;
 use vs_api::{ErrorCode, NdiSetting, SourceId};
 
 use super::parts::{Options, Select};
-use crate::layouts::outputs;
 use crate::remote::Remote;
 use crate::settings::{Form, new_output};
 
@@ -190,7 +189,7 @@ fn Times(paper: Paper) -> impl IntoView {
 #[component]
 fn Senders(paper: Paper) -> impl IntoView {
     let remote = expect_context::<Remote>();
-    let options = remote.show(outputs);
+    let options = remote.show(vs_words::outputs);
     let options = Signal::derive(move || options.get().unwrap_or_default());
     let ids = Memo::new(move |_| {
         let ids = |form: &Form| form.ndi.iter().map(|it| it.id.clone()).collect::<Vec<_>>();
