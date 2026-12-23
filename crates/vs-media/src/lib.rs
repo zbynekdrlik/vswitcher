@@ -240,4 +240,34 @@ mod tests {
         let new = ["", "away", "away", "full", "away", "", ""].map(|it| said.is_new(it));
         assert_eq!(new, [false, true, false, true, true, true, false]);
     }
+
+    /// Has heard three packets.
+    struct Three;
+
+    impl Ears for Three {
+        fn signal(&mut self) -> Signal {
+            Signal::Ok
+        }
+
+        fn counts(&mut self) -> Option<SoundCounts> {
+            Some(SoundCounts {
+                packets: 3,
+                ..SoundCounts::default()
+            })
+        }
+    }
+
+    #[test]
+    fn ears_in_a_box_say_what_they_heard() {
+        let mut boxed: Box<dyn Ears> = Box::new(Three);
+        let ears: &mut dyn Ears = &mut boxed;
+        assert_eq!(ears.signal(), Signal::Ok);
+        assert_eq!(ears.counts().map(|it| it.packets), Some(3));
+    }
+
+    #[test]
+    fn who_takes_no_sound_counts_nothing() {
+        assert_eq!(Deaf.signal(), Signal::Off);
+        assert_eq!(Deaf.counts(), None);
+    }
 }
