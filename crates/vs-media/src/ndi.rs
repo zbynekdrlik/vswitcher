@@ -61,6 +61,10 @@ pub trait SoundSender: Send {
     fn sound(&mut self, grid_ns: i64, planes: &[f32]) -> anyhow::Result<()>;
 }
 
+/// What the outputs show, in the order in which they come into the network. It gives them the ports that the receivers
+/// on a strih remember. Any others come after these.
+const ORDER: [&str; 5] = [SourceId::PROGRAM, "crew", "multiview", "grading", "preview"];
+
 /// What every output needs.
 #[derive(Clone)]
 pub(crate) struct Studio {
@@ -148,8 +152,10 @@ impl Outputs {
         let gone = self.running.extract_if(.., gone);
         self.ending.extend(gone.map(|(_, running)| running.thread));
         let mut outputs: Vec<_> = state.ndi.iter().collect();
-        // The one with the program has the same port at each start.
-        outputs.sort_by_key(|(_, output)| output.show.as_str() != SourceId::PROGRAM);
+        outputs.sort_by_key(|(_, output)| {
+            let place = ORDER.iter().position(|show| *show == output.show.as_str());
+            place.unwrap_or(ORDER.len())
+        });
         for (id, output) in outputs {
             let mut sources = state.sources.iter();
             let source = sources.find(|source| source.id == output.show);
