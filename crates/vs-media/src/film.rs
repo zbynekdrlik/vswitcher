@@ -237,7 +237,7 @@ mod tests {
             on: Box::new(File::create(&path).unwrap()) as Begun,
             gate: Arc::clone(&gate),
         };
-        let (later, writing) = Later::new(target, Arc::default()).unwrap();
+        let (later, writing) = Later::new(Box::new(target), Arc::default()).unwrap();
         let (done, is_done) = channel();
         let thread = thread::spawn(move || {
             let mut film = Film::begin(later, &head(), &unit(0).0).unwrap();

@@ -19,13 +19,14 @@ use tracing::{info, warn};
 use vs_api::SourceId;
 
 use crate::h265::Colour;
-use crate::recording::{Card, Encoding, Next, Packet, Packets, Quality, Reel};
+use crate::recording::{Card, Encoding, Next, Packet, Packets, Quality, Reel, Refused};
 use crate::{Said, held};
 use device::Device;
 use shots::{Shots, Size};
 
-/// So many devices are open from the start: for the program and one camera.
-const READY: usize = 2;
+/// So many devices are open from the start: for the program, for one camera, and for a recording that begins while
+/// the last one of its source still ends.
+const READY: usize = 3;
 /// The time between two attempts to connect to the engine.
 const AGAIN: Duration = Duration::from_millis(100);
 /// How long the card may still work on a picture of the engine before it is asked for again.
@@ -213,9 +214,15 @@ impl Reel for CardReel {
         // SAFETY: the images are of the encoder's device and were made to be copied from. The copy to them is
         // over and was made on a queue of the family that the encoder copies with; it left them in `GENERAL`.
         // Nobody writes to them until `read`, see `keep_next`.
-        let submitted = unsafe { encoder.encode(picture, grid_ns, false)? };
-        shot.read = submitted.read;
-        Ok(())
+        match unsafe { encoder.encode(picture, grid_ns, false) } {
+            Ok(submitted) => {
+                shot.read = submitted.read;
+                Ok(())
+            }
+            Err(EncodeError::PacketsWait) => Err(Refused::TooManyWait.into()),
+            Err(EncodeError::NobodyTakes) => Err(Refused::NobodyTakes.into()),
+            Err(why) => Err(why.into()),
+        }
     }
 }
 

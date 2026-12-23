@@ -15,6 +15,8 @@ use crate::recording::{Failure, Order, Place, Quality, Recording};
 
 /// The time after a failure before it is tried again.
 const REST: Duration = Duration::from_secs(2);
+/// How long the operator is told that a file lost its end.
+const TOLD: Duration = Duration::from_secs(60);
 
 pub(crate) struct Recorder {
     place: Place,
@@ -24,7 +26,9 @@ pub(crate) struct Recorder {
     wanted: BTreeMap<SourceId, Order>,
     running: BTreeMap<SourceId, Recording>,
     /// Those that were stopped and still write their last pictures.
-    ending: Vec<Recording>,
+    ending: Vec<Ending>,
+    /// Those that lost the end of their file a moment ago.
+    cut: BTreeMap<SourceId, Cut>,
     /// Those that failed and did not write anything since.
     failed: BTreeMap<SourceId, Failed>,
     room: Room,
@@ -41,6 +45,31 @@ struct Failed {
     why: Said,
 }
 
+struct Ending {
+    source: SourceId,
+    /// Whether it had one when it was stopped.
+    has_file: bool,
+    recording: Recording,
+}
+
+impl Ending {
+    /// Asks the recording to end.
+    fn of(source: SourceId, recording: Recording) -> Self {
+        recording.stop();
+        Self {
+            source,
+            has_file: recording.has_file(),
+            recording,
+        }
+    }
+}
+
+struct Cut {
+    /// So long it is told.
+    until: Instant,
+    reason: TroubleReason,
+}
+
 impl Recorder {
     /// `news` is called from other threads when a recording has something new to say.
     pub fn new(place: Place, rate: NonZeroU32, news: impl Fn() + Send + Sync + 'static) -> Self {
@@ -51,6 +80,7 @@ impl Recorder {
             wanted: BTreeMap::new(),
             running: BTreeMap::new(),
             ending: Vec::new(),
+            cut: BTreeMap::new(),
             failed: BTreeMap::new(),
             room: Room::default(),
             trouble: Said::default(),
@@ -69,15 +99,14 @@ impl Recorder {
         }
         for (source, order) in orders {
             let running = self.running.get(&source);
-            if running.is_some_and(|running| running.told().file.is_some()) {
+            if running.is_some_and(Recording::has_file) {
                 // It keeps what it began with.
                 self.wanted.entry(source).or_insert(order);
             } else if self.wanted.insert(source.clone(), order.clone()) != Some(order)
                 && let Some(running) = self.running.remove(&source)
             {
                 // It waits for its first picture with what was asked for before.
-                running.stop();
-                self.ending.push(running);
+                self.ending.push(Ending::of(source, running));
             }
         }
         self.program_mbps = state.recorder.program_mbps;
@@ -115,7 +144,7 @@ impl Recorder {
 
     /// Lets run what is wanted and what the disk has room for, and nothing else.
     fn arrange(&mut self) {
-        self.ending.retain(|recording| !recording.has_ended());
+        self.look_at_the_ends();
         let ended = self
             .running
             .extract_if(.., |_, recording| recording.has_ended());
@@ -136,9 +165,8 @@ impl Recorder {
         let (wanted, room) = (&self.wanted, self.room);
         let is_full = matches!(room, Room::Full(_));
         let is_wanted = |source: &SourceId| wanted.contains_key(source) && !is_full;
-        for (_, recording) in self.running.extract_if(.., |source, _| !is_wanted(source)) {
-            recording.stop();
-            self.ending.push(recording);
+        for (source, recording) in self.running.extract_if(.., |source, _| !is_wanted(source)) {
+            self.ending.push(Ending::of(source, recording));
         }
         let running = &self.running;
         let writes =
@@ -157,6 +185,26 @@ impl Recorder {
                     self.running.insert(source.clone(), recording);
                 }
                 Err(why) => warn!("the recording of {source} does not start: {why}"),
+            }
+        }
+    }
+
+    /// Those that were asked to end and did. One that failed at it lost the last pictures of its file.
+    fn look_at_the_ends(&mut self) {
+        self.cut.retain(|_, cut| is_ahead(cut.until));
+        for ended in (self.ending).extract_if(.., |ending| ending.recording.has_ended()) {
+            let Ending {
+                source,
+                has_file,
+                recording,
+            } = ended;
+            let Some(Failure { reason, why }) = recording.failure() else {
+                continue;
+            };
+            warn!("the recording of {source} failed as it ended: {why:#}");
+            if has_file {
+                let until = Instant::now() + TOLD;
+                self.cut.insert(source, Cut { until, reason });
             }
         }
     }
@@ -193,10 +241,14 @@ impl Recorder {
             })
         });
         let files = told.values().filter_map(|told| told.file.clone());
+        let cut = self.cut.iter().map(|(source, cut)| Trouble {
+            source: source.clone(),
+            reason: cut.reason,
+        });
         Report {
             wanted: self.wanted.keys().cloned().collect(),
             troubles: troubles.collect(),
-            cut: Vec::new(),
+            cut: cut.collect(),
             recordings: files.collect(),
             disk: Disk::of(self.room.left(), self.mbps()),
             sound,
@@ -217,13 +269,14 @@ impl Recorder {
         self.wanted.clear();
         self.tend();
         let until = Instant::now() + within;
-        while !self.ending.iter().all(Recording::has_ended) {
+        while !self.ending.iter().all(|e| e.recording.has_ended()) {
             if Instant::now() >= until {
                 warn!("a recording does not come to its end");
                 return;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
+        self.look_at_the_ends();
     }
 }
 
@@ -236,7 +289,7 @@ mod tests {
     use std::path::Path;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
-    use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+    use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel, sync_channel};
     use std::thread::sleep;
 
     use tempfile::tempdir;
@@ -247,7 +300,7 @@ mod tests {
     use crate::disk::standing::Standing;
     use crate::disk::{Folder, Store};
     use crate::files::{HEIGHT, WIDTH, probe, unit};
-    use crate::recording::{Card, Encoding, Next, Packet, Packets, Reel};
+    use crate::recording::{Card, Encoding, Next, Packet, Packets, Reel, Refused};
     use crate::tape::Tape;
 
     /// Its packets end long after everything was asked to end.
@@ -299,7 +352,8 @@ mod tests {
         fn fresh(&mut self, grid_ns: i64) -> anyhow::Result<()> {
             let (data, key) = unit(0);
             let packet = Packet { grid_ns, key, data };
-            Ok(self.to.as_ref().unwrap().send(packet)?)
+            let sent = self.to.as_ref().unwrap().send(packet);
+            Ok(sent.map_err(|_| Refused::NobodyTakes)?)
         }
 
         fn again(&mut self, grid_ns: i64) -> anyhow::Result<()> {
@@ -501,6 +555,38 @@ mod tests {
         let cut = recorder.report(Signal::Off).cut.remove(0);
         assert_eq!(cut.source.as_str(), SourceId::PROGRAM);
         assert_eq!(cut.reason, TroubleReason::CannotWrite);
+        let cut = recorder.cut.values_mut().next().unwrap();
+        cut.until = Instant::now();
+        recorder.tend();
+        assert_eq!(recorder.report(Signal::Off).cut, []);
+    }
+
+    #[test]
+    fn a_file_that_fails_is_never_told_as_a_trouble_of_the_card() {
+        let dir = tempdir().unwrap();
+        let gate = Arc::default();
+        let recorder = recorder_to(standing(dir.path(), &gate), &Arc::default());
+        let state = state(true);
+        let order = recorder.orders(&state).into_values().next().unwrap();
+        // Every news waits until it was looked at.
+        let (news, comes) = sync_channel(0);
+        let (look, looked) = channel();
+        let looked = Mutex::new(looked);
+        let recording = Recording::start(order, recorder.place.clone(), move || {
+            news.send(()).unwrap();
+            looked.lock().unwrap().recv().unwrap();
+        });
+        let recording = recording.unwrap();
+        let next = || {
+            comes.recv_timeout(Duration::from_secs(20)).unwrap();
+            let told = recording.told();
+            look.send(()).unwrap();
+            (told.file.is_some(), told.trouble)
+        };
+        assert_eq!(next(), (true, None));
+        *gate.lock().unwrap() = true;
+        assert_eq!(next(), (false, Some(TroubleReason::CannotWrite)));
+        wait("the end", || recording.has_ended());
     }
 
     #[test]

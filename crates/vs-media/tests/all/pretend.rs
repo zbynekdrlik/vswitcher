@@ -9,7 +9,7 @@ use std::time::Duration;
 use anyhow::bail;
 use vs_api::SourceId;
 use vs_grid::{Grid, Ticks};
-use vs_media::{Behind, Card, Encoding, Next, Packet, Packets, Quality, Reel};
+use vs_media::{Card, Encoding, Next, Packet, Packets, Quality, Reel, Refused};
 
 use crate::files::{HEIGHT, WIDTH, unit};
 
@@ -73,7 +73,7 @@ impl PretendReel {
             bail!("{why}");
         }
         if play.is_behind {
-            return Err(Behind.into());
+            return Err(Refused::TooManyWait.into());
         }
         let hangs = self.card.0.lock().unwrap().hangs.take();
         if let Some(why) = hangs {
@@ -86,7 +86,7 @@ impl PretendReel {
         self.count += 1;
         let packet = Packet { grid_ns, key, data };
         let to = self.to.as_ref().expect("the encoder was made");
-        Ok(to.send(packet)?)
+        Ok(to.send(packet).map_err(|_| Refused::NobodyTakes)?)
     }
 }
 

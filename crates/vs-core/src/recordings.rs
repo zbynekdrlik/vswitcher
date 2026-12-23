@@ -109,27 +109,36 @@ impl Recordings {
     /// `name` gives the name of a camera.
     pub fn alerts(&self, frame: u64, name: impl Fn(&SourceId) -> String) -> Vec<Alert> {
         let report = self.report(frame);
+        let named = |source: &SourceId| {
+            let camera = Some(source).filter(|source| source.as_str() != PROGRAM);
+            (camera.cloned(), camera.map_or("Program".into(), &name))
+        };
         let not_recording = self.wanted.iter().filter_map(|(source, well)| {
             let troubles = report.map_or(&[][..], |report| &report.troubles);
             let trouble = troubles.iter().find(|t| t.source == *source);
             if trouble.is_none() && frame < well + self.patience {
                 return None;
             }
-            let why = match (report, trouble.map(|t| t.reason)) {
-                (None, _) => ", nahrávač nebeží",
-                (_, Some(TroubleReason::DiskFull)) => ", disk je plný",
-                (_, Some(TroubleReason::CannotWrite)) => ", na disk sa nedá zapisovať",
-                (_, Some(TroubleReason::CannotEncode)) => ", grafická karta ho nekóduje",
-                (_, Some(TroubleReason::NoPicture)) => ", neprichádza obraz",
-                (_, Some(TroubleReason::Unknown) | None) => "",
+            let why = match report {
+                None => ", nahrávač nebeží",
+                Some(_) => trouble.map_or("", |trouble| because(trouble.reason)),
             };
-            let camera = Some(source).filter(|source| source.as_str() != PROGRAM);
-            let what = camera.map_or("Program".into(), &name);
+            let (source, what) = named(source);
             Some(Alert {
                 code: AlertCode::NotRecording,
-                source: camera.cloned(),
+                source,
                 text: format!("{what} sa nenahráva{why}"),
             })
+        });
+        let cut = report.map_or(&[][..], |report| &report.cut);
+        let cut = cut.iter().map(|cut| {
+            let (source, what) = named(&cut.source);
+            let why = because(cut.reason);
+            Alert {
+                code: AlertCode::RecordingCut,
+                source,
+                text: format!("{what}: koniec nahrávky chýba{why}"),
+            }
         });
         let little = report
             .filter(|report| !report.recordings.is_empty() && report.disk.minutes_left < LITTLE);
@@ -146,7 +155,22 @@ impl Recordings {
             source: None,
             text: "Neprichádza zvuk programu".into(),
         });
-        not_recording.chain(little).chain(silent).collect()
+        not_recording
+            .chain(cut)
+            .chain(little)
+            .chain(silent)
+            .collect()
+    }
+}
+
+/// The end of a sentence for the operator.
+fn because(reason: TroubleReason) -> &'static str {
+    match reason {
+        TroubleReason::DiskFull => ", disk je plný",
+        TroubleReason::CannotWrite => ", na disk sa nedá zapisovať",
+        TroubleReason::CannotEncode => ", grafická karta ho nekóduje",
+        TroubleReason::NoPicture => ", neprichádza obraz",
+        TroubleReason::Unknown => "",
     }
 }
 

@@ -33,7 +33,7 @@ use vs_client::{News, Remote};
 
 pub use card::GraphicsCard;
 pub use h265::Colour;
-pub use recording::{Behind, Card, Encoding, Next, Packet, Packets, Quality, Reel};
+pub use recording::{Card, Encoding, Next, Packet, Packets, Quality, Reel, Refused};
 pub use sound::{Dante, Setup as SoundSetup};
 pub use tape::{Frame, SAMPLES, Tape, place};
 

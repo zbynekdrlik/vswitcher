@@ -146,16 +146,6 @@ impl Target for File {
     }
 }
 
-impl<T: Target + ?Sized> Target for Box<T> {
-    fn put(&self, bytes: &[u8], at: u64) -> io::Result<()> {
-        (**self).put(bytes, at)
-    }
-
-    fn make_sure(&self) -> io::Result<()> {
-        (**self).make_sure()
-    }
-}
-
 struct Piece {
     at: u64,
     bytes: Vec<u8>,
@@ -179,7 +169,7 @@ impl Busy {
         held(&self.0).is_some_and(|since| since.elapsed() >= long)
     }
 
-    fn with<T>(&self, work: impl FnOnce() -> T) -> T {
+    pub fn with<T>(&self, work: impl FnOnce() -> T) -> T {
         *held(&self.0) = Some(Instant::now());
         let done = work();
         *held(&self.0) = None;
@@ -192,16 +182,13 @@ pub(crate) struct Writing(JoinHandle<io::Result<()>>);
 
 impl Later {
     /// Tells `busy` what the disk does.
-    pub fn new(
-        file: impl Target + Send + 'static,
-        busy: Arc<Busy>,
-    ) -> io::Result<(BufWriter<Self>, Writing)> {
+    pub fn new(file: Begun, busy: Arc<Busy>) -> io::Result<(BufWriter<Self>, Writing)> {
         let (pieces, waiting) = sync_channel(WAITING);
         let failed = Arc::new(OnceLock::new());
         let thread = thread::Builder::new().name("disk".into()).spawn({
             let failed = Arc::clone(&failed);
             move || {
-                let written = write(&file, &waiting, SURE, &busy);
+                let written = write(&*file, &waiting, SURE, &busy);
                 if let Err(why) = &written {
                     // Before the queue goes, so that whoever finds it gone finds the reason, too.
                     let _ = failed.set(why.to_string());
@@ -228,7 +215,7 @@ impl Writing {
 
 /// Writes what comes, and makes sure of it at the end and `every` so often.
 fn write(
-    file: &impl Target,
+    file: &dyn Target,
     pieces: &Receiver<Piece>,
     every: Duration,
     busy: &Busy,
@@ -411,7 +398,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let path = dir.path().join("file");
         let (mut later, writing) =
-            Later::new(File::create(&path).unwrap(), Arc::default()).unwrap();
+            Later::new(Box::new(File::create(&path).unwrap()), Arc::default()).unwrap();
         later.write_all(b"0123456789").unwrap();
         assert_eq!(later.seek(SeekFrom::Start(2)).unwrap(), 2);
         later.write_all(b"ab").unwrap();
@@ -474,7 +461,7 @@ mod tests {
     fn the_one_who_writes_learns_why_it_failed() {
         // Every write to it says that the disk is full.
         let full = OpenOptions::new().write(true).open("/dev/full").unwrap();
-        let (mut later, writing) = Later::new(full, Arc::default()).unwrap();
+        let (mut later, writing) = Later::new(Box::new(full), Arc::default()).unwrap();
         let end = Instant::now() + Duration::from_secs(20);
         let why = loop {
             if let Err(why) = later.write_all(b"x") {

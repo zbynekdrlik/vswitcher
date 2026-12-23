@@ -66,10 +66,14 @@ pub struct Encoding {
     pub packets: Box<dyn Packets>,
 }
 
-/// The encoder takes no more, because too many of its packets wait for the file.
+/// Why an encoder that works takes no more pictures.
 #[derive(Debug, Error)]
-#[error("too many packets wait for the file")]
-pub struct Behind;
+pub enum Refused {
+    #[error("too many packets wait for the file")]
+    TooManyWait,
+    #[error("nobody takes the packets")]
+    NobodyTakes,
+}
 
 /// The encoded pictures, in their order.
 pub trait Packets: Send {
@@ -129,12 +133,12 @@ struct Pace {
 }
 
 impl Pace {
-    /// Why nothing has got there for a while. `None` when it goes on.
-    fn stands(&self) -> Option<TroubleReason> {
+    /// Why nothing has got there for a while. `None` when it goes on. Without a file no packet is missed.
+    fn stands(&self, has_file: bool) -> Option<TroubleReason> {
         if self.disk.is_for(PATIENCE) {
             return Some(CannotWrite);
         }
-        let came = *held(&self.came);
+        let came = held(&self.came).filter(|_| has_file);
         let is_long_ago = came.is_some_and(|came| came.elapsed() >= PATIENCE);
         is_long_ago.then_some(CannotEncode)
     }
@@ -230,14 +234,19 @@ impl Recording {
 
     pub fn told(&self) -> Told {
         let told = held(&self.told).clone();
-        match told.file.as_ref().and_then(|_| self.pace.stands()) {
+        match self.pace.stands(told.file.is_some()) {
             None => told,
-            // It has a file, but nothing is being written to it.
+            // Perhaps there is a file, but nothing is being written to it.
             trouble => Told {
                 file: None,
                 trouble,
             },
         }
+    }
+
+    /// Whether it has begun its file, also while the file stands.
+    pub fn has_file(&self) -> bool {
+        held(&self.told).file.is_some()
     }
 
     /// Asks it to end. What is taken already still gets into the file.
@@ -314,12 +323,23 @@ fn record(
     let binder = binder.spawn(move || binding.bind(encoding));
     let binder = binder.because(CannotWrite)?;
     let taken = take(&mut *reel, first, &grid, stop, teller);
-    // The encoder refuses pictures also when the disk does not take the ones before.
-    let taken = taken.because(pace.stands().unwrap_or(CannotEncode));
-    if let Err(failure) = &taken {
+    let taken = taken.map_err(|why| {
+        let reason = match why.downcast_ref() {
+            // The disk is too slow.
+            Some(Refused::TooManyWait) => CannotWrite,
+            // The file failed before, and tells its own reason below.
+            Some(Refused::NobodyTakes) => {
+                return Failure {
+                    reason: CannotWrite,
+                    why,
+                };
+            }
+            None => CannotEncode,
+        };
         // It is said before anything here waits for the card or the disk.
-        teller.failed(failure.reason);
-    }
+        teller.failed(reason);
+        Failure { reason, why }
+    });
     // Only now its packets end, and with them the file.
     pace.is_over.store(true, Ordering::Relaxed);
     drop(reel);
@@ -413,7 +433,8 @@ impl Binding {
             time_code: format!("{}:{:02}", begun.strftime("%H:%M:%S"), self.first.0 % rate),
         };
         let source = &self.order.source;
-        let (file, recorded) = self.folder.begin(source, &begun).because(CannotWrite)?;
+        let begin = || self.folder.begin(source, &begun);
+        let (file, recorded) = self.pace.disk.with(begin).because(CannotWrite)?;
         let name = recorded.file.clone();
         info!("{source} is recorded to {name}, {:?}", self.order.quality);
         let (later, writing) =
