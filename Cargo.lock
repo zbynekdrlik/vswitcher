@@ -5011,6 +5011,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "url",
  "vs-api",
  "vs-client",
  "vs-core",

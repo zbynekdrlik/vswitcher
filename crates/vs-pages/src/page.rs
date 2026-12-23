@@ -2,6 +2,8 @@ use std::time::{Duration, Instant};
 
 use tracing::{info, warn};
 
+use crate::server::{Change, Server};
+
 /// How long a server may take to begin its answer.
 const ANSWER: Duration = Duration::from_secs(15);
 /// How long the rest of a page may take, together with all others that it sends the browser to. Some never end,
@@ -65,6 +67,9 @@ pub(crate) struct Page {
     nothing_came: bool,
     /// So many tabs in a row drew nothing after a while.
     silent: u32,
+    server: Server,
+    /// The server was away since the page that is shown was loaded.
+    is_old: bool,
 }
 
 struct Shown {
@@ -99,6 +104,8 @@ impl Page {
             not_before: None,
             nothing_came: false,
             silent: 0,
+            server: Server::default(),
+            is_old: false,
         }
     }
 
@@ -111,7 +118,11 @@ impl Page {
             Some(it) => info!("{}: {} at {} %", self.name, it.address, it.zoom),
         }
         let address = wanted.as_ref().map(|it| &it.address);
-        self.shown.take_if(|it| Some(&it.of.address) != address);
+        if self.wanted.as_ref().map(|it| &it.address) != address {
+            self.shown = None;
+            self.server = Server::default();
+            self.is_old = false;
+        }
         self.wanted = wanted;
         self.next = None;
         self.failures = 0;
@@ -136,6 +147,26 @@ impl Page {
         self.next.as_ref().is_some_and(|it| it.tab == tab)
     }
 
+    /// The address of the page that is shown.
+    pub(crate) fn address(&self) -> Option<&str> {
+        self.shown.as_ref().map(|it| it.of.address.as_str())
+    }
+
+    /// Somebody tried to reach the server of the page at this address.
+    pub(crate) fn tried(&mut self, address: &str, is_there: bool) {
+        if self.address() != Some(address) {
+            return;
+        }
+        match self.server.tried(is_there) {
+            Some(Change::WentAway) => warn!("{}: its server is away", self.name),
+            Some(Change::CameBack) => {
+                info!("{}: its server is back, it is loaded again", self.name);
+                self.is_old = true;
+            }
+            None => {}
+        }
+    }
+
     /// Whether tab after tab draws nothing.
     pub(crate) fn is_too_silent(&self) -> bool {
         self.silent >= TOO_SILENT
@@ -144,8 +175,13 @@ impl Page {
     /// The server has begun to answer. That comes before the first picture.
     pub(crate) fn answered(&mut self, tab: Tab, status: i32, now: Instant) {
         if status >= 400 {
-            self.failed(tab, &format!("the server says {status}"), now);
-        } else if let Some(next) = self.next.as_mut().filter(|it| it.tab == tab) {
+            return self.failed(tab, &format!("the server says {status}"), now);
+        }
+        if self.has(tab) {
+            // What it sends now is not from before.
+            self.server = Server::default();
+        }
+        if let Some(next) = self.next.as_mut().filter(|it| it.tab == tab) {
             if !next.answered {
                 next.answered = true;
                 next.until = now + REST;
@@ -228,7 +264,8 @@ impl Page {
             }
         }
         let wanted = self.wanted.as_ref()?;
-        if let Some(shown) = self.shown.as_ref().filter(|it| it.of == *wanted) {
+        let is_good = |it: &&Shown| it.of == *wanted && !self.is_old;
+        if let Some(shown) = self.shown.as_ref().filter(is_good) {
             if now - shown.since >= WORKS {
                 self.failures = 0;
                 self.not_before = None;
@@ -274,6 +311,7 @@ impl Page {
         }
         let Next { tab, of, .. } = self.next.take()?;
         self.nothing_came = false;
+        self.is_old = false;
         info!("{} is shown from tab {}", self.name, tab.0);
         self.shown = Some(Shown {
             tab,
@@ -605,6 +643,82 @@ mod tests {
             t.wait(REST / 10);
         }
         assert_eq!(t.step(), Some(Order::DrawAgain(Tab(2))));
+    }
+
+    #[test]
+    fn a_page_is_loaded_again_when_its_server_was_away() {
+        let mut t = Test::with_a_page();
+        let tried = |t: &mut Test, all: &[bool]| {
+            for is_there in all {
+                t.page.tried("http://a/", *is_there);
+            }
+        };
+        // Once is nothing.
+        tried(&mut t, &[true, false, true]);
+        t.wait(SOON);
+        // It stays while the server is away, and also while it cannot answer yet.
+        tried(&mut t, &[false, false, false]);
+        t.wait(SOON);
+        t.page.tried("http://b/", true);
+        t.wait(SOON);
+        tried(&mut t, &[true]);
+        assert_eq!(t.opens(), (Tab(2), "http://a/".into()));
+        t.page.answered(Tab(2), 502, t.now);
+        t.wait(SOON);
+        assert_eq!((t.opens().0, t.shown()), (Tab(3), Some(Tab(1))));
+        t.loads(Tab(3));
+        t.wait(SETTLED);
+        assert_eq!(t.step(), Some(Order::DrawAgain(Tab(3))));
+        tried(&mut t, &[true, true]);
+        t.wait(Duration::from_secs(60));
+    }
+
+    #[test]
+    fn a_page_that_came_after_its_server_is_not_old() {
+        let mut t = Test::with_a_page();
+        let away = |t: &mut Test| {
+            t.page.tried("http://a/", false);
+            t.page.tried("http://a/", false);
+        };
+        away(&mut t);
+        // Somebody was faster.
+        t.want("http://a/", 1);
+        t.opens();
+        t.loads(Tab(2));
+        t.page.tried("http://a/", true);
+        t.wait(SETTLED);
+        assert_eq!(t.step(), Some(Order::DrawAgain(Tab(2))));
+        t.wait(SOON);
+        // The page has loaded itself again.
+        away(&mut t);
+        t.page.answered(Tab(2), 200, t.now);
+        t.page.tried("http://a/", true);
+        t.wait(SOON);
+        // Another page has another server.
+        away(&mut t);
+        t.want("http://b/", 0);
+        assert_eq!(t.page.address(), None);
+        t.opens();
+        t.page.goes(Tab(3));
+        t.page.loaded(Tab(3), t.now);
+        t.now += ANSWER;
+        t.step();
+        t.wait(SOON);
+        t.opens();
+        t.loads(Tab(4));
+        t.step();
+        assert_eq!(t.page.address(), Some("http://b/"));
+        t.page.tried("http://b/", true);
+        t.wait(SOON);
+        // It was old, and then another one was wanted.
+        for is_there in [false, false, true] {
+            t.page.tried("http://b/", is_there);
+        }
+        t.want("http://a/", 0);
+        t.opens();
+        t.loads(Tab(5));
+        t.step();
+        t.wait(SOON);
     }
 
     #[test]
