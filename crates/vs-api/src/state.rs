@@ -185,6 +185,13 @@ pub enum CgPhase {
     Unknown,
 }
 
+impl CgPhase {
+    /// Whether the layer is wanted. What fades in counts as on.
+    pub fn is_on(self) -> bool {
+        matches!(self, Self::On | Self::FadingIn)
+    }
+}
+
 /// The composition for the moderators: a camera with a page or an NDI picture on top.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Moderatori {

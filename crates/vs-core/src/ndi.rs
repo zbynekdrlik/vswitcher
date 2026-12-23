@@ -2,11 +2,12 @@
 
 use std::collections::BTreeMap;
 
-use vs_api::{Alert, AlertCode, NdiOutput, NdiSetting, NdiTold, Signal, SourceId, ViewId};
+use vs_api::{
+    Alert, AlertCode, LONGEST_NAME, NdiOutput, NdiSetting, NdiTold, Signal, SourceId, ViewId,
+};
 
 use crate::{CommandError, layouts};
 
-const MAX_TEXT: usize = 64;
 /// They are a part of the state that goes to every client.
 const MAX_OUTPUTS: usize = 32;
 
@@ -28,12 +29,12 @@ impl Outputs {
         }
         for (n, NdiSetting { id, name, show, .. }) in all.iter().enumerate() {
             let is_plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
-            if !(1..=MAX_TEXT).contains(&id.len()) || !id.chars().all(is_plain) {
+            if !(1..=LONGEST_NAME).contains(&id.len()) || !id.chars().all(is_plain) {
                 return wrong(format!("'{id}' is no id for an output over NDI"));
             }
-            let length = 1..=MAX_TEXT;
+            let length = 1..=LONGEST_NAME;
             if !length.contains(&name.chars().count()) || name.chars().any(char::is_control) {
-                return wrong(format!("'{id}' has no name of 1 to {MAX_TEXT} letters"));
+                return wrong(format!("'{id}' has no name of 1 to {LONGEST_NAME} letters"));
             }
             if all[..n]
                 .iter()

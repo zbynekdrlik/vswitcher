@@ -42,6 +42,21 @@ pub fn signal(signal: Signal) -> &'static str {
     }
 }
 
+/// What is wrong with the picture of a camera or a composition, in short.
+pub fn trouble(signal: Signal) -> Option<&'static str> {
+    match signal {
+        Signal::Ok => None,
+        Signal::Late => Some("mešká"),
+        Signal::Lost | Signal::Off | Signal::Unknown => Some("bez obrazu"),
+    }
+}
+
+/// How long something goes on, as `00:42:10`.
+pub fn clock(seconds: u64) -> String {
+    let (minutes, seconds) = (seconds / 60, seconds % 60);
+    format!("{:02}:{:02}:{seconds:02}", minutes / 60, minutes % 60)
+}
+
 pub fn view(view: ViewId) -> &'static str {
     match view {
         ViewId::Multiview => "Multiview",
@@ -122,6 +137,23 @@ mod tests {
         use FalseColor::{Arri, RedVideo, Spectrum, Unknown};
         differ(&[FalseColor::Off, RedVideo, Arri, Spectrum, Unknown].map(false_color));
         assert_eq!(view(ViewId::Unknown), "Neznámy obraz");
+    }
+
+    #[test]
+    fn the_time_of_a_recording_is_read_as_on_a_clock() {
+        assert_eq!(clock(0), "00:00:00");
+        assert_eq!(clock(59), "00:00:59");
+        assert_eq!(clock(42 * 60 + 10), "00:42:10");
+        assert_eq!(clock(3600 * 11 + 60), "11:01:00");
+    }
+
+    #[test]
+    fn only_a_picture_that_does_not_come_is_a_trouble() {
+        assert_eq!(trouble(Signal::Ok), None);
+        assert_eq!(trouble(Signal::Late), Some("mešká"));
+        for signal in [Signal::Lost, Signal::Off, Signal::Unknown] {
+            assert_eq!(trouble(signal), Some("bez obrazu"));
+        }
     }
 
     #[test]

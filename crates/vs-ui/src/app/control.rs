@@ -1,12 +1,11 @@
 use std::time::Duration;
 
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 use vs_api::*;
+use web_sys::HtmlElement;
 
-use crate::control::{self, Choice, Look, Move, Tile};
+use crate::control::{self, Choice, Look, Move, Names, Tile};
 use crate::remote::Remote;
-use crate::settings::of_buttons;
 
 #[component]
 pub fn Control() -> impl IntoView {
@@ -106,10 +105,16 @@ fn Source(id: SourceId) -> impl IntoView {
         tiles.find(|tile| tile.id == wanted)
     });
     let of = move |part: fn(Tile) -> String| tile.get().flatten().map(part);
-    let look = move || of(|tile| tile.look.class().into());
+    let look = move || {
+        tile.get()
+            .flatten()
+            .map(|tile| tile.look)
+            .unwrap_or_default()
+    };
     view! {
         <button
-            class=move || format!("tile {}", look().unwrap_or_default())
+            class=move || format!("tile {}", look().class())
+            aria-description=move || look().words()
             on:click=move |_| remote.send(Command::Preview(PreviewArgs { source: id.clone() }))
         >
             {move || of(|tile| tile.name)}
@@ -150,11 +155,49 @@ fn Cg() -> impl IntoView {
         .collect_view()
 }
 
+/// Something that only a second press does.
+#[derive(Clone, Copy)]
+struct Twice(RwSignal<Option<f64>>);
+
+impl Twice {
+    /// How long the second press is waited for.
+    const LONG: Duration = Duration::from_secs(4);
+    /// The second half of a double tap comes sooner, in milliseconds. It is not the answer to a question.
+    const TAP: f64 = 600.0;
+
+    fn new() -> Self {
+        Self(RwSignal::new(None))
+    }
+
+    fn asks(self) -> bool {
+        self.0.with(Option::is_some)
+    }
+
+    /// Whether this is the second press.
+    fn press(self) -> bool {
+        let now = js_sys::Date::now();
+        let first = self.0.get_untracked();
+        if first.is_none() {
+            self.0.set(Some(now));
+            let forget = move || {
+                // The button may be gone by now.
+                let _ = self.0.try_set(None);
+            };
+            set_timeout(forget, Self::LONG);
+        }
+        let is_second = first.is_some_and(|first| now - first >= Self::TAP);
+        if is_second {
+            self.0.set(None);
+        }
+        is_second
+    }
+}
+
 /// A line that opens a few choices.
 #[component]
 fn Choose(
     label: &'static str,
-    /// More of them can be chosen together.
+    /// More of them can be chosen together, and one is taken back only by a second press.
     #[prop(optional)]
     many: bool,
     choices: Memo<Option<Vec<Choice>>>,
@@ -175,11 +218,20 @@ fn Choose(
         let class = if choice.is_chosen { "tile on" } else { "tile" };
         let pressed = choice.is_chosen.to_string();
         let name = choice.name.clone();
+        let back = Twice::new();
         let click = move |_| {
+            if many && choice.is_chosen && !back.press() {
+                return;
+            }
             choose.run(choice.clone());
             is_open.set(many);
         };
-        view! { <button class=class aria-pressed=pressed on:click=click>{name}</button> }
+        view! {
+            <button class=class aria-pressed=pressed on:click=click>
+                {name}
+                <small>{move || back.asks().then_some("naozaj zastaviť?")}</small>
+            </button>
+        }
     };
     view! {
         <button
@@ -216,15 +268,12 @@ fn Crew() -> impl IntoView {
     }
 }
 
-/// How long the second press that stops a recording is waited for.
-const SURE: Duration = Duration::from_secs(4);
-
 /// The recording of the program. Nobody stops it by one wrong press.
 #[component]
 fn Record() -> impl IntoView {
     let remote = expect_context::<Remote>();
     let recording = remote.show(|state| state.recording.clone());
-    let asks = RwSignal::new(false);
+    let stop = Twice::new();
     let now = RwSignal::new(js_sys::Date::now());
     let ticking = set_interval_with_handle(
         move || now.set(js_sys::Date::now()),
@@ -233,25 +282,23 @@ fn Record() -> impl IntoView {
     on_cleanup(move || ticking.into_iter().for_each(|handle| handle.clear()));
     let is_active = move || recording.get().is_some_and(|it| it.active);
     let press = move |_| {
-        if is_active() && !asks.get_untracked() {
-            asks.set(true);
-            set_timeout(move || asks.set(false), SURE);
+        if is_active() && !stop.press() {
             return;
         }
-        asks.set(false);
         remote.send(Command::Recording(RecordingArgs {
             active: !is_active(),
         }));
     };
-    let words = move || match (is_active(), asks.get()) {
+    let words = move || match (is_active(), stop.asks()) {
         (false, _) => "Nahrávať program",
         (true, false) => "Program sa nahráva",
         (true, true) => "Naozaj zastaviť nahrávanie?",
     };
     let clock = move || {
         let since = recording.get()?.since?;
-        let passed = (now.get() - js_sys::Date::parse(&since)) / 1000.0;
-        Some(control::clock(passed.max(0.0) as u64))
+        let there = now.get() - remote.ahead.get();
+        let passed = (there - js_sys::Date::parse(&since)) / 1000.0;
+        Some(vs_words::clock(passed.max(0.0) as u64))
     };
     view! {
         <button
@@ -270,50 +317,53 @@ fn Record() -> impl IntoView {
 #[component]
 fn Arrange() -> impl IntoView {
     let remote = expect_context::<Remote>();
-    let shown = remote.show(control::tiles);
-    let hidden = remote.show(control::hidden);
-    let change = move |id: SourceId, how: Move| {
-        let new = remote.state.with_untracked(|state| {
-            let state = state.as_deref()?;
-            let new = control::moved(&control::shown(state), &id, how)?;
-            Some(of_buttons(state, new))
-        });
-        if let Some(new) = new {
-            spawn_local(async move {
-                remote.set_settings(&new).await;
-            });
-        }
+    let shown = Memo::new(move |_| {
+        let usual = || Some(control::shown(remote.state.read().as_deref()?));
+        remote.buttons.now.get().or_else(usual).unwrap_or_default()
+    });
+    let names = move |of: fn(&State, &[SourceId]) -> Names| {
+        let state = remote.state.read();
+        let named = state.as_deref().map(|state| of(state, &shown.read()));
+        named.unwrap_or_default()
     };
-    let button = move |tile: &Tile, how: Move, sign: &'static str, does: &str| {
-        let (id, label) = (tile.id.clone(), format!("{}: {does}", tile.name));
-        view! {
-            <button class="small" aria-label=label on:click=move |_| change(id.clone(), how)>
-                {sign}
-            </button>
-        }
-    };
-    let with = move |tile: Tile| {
+    let button =
+        move |(id, name): &(SourceId, String), how: Move, sign: &'static str, does: &str| {
+            let (id, label) = (id.clone(), format!("{name}: {does}"));
+            let press = move |event: leptos::ev::MouseEvent| {
+                let Some(new) = control::moved(&shown.get_untracked(), &id, how) else {
+                    return;
+                };
+                remote.set_buttons(new);
+                // A button that was moved in the page has no focus any more, and the next Enter would be for another.
+                let button: HtmlElement = event_target(&event);
+                request_animation_frame(move || drop(button.focus()));
+            };
+            view! {
+                <button class="small" aria-label=label on:click=press>{sign}</button>
+            }
+        };
+    let with = move |tile: (SourceId, String)| {
         view! {
             <li>
-                <span>{tile.name.clone()}</span>
+                <span>{tile.1.clone()}</span>
                 {button(&tile, Move::Before, "↑", "skôr")}
                 {button(&tile, Move::After, "↓", "neskôr")}
                 {button(&tile, Move::Away, "×", "skryť")}
             </li>
         }
     };
-    let without = move |tile: Tile| {
+    let without = move |tile: (SourceId, String)| {
         view! {
             <li class="muted">
-                <span>{tile.name.clone()}</span>
+                <span>{tile.1.clone()}</span>
                 {button(&tile, Move::Here, "+", "ukázať")}
             </li>
         }
     };
     view! {
         <ul class="arrange">
-            {move || shown.get().unwrap_or_default().into_iter().map(with).collect_view()}
-            {move || hidden.get().unwrap_or_default().into_iter().map(without).collect_view()}
+            <For each=move || names(control::with_button) key=Clone::clone children=with/>
+            <For each=move || names(control::without_button) key=Clone::clone children=without/>
         </ul>
     }
 }

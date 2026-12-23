@@ -1,12 +1,13 @@
 use std::time::Duration;
 
+use axum::body::Bytes;
 use axum::extract::State as Shared;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::{IntoResponse, Response};
 use serde_json::Value;
 use tokio::sync::broadcast::error::RecvError;
-use tokio::time::{interval, timeout};
+use tokio::time::{Instant, interval, sleep_until, timeout};
 use tracing::{info, warn};
 use vs_api::{Change, ClientMessage, ErrorCode, Failed, Outcome, ServerMessage};
 
@@ -17,6 +18,9 @@ use crate::{App, http};
 const ALIVE: Duration = Duration::from_secs(1);
 /// A client that takes nothing for so long is gone.
 const SEND: Duration = Duration::from_secs(5);
+/// A client answers a ping by itself. One that has not been heard for so long is behind a network that stands
+/// still, and what it has sent would be done when nobody expects it any more.
+const SILENCE: Duration = Duration::from_secs(3);
 const LARGEST: usize = 256 * 1024;
 
 pub(crate) async fn upgrade(
@@ -61,18 +65,24 @@ impl Session {
     async fn talk(&mut self) -> Result<(), End> {
         let mut watch = self.start().await?;
         let mut alive = interval(ALIVE);
+        let mut heard = Instant::now();
         loop {
             tokio::select! {
+                () = sleep_until(heard + SILENCE) => return Err("the client is not heard"),
                 change = watch.changes.recv() => self.pass_on(&mut watch, change).await?,
                 _ = alive.tick() => {
                     self.send(&ServerMessage::Alive { rev: watch.state.rev }).await?;
+                    self.say(Message::Ping(Bytes::new())).await?;
                 }
-                message = self.socket.recv() => match message {
-                    None | Some(Ok(Message::Close(_))) => return Ok(()),
-                    Some(Ok(Message::Text(text))) => self.answer(&mut watch, &text).await?,
-                    Some(Ok(_)) => {}
-                    Some(Err(_)) => return Err("the connection broke"),
-                },
+                message = self.socket.recv() => {
+                    match message {
+                        None | Some(Ok(Message::Close(_))) => return Ok(()),
+                        Some(Ok(Message::Text(text))) => self.answer(&mut watch, &text).await?,
+                        Some(Ok(_)) => {}
+                        Some(Err(_)) => return Err("the connection broke"),
+                    }
+                    heard = Instant::now();
+                }
             }
         }
     }
@@ -154,7 +164,11 @@ impl Session {
 
     async fn send(&mut self, message: &ServerMessage) -> Result<(), End> {
         let text = serde_json::to_string(message).map_err(|_| "a message could not be written")?;
-        match timeout(SEND, self.socket.send(Message::text(text))).await {
+        self.say(Message::text(text)).await
+    }
+
+    async fn say(&mut self, message: Message) -> Result<(), End> {
+        match timeout(SEND, self.socket.send(message)).await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(_)) => Err("the connection broke"),
             Err(_) => Err("the client takes nothing"),

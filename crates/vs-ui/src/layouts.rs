@@ -42,6 +42,14 @@ pub fn with_area(layout: &Layout, number: usize, new: Area) -> Layout {
     layout
 }
 
+/// The number of a field after its area is divided another way. `None` when it is cut off.
+pub fn after_divide(area: &Area, field: usize, cols: u32, rows: u32) -> Option<usize> {
+    let before = area.cols.max(1) as usize;
+    let (col, row) = (field % before, field / before);
+    let is_there = col < cols as usize && row < rows as usize;
+    is_there.then_some(row * cols as usize + col)
+}
+
 /// Where an area is, in percent of the picture: from the left and the top, and how wide and high it is.
 pub fn place(layout: &Layout, area: &Area) -> [f64; 4] {
     let part = |length: u32, whole: u32| f64::from(length) * 100.0 / f64::from(whole.max(1));

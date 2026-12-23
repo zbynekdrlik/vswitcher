@@ -164,6 +164,7 @@ server: { "type": "alive", "rev": 1844 }
 - `change` carries every changed top-level part whole; the client replaces that part. `rev` grows by one with each change. After a gap the client asks for `state` again; a client that is too slow gets it without asking.
 - The change a command made comes before its `result`.
 - `alive` comes every second. Nothing for 3 seconds means the connection is dead: connect again and take the new whole state.
+- The server sends a WebSocket ping with it, which the libraries answer by themselves. A client that has not been heard for 3 seconds is disconnected: what it sent into a network that stands still must not be done later, when nobody expects it any more.
 - The command `recorder` is only for the part of vswitcher that writes the recordings and sends over NDI: it says every second what it does.
 - All clients see the same changes, whoever caused them: the Stream Deck, the mouse on the multiview, the phone.
 

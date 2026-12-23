@@ -1,10 +1,11 @@
+use gloo_timers::future::sleep;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use vs_api::{ErrorCode, NdiSetting, SourceId};
+use vs_api::{NdiSetting, SourceId};
 
 use super::parts::{Options, Select};
 use crate::layouts::outputs;
-use crate::remote::Remote;
+use crate::remote::{AGAIN, Remote};
 use crate::settings::{Form, new_output};
 
 /// What is written on the screen, and what was there when it came.
@@ -20,12 +21,17 @@ pub fn Settings() -> impl IntoView {
     let paper = RwSignal::new(None::<Paper>);
     let load = move || {
         spawn_local(async move {
-            let Some(settings) = remote.settings().await else {
-                remote.tell(vs_words::refused(ErrorCode::Unavailable));
-                return;
+            let settings = loop {
+                if let Some(settings) = remote.settings().await {
+                    break settings;
+                }
+                sleep(AGAIN).await;
+                // The screen may be gone by now.
+                if paper.is_disposed() {
+                    return;
+                }
             };
             let form = Form::of(&settings);
-            // The screen may be gone by now.
             paper.try_set(Some(Paper {
                 now: RwSignal::new(form.clone()),
                 before: RwSignal::new(form),
@@ -35,7 +41,10 @@ pub fn Settings() -> impl IntoView {
     load();
     view! {
         <a class="row" href="#rozlozenie"><span>"Rozloženie obrazov"</span> <b>"upraviť"</b></a>
-        {move || paper.get().map(|paper| view! { <Fields paper load/> })}
+        {move || match paper.get() {
+            Some(paper) => view! { <Fields paper load/> }.into_any(),
+            None => view! { <p class="wait">"Čakám na nastavenia…"</p> }.into_any(),
+        }}
     }
 }
 
@@ -47,6 +56,8 @@ fn Fields(paper: Paper, #[prop(into)] load: Callback<()>) -> impl IntoView {
             .now
             .with(|now| paper.before.with(|before| now == before))
     };
+    // Nothing can be written until the new settings are here: it would be lost with the old ones.
+    let is_saving = RwSignal::new(false);
     let save = move |event: leptos::ev::SubmitEvent| {
         event.prevent_default();
         let Some(state) = remote.state.get_untracked() else {
@@ -55,26 +66,33 @@ fn Fields(paper: Paper, #[prop(into)] load: Callback<()>) -> impl IntoView {
         let (now, before) = (paper.now.get_untracked(), paper.before.get_untracked());
         match now.changes(&before, &state) {
             Err(why) => remote.tell(why),
-            Ok(new) => spawn_local(async move {
-                if remote.set_settings(&new).await {
-                    remote.tell("Uložené");
-                    load.run(());
-                }
-            }),
+            Ok(new) => {
+                is_saving.set(true);
+                spawn_local(async move {
+                    if remote.set_settings(&new).await {
+                        remote.tell("Uložené");
+                        load.run(());
+                    } else {
+                        is_saving.try_set(false);
+                    }
+                });
+            }
         }
     };
     view! {
         <form class="settings" on:submit=save>
-            <Names paper/>
-            <Addresses paper/>
-            <Times paper/>
-            <Senders paper/>
-            <div class="pair save">
-                <button class="big" type="submit" disabled=is_same>"Uložiť"</button>
-                <button class="big" type="button" disabled=is_same on:click=move |_| load.run(())>
-                    "Zahodiť zmeny"
-                </button>
-            </div>
+            <fieldset disabled=move || is_saving.get()>
+                <Names paper/>
+                <Addresses paper/>
+                <Times paper/>
+                <Senders paper/>
+                <div class="pair save">
+                    <button class="big" type="submit" disabled=is_same>"Uložiť"</button>
+                    <button class="big" type="button" disabled=is_same on:click=move |_| load.run(())>
+                        "Zahodiť zmeny"
+                    </button>
+                </div>
+            </fieldset>
         </form>
     }
 }
@@ -239,9 +257,11 @@ fn Senders(paper: Paper) -> impl IntoView {
         }
     };
     let add = move |_| {
-        paper
-            .now
-            .update(|form| form.ndi.push(new_output(&form.ndi)))
+        paper.now.update(|form| {
+            paper
+                .before
+                .with_untracked(|before| form.ndi.push(new_output(form, before)))
+        })
     };
     view! {
         <details>

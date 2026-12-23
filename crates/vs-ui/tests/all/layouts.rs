@@ -25,6 +25,26 @@ fn a_field_stays_in_its_place_when_its_area_is_divided_again() {
 }
 
 #[test]
+fn the_picked_field_is_the_same_one_after_its_area_is_divided_again() {
+    let layout = &state().views[&ViewId::Shading];
+    let two_by_two = &layout.areas[2];
+    for (cols, rows) in [(3, 2), (2, 3), (2, 2), (1, 2), (2, 1), (1, 1)] {
+        let new = divide(two_by_two, cols, rows);
+        for (field, name) in names(two_by_two).into_iter().enumerate() {
+            let there = after_divide(two_by_two, field, cols, rows);
+            assert_eq!(
+                there.is_some(),
+                names(&new).contains(&name),
+                "{name}, {cols}x{rows}"
+            );
+            if let Some(there) = there {
+                assert_eq!(names(&new)[there], name, "{cols}x{rows}");
+            }
+        }
+    }
+}
+
+#[test]
 fn vswitcher_takes_every_layout_that_can_be_made() {
     let mut switcher = switcher();
     let layout = switcher.state().views[&ViewId::Shading].clone();

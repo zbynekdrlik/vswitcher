@@ -1,5 +1,8 @@
 //! The settings screen: what people write, and what is sent for it.
 
+use std::ops::RangeInclusive;
+use std::str::FromStr;
+
 use vs_api::*;
 
 /// The settings as they are written on the screen.
@@ -51,25 +54,28 @@ impl Form {
     }
 
     /// The settings to send: only what is different from `before`, so that nobody's change made meanwhile is
-    /// written over. The outputs over NDI are always sent together, and whether one is on is taken from `state`.
-    /// An error is for the operator.
+    /// written over. An error is for the operator.
     pub fn changes(&self, before: &Self, state: &State) -> Result<Settings, &'static str> {
         const FADE: &str = "Prelínačka trvá 0 až 10 sekúnd";
         const MBPS: &str = "Nahrávka má 1 až 120 Mb/s";
         const DELAY: &str = "Oneskorenie zvuku je -500 až 1000 ms";
-        const ZOOM: &str = "Veľkosť stránky je celé číslo v percentách";
-        fn number<T>(
+        const ZOOM: &str = "Veľkosť stránky je 25 až 500 %";
+        const NAME: &str = "Názov zdroja má 1 až 64 písmen";
+        const PAGE: &str = "Adresa stránky začína http:// alebo https://";
+        fn read<T: FromStr + PartialOrd>(text: &str, among: &RangeInclusive<T>) -> Option<T> {
+            let number = text.trim().parse().ok();
+            number.filter(|number| among.contains(number))
+        }
+        fn number<T: FromStr + PartialOrd>(
             before: &str,
             now: &str,
+            among: &RangeInclusive<T>,
             wrong: &'static str,
-        ) -> Result<Option<T>, &'static str>
-        where
-            T: std::str::FromStr,
-        {
+        ) -> Result<Option<T>, &'static str> {
             if now == before {
                 return Ok(None);
             }
-            now.trim().parse().map(Some).map_err(|_| wrong)
+            read(now, among).map(Some).ok_or(wrong)
         }
         let fade = |before: &str, now: &str, ms: u32| {
             if now == before {
@@ -81,39 +87,107 @@ impl Form {
             .names
             .iter()
             .filter(|name| !before.names.contains(name));
-        let names = names.map(|(id, name)| SourceName {
-            id: id.clone(),
-            name: name.trim().into(),
-        });
+        let name = |(id, name): &(SourceId, String)| {
+            let id = id.clone();
+            let name = as_name(name).ok_or(NAME)?;
+            Ok(SourceName { id, name })
+        };
         let addresses = self.addresses.iter();
         let addresses = addresses.filter(|address| !before.addresses.contains(address));
         let address = |it: &Address| -> Result<_, &'static str> {
-            let zoom = it.zoom.as_deref().map(|zoom| zoom.trim().parse());
+            let zoom = it.zoom.as_deref();
+            let zoom = zoom.map(|zoom| read(zoom, &PAGE_ZOOM).ok_or(ZOOM));
+            let address = it.address.trim();
+            let starts = ["http://", "https://"].map(|start| address.starts_with(start));
+            if it.zoom.is_some() && !address.is_empty() && !starts.contains(&true) {
+                return Err(PAGE);
+            }
             Ok(SourceAddress {
                 id: it.id.clone(),
-                address: it.address.trim().into(),
-                zoom: zoom.transpose().map_err(|_| ZOOM)?,
+                address: address.into(),
+                zoom: zoom.transpose()?,
             })
         };
-        let output = |it: &NdiSetting| NdiSetting {
-            name: it.name.trim().into(),
-            on: state.ndi.get(&it.id).is_some_and(|output| output.on),
-            ..it.clone()
-        };
-        let has_new_ndi = self.ndi != before.ndi;
         Ok(Settings {
             fade_ms: fade(&before.fade, &self.fade, state.fades.sources_ms)?,
             cg_fade_ms: fade(&before.cg_fade, &self.cg_fade, state.fades.cg_ms)?,
-            names: names.collect(),
+            names: names.map(name).collect::<Result<_, &str>>()?,
             addresses: addresses.map(address).collect::<Result<_, _>>()?,
             moderatori_over: self.over.clone().filter(|_| self.over != before.over),
-            program_mbps: number(&before.program_mbps, &self.program_mbps, MBPS)?,
-            camera_mbps: number(&before.camera_mbps, &self.camera_mbps, MBPS)?,
-            sound_delay_ms: number(&before.sound_delay_ms, &self.sound_delay_ms, DELAY)?,
-            ndi: has_new_ndi.then(|| self.ndi.iter().map(output).collect()),
+            program_mbps: number(
+                &before.program_mbps,
+                &self.program_mbps,
+                &RECORDING_MBPS,
+                MBPS,
+            )?,
+            camera_mbps: number(
+                &before.camera_mbps,
+                &self.camera_mbps,
+                &RECORDING_MBPS,
+                MBPS,
+            )?,
+            sound_delay_ms: number(
+                &before.sound_delay_ms,
+                &self.sound_delay_ms,
+                &SOUND_DELAY_MS,
+                DELAY,
+            )?,
+            ndi: self.outputs(before, state)?,
             buttons: None,
         })
     }
+
+    /// The outputs over NDI, when they were changed here. They are sent all together, so they are those that
+    /// vswitcher has now, with the changes made here: an output that somebody else has added meanwhile stays.
+    fn outputs(
+        &self,
+        before: &Self,
+        state: &State,
+    ) -> Result<Option<Vec<NdiSetting>>, &'static str> {
+        const NAME: &str = "Výstup cez NDI má meno z 1 až 64 písmen";
+        const TWICE: &str = "Dva výstupy cez NDI majú rovnaké meno";
+        if self.ndi == before.ndi {
+            return Ok(None);
+        }
+        let is_in = |all: &[NdiSetting], id: &str| all.iter().any(|it| it.id == id);
+        let is_deleted = |id: &str| is_in(&before.ndi, id) && !is_in(&self.ndi, id);
+        let there = state.ndi.iter().filter(|(id, _)| !is_deleted(id));
+        let mut all: Vec<_> = there
+            .map(|(id, it)| NdiSetting {
+                id: id.clone(),
+                name: it.name.clone(),
+                show: it.show.clone(),
+                on: it.on,
+            })
+            .collect();
+        for new in self.ndi.iter().filter(|it| !before.ndi.contains(it)) {
+            let name = as_name(&new.name).ok_or(NAME)?;
+            let show = new.show.clone();
+            let is_known = is_in(&before.ndi, &new.id);
+            match all.iter_mut().find(|it| is_known && it.id == new.id) {
+                Some(own) => (own.name, own.show) = (name, show),
+                None => all.push(NdiSetting {
+                    // Somebody else may have added one too.
+                    id: free_id(&new.id, |id| state.ndi.contains_key(id)),
+                    name,
+                    show,
+                    on: false,
+                }),
+            }
+        }
+        let is_twice = |(n, it): (usize, &NdiSetting)| all[..n].iter().any(|o| o.name == it.name);
+        if all.iter().enumerate().any(is_twice) {
+            return Err(TWICE);
+        }
+        Ok(Some(all))
+    }
+}
+
+/// As it is written, when it can be a name.
+fn as_name(text: &str) -> Option<String> {
+    let name = text.trim();
+    let is_name = (1..=LONGEST_NAME).contains(&name.chars().count());
+    is_name.then(|| name.into())
 }
 
 /// Settings that change only the buttons of the control screen.
@@ -146,24 +220,26 @@ fn seconds(ms: u32) -> String {
     text.replace('.', ",")
 }
 
-/// A new output over NDI, off, with a name that no other has. Its id never changes, so it says nothing about
-/// what the output shows.
-pub fn new_output(all: &[NdiSetting]) -> NdiSetting {
-    let is_free = |n: &usize| {
-        let (id, name) = (id(*n), name(*n));
-        all.iter().all(|other| other.id != id && other.name != name)
+/// A new output over NDI, off, with a name that no other on the screen has. Its id never changes, so it says
+/// nothing about what the output shows, and it is not the one of an output that was deleted on the screen.
+pub fn new_output(now: &Form, before: &Form) -> NdiSetting {
+    let is_taken = |id: &str| {
+        let mut all = now.ndi.iter().chain(&before.ndi);
+        all.any(|other| other.id == id)
     };
-    fn id(n: usize) -> String {
-        format!("output-{n}")
-    }
-    fn name(n: usize) -> String {
-        format!("Výstup {n}")
-    }
-    let free = (1..).find(is_free).unwrap_or_default();
+    let name = |n: usize| format!("Výstup {n}");
+    let is_free = |name: &String| now.ndi.iter().all(|other| other.name != *name);
     NdiSetting {
-        id: id(free),
-        name: name(free),
+        id: free_id("output-1", is_taken),
+        name: (1..).map(name).find(is_free).unwrap_or_default(),
         show: SourceId::new(SourceId::PROGRAM),
         on: false,
     }
+}
+
+/// This id, or the first one that is free.
+fn free_id(wanted: &str, is_taken: impl Fn(&str) -> bool) -> String {
+    let others = (1..).map(|n: usize| format!("output-{n}"));
+    let mut all = std::iter::once(wanted.to_owned()).chain(others);
+    all.find(|id| !is_taken(id)).unwrap_or_default()
 }

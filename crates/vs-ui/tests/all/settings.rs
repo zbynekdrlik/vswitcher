@@ -60,48 +60,61 @@ fn what_was_written_is_there_afterwards() {
 }
 
 #[test]
-fn what_is_no_number_is_said_and_nothing_is_sent() {
+fn what_cannot_be_set_is_said_and_nothing_is_sent() {
     type Write = fn(&mut Form);
-    let cases: [(Write, &str); 8] = [
+    const FADE: &str = "Prelínačka trvá 0 až 10 sekúnd";
+    const MBPS: &str = "Nahrávka má 1 až 120 Mb/s";
+    const DELAY: &str = "Oneskorenie zvuku je -500 až 1000 ms";
+    const ZOOM: &str = "Veľkosť stránky je 25 až 500 %";
+    const NAME: &str = "Názov zdroja má 1 až 64 písmen";
+    const PAGE: &str = "Adresa stránky začína http:// alebo https://";
+    const NDI: &str = "Výstup cez NDI má meno z 1 až 64 písmen";
+    const TWICE: &str = "Dva výstupy cez NDI majú rovnaké meno";
+    let cases: [(Write, &str); 18] = [
+        (|form| form.fade = "pol".into(), FADE),
+        (|form| form.fade = "-1".into(), FADE),
+        (|form| form.cg_fade = "10,1".into(), FADE),
+        (|form| form.cg_fade = "".into(), FADE),
+        (|form| form.program_mbps = "0".into(), MBPS),
+        (|form| form.program_mbps = "121".into(), MBPS),
+        (|form| form.camera_mbps = "".into(), MBPS),
+        (|form| form.sound_delay_ms = "3 s".into(), DELAY),
+        (|form| form.sound_delay_ms = "1001".into(), DELAY),
+        (|form| form.addresses[0].zoom = Some("1,5".into()), ZOOM),
+        (|form| form.addresses[0].zoom = Some("24".into()), ZOOM),
+        (|form| form.addresses[0].zoom = Some("501".into()), ZOOM),
         (
-            |form| form.fade = "pol".into(),
-            "Prelínačka trvá 0 až 10 sekúnd",
+            |form| form.addresses[0].address = "bible.example".into(),
+            PAGE,
         ),
+        (|form| form.names[0].1 = " ".into(), NAME),
+        (|form| form.names[0].1 = "á".repeat(65), NAME),
+        (|form| form.ndi[0].name = "".into(), NDI),
+        (|form| form.ndi[0].name = "á".repeat(65), NDI),
         (
-            |form| form.fade = "-1".into(),
-            "Prelínačka trvá 0 až 10 sekúnd",
-        ),
-        (
-            |form| form.cg_fade = "10,1".into(),
-            "Prelínačka trvá 0 až 10 sekúnd",
-        ),
-        (
-            |form| form.cg_fade = "".into(),
-            "Prelínačka trvá 0 až 10 sekúnd",
-        ),
-        (
-            |form| form.program_mbps = "-3".into(),
-            "Nahrávka má 1 až 120 Mb/s",
-        ),
-        (
-            |form| form.camera_mbps = "".into(),
-            "Nahrávka má 1 až 120 Mb/s",
-        ),
-        (
-            |form| form.sound_delay_ms = "3 s".into(),
-            "Oneskorenie zvuku je -500 až 1000 ms",
-        ),
-        (
-            |form| form.addresses[0].zoom = Some("1,5".into()),
-            "Veľkosť stránky je celé číslo v percentách",
+            |form| form.ndi[0].name = format!(" {} ", form.ndi[1].name),
+            TWICE,
         ),
     ];
     for (write, why) in cases {
         assert_eq!(send(write).0, Err(why));
     }
-    let (longest, switcher) = send(|form| form.fade = "10".into());
-    assert!(longest.is_ok());
-    assert_eq!(switcher.settings().fade_ms, MAX_FADE_MS);
+    let highest: [Write; 5] = [
+        |form| form.fade = "10".into(),
+        |form| form.program_mbps = "120".into(),
+        |form| form.sound_delay_ms = "-500".into(),
+        |form| form.names[0].1 = "á".repeat(64),
+        |form| form.ndi[0].name = "á".repeat(64),
+    ];
+    for write in highest {
+        assert!(send(write).0.is_ok());
+    }
+    // An NDI source has a name in the place of an address.
+    let (sent, _) = send(|form| {
+        let ndi = form.addresses.iter_mut().find(|it| it.zoom.is_none());
+        ndi.unwrap().address = "SP".into();
+    });
+    assert!(sent.is_ok());
 }
 
 #[test]
@@ -121,7 +134,7 @@ fn a_change_made_by_somebody_else_meanwhile_stays() {
 
     let mut now = before.clone();
     now.names[1].1 = "Pódium".into();
-    now.ndi.push(new_output(&now.ndi));
+    now.ndi.push(new_output(&now, &before));
     let new = now.changes(&before, &switcher.state()).unwrap();
     switcher.set_settings(new).unwrap();
     let state = switcher.state();
@@ -135,19 +148,79 @@ fn a_change_made_by_somebody_else_meanwhile_stays() {
 }
 
 #[test]
-fn a_new_output_has_a_name_of_its_own() {
-    let mut all = Vec::new();
+fn the_outputs_of_somebody_else_stay() {
+    let output = |id: &str, name: &str, on: bool| NdiSetting {
+        id: id.into(),
+        name: name.into(),
+        show: "program".into(),
+        on,
+    };
+    let mut switcher = switcher();
+    let set = |switcher: &mut Switcher, ndi: Vec<NdiSetting>| {
+        let settings = Settings {
+            ndi: Some(ndi),
+            ..switcher.settings()
+        };
+        switcher.set_settings(settings).unwrap();
+    };
+    set(
+        &mut switcher,
+        ["a", "b", "c", "d"].map(|id| output(id, id, true)).into(),
+    );
+    let before = Form::of(&switcher.settings());
+
+    // Meanwhile somebody renames `a` and turns it off, deletes `c` and adds two.
+    let others = vec![
+        output("a", "A", false),
+        output("b", "b", true),
+        output("d", "d", true),
+        output("output-1", "Projektor", true),
+        output("output-2", "x", false),
+    ];
+    set(&mut switcher, others);
+
+    let mut now = before.clone();
+    now.ndi[1].show = "cam3".into();
+    now.ndi[2].name = "C".into();
+    now.ndi.remove(3);
+    now.ndi.push(new_output(&now, &before));
+    let new = now.changes(&before, &switcher.state()).unwrap();
+    switcher.set_settings(new).unwrap();
+    let all = switcher.settings().ndi.unwrap().into_iter();
+    let all: Vec<_> = all
+        .map(|it| format!("{} {} {} {}", it.id, it.name, it.show, it.on))
+        .collect();
+    let expected = [
+        "a A program false",
+        "b b cam3 true",
+        // It was deleted, and here it was changed.
+        "c C program false",
+        "output-1 Projektor program true",
+        "output-2 x program false",
+        "output-3 Výstup 1 program false",
+    ];
+    assert_eq!(all, expected);
+}
+
+#[test]
+fn a_new_output_is_none_of_those_that_were_there() {
+    let mut now = Form::default();
     for n in 1..=3 {
-        let new = new_output(&all);
+        let new = new_output(&now, &Form::default());
         assert_eq!(new.id, format!("output-{n}"));
         assert_eq!(new.name, format!("Výstup {n}"));
         assert_eq!((new.show.as_str(), new.on), ("program", false));
-        all.push(new);
+        now.ndi.push(new);
     }
-    // One was given another name, and another one has the name of the one that is gone.
-    all.remove(0);
-    all[0].name = "Výstup 1".into();
-    assert_eq!(new_output(&all).id, "output-4");
+    let before = now.clone();
+    // One was deleted, and another one was given its name.
+    now.ndi.remove(0);
+    now.ndi[0].name = "Výstup 1".into();
+    let new = new_output(&now, &before);
+    assert_eq!(
+        (new.id.as_str(), new.name.as_str()),
+        ("output-4", "Výstup 2")
+    );
 }
 
 #[test]

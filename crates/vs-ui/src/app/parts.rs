@@ -2,13 +2,14 @@
 
 use leptos::prelude::*;
 use vs_api::SourceId;
+use web_sys::HtmlSelectElement;
 
 use crate::status::{Line, Mood};
 
 /// What people choose from: ids with their names.
 pub type Options = Vec<(SourceId, String)>;
 
-/// A choice of one of more.
+/// A choice of one of more. It always shows what is `chosen`, so a choice that was refused is not left there.
 #[component]
 pub fn Select(
     #[prop(into)] label: String,
@@ -20,16 +21,19 @@ pub fn Select(
     #[prop(into)] choose: Callback<Option<SourceId>>,
 ) -> impl IntoView {
     let empty = nothing.map(|name| {
-        view! { <option value="" selected=move || chosen.get().is_none()>{name}</option> }
+        view! { <option value="" prop:selected=move || chosen.get().is_none()>{name}</option> }
     });
     let one = move |(id, name): (SourceId, String)| {
         let value = id.to_string();
         let is_chosen = move || chosen.get().as_ref() == Some(&id);
-        view! { <option value=value selected=is_chosen>{name}</option> }
+        view! { <option value=value prop:selected=is_chosen>{name}</option> }
     };
     let changed = move |event| {
-        let value = event_target_value(&event);
+        let select: HtmlSelectElement = event_target(&event);
+        let value = select.value();
         choose.run((!value.is_empty()).then(|| SourceId::new(value)));
+        let chosen = chosen.get_untracked();
+        select.set_value(chosen.as_ref().map_or("", SourceId::as_str));
     };
     view! {
         <select aria-label=label on:change=changed>
