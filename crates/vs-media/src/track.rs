@@ -126,6 +126,7 @@ mod tests {
 
     #[test]
     fn late_sound_is_waited_for_and_lost_sound_is_not_for_long() {
+        let track = track(0);
         // The newest slot has just ended, and its sound is due.
         let slot = track.newest(now_ns());
         let end = track.places(slot).end;
