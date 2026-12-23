@@ -373,8 +373,14 @@ fn what_has_no_file_is_still_wanted_when_vswitcher_starts_again() {
         play.is_dark = true;
         play.fails = Some("the card is full");
     });
+    let minutes = |state: &State| Some(state.recorder.disk?.minutes_left);
+    let before = studio.vswitcher.wait("the recorder", minutes);
     studio.vswitcher.record("program", true);
     studio.vswitcher.record("cam2", true);
+    // For both of them there is much less time, and that says that the recorder knows what is wanted.
+    studio.vswitcher.wait("the recorder's answer", |state| {
+        minutes(state).filter(|minutes| *minutes < before / 2)
+    });
     let is_wanted = |state: &State| {
         let cameras = state.camera_recordings.keys().map(SourceId::as_str);
         state.recording.active && cameras.eq(["cam2"])
