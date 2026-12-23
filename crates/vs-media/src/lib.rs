@@ -13,6 +13,7 @@ mod disk;
 mod files;
 mod film;
 mod h265;
+mod memory;
 mod ndi;
 mod recorder;
 mod recording;
@@ -41,6 +42,7 @@ pub use sound::{Dante, Setup as SoundSetup};
 pub use tape::{Frame, SAMPLES, Tape, place};
 
 use disk::Folder;
+use memory::Memory;
 use ndi::{Outputs, Studio};
 use recorder::Recorder;
 use recording::Place;
@@ -55,6 +57,8 @@ pub struct Setup {
     pub vswitcher: String,
     /// Where the files go.
     pub folder: PathBuf,
+    /// The file that says after a start of the whole strih what was recorded before it. Without it nothing goes on.
+    pub memory: Option<PathBuf>,
     /// Pictures a second, as the engine makes them.
     pub rate: NonZeroU32,
 }
@@ -123,7 +127,11 @@ impl Media {
         let changed = wakes.clone();
         // Nobody listens any more only when the program ends.
         let changed = move || drop(changed.send(Wake::Changed));
-        let recorder = Recorder::new(place, setup.rate, changed);
+        let mut recorder = Recorder::new(place, setup.rate, changed);
+        if let Some(path) = setup.memory {
+            let (memory, before) = Memory::open(path)?;
+            recorder.remember(memory, before);
+        }
         let thread = thread::Builder::new()
             .name("recorder".into())
             .spawn(move || run(recorder, outputs, &remote, ears, &waiting))?;

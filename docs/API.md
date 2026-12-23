@@ -159,7 +159,7 @@ The answer is one of:
 
 - `ok` means vswitcher has done it, not only received it. For a fade it means the fade has started; its end comes as a change of state.
 - HTTP uses 200, 400 (wrong request), 403 (a web page from another machine), 404 (no such source or address), 409 (not possible now), 501 (this vswitcher does not have what the command needs) and 503 (vswitcher does not answer). vswitcher leaves out a command it was too late for, so after 503 it can be sent again.
-- When vswitcher starts again, everything that was chosen is there as it was: program, preview, CG, the camera of Moderatori, Grading, and camera 4 for the cameramen. A recording is made by another part of vswitcher and goes on while this one starts again. After a restart of the whole strih nothing is recorded until somebody begins it.
+- When vswitcher starts again, everything that was chosen is there as it was: program, preview, CG, the camera of Moderatori, Grading, and camera 4 for the cameramen. A recording is made by another part of vswitcher and goes on while this one starts again. When the whole strih was started again, what was recorded goes on in new files if vswitcher is back within 15 minutes; later nothing is recorded until somebody begins it.
 - Settings and layouts are in use at once and are stored behind it. When they do not get to the disk, the alert `not_stored` says so until they do; a restart in that time would bring the old ones back.
 - A second fade during a fade is refused with `transition_active`. A cut during a fade ends it at once.
 - A source without a picture can be put on air, also a camera into Moderatori that is on air, and CG can be turned on without one; the answer then carries the warning.

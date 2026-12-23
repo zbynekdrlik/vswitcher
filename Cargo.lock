@@ -4954,6 +4954,7 @@ dependencies = [
  "oxideav-mkv",
  "rustix 1.1.7",
  "sd-notify",
+ "serde",
  "serde_json",
  "signal-hook",
  "tempfile",

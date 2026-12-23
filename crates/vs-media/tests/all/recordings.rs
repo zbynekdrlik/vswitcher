@@ -63,6 +63,7 @@ impl Studio {
         let setup = Setup {
             vswitcher: self.vswitcher.address.to_string(),
             folder: self.folder.path().join("rec"),
+            memory: Some(self.folder.path().join("recorded.json")),
             rate: 30.try_into().unwrap(),
         };
         let ears = Hears(Arc::clone(&self.signal));
@@ -276,6 +277,61 @@ fn a_camera_that_is_recorded_with_the_program_ends_with_it_also_after_vswitcher_
     studio.stop();
     assert_eq!(studio.files().len(), 3);
     studio.check(&before[0].2, &studio.encoded(&"cam2".into()));
+}
+
+#[test]
+fn after_a_start_of_the_whole_strih_it_goes_on_in_new_files() {
+    let mut studio = Studio::open();
+    let mut settings = studio.vswitcher.settings();
+    settings.record_with_program = Some(vec!["cam2".into()]);
+    studio.vswitcher.set(settings);
+    studio.vswitcher.record("program", true);
+    let files = |state: &State| {
+        let camera = state.camera_recordings.get(&"cam2".into())?;
+        assert!(camera.with_program);
+        Some([state.recording.file.clone()?, camera.file.clone()?])
+    };
+    let before = studio.vswitcher.wait("the files", files);
+    studio.stop();
+    studio.vswitcher.restart();
+    assert!(!studio.vswitcher.state().recording.active);
+
+    studio.start();
+    let after = studio.vswitcher.wait("the files", files);
+    assert!(before.iter().all(|file| !after.contains(file)));
+    // It ends as it would have ended before.
+    studio.vswitcher.record("program", false);
+    studio.vswitcher.wait("the end", |state| {
+        // The recorder says itself that it has no file any more, so it knows.
+        let is_over = state.recording.file.is_none() && state.camera_recordings.is_empty();
+        is_over.then_some(())
+    });
+    studio.stop();
+    assert_eq!(studio.files().len(), 4);
+
+    studio.vswitcher.restart();
+    studio.start();
+    let state = studio.vswitcher.state();
+    assert!(!state.recording.active && state.camera_recordings.is_empty());
+}
+
+#[test]
+fn what_somebody_stopped_meanwhile_does_not_go_on() {
+    let mut studio = Studio::open();
+    studio.vswitcher.record("program", true);
+    studio.vswitcher.file();
+    studio.stop();
+    studio.vswitcher.record("program", false);
+    studio.vswitcher.wait("the end of the recorder", |state| {
+        match state.recorder.disk {
+            None => Some(()),
+            Some(_) => None,
+        }
+    });
+    studio.start();
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(!studio.vswitcher.state().recording.active);
+    assert_eq!(studio.files().len(), 1);
 }
 
 #[test]

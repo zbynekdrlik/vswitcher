@@ -25,6 +25,8 @@ oxideav-core.workspace = true
 oxideav-mkv.workspace = true
 rustix.workspace = true
 sd-notify.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 signal-hook.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
@@ -38,7 +40,6 @@ vs-grid.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
-serde_json.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
 vs-core.workspace = true
