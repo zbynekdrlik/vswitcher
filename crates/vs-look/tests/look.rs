@@ -2,7 +2,9 @@
 
 use vs_api::{Area, FalseColor, Field, Layout, Signal, SourceId, State, ViewId};
 use vs_core::Switcher;
-use vs_look::{Caption, Face, Fill, Mark, Spot, faces, paint, spots};
+use vs_look::{
+    Caption, FALSE_COLOURS, Face, Fill, Mark, Spot, faces, paint, scale, spots, spots_now,
+};
 
 const RED: [u8; 4] = [0xff, 0x3b, 0x30, 255];
 const GREEN: [u8; 4] = [0x36, 0xd6, 0x7a, 255];
@@ -31,6 +33,7 @@ fn spot(x: u32, y: u32, width: u32, height: u32, source: Option<&str>) -> Spot {
         height,
         source: source.map(SourceId::from),
         false_color: FalseColor::Off,
+        is_alone: false,
     }
 }
 
@@ -57,7 +60,7 @@ fn painted(fill: Fill, mark: Option<Mark>, caption: Option<Caption>) -> Painted 
         mark,
         caption,
     };
-    Painted(paint(WIDTH, HEIGHT, &[face]))
+    Painted(paint(ViewId::Multiview, WIDTH, HEIGHT, &[face]))
 }
 
 impl Painted {
@@ -110,7 +113,11 @@ fn the_fields_of_an_area_leave_no_gap() {
     };
     let spots = spots(&layout);
     assert_eq!(spots.len(), 19);
-    assert_eq!(spots[0], spot(0, 0, 1280, 720, Some("preview")));
+    let first = Spot {
+        is_alone: true,
+        ..spot(0, 0, 1280, 720, Some("preview"))
+    };
+    assert_eq!(spots[0], first);
     // The second one in the second row.
     let eighth = Spot {
         false_color: FalseColor::Arri,
@@ -381,7 +388,7 @@ fn a_view_of_another_size_looks_the_same() {
                 caption: caption.clone(),
             };
             let (width, height) = (100 * scale, 60 * scale);
-            let pixels = paint(width, height, &[face]);
+            let pixels = paint(ViewId::Multiview, width, height, &[face]);
             let all = pixels.chunks(4).enumerate();
             let found = all.filter(|(_, p)| is((*p).try_into().unwrap()));
             let places = found.map(|(i, _)| (i as u32 % width, i as u32 / width));
@@ -407,7 +414,7 @@ fn a_view_of_another_size_looks_the_same() {
         mark: Some(Mark::Program),
         caption: None,
     };
-    let pixels = paint(100, 60, &[face]);
+    let pixels = paint(ViewId::Multiview, 100, 60, &[face]);
     assert_eq!(pixels[15 * 100 * 4..][..8], [RED, NOTHING].concat());
 }
 
@@ -419,7 +426,239 @@ fn a_field_smaller_than_its_name_still_works() {
         mark: Some(Mark::Program),
         caption: Some(Caption::Name("Camera info".into())),
     });
-    let painted = Painted(paint(WIDTH, HEIGHT, &faces));
+    let painted = Painted(paint(ViewId::Multiview, WIDTH, HEIGHT, &faces));
     let bounds = painted.bounds(|p| p != NOTHING);
     assert_eq!(bounds, Some([950, 581, 989, 589]));
+}
+
+/// How bright a level is, as the meters of a camera say it, in percent.
+fn percent(level: usize) -> f64 {
+    ((level as f64 - 16.0) / 219.0 * 100.0).clamp(0.0, 100.0)
+}
+
+/// The colours of the mockup with their bounds: from the first number to below the second one.
+fn every_level(of: FalseColor, bands: &[(f64, f64, [u8; 3])]) {
+    let scale = scale(of).unwrap();
+    for (level, colour) in scale.into_iter().enumerate() {
+        let percent = percent(level);
+        let band = (bands.iter()).find(|(from, to, _)| (*from..*to).contains(&percent));
+        match band {
+            Some((.., wanted)) => assert_eq!(colour, *wanted, "{of:?}, level {level}"),
+            None => {
+                let [red, green, blue] = colour;
+                assert!(red == green && green == blue, "{of:?}, level {level}");
+                assert!((f64::from(red) - percent * 2.55).abs() < 1.0, "{level}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_bands_of_false_colour_are_where_they_were_agreed() {
+    const PURPLE: [u8; 3] = [0x7a, 0x2f, 0xb5];
+    const BLUE: [u8; 3] = [0x24, 0x56, 0xd9];
+    const GREEN: [u8; 3] = [0x2f, 0xae, 0x4e];
+    const PINK: [u8; 3] = [0xf0, 0x8f, 0xb4];
+    const YELLOW: [u8; 3] = [0xf2, 0xd9, 0x1f];
+    const RED: [u8; 3] = [0xe8, 0x26, 0x1c];
+    // "0 to 4 %" ends where 5 % begins.
+    let red_video = [
+        (0.0, 5.0, PURPLE),
+        (5.0, 6.0, BLUE),
+        (10.0, 13.0, [0x1f, 0xa7, 0xa7]),
+        (41.0, 49.0, GREEN),
+        (61.0, 71.0, PINK),
+        (92.0, 94.0, [0xef, 0xe3, 0xa0]),
+        (94.0, 96.0, YELLOW),
+        (96.0, 99.0, [0xf2, 0x8c, 0x1f]),
+        (99.0, 101.0, RED),
+    ];
+    every_level(FalseColor::RedVideo, &red_video);
+    let arri = [
+        (0.0, 2.5, PURPLE),
+        (2.5, 4.0, BLUE),
+        (38.0, 42.0, GREEN),
+        (52.0, 56.0, PINK),
+        (97.0, 99.0, YELLOW),
+        (99.0, 101.0, RED),
+    ];
+    every_level(FalseColor::Arri, &arri);
+    assert_eq!(scale(FalseColor::Off), None);
+    assert_eq!(scale(FalseColor::Unknown), None);
+}
+
+#[test]
+fn the_spectrum_goes_from_purple_to_red() {
+    let scale = scale(FalseColor::Spectrum).unwrap();
+    // From the table in the mockup: the step of half a percent, and red, green and blue there.
+    for (step, wanted) in [
+        (0, [0.250, 0.036, 0.356]),
+        (20, [0.167, 0.060, 0.596]),
+        (50, [0.095, 0.524, 0.950]),
+        (70, [0.095, 0.924, 0.950]),
+        (100, [0.095, 0.950, 0.376]),
+        (150, [0.815, 0.950, 0.095]),
+        (180, [0.950, 0.485, 0.095]),
+        (199, [0.950, 0.105, 0.095]),
+    ] {
+        // The middle of the step.
+        let level = 16.0 + (f64::from(step) + 0.5) / 200.0 * 219.0;
+        let colour = scale[level.round() as usize];
+        for (got, wanted) in colour.into_iter().zip(wanted) {
+            let off = (f64::from(got) - wanted * 255.0).abs();
+            assert!(off < 5.0, "step {step}: {colour:?}");
+        }
+    }
+    // Below black and above white it stays.
+    assert_eq!(scale[0], scale[16]);
+    assert_eq!(scale[255], scale[235]);
+    assert_ne!(scale[17], scale[16]);
+}
+
+#[test]
+fn the_shading_view_says_what_is_in_false_colour() {
+    let mut state = state();
+    state.grading.source = "cam3".into();
+    let layout = state.views.get_mut(&ViewId::Shading).unwrap();
+    layout.areas[2].fields[1].false_color = FalseColor::Arri;
+    let captions = |state: &State| -> Vec<_> {
+        let faces = faces(&spots_now(ViewId::Shading, state), state, |_| Fill::Picture);
+        faces.into_iter().map(|f| (f.mark, f.caption)).collect()
+    };
+    let shown = captions(&state);
+    let tag = |text: &str| (None, Some(Caption::Tag(text.into())));
+    assert_eq!(shown[0], tag("GRADING · Cam 3"));
+    assert_eq!(shown[1], tag("GRADING · Cam 3 · FC RED Video"));
+    let name = |mark, text: &str| (mark, Some(Caption::Name(text.into())));
+    let (preview, program) = (Some(Mark::Preview), Some(Mark::Program));
+    assert_eq!(shown[2], name(program, "Cam 1"));
+    assert_eq!(shown[3], name(preview, "Cam 2 · FC"));
+    assert_eq!(shown[5], name(program, "PGM"));
+    assert_eq!(shown[14], name(None, "Grading"));
+
+    state.grading.source = "program".into();
+    let layout = state.views.get_mut(&ViewId::Shading).unwrap();
+    layout.areas[0].fields[0].false_color = FalseColor::Spectrum;
+    layout.areas[1].fields[0].false_color = FalseColor::Arri;
+    layout.areas[2].fields[0].source = Some("preview".into());
+    let shown = captions(&state);
+    assert_eq!(shown[0], tag("GRADING · PGM · FC Spektrum"));
+    assert_eq!(shown[1], tag("GRADING · PGM · FC ARRI"));
+    assert_eq!(shown[2], name(preview, "PVW"));
+}
+
+#[test]
+fn a_big_field_in_false_colour_has_a_legend() {
+    let painted = |false_color, fill, width, height| {
+        let face = Face {
+            spot: Spot {
+                false_color,
+                ..spot(200, 100, width, height, None)
+            },
+            fill,
+            mark: None,
+            caption: Some(Caption::Tag("G".into())),
+        };
+        Painted(paint(ViewId::Multiview, WIDTH, HEIGHT, &[face]))
+    };
+    let first = [0x7a, 0x2f, 0xb5, 255];
+    for (of, count) in [(FalseColor::RedVideo, 9), (FalseColor::Arri, 6)] {
+        let painted = painted(of, Fill::Picture, 400, 200);
+        // Each colour is 15 x 9 pixels, 10 from the edges of the field.
+        let (left, top) = (600 - 10 - count * 15, 300 - 10 - 9);
+        let purple = painted.bounds(|p| p == first);
+        assert_eq!(purple, Some([left, top, left + 14, top + 8]));
+        let red = painted.bounds(|p| p == [0xe8, 0x26, 0x1c, 255]);
+        assert_eq!(red, Some([575, top, 589, top + 8]));
+    }
+    let spectrum = painted(FalseColor::Spectrum, Fill::Picture, 400, 200);
+    let colours: Vec<_> = (0..10).map(|n| spectrum.at(447 + n * 15, 285)).collect();
+    assert_eq!(spectrum.at(439, 285), NOTHING);
+    // Purple, then blue, green and red.
+    assert!(colours[0][2] > colours[0][0] && colours[0][0] > colours[0][1]);
+    assert!(colours[4][1] > 0xe0 && colours[4][0] < 0x20);
+    assert!(colours[9][0] > 0xe0 && colours[9][2] < 0x20);
+    assert!(colours.windows(2).all(|two| two[0] != two[1]));
+
+    for (of, fill, width, height) in [
+        (FalseColor::Off, Fill::Picture, 400, 200),
+        (FalseColor::Arri, Fill::Missing, 400, 200),
+        // 6 colours and the room beside them.
+        (FalseColor::Arri, Fill::Picture, 109, 200),
+        (FalseColor::Arri, Fill::Picture, 400, 28),
+    ] {
+        let painted = painted(of, fill, width, height);
+        assert_eq!(painted.bounds(|p| p == first), None, "{of:?} {width}");
+    }
+    for (width, height) in [(110, 200), (400, 29)] {
+        let painted = painted(FalseColor::Arri, Fill::Picture, width, height);
+        assert!(painted.bounds(|p| p == first).is_some(), "{width} {height}");
+    }
+}
+
+#[test]
+fn a_tag_without_a_frame_of_its_own_is_dark() {
+    let painted = painted(Fill::Picture, None, Some(Caption::Tag("GRADING".into())));
+    let veil = painted.bounds(|p| p[3] == 0xcc && p[0] < 0x20).unwrap();
+    assert_eq!(veil[1], 102, "under the frame");
+    assert!(painted.bounds(|p| p[0] > 0xc0).is_some(), "light letters");
+}
+
+#[test]
+fn the_cameramen_have_big_letters_and_pages_without_a_name() {
+    let mut state = state();
+    let crew = |state: &State, fill: Fill| {
+        let faces = faces(&spots_now(ViewId::Crew, state), state, |_| fill);
+        faces.into_iter().map(|f| f.caption).collect::<Vec<_>>()
+    };
+    let name = |text: &str| Some(Caption::Name(text.into()));
+    let shown = crew(&state, Fill::Picture);
+    assert_eq!(shown[0], Some(Caption::Tag("NÁHĽAD · Cam 2".into())));
+    assert_eq!(shown[2..], [None, None]);
+    // Without its picture nobody would know what is missing.
+    let shown = crew(&state, Fill::Missing);
+    assert_eq!(shown[2..], [name("Camera info"), name("Ableset")]);
+
+    // One that stands still has its last picture, and says that it does.
+    let ableset = |s: &&mut vs_api::Source| s.id.as_str() == "ableset";
+    let ableset = state.sources.iter_mut().find(ableset).unwrap();
+    ableset.signal = Signal::Lost;
+    let lost = Some(Caption::Lost("Ableset · bez signálu".into()));
+    assert_eq!(crew(&state, Fill::Picture)[2..], [None, lost]);
+
+    state.crew.cam4 = true;
+    let shown = crew(&state, Fill::Picture);
+    assert_eq!(shown[2..], [None, name("Cam 4")]);
+    let multiview = spots_now(ViewId::Multiview, &state);
+    assert_eq!(multiview, spots(&state.views[&ViewId::Multiview]));
+
+    let height = |view, caption: Caption, colour: [u8; 4]| {
+        let face = Face {
+            spot: spot(200, 100, 700, 400, None),
+            fill: Fill::Picture,
+            mark: Some(Mark::Program),
+            caption: Some(caption),
+        };
+        let painted = Painted(paint(view, WIDTH, HEIGHT, &[face]));
+        let [_, top, _, bottom] = painted.bounds(|p| p == colour).unwrap();
+        bottom + 1 - top
+    };
+    let shade = [0, 0, 0, 0x99];
+    let name = || Caption::Name("Cam 4".into());
+    assert_eq!(height(ViewId::Multiview, name(), shade), 13);
+    assert_eq!(height(ViewId::Crew, name(), shade), 28);
+    let tag = || Caption::Tag("H".into());
+    let (small, big) = (
+        height(ViewId::Multiview, tag(), [255; 4]),
+        height(ViewId::Crew, tag(), [255; 4]),
+    );
+    assert!(big > 3 * small / 2, "{small} and {big}");
+}
+
+#[test]
+fn every_type_of_false_colour_has_a_scale() {
+    for of in FALSE_COLOURS {
+        let scale = scale(of).unwrap();
+        assert_ne!(scale[16], scale[126], "{of:?}");
+    }
 }

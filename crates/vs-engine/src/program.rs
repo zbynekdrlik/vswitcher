@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc::Receiver;
 use tracing::warn;
-use vs_api::{Signal, SourceId, State};
+use vs_api::{Health, Signal, SourceId, State};
 use vs_core::{Look, OnAir, Over};
 use vs_desk::Desk;
 use vs_gpu::{Error, Kept, Layer, Picture, Plan, Share, Side, Size};
@@ -67,6 +67,8 @@ pub struct Program {
     black: Option<Kept>,
     /// Counts the slots from the start. Unlike them it never goes back, also when the clock does.
     frame: u64,
+    /// The slots that had no program.
+    missed: u64,
     /// What the last program was made of.
     plan: Option<Plan>,
     /// The state as it was given out last. It is made again only when it changed.
@@ -82,6 +84,7 @@ impl Program {
             size,
             black: None,
             frame: 0,
+            missed: 0,
             plan: None,
             state: None,
         };
@@ -101,6 +104,15 @@ impl Program {
         send: impl FnOnce(&Picture),
     ) -> Result<(), Error> {
         self.frame += 1 + missed;
+        let made = self.mix(shown, send);
+        self.missed += missed + u64::from(made.is_err());
+        self.desk.set_health(Health {
+            missed: self.missed,
+        });
+        made
+    }
+
+    fn mix(&mut self, shown: &Shown, send: impl FnOnce(&Picture)) -> Result<(), Error> {
         for _ in 0..REQUESTS {
             let Ok(request) = self.requests.try_recv() else {
                 break;

@@ -226,7 +226,10 @@ async fn the_views_get_what_the_program_was_made_of() {
     program.make(3, &shown, |_| ()).unwrap();
     let second = program.moment(700, shown.clone()).unwrap();
     assert_eq!(second.frame, first.frame + 4);
-    assert!(Arc::ptr_eq(&first.state, &second.state), "nothing changed");
+    assert_eq!(second.state.health.missed, 3);
+    program.make(0, &shown, |_| ()).unwrap();
+    let next = program.moment(700, shown.clone()).unwrap();
+    assert!(Arc::ptr_eq(&second.state, &next.state), "nothing changed");
 
     let preview = r#"{"name":"preview","args":{"source":"cam5"}}"#;
     let mut asked = pin!(link.command(serde_json::from_str(preview).unwrap()));
@@ -234,6 +237,33 @@ async fn the_views_get_what_the_program_was_made_of() {
     program.make(0, &shown, |_| ()).unwrap();
     let third = program.moment(700, shown).unwrap();
     assert_eq!(third.state.preview.as_str(), "cam5");
+}
+
+#[test]
+fn every_slot_without_a_program_is_counted() {
+    let (mut good, _link) = program(Choice::Software);
+    let missed = |program: &mut Program| program.state().health.missed;
+    good.make(0, &Shown::default(), |_| ()).unwrap();
+    assert_eq!(missed(&mut good), 0);
+    good.make(2, &Shown::default(), |_| ()).unwrap();
+    good.make(1, &Shown::default(), |_| ()).unwrap();
+    assert_eq!(missed(&mut good), 3);
+
+    // Black in this size has no place in the mix, so there is never a program.
+    let setup = Setup {
+        choice: Choice::Software,
+        size: SIZE,
+        pictures: 4,
+        layers: 0,
+        slots: 2,
+    };
+    let long = Duration::from_secs(20);
+    let mixing = Mixing::start(setup, long, long).unwrap();
+    let (mut bad, _link) = of(mixing, Size::FULL_HD);
+    for (before, wanted) in [(0, 1), (4, 6)] {
+        assert!(bad.make(before, &Shown::default(), |_| ()).is_err());
+        assert_eq!(missed(&mut bad), wanted);
+    }
 }
 
 #[test]

@@ -20,11 +20,17 @@ const OVER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/over.spv"));
 
 /// Pixels of a view that one work group makes, in each direction, as written in the shaders.
 const GROUP: u32 = 8;
+/// The bytes of a scale on the card.
+const SCALE: usize = size_of::<Scale>() / 3 * 4;
+/// The most that commands can carry in themselves, by the rules of Vulkan.
+const MOST_INLINE: usize = 65536;
 /// Black that covers everything, as the card stores it.
 const BLACK: u32 = 0xFF00_0000;
 
 /// The settings of the shader for one field, in the order in which it has them.
-type FieldSettings = [u32; 10 + size_of::<Over>() / 4];
+type FieldSettings = [u32; OWN + size_of::<Over>() / 4 + 1];
+/// Those before the layers.
+const OWN: usize = 10;
 type OverSettings = [u32; 2];
 
 /// What the views need room for.
@@ -36,7 +42,13 @@ pub struct ViewsSetup {
     pub pictures: usize,
     /// How many slots can be on the card at once.
     pub slots: usize,
+    /// The scales that a field can have.
+    pub scales: Vec<Scale>,
 }
+
+/// Red, green and blue for each level of the brightness, as it is in the pictures. A field with a scale is
+/// painted with them in the place of its own colours.
+pub type Scale = [[u8; 3]; 256];
 
 /// What one view shows.
 #[derive(Debug, Clone)]
@@ -65,6 +77,8 @@ pub struct Field {
     pub size: Size,
     /// The picture or the two of a fade, as in the program.
     pub plan: Plan,
+    /// The number of its scale among those of the [`ViewsSetup`].
+    pub scale: Option<usize>,
 }
 
 /// What lies over the fields of a view. It goes to the card once and stays there for as long as the scenes
@@ -84,6 +98,8 @@ pub struct Views {
     picture: Size,
     /// How many of them the views of a slot can show.
     pictures: usize,
+    /// All scales, one after another, as the card has them.
+    scales: Vec<u8>,
     places: Vec<Place>,
     field: Pass,
     over: Pass,
@@ -108,6 +124,7 @@ struct Place {
     commands: vk::CommandBuffer,
     /// Its pictures on the card, one after another.
     pictures: vk::Buffer,
+    scales: vk::Buffer,
     canvases: Vec<Canvas>,
 }
 
@@ -119,8 +136,8 @@ struct Canvas {
     over_system: vk::Buffer,
     over_card: vk::Buffer,
     view: vk::Buffer,
-    result: vk::Buffer,
-    bytes: Mapped,
+    /// For the processor. Made when it wants the view for the first time.
+    result: Option<(vk::Buffer, Mapped)>,
     /// Whether the processor gets the last one.
     is_read: bool,
 }
@@ -183,18 +200,24 @@ impl Views {
             check(card, *size)?;
         }
 
+        let scales: Vec<u8> = (setup.scales.iter().flatten())
+            .flat_map(|[red, green, blue]| [*red, *green, *blue, 255])
+            .collect();
+        if scales.len() > MOST_INLINE {
+            return Err(Error::Full);
+        }
         let mut kit = Kit::new(card);
         let stamps = kit.stamp_pool(setup.slots * STAMPS)?;
         let places = kit
             .command_buffers(setup.slots)?
             .into_iter()
-            .map(|commands| Place::new(&mut kit, commands, pictures, &setup.views))
+            .map(|commands| Place::new(&mut kit, commands, pictures, scales.len(), &setup.views))
             .collect::<Result<Vec<_>, _>>()?;
         let mut of_fields = Vec::new();
         let mut of_overs = Vec::new();
         for place in &places {
             for canvas in &place.canvases {
-                of_fields.push([place.pictures, home.layers, canvas.view]);
+                of_fields.push([place.pictures, home.layers, canvas.view, place.scales]);
                 of_overs.push([canvas.over_card, canvas.view]);
             }
         }
@@ -208,6 +231,7 @@ impl Views {
             sizes: setup.views.clone(),
             picture,
             pictures: setup.pictures,
+            scales,
             places,
             field,
             over,
@@ -247,6 +271,11 @@ impl Views {
 
         let place = &mut self.places[index];
         place.slot = None;
+        for (canvas, scene) in place.shown(scenes) {
+            if scene.is_read && canvas.result.is_none() {
+                canvas.result = Some(canvas.make_result(&mut self.kit)?);
+            }
+        }
         let commands = place.commands;
         let device = &card.device;
         let job = Job {
@@ -267,6 +296,9 @@ impl Views {
                     .dst_offset((n * bytes) as u64)
                     .size(bytes as u64);
                 device.cmd_copy_buffer(commands, self.home.buffer, place.pictures, &[copy]);
+            }
+            if !self.scales.is_empty() {
+                device.cmd_update_buffer(commands, place.scales, 0, &self.scales);
             }
             for (canvas, scene) in place.shown(scenes) {
                 canvas.lay(&scene.over);
@@ -304,9 +336,9 @@ impl Views {
 
             job.barrier(DRAWN, DOWNLOADING);
             for (canvas, scene) in place.shown(scenes) {
-                if scene.is_read {
+                if let Some((result, _)) = canvas.result.as_ref().filter(|_| scene.is_read) {
                     let whole = [canvas.whole()];
-                    device.cmd_copy_buffer(commands, canvas.view, canvas.result, &whole);
+                    device.cmd_copy_buffer(commands, canvas.view, *result, &whole);
                 }
             }
             for (view, turn) in &turns {
@@ -369,7 +401,9 @@ impl Views {
         let mut recipe = Recipe::default();
         for (view, (scene, size)) in scenes.iter().zip(&self.sizes).enumerate() {
             let Some(scene) = scene else { continue };
-            if scene.over.size != *size || !scene.fields.iter().all(|f| f.is_inside(*size)) {
+            let scales = self.scales.len() / SCALE;
+            let fits = |f: &Field| f.is_inside(*size) && f.scale.is_none_or(|scale| scale < scales);
+            if scene.over.size != *size || !scene.fields.iter().all(fits) {
                 return Err(Error::WrongScene);
             }
             for (n, field) in scene.fields.iter().enumerate() {
@@ -382,7 +416,7 @@ impl Views {
                     let number = recipe.picture(kept.offset_on(&self.home)?, self.pictures)?;
                     Ok((number * self.picture.bytes()) as u32)
                 };
-                let own = [
+                let own: [u32; OWN] = [
                     start(first)?,
                     start(second)?,
                     share,
@@ -397,8 +431,10 @@ impl Views {
                 let (over, layers) = field.plan.over_on(&self.home)?;
                 recipe.layers = recipe.layers.max(layers);
                 let mut settings = FieldSettings::default();
-                settings[..own.len()].copy_from_slice(&own);
-                settings[own.len()..].copy_from_slice(over.as_flattened());
+                settings[..OWN].copy_from_slice(&own);
+                let over = over.as_flattened();
+                settings[OWN..OWN + over.len()].copy_from_slice(over);
+                settings[OWN + over.len()] = field.scale.map_or(0, |scale| scale as u32 + 1);
                 recipe.plans.push(field.plan.clone());
                 recipe.fields.push(FieldWork {
                     view,
@@ -497,6 +533,7 @@ impl Place {
         kit: &mut Kit,
         commands: vk::CommandBuffer,
         pictures: usize,
+        scales: usize,
         views: &[Size],
     ) -> Result<Self, Error> {
         use vk::BufferUsageFlags as Usage;
@@ -507,6 +544,8 @@ impl Place {
             submission: 0,
             commands,
             pictures: kit.card_buffer(pictures, input)?,
+            // Without a scale nobody looks into it, but a shader has to have one.
+            scales: kit.card_buffer(scales.max(SCALE), input)?,
             canvases: views
                 .iter()
                 .map(|size| Canvas::new(kit, pixels(*size)))
@@ -529,17 +568,19 @@ impl Canvas {
         use vk::BufferUsageFlags as Usage;
         let input = Usage::STORAGE_BUFFER | Usage::TRANSFER_DST;
         let (over_system, over_bytes) = kit.system_buffer(bytes, Usage::TRANSFER_SRC)?;
-        let (result, mapped) = kit.system_buffer(bytes, Usage::TRANSFER_DST)?;
         Ok(Self {
             over: None,
             over_bytes,
             over_system,
             over_card: kit.card_buffer(bytes, input)?,
             view: kit.card_buffer(bytes, input | Usage::TRANSFER_SRC)?,
-            result,
-            bytes: mapped,
+            result: None,
             is_read: false,
         })
+    }
+
+    fn make_result(&self, kit: &mut Kit) -> Result<(vk::Buffer, Mapped), Error> {
+        kit.system_buffer(self.over_bytes.len, vk::BufferUsageFlags::TRANSFER_DST)
     }
 
     /// Writes the overlay for the card, unless the card has it already.
@@ -560,13 +601,14 @@ impl Canvas {
 
     /// The pixels, once the card is done with the slot.
     fn finished(&self) -> Option<&[u8]> {
+        let (_, bytes) = self.result.as_ref().filter(|_| self.is_read)?;
         // SAFETY: the card is open, and `finish` waited for it. The next work for this place needs the
         // views for itself.
-        self.is_read.then(|| unsafe { self.bytes.bytes() })
+        Some(unsafe { bytes.bytes() })
     }
 
     fn whole(&self) -> vk::BufferCopy {
-        vk::BufferCopy::default().size(self.bytes.len as u64)
+        vk::BufferCopy::default().size(self.over_bytes.len as u64)
     }
 }
 
@@ -600,6 +642,7 @@ mod tests {
                 views: vec![SIZE],
                 pictures: 1,
                 slots: 1,
+                scales: vec![],
             })
             .unwrap();
         (inputs, renderer, views)
@@ -615,6 +658,7 @@ mod tests {
             y: 0,
             size: SIZE,
             plan: Plan::cut(picture),
+            scale: None,
         };
         [Some(Scene {
             fields: vec![whole],
@@ -649,6 +693,24 @@ mod tests {
     }
 
     #[test]
+    fn a_view_takes_memory_for_reading_when_it_is_first_read() {
+        let (inputs, _renderer, mut views) = opened(1);
+        let mut scenes = scene(grey(&inputs).unwrap());
+        let empty = views.kit.count();
+        let mut more = |slot, is_read| {
+            scenes[0].as_mut().unwrap().is_read = is_read;
+            views.draw(slot, &scenes, vec![]).unwrap();
+            views.finish(slot, PATIENCE).unwrap();
+            views.kit.count() - empty
+        };
+        assert_eq!(more(0, false), 0);
+        // A buffer and its memory.
+        assert_eq!(more(1, true), 2);
+        assert_eq!(more(2, true), 2);
+        assert_eq!(more(3, false), 2);
+    }
+
+    #[test]
     fn a_card_that_hangs_keeps_the_pictures_of_the_views() {
         let (inputs, renderer, mut views) = opened(1);
         let gate = Gate::close(&renderer.home, Work::Views);
@@ -675,6 +737,7 @@ mod tests {
             views: vec![SIZE],
             pictures: 1,
             slots: 1,
+            scales: vec![],
         };
         let gate = Gate::close(&renderer.home, Work::Views);
         views
@@ -696,6 +759,7 @@ mod tests {
             y,
             size: Size { width, height },
             plan: plan.clone(),
+            scale: None,
         };
         let middle = field(10, 20, 30, 40);
         for (other, touches) in [

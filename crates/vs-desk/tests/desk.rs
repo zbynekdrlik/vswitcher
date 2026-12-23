@@ -107,6 +107,9 @@ fn everybody_hears_what_changed() {
     desk.set_program_unheard(true);
     let nowhere = watch.changes.try_recv().unwrap();
     assert_eq!(nowhere.set["alerts"][0]["code"], "program_unheard");
+    desk.set_health(Health { missed: 2 });
+    let missed = watch.changes.try_recv().unwrap();
+    assert_eq!(missed.set["health"]["missed"], 2);
 }
 
 #[test]

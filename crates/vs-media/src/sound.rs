@@ -1,30 +1,34 @@
 //! The sound of the program: a Dante device of its own, whose two channels go to the tape.
 
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use anyhow::Context;
-use dlink::{Block, Config, Kept, Link, Map, Process, slots};
-use rtrb::{Consumer, Producer, RingBuffer};
-use rustix::time::{ClockId, Timespec, clock_gettime};
+use anyhow::{Context, anyhow, ensure};
+use dlink::bridge::{Fifo, RxPull};
+use dlink::{Block, Clock, Config, HostError, Kept, Link, Map, Place, Process, slots};
+use dstack_resample::{Converter, Fixed};
 use tracing::{info, warn};
 use vs_api::Signal;
 
-use crate::Ears;
 use crate::tape::{self, Frame, SAMPLES, Tape};
+use crate::track::now_ns;
+use crate::{Ears, held};
 
-/// Of the latency of the device: what the network may take, and the room for this computer. The same as OBS had
-/// on the strih, where both were measured.
+/// Of the latency of the device: what the network may take, and the room for this computer. Together they are the
+/// 15 ms after which OBS heard the sound on the strih, and the usual delay of the sound comes from there.
 const NETWORK: Duration = Duration::from_millis(1);
-const BUFFER: Duration = Duration::from_nanos(12_041_666);
-/// How many samples travel at once from the device's thread to the one of the tape.
-const PIECE: usize = 64;
-/// More than a second. The tape's thread wakes every few milliseconds.
-const PIECES: usize = 1024;
+const BUFFER: Duration = Duration::from_millis(14);
+/// How often the sound is taken from the device. On a busy computer it is later. Then nothing is lost as long as
+/// the sound comes before the recordings want it, about 40 ms (`track.rs`), and as long as the device takes all
+/// that waits for it at once: 512 packets, which are 85 ms with 16 samples in each (dstack#660).
 const TURN: Duration = Duration::from_millis(5);
+/// How many samples of the network fit between the device and the tape: as many as it can give at once.
+const ROOM: usize = 32_768;
+/// How many of them are converted at once.
+const PIECE: usize = 64;
 /// Sound goes on where the last one ended as long as its time is no more than so many samples (2 ms) away.
 const NEAR: u64 = SAMPLES as u64 / 500;
 /// A channel that brings nothing for so long is lost.
@@ -51,40 +55,62 @@ pub struct Dante {
     watch: Watch,
 }
 
+/// What takes the sound out of the device, while there is one.
+type Taker = Mutex<Option<(RxPull, Stylus)>>;
+
 impl Dante {
     pub fn start(setup: Setup, tape: Arc<Tape>) -> anyhow::Result<Self> {
-        let (ports, process) = slots::slot(setup.slot);
-        let config = Config::new(setup.name, setup.state)
-            .rx(setup.labels)
-            .sample_rate(SAMPLES)
-            .network_rate(setup.network_rate)
-            .network_latency_ns(NETWORK.as_nanos() as u64)
-            .receive_buffer_ns(BUFFER.as_nanos() as u64)
-            .ports(ports)
-            .process_id(process)
-            .product("newlevel", "vswitcher");
+        let place = Place::Iface(setup.interface.clone());
+        let config = config(setup);
+        Self::keep(config, place, Clock::Linked, Arc::default(), tape)
+    }
+
+    fn keep(
+        config: Config,
+        place: Place,
+        clock: Clock,
+        taker: Arc<Taker>,
+        tape: Arc<Tape>,
+    ) -> anyhow::Result<Self> {
         let problems = config.device().err();
-        anyhow::ensure!(problems.is_none(), "the Dante device: {problems:?}");
-        let (starts, rings) = channel();
-        thread::Builder::new()
-            .name("tape".into())
-            .spawn(move || record(&rings, &tape))?;
-        let place = dlink::Place::Iface(setup.interface);
+        ensure!(problems.is_none(), "the Dante device: {problems:?}");
+        let rate = config.device_rate();
+        Stylus::new(rate)?;
+        thread::Builder::new().name("tape".into()).spawn({
+            let taker = Arc::downgrade(&taker);
+            move || record(&taker, &tape)
+        })?;
         let kept = Kept::spawn(place, move |place| {
-            let (to, from) = RingBuffer::new(PIECES);
-            // The tape's thread ends only after this.
-            let _ = starts.send(from);
+            // The one before may still hold the ports.
+            *held(&taker) = None;
+            let stylus = Stylus::new(rate).map_err(|why| HostError::Setup(why.to_string()))?;
             let map = Map {
                 rx: vec![0, 1],
                 tx: Vec::new(),
             };
-            Link::start(&config, place, map, Ear(to))
+            let fifo = Arc::clone(&stylus.fifo);
+            let (link, pull) = Link::start_pulling_on(&config, place, map, Idle, fifo, clock)?;
+            *held(&taker) = Some((pull, stylus));
+            Ok(link)
         });
         Ok(Self {
             kept: kept.context("the Dante device")?,
             watch: Watch::default(),
         })
     }
+}
+
+fn config(setup: Setup) -> Config {
+    let (ports, process) = slots::slot(setup.slot);
+    Config::new(setup.name, setup.state)
+        .rx(setup.labels)
+        .sample_rate(SAMPLES)
+        .network_rate(setup.network_rate)
+        .network_latency_ns(NETWORK.as_nanos() as u64)
+        .receive_buffer_ns(BUFFER.as_nanos() as u64)
+        .ports(ports)
+        .process_id(process)
+        .product("newlevel", "vswitcher")
 }
 
 impl Ears for Dante {
@@ -124,54 +150,70 @@ impl Watch {
     }
 }
 
-/// A piece of sound on its way to the tape.
-#[derive(Clone, Copy)]
-struct Piece {
-    /// When it is to be heard, by the clock that is never set, in ns.
-    play_at: i64,
-    frames: [Frame; PIECE],
-    count: usize,
+/// The device's own thread has nothing to do. It wakes late on a busy computer, and the sound does not wait for it.
+struct Idle;
+
+impl Process for Idle {
+    fn process(&mut self, _: &mut Block<'_>) {}
 }
 
-/// The device's thread. It must not wait for anything.
-struct Ear(Producer<Piece>);
-
-impl Process for Ear {
-    fn process(&mut self, block: &mut Block<'_>) {
-        // Without a time nobody knows where it belongs. It is so only until the device has its clock.
-        let Some(start) = block.play_at() else { return };
-        let sides = [0, 1].map(|channel| block.input(channel).chunks(PIECE));
-        let [left, right] = sides;
-        for (n, (left, right)) in left.zip(right).enumerate() {
-            let before = (n * PIECE) as i64 * 1_000_000_000 / i64::from(SAMPLES);
-            let mut piece = Piece {
-                play_at: start + before,
-                frames: [[0.0; 2]; PIECE],
-                count: left.len(),
-            };
-            for (frame, (left, right)) in piece.frames.iter_mut().zip(left.iter().zip(right)) {
-                *frame = [*left as f32, *right as f32];
-            }
-            // When there is no place, the tape's thread hangs. The tape then stays silent there.
-            let _ = self.0.push(piece);
+/// Takes the sound from the device to the tape until there is no device any more.
+fn record(taker: &Weak<Taker>, tape: &Tape) {
+    while let Some(taker) = taker.upgrade() {
+        if let Some((pull, stylus)) = &mut *held(&taker) {
+            // It gives what is to be heard until now. The computer can hold up this thread before it looks at
+            // its clock, and after it.
+            let before = now_ns();
+            pull.pull();
+            stylus.write(tape, before..=now_ns());
         }
+        drop(taker);
+        thread::sleep(TURN);
     }
 }
 
-/// Puts the sound on the tape until there is no device any more. Each start of the device has its own ring.
-fn record(starts: &Receiver<Consumer<Piece>>, tape: &Tape) {
-    let mut ring = None;
-    let mut needle = Needle::default();
-    loop {
-        match starts.recv_timeout(TURN) {
-            Ok(new) => ring = Some(new),
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return,
+/// Writes the samples of the network to the tape.
+struct Stylus {
+    /// What came and is not on the tape yet.
+    fifo: Arc<Fifo>,
+    converter: Converter,
+    needle: Needle,
+    /// One piece before the converter and after it: all of the left side, and then all of the right one.
+    network: Vec<f64>,
+    ours: Vec<f64>,
+}
+
+impl Stylus {
+    /// For a network with so many samples in a second.
+    fn new(rate: u32) -> anyhow::Result<Self> {
+        let converter = Converter::new(rate, SAMPLES, 2, PIECE, Fixed::Input);
+        let converter = converter.map_err(|why| anyhow!("the sound of the network: {why}"))?;
+        Ok(Self {
+            fifo: Arc::new(Fifo::new(2, ROOM)),
+            needle: Needle::default(),
+            network: vec![0.0; 2 * PIECE],
+            ours: vec![0.0; 2 * converter.output_frames_max()],
+            converter,
+        })
+    }
+
+    /// Writes what came. The last sample of it was to be heard at a time between these two.
+    fn write(&mut self, tape: &Tape, now: RangeInclusive<i64>) {
+        let room = self.ours.len() / 2;
+        let mut frames = Vec::new();
+        while self.fifo.pop_planar(&mut self.network, PIECE) {
+            let made = (self.converter).process(&self.network, PIECE, &mut self.ours, room);
+            let (_, count) = made.expect("the buffers are as long as it wants them");
+            let (left, right) = self.ours.split_at(room);
+            let both = left.iter().zip(right).take(count);
+            frames.extend(both.map(|(left, right)| [*left as f32, *right as f32]));
         }
-        let offset = since_1970();
-        while let Some(Ok(piece)) = ring.as_mut().map(Consumer::pop) {
-            needle.write(tape, piece.play_at + offset, &piece.frames[..piece.count]);
-        }
+        // The converter is a little behind, and what does not fill a piece waits for the next time.
+        let waits = self.fifo.len() as f64 * self.converter.ratio();
+        let behind = (self.converter.delay_frames() + frames.len()) as u64 + waits as u64;
+        let start = |ns| tape::place(ns).saturating_sub(behind);
+        self.needle
+            .write(tape, start(*now.start())..=start(*now.end()), &frames);
     }
 }
 
@@ -180,18 +222,23 @@ fn record(starts: &Receiver<Consumer<Piece>>, tape: &Tape) {
 struct Needle(Option<u64>);
 
 impl Needle {
-    /// Consecutive sound stays in one piece, although each time is a little off.
-    fn write(&mut self, tape: &Tape, ns: i64, frames: &[Frame]) {
-        let meant = tape::place(ns);
+    /// Writes sound that begins between two places. Consecutive sound stays in one piece, although each time is
+    /// a little off.
+    fn write(&mut self, tape: &Tape, begins: RangeInclusive<u64>, frames: &[Frame]) {
+        if frames.is_empty() {
+            return;
+        }
+        let first = *begins.start();
+        let near = first.saturating_sub(NEAR)..=begins.end() + NEAR;
         let at = match self.0 {
-            Some(next) if next.abs_diff(meant) <= NEAR => next,
+            Some(next) if near.contains(&next) => next,
             Some(next) => {
-                warn!("the sound jumps by {} samples", meant as i64 - next as i64);
-                meant
+                warn!("the sound jumps by {} samples", first as i64 - next as i64);
+                first
             }
             None => {
                 info!("the sound comes");
-                meant
+                first
             }
         };
         tape.write(at, frames);
@@ -199,71 +246,47 @@ impl Needle {
     }
 }
 
-/// How much the time of the day is ahead of the clock that is never set, in ns.
-fn since_1970() -> i64 {
-    ns(clock_gettime(ClockId::Realtime)) - ns(clock_gettime(ClockId::Monotonic))
-}
-
-fn ns(time: Timespec) -> i64 {
-    time.tv_sec * 1_000_000_000 + time.tv_nsec
-}
-
 #[cfg(test)]
 mod tests {
+    use std::fs::File;
+    use std::net::Ipv4Addr;
+
     use super::*;
 
     const SECOND: i64 = 1_000_000_000;
 
-    #[test]
-    fn the_time_of_the_device_becomes_the_time_of_the_day() {
-        let time = Timespec {
-            tv_sec: 2,
-            tv_nsec: 5,
-        };
-        assert_eq!(ns(time), 2 * SECOND + 5);
-        let heard = ns(clock_gettime(ClockId::Monotonic)) + since_1970();
-        let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos() as i64;
-        assert!((now - heard).abs() < SECOND, "{heard} is not {now}");
-    }
+    /// A second of the day that is far from the beginning of the tape.
+    const NOON: i64 = 43_200 * SECOND;
 
     #[test]
-    fn a_block_goes_to_the_tape_by_its_time() {
-        let tape = Arc::new(Tape::default());
-        let (starts, rings) = channel();
-        let thread = thread::spawn({
-            let tape = Arc::clone(&tape);
-            move || record(&rings, &tape)
-        });
-        let (to, from) = RingBuffer::new(PIECES);
-        starts.send(from).unwrap();
-
-        // Two pieces and a half in one block, one side after the other.
-        let frames = PIECE * 5 / 2;
-        let left = (0..frames).map(|n| n as f64 / 1000.0);
-        let input: Vec<f64> = left.clone().chain(left.map(|value| -value)).collect();
-        // Now, by the clock of the device.
-        let start = ns(clock_gettime(ClockId::Monotonic));
-        let mut ear = Ear(to);
-        ear.process(&mut Block::new(frames, &input, &mut []));
-        ear.process(&mut Block::new(frames, &input, &mut []).played_at(start));
-
-        // The offset of the clocks is measured twice, so the place may be the next one.
-        let at = tape::place(start + since_1970()) - 2;
-        let expected: Vec<Frame> = (0..frames)
-            .map(|n| [n as f32 / 1000.0, -(n as f32) / 1000.0])
-            .collect();
-        let end = Instant::now() + Duration::from_secs(20);
-        loop {
-            let heard = tape.read(at, frames + 4);
-            let found = heard.windows(frames).any(|part| part == expected);
-            if found {
-                break;
+    fn sound_goes_to_the_tape_by_the_time_of_its_last_sample() {
+        for rate in [96_000, 48_000] {
+            let tape = Tape::default();
+            let mut stylus = Stylus::new(rate).unwrap();
+            // Silence, and then a step. It comes in pieces that fit nothing.
+            let step = rate as usize / 2 + 7;
+            let mut sent = 0;
+            while sent < rate as usize {
+                let count = (rate as usize - sent).min(777);
+                let level = |n: usize| if n < step { 0.0 } else { 0.5 };
+                let sides = [1.0, -1.0];
+                let fifo = Arc::clone(&stylus.fifo);
+                let took = fifo.push_with(count, |n, side| level(sent + n) * sides[side]);
+                assert_eq!(took, count);
+                sent += count;
+                let now = NOON + sent as i64 * SECOND / i64::from(rate);
+                stylus.write(&tape, now..=now);
             }
-            assert!(Instant::now() < end, "it is not there: {heard:?}");
-            thread::sleep(Duration::from_millis(5));
+            let place = tape::place(NOON) + step as u64 * u64::from(SAMPLES) / u64::from(rate);
+            let heard = tape.read(place - 200, 400);
+            let rises = heard.iter().position(|frame| frame[0] >= 0.25).unwrap();
+            assert!(rises.abs_diff(200) <= 2, "{rate}: {rises}");
+            let near = |frame: &Frame, level: f32| {
+                (frame[0] - level).abs() < 1e-3 && (frame[1] + level).abs() < 1e-3
+            };
+            assert!(heard[..100].iter().all(|frame| near(frame, 0.0)), "{rate}");
+            assert!(heard[300..].iter().all(|frame| near(frame, 0.5)), "{rate}");
         }
-        drop(starts);
-        thread.join().unwrap();
     }
 
     #[test]
@@ -271,20 +294,115 @@ mod tests {
         let tape = Tape::default();
         let mut needle = Needle::default();
         let one = [[1.0, 1.0]; 48];
-        let ms = |n: i64| 1000 * SECOND + n * 1_000_000;
-        needle.write(&tape, ms(0), &one);
-        assert_eq!(needle.0, Some(48_000_048));
-        needle.write(&tape, ms(3), &one);
-        assert_eq!(needle.0, Some(48_000_096), "2 ms too late");
-        needle.write(&tape, ms(0), &one);
-        assert_eq!(needle.0, Some(48_000_144), "2 ms too early");
-        needle.write(&tape, ms(5) + 21_000, &one);
-        assert_eq!(needle.0, Some(48_000_289), "one sample more");
-        let heard = tape.read(48_000_143, 100);
-        let silent = heard.iter().position(|frame| *frame == [0.0; 2]);
-        assert_eq!(silent, Some(1));
-        assert_eq!(heard[97], [0.0; 2]);
-        assert_eq!(heard[98], [1.0; 2]);
+        let ms = |n: u64| 48_000_000 + n * 48;
+        needle.write(&tape, ms(0)..=ms(9), &[]);
+        assert_eq!(needle.0, None, "nothing came yet");
+        needle.write(&tape, ms(0)..=ms(9), &one);
+        assert_eq!(needle.0, Some(ms(1)));
+        needle.write(&tape, ms(3)..=ms(4), &one);
+        assert_eq!(needle.0, Some(ms(2)), "2 ms too early");
+        needle.write(&tape, 0..=0, &[]);
+        needle.write(&tape, ms(0)..=ms(0), &one);
+        assert_eq!(needle.0, Some(ms(3)), "2 ms too late");
+        // The computer held it up, so nobody knows the time so well.
+        needle.write(&tape, ms(0)..=ms(1), &one);
+        assert_eq!(needle.0, Some(ms(4)));
+        needle.write(&tape, ms(6) + 1..=ms(20), &one);
+        assert_eq!(needle.0, Some(ms(7) + 1), "one sample more");
+        needle.write(&tape, ms(4)..=ms(5), &one);
+        assert_eq!(needle.0, Some(ms(5)), "one sample less");
+        let heard = tape.read(ms(3), 240);
+        assert_eq!(heard[95], [1.0; 2]);
+        assert_eq!([heard[96], heard[144]], [[0.0; 2]; 2]);
+        assert_eq!(heard[145], [1.0; 2]);
+    }
+
+    /// Two levels, one on each side.
+    struct Levels;
+
+    impl Process for Levels {
+        fn process(&mut self, block: &mut Block<'_>) {
+            block.output(0).fill(0.5);
+            block.output(1).fill(-0.25);
+        }
+    }
+
+    /// Two slots after those of the real devices, and what keeps them for this run: the same test can run beside it.
+    fn free_pair() -> (u16, File) {
+        let take = |pair: u16| {
+            let name = format!("vswitcher-dante-{pair}.lock");
+            let lock = File::create(std::env::temp_dir().join(name)).ok()?;
+            let is_free = |slot| slots::binds(Ipv4Addr::LOCALHOST, &slots::slot(slot).0);
+            let is_ours = lock.try_lock().is_ok() && is_free(pair) && is_free(pair + 1);
+            is_ours.then_some((pair, lock))
+        };
+        let mut pairs = (16..32).step_by(2);
+        pairs.find_map(take).expect("no two slots are free")
+    }
+
+    /// Two real devices of this computer hear each other. Whoever takes the sound is held up as on a computer
+    /// with too much work.
+    #[test]
+    fn a_thread_that_comes_late_loses_no_sound() {
+        let dir = tempfile::tempdir().unwrap();
+        let (pair, _lock) = free_pair();
+        let config = |name: &str, slot| {
+            let (ports, process) = slots::slot(slot);
+            Config::new(name, dir.path().join(name))
+                .network_rate(96_000)
+                .ports(ports)
+                .process_id(process)
+        };
+        let sends = format!("vswitcher-sends-{pair}");
+        let hears = config(&format!("vswitcher-hears-{pair}"), pair + 1).rx(["L", "R"]);
+        let hears = hears.sample_rate(SAMPLES);
+        let hears = hears.subscribe(1, "L", &sends);
+        let hears = hears.subscribe(2, "R", &sends);
+        let sends = config(&sends, pair).tx(["L", "R"]);
+        let sends = sends.sample_rate(96_000).work_margin_ns(12_000_000);
+        let map = Map {
+            rx: Vec::new(),
+            tx: vec![0, 1],
+        };
+        let place = Place::Ip(Ipv4Addr::LOCALHOST);
+        let sender = Link::start_on(&sends, &place, map, Levels, Clock::System).unwrap();
+
+        let tape = Arc::new(Tape::default());
+        let taker = Arc::new(Taker::default());
+        let dante = Dante::keep(
+            hears,
+            place,
+            Clock::System,
+            Arc::clone(&taker),
+            Arc::clone(&tape),
+        );
+        let mut dante = dante.unwrap();
+        let end = Instant::now() + Duration::from_secs(20);
+        while dante.signal() != Signal::Ok {
+            assert!(Instant::now() < end, "no sound comes");
+            thread::sleep(Duration::from_millis(20));
+        }
+        // The other device can be held up too, and then there is a hole in what it sends. One second without
+        // one is enough: whoever loses sound when it is late never has one.
+        loop {
+            let start = tape::place(now_ns());
+            for _ in 0..4 {
+                let late = held(&taker);
+                thread::sleep(Duration::from_millis(100));
+                drop(late);
+                thread::sleep(Duration::from_millis(150));
+            }
+            thread::sleep(Duration::from_millis(200));
+            let heard = tape.read(start, SAMPLES as usize);
+            let is_whole =
+                |frame: &Frame| (frame[0] - 0.5).abs() < 1e-3 && (frame[1] + 0.25).abs() < 1e-3;
+            let holes = heard.iter().filter(|frame| !is_whole(frame)).count();
+            if holes == 0 {
+                break;
+            }
+            assert!(Instant::now() < end, "{holes} samples are missing");
+        }
+        sender.stop();
     }
 
     #[test]
@@ -312,21 +430,32 @@ mod tests {
         assert_eq!(watch.look(vec![3, 3], after(8500)), Signal::Ok);
     }
 
-    #[test]
-    fn a_device_waits_for_its_network() {
-        let dir = tempfile::tempdir().unwrap();
-        let setup = |name: &str| Setup {
+    fn setup(name: &str, dir: &tempfile::TempDir) -> Setup {
+        Setup {
             name: name.into(),
             labels: ["L".into(), "R".into()],
             interface: "no-such-net".into(),
             network_rate: 96_000,
             slot: 3,
             state: dir.path().join("state.toml"),
-        };
-        let mut dante = Dante::start(setup("vswitcher-test"), Arc::default()).unwrap();
+        }
+    }
+
+    /// The usual delay between the sound and the picture counts with it.
+    #[test]
+    fn the_sound_is_heard_15_ms_after_it_was_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        let latency = config(setup("vswitcher-test", &dir)).split().unwrap();
+        assert_eq!(latency.latency_ns, 15_000_000);
+    }
+
+    #[test]
+    fn a_device_waits_for_its_network() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut dante = Dante::start(setup("vswitcher-test", &dir), Arc::default()).unwrap();
         assert_eq!(dante.signal(), Signal::Lost);
         assert!(dante.kept.stop().is_none(), "nothing ran");
-        let bad = Dante::start(setup("no name for Dante"), Arc::default());
+        let bad = Dante::start(setup("no name for Dante", &dir), Arc::default());
         assert!(bad.err().unwrap().to_string().contains("name"));
     }
 }

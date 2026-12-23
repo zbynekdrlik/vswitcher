@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use vs_gpu::{
-    Choice, Colours, Error, Field, Inputs, Kept, Overlay, Plan, Renderer, Scene, Setup, Share,
-    ShareName, Size, Views, ViewsSetup,
+    Choice, Colours, Error, Field, Inputs, Kept, Overlay, Plan, Renderer, Scale, Scene, Setup,
+    Share, ShareName, Size, Views, ViewsSetup,
 };
 
 const PICTURE: Size = size(64, 36);
@@ -33,12 +33,19 @@ fn views(inputs: &Inputs, views: &[Size], pictures: usize, slots: usize) -> View
         views: views.to_vec(),
         pictures,
         slots,
+        scales: vec![],
     };
     inputs.views(&setup).unwrap()
 }
 
 fn field(x: u32, y: u32, size: Size, plan: Plan) -> Field {
-    Field { x, y, size, plan }
+    Field {
+        x,
+        y,
+        size,
+        plan,
+        scale: None,
+    }
 }
 
 fn nothing_over(view: Size) -> Arc<Overlay> {
@@ -427,6 +434,7 @@ fn views_that_make_no_sense_are_not_opened() {
             views: views.to_vec(),
             pictures,
             slots,
+            scales: vec![],
         })
     };
     let good = size(40, 20);
@@ -438,6 +446,7 @@ fn views_that_make_no_sense_are_not_opened() {
         views: vec![good],
         pictures: 1,
         slots: 1,
+        scales: vec![],
     };
     let without_card = Inputs::without_card(PICTURE, 1).unwrap();
     assert!(matches!(
@@ -527,5 +536,111 @@ fn the_card_says_how_long_a_view_took() {
             part > Duration::ZERO && part < started.elapsed(),
             "{times:?}"
         );
+    }
+}
+
+/// A scale without a pattern: no two levels have the same colour, and none is grey.
+fn odd_scale(number: u8) -> Scale {
+    std::array::from_fn(|level| [level as u8, number, 255 - level as u8])
+}
+
+fn with_scales(inputs: &Inputs, view: Size, scales: Vec<Scale>) -> Views {
+    let setup = ViewsSetup {
+        views: vec![view],
+        pictures: 2,
+        slots: 1,
+        scales,
+    };
+    inputs.views(&setup).unwrap()
+}
+
+#[test]
+fn a_scale_gives_every_brightness_its_colour() {
+    // Every level of the brightness is a pixel, and the colours are something else everywhere.
+    let ramp = size(64, 4);
+    let mut bytes = noise(ramp, 5);
+    for (level, byte) in bytes[..256].iter_mut().enumerate() {
+        *byte = level as u8;
+    }
+    let (inputs, _renderer) = open(ramp, 1);
+    let plan = Plan::cut(keep(&inputs, ramp, &bytes));
+    let view = size(64, 12);
+    let mut views = with_scales(&inputs, view, vec![odd_scale(7), odd_scale(200)]);
+    let fields = [Some(1), None, Some(0)].into_iter().zip([0, 4, 8]);
+    let fields = fields.map(|(scale, y)| Field {
+        scale,
+        ..field(0, y, ramp, plan.clone())
+    });
+    let drawn = draw(&mut views, 0, scene(view, fields.collect()));
+    for level in 0..=255 {
+        let (x, y) = (level % 64, level / 64);
+        let at = |field: u32| pixel(&drawn, 64, x, field + y);
+        let level = level as u8;
+        assert_eq!(at(0), [level, 200, 255 - level, 255]);
+        assert_eq!(at(8), [level, 7, 255 - level, 255]);
+        assert!(at(4)[1] != 200 || at(4)[0] != level, "as it is");
+    }
+}
+
+#[test]
+fn a_scale_is_for_what_is_seen_at_the_end() {
+    let (inputs, _renderer) = open(PICTURE, 2);
+    let (dark, light) = (cut(&inputs, [40, 90, 90]), cut(&inputs, [200, 90, 90]));
+    let half = Share::of(1, 2);
+    let fade = Plan::fade(dark.first, light.first, half);
+    let mut views = with_scales(&inputs, PICTURE, vec![odd_scale(9)]);
+    let whole = Field {
+        scale: Some(0),
+        ..field(0, 0, PICTURE, fade)
+    };
+    let drawn = draw(&mut views, 0, scene(PICTURE, vec![whole]));
+    assert_eq!(pixel(&drawn, PICTURE.width, 5, 5), [120, 9, 135, 255]);
+}
+
+#[test]
+fn a_field_has_only_a_scale_that_is_there() {
+    let (inputs, _renderer) = open(PICTURE, 1);
+    let plan = cut(&inputs, [90; 3]);
+    let scaled = |scale| {
+        let field = Field {
+            scale: Some(scale),
+            ..field(0, 0, PICTURE, plan.clone())
+        };
+        [Some(scene(PICTURE, vec![field]))]
+    };
+    for (scales, wrong) in [(0, 0), (1, 1), (3, 3)] {
+        let mut views = with_scales(&inputs, PICTURE, vec![odd_scale(1); scales]);
+        let drawn = views.draw(0, &scaled(wrong), vec![]);
+        assert!(matches!(drawn, Err(Error::WrongScene)), "{scales}");
+        if let Some(last) = wrong.checked_sub(1) {
+            views.draw(0, &scaled(last), vec![]).unwrap();
+            views.finish(0, PATIENCE).unwrap();
+        }
+    }
+    // 64 of them are the most that the commands can carry.
+    let setup = |scales| ViewsSetup {
+        views: vec![PICTURE],
+        pictures: 1,
+        slots: 1,
+        scales: vec![odd_scale(1); scales],
+    };
+    assert!(inputs.views(&setup(64)).is_ok());
+    assert!(matches!(inputs.views(&setup(65)), Err(Error::Full)));
+}
+
+#[test]
+fn a_view_can_be_read_later_than_it_is_drawn() {
+    let (inputs, _renderer) = open(PICTURE, 1);
+    let plan = cut(&inputs, [235, 128, 128]);
+    let mut views = views(&inputs, &[PICTURE], 1, 1);
+    for (slot, is_read) in [(0, false), (1, true), (2, false), (3, true)] {
+        let scene = Scene {
+            is_read,
+            ..scene(PICTURE, vec![field(0, 0, PICTURE, plan.clone())])
+        };
+        views.draw(slot, &[Some(scene)], vec![]).unwrap();
+        let drawn = views.finish(slot, PATIENCE).unwrap();
+        let first = drawn.view(0).map(|view| pixel(view, PICTURE.width, 0, 0));
+        assert_eq!(first, is_read.then_some([255; 4]), "slot {slot}");
     }
 }

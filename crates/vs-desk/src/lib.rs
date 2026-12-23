@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use tokio::sync::{broadcast, oneshot};
 use tracing::{error, info, warn};
-use vs_api::{Change, Done, Failed, Outcome, Signal, SourceId};
+use vs_api::{Change, Done, Failed, Health, Outcome, Signal, SourceId};
 use vs_core::{Applied, CommandError, Effect, Setup, Stored, Switcher};
 use vs_server::{Request, Watch};
 
@@ -75,6 +75,11 @@ impl Desk {
 
     pub fn set_card_failed(&mut self, failed: bool) {
         let change = self.switcher.set_card_failed(failed);
+        self.tell(change);
+    }
+
+    pub fn set_health(&mut self, health: Health) {
+        let change = self.switcher.set_health(health);
         self.tell(change);
     }
 

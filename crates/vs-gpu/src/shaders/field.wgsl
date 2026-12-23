@@ -25,6 +25,8 @@ struct Settings {
     view: u32,
     over_first: Over,
     over_second: Over,
+    // The number of the scale that gives the colours, from 1. 0 are the colours of the picture.
+    scale: u32,
 }
 
 const WHOLE = 65536u;
@@ -35,6 +37,8 @@ var<immediate> settings: Settings;
 @group(0) @binding(0) var<storage, read> pictures: array<u32>;
 @group(0) @binding(1) var<storage, read> layers: array<u32>;
 @group(0) @binding(2) var<storage, read_write> view: array<u32>;
+// 256 pixels each, one for every level of the brightness.
+@group(0) @binding(3) var<storage, read> scales: array<u32>;
 
 fn byte(at: u32) -> u32 {
     return (pictures[at / 4u] >> (8u * (at % 4u))) & 255u;
@@ -114,8 +118,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let luma = settings.width * settings.height;
     let half = settings.width / 2u;
     let y = average(0u, settings.width, pixel);
+    let at = (settings.y + pixel.y) * settings.view + settings.x + pixel.x;
+    if settings.scale > 0u {
+        view[at] = scales[(settings.scale - 1u) * 256u + u32(y)];
+        return;
+    }
     let u = average(luma, half, pixel);
     let v = average(luma + half * settings.height, half, pixel);
-    let at = (settings.y + pixel.y) * settings.view + settings.x + pixel.x;
     view[at] = pack4xU8(vec4<u32>(rgb(y, u, v), 255u));
 }

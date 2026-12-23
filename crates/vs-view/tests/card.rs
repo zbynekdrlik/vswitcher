@@ -269,6 +269,7 @@ fn an_offer_fits_its_view_or_nothing_is_drawn() {
             views: vec![PICTURE, PICTURE],
             pictures: 1,
             slots: 1,
+            scales: vec![],
         })
         .unwrap();
     let nothing = vec![0; PICTURE.width as usize * PICTURE.height as usize * 4];

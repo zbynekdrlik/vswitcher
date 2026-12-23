@@ -292,6 +292,7 @@ fn a_field_of_a_view_looks_like_the_program() {
                 views: vec![size],
                 pictures: 2,
                 slots: 1,
+                scales: vec![],
             })
             .unwrap();
         for plan in &plans {
@@ -302,6 +303,7 @@ fn a_field_of_a_view_looks_like_the_program() {
                         y: 0,
                         size,
                         plan,
+                        scale: None,
                     }],
                     over: Arc::new(Overlay::clear(size)),
                     is_read: true,
