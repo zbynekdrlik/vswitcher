@@ -56,10 +56,7 @@ fn the_level_of_the_sound_is_taken_and_answered() {
         lufs: None,
     };
     let (reply, answer) = oneshot::channel();
-    let request = Request::Level {
-        level: level.clone(),
-        reply,
-    };
+    let request = Request::Level { level, reply };
     desk.serve(request, 0, nothing);
     assert_eq!(answer.blocking_recv(), Ok(()));
     assert_eq!(desk.switcher().level(), Some(&level));
@@ -68,7 +65,7 @@ fn the_level_of_the_sound_is_taken_and_answered() {
     let (reply, _) = oneshot::channel();
     let old = Level {
         lufs: Some(-9.0),
-        ..level.clone()
+        ..level
     };
     desk.serve(Request::Level { level: old, reply }, 0, nothing);
     assert_eq!(desk.switcher().level(), Some(&level));

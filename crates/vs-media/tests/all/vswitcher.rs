@@ -86,7 +86,7 @@ impl Vswitcher {
     }
 
     pub fn level(&self) -> Option<Level> {
-        self.level.lock().unwrap().clone()
+        *self.level.lock().unwrap()
     }
 
     pub fn settings(&self) -> Settings {

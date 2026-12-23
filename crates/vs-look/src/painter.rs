@@ -7,8 +7,8 @@ use crate::false_colour::legend;
 use crate::{Canvas, Caption, Colour, Face, Fill, Mark, Pen, Rect};
 
 /// Lengths in hundredths of the width of the view, so that a view of another size looks the same.
-const THIN: f32 = 0.18;
-const THICK: f32 = 0.3;
+pub const THIN: f32 = 0.18;
+pub const THICK: f32 = 0.3;
 const TAG: f32 = 1.15;
 const NAME: f32 = 1.05;
 /// The letters for the cameramen, who look at a small monitor, are so many times bigger.
@@ -160,6 +160,6 @@ fn between(width: u32, margin: f32) -> f32 {
 }
 
 /// A length in whole pixels, at least one.
-fn pixels(length: f32) -> u32 {
+pub fn pixels(length: f32) -> u32 {
     (length.round() as u32).max(1)
 }

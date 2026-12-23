@@ -65,6 +65,7 @@ impl Engine {
             frame: self.frame,
             grid_ns: self.frame as i64,
             state: Arc::clone(state),
+            level: None,
             program: Plan::cut(self.grey(235)),
             black: self.grey(16),
             shown: Shown {
@@ -276,6 +277,7 @@ fn an_offer_fits_its_view_or_nothing_is_drawn() {
     let black = Scene {
         fields: Vec::new(),
         over: Arc::new(Overlay::new(PICTURE, nothing).unwrap()),
+        patch: None,
         is_read: false,
     };
     let scenes = [Some(black), None];

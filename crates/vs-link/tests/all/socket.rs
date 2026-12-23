@@ -276,10 +276,7 @@ async fn the_level_of_the_sound_is_answered_when_it_was_taken() {
         lufs: Some(-23.1),
     };
     let far = Link::to(owner.path());
-    let telling = tokio::spawn({
-        let level = level.clone();
-        async move { far.level(level).await }
-    });
+    let telling = tokio::spawn(async move { far.level(level).await });
     let request = requests.recv().await;
     let Some(Request::Level { level: came, reply }) = request else {
         panic!("{request:?}");

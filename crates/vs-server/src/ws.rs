@@ -221,7 +221,7 @@ impl Session {
 /// Passes the newest level on, and the next one when vswitcher has taken it, as long as the client is there.
 async fn carry(link: Link, mut levels: watch::Receiver<Level>) {
     while levels.changed().await.is_ok() {
-        let level = levels.borrow_and_update().clone();
+        let level = *levels.borrow_and_update();
         // A vswitcher that does not answer is told by everything else.
         let _ = link.level(level).await;
     }
