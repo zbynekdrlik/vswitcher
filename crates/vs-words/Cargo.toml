@@ -9,5 +9,9 @@ license.workspace = true
 [dependencies]
 vs-api.workspace = true
 
+[dev-dependencies]
+vs-core.workspace = true
+vs-desk.workspace = true
+
 [lints]
 workspace = true

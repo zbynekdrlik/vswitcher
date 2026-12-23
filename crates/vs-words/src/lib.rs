@@ -123,4 +123,22 @@ mod tests {
         differ(&[FalseColor::Off, RedVideo, Arri, Spectrum, Unknown].map(false_color));
         assert_eq!(view(ViewId::Unknown), "Neznámy obraz");
     }
+
+    #[test]
+    fn a_field_has_the_name_of_what_it_shows() {
+        let setup = vs_desk::strih("test-box", "1.0.0");
+        let state = vs_core::Switcher::new(setup).unwrap().state();
+        for (id, name) in [
+            ("program", "Program"),
+            ("preview", "Náhľad"),
+            ("grading", "Grading"),
+            ("cg", "CG"),
+            ("cam2", "Cam 2"),
+            ("moderatori-page", "Moderatori – stránka"),
+            ("shading", "Obraz pre shading"),
+            ("cam99", "cam99"),
+        ] {
+            assert_eq!(picture(&state, &id.into()), name);
+        }
+    }
 }

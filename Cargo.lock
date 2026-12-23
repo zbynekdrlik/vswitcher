@@ -5096,6 +5096,8 @@ name = "vs-words"
 version = "0.9.0"
 dependencies = [
  "vs-api",
+ "vs-core",
+ "vs-desk",
 ]
 
 [[package]]

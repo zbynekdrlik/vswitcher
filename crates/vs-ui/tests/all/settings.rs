@@ -53,7 +53,10 @@ fn what_was_written_is_there_afterwards() {
     assert_eq!(numbers, (Some(30), Some(60), Some(-12)));
     assert_eq!(now.ndi.unwrap()[0].name, "Kameramani");
     // It is read as it is written.
-    assert_eq!(Form::of(&switcher.settings()).fade, "1,25");
+    let read = Form::of(&switcher.settings());
+    assert_eq!(read.fade, "1,25");
+    let numbers = [read.program_mbps, read.camera_mbps, read.sound_delay_ms];
+    assert_eq!(numbers, ["30", "60", "-12"]);
 }
 
 #[test]

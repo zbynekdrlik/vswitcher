@@ -33,6 +33,8 @@ fn files(name: &str) -> Option<Cow<'static, [u8]>> {
         "sw.js",
         "LICENSE",
         "not-a-sum-of-anything.js",
+        "of-sixteen-abcdefghijklmnop.js",
+        "short-cafe.js",
     ];
     let name = names.into_iter().find(|it| *it == name)?;
     Some(name.as_bytes().into())
@@ -82,6 +84,18 @@ async fn a_browser_gets_the_page_and_knows_what_it_may_keep() {
         ("/LICENSE", "", "application/octet-stream", "no-cache"),
         (
             "/not-a-sum-of-anything.js",
+            "",
+            "text/javascript; charset=utf-8",
+            "no-cache",
+        ),
+        (
+            "/of-sixteen-abcdefghijklmnop.js",
+            "",
+            "text/javascript; charset=utf-8",
+            "no-cache",
+        ),
+        (
+            "/short-cafe.js",
             "",
             "text/javascript; charset=utf-8",
             "no-cache",

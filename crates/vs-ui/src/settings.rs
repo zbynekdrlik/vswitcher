@@ -159,8 +159,7 @@ pub fn new_output(all: &[NdiSetting]) -> NdiSetting {
     fn name(n: usize) -> String {
         format!("Výstup {n}")
     }
-    // Among so many numbers one is free.
-    let free = (1..=2 * all.len() + 1).find(is_free).unwrap_or_default();
+    let free = (1..).find(is_free).unwrap_or_default();
     NdiSetting {
         id: id(free),
         name: name(free),
