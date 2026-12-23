@@ -18,3 +18,4 @@ One line for each ticket: when it was live, the ticket, the pull request, the ve
 - 23.12.2026 #27 cameras made larger on the graphics card: 0.12.0
 - 23.12.2026 #29 what of a camera was asked again and what the sound lost, for the rig test: 0.12.0
 - 23.12.2026 #28 dev1 is called by its name, its old address goes away: 0.12.1
+- 23.12.2026 #7 the page says that vswitcher is switched off while OBS cuts: 0.12.2

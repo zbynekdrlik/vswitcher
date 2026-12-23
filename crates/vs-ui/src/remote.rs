@@ -259,9 +259,15 @@ impl Remote {
     /// Which version the server has, whether vswitcher is switched off, and how far the clock is from its own. The
     /// clock of a phone can be minutes away.
     async fn look_at_server(self) {
-        let Some(answer) = get("/api/status").await else {
-            // Without the network nobody knows.
-            self.is_off.set(false);
+        let answer = get("/api/status").await;
+        let server = match &answer {
+            Some(answer) => answer.json::<Server>().await.ok(),
+            None => None,
+        };
+        // Without the network nobody knows, and somebody on the way may have answered. Or vswitcher came meanwhile.
+        let is_off = server.as_ref().is_some_and(Server::is_off) && self.is_away.get_untracked();
+        self.is_off.set(is_off);
+        let (Some(answer), Some(server)) = (answer, server) else {
             return;
         };
         let date = answer.headers().get("date");
@@ -270,12 +276,7 @@ impl Remote {
             // It has only whole seconds.
             self.ahead.set(now() - there - 500.0);
         }
-        if let Ok(server) = answer.json::<Server>().await {
-            // vswitcher may have come meanwhile.
-            self.is_off
-                .set(server.is_off() && self.is_away.get_untracked());
-            self.server.set(Some(server));
-        }
+        self.server.set(Some(server));
     }
 
     pub async fn settings(self) -> Option<Settings> {
