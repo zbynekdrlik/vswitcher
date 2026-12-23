@@ -3,19 +3,14 @@ use std::time::Duration;
 
 use ash::vk;
 
-use crate::card::{Card, Mapped, Purpose, Work, groups};
+use crate::card::{Card, Mapped, Purpose, Work};
 use crate::in_use::InUse;
 use crate::job::{Job, STAMPS, Stamps};
 use crate::kept::Home;
 use crate::kit::Kit;
-use crate::layer::{Over, finished};
-use crate::pass::Pass;
+use crate::layer::finished;
+use crate::mix::Mixer;
 use crate::{Error, Inputs, Picture, Plan, Setup, Size};
-
-const MIX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mix.spv"));
-
-/// The settings of the shader: how much of the second picture, the bytes of a picture, and the layers.
-const SETTINGS: usize = size_of::<([u32; 2], Over)>();
 
 /// Makes the program on the card. It belongs to one thread.
 pub struct Renderer {
@@ -23,7 +18,7 @@ pub struct Renderer {
     kit: Kit,
     size: Size,
     places: Vec<Place>,
-    mix: Pass,
+    mixer: Mixer,
     stamps: Option<vk::QueryPool>,
 }
 
@@ -36,18 +31,9 @@ struct Place {
     /// Its submission.
     submission: u64,
     commands: vk::CommandBuffer,
-    /// On the card.
-    buffers: Buffers,
     /// The program in system memory.
     result: vk::Buffer,
     bytes: Mapped,
-}
-
-#[derive(Clone, Copy)]
-struct Buffers {
-    first: vk::Buffer,
-    second: vk::Buffer,
-    program: vk::Buffer,
 }
 
 /// A finished program picture.
@@ -94,24 +80,13 @@ pub(crate) fn open(setup: &Setup) -> Result<(Inputs, Renderer), Error> {
         .map(|commands| Place::new(&mut kit, commands, bytes))
         .collect::<Result<Vec<_>, _>>()?;
     let (inputs, home) = Inputs::on_card(card, setup.size, setup.pictures, setup.layers)?;
-    let buffers: Vec<_> = places
-        .iter()
-        .map(|place| {
-            let Buffers {
-                first,
-                second,
-                program,
-            } = place.buffers;
-            [first, second, home.layers, program]
-        })
-        .collect();
-    let mix = Pass::new(&mut kit, MIX, SETTINGS as u32, &buffers)?;
+    let mixer = Mixer::new(&mut kit, &home, setup.size, setup.slots)?;
     let renderer = Renderer {
         home,
         kit,
         size: setup.size,
         places,
-        mix,
+        mixer,
         stamps,
     };
     Ok((inputs, renderer))
@@ -132,12 +107,7 @@ impl Renderer {
         if !card.is_done(Work::Program, place.submission)? {
             return Err(Error::Busy { slot });
         }
-        let first = plan.first.picture.offset_on(&self.home)?;
-        let second = match &plan.fade {
-            Some((side, _)) => Some(side.picture.offset_on(&self.home)?),
-            None => None,
-        };
-        let (over, layers) = plan.over_on(&self.home)?;
+        let recipe = self.mixer.recipe(&self.home, &plan)?;
 
         place.slot = None;
         let commands = place.commands;
@@ -146,40 +116,14 @@ impl Renderer {
             commands,
             stamps: self.stamps.map(|pool| Stamps::of(pool, index)),
         };
-        let whole = |from| {
-            vk::BufferCopy::default()
-                .src_offset(from)
-                .size(self.size.bytes() as u64)
-        };
-        let share = plan.fade.as_ref().map_or(0, |(_, share)| share.raw());
-        let mut settings = [share, self.size.bytes() as u32].to_vec();
-        settings.extend(over.as_flattened());
-        let settings: Vec<u8> = settings.into_iter().flat_map(u32::to_ne_bytes).collect();
         // SAFETY: the card is done with this place, so its commands and buffers are free. All handles are
         // of this card, and the copies stay inside the buffers. The place holds the pictures until the
         // submission is done, so nobody writes there.
         let submission = unsafe {
             job.begin()?;
-            let device = &card.device;
-            let from = self.home.buffer;
-            device.cmd_copy_buffer(commands, from, place.buffers.first, &[whole(first)]);
-            if let Some(second) = second {
-                device.cmd_copy_buffer(commands, from, place.buffers.second, &[whole(second)]);
-            }
+            self.mixer.upload(&job, &self.home, index, &recipe);
             job.stamp(1);
-
-            job.barrier(
-                (
-                    vk::PipelineStageFlags2::COPY,
-                    vk::AccessFlags2::TRANSFER_WRITE,
-                ),
-                (
-                    vk::PipelineStageFlags2::COMPUTE_SHADER,
-                    vk::AccessFlags2::SHADER_STORAGE_READ,
-                ),
-            );
-            let groups = [groups(self.size), 1];
-            self.mix.record(card, commands, index, &settings, groups);
+            self.mixer.mix(&job, index, &recipe);
             job.stamp(2);
 
             job.barrier(
@@ -192,7 +136,9 @@ impl Renderer {
                     vk::AccessFlags2::TRANSFER_READ,
                 ),
             );
-            device.cmd_copy_buffer(commands, place.buffers.program, place.result, &[whole(0)]);
+            let device = &card.device;
+            let whole = vk::BufferCopy::default().size(self.size.bytes() as u64);
+            device.cmd_copy_buffer(commands, self.mixer.mixed(index), place.result, &[whole]);
             job.barrier(
                 (
                     vk::PipelineStageFlags2::COPY,
@@ -202,7 +148,12 @@ impl Renderer {
             );
             job.stamp(3);
             device.end_command_buffer(commands)?;
-            card.submit(Work::Program, commands, &[finished(card, layers)], &[])?
+            card.submit(
+                Work::Program,
+                commands,
+                &[finished(card, recipe.layers)],
+                &[],
+            )?
         };
         place.plan = Some(plan);
         place.submission = submission;
@@ -266,20 +217,12 @@ pub(crate) fn place(slot: u64, places: usize) -> usize {
 impl Place {
     fn new(kit: &mut Kit, commands: vk::CommandBuffer, bytes: usize) -> Result<Self, Error> {
         use vk::BufferUsageFlags as Usage;
-        let input = Usage::STORAGE_BUFFER | Usage::TRANSFER_DST;
-        let output = Usage::STORAGE_BUFFER | Usage::TRANSFER_SRC;
-        let buffers = Buffers {
-            first: kit.card_buffer(bytes, input)?,
-            second: kit.card_buffer(bytes, input)?,
-            program: kit.card_buffer(bytes, output)?,
-        };
         let (result, mapped) = kit.system_buffer(bytes, Usage::TRANSFER_DST)?;
         Ok(Self {
             slot: None,
             plan: None,
             submission: 0,
             commands,
-            buffers,
             result,
             bytes: mapped,
         })

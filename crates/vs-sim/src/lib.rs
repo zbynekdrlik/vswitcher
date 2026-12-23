@@ -3,6 +3,7 @@
 
 mod control;
 mod owner;
+mod recorder;
 mod strih;
 
 use vs_api::{Show, SourceKind};

@@ -11,7 +11,10 @@
 //! [`Views`] puts the same pictures together into the pictures for people: the operator's multiview and the
 //! like. It has a thread of its own, and the card does the program first.
 //!
-//! Other programs on the same computer take a view straight from the card: [`Offer`]. A program that has its
+//! [`Takes`] makes the pictures of the program and of single cameras once more for a recorder, in their own
+//! colours and every one of them.
+//!
+//! Other programs on the same computer take a view or a take straight from the card: [`Offer`]. A program that has its
 //! pictures from somebody else, such as a browser, passes them on in the same way with a [`Canvas`].
 //!
 //! When the card fails, [`cpu::mix`] makes the same bytes from the same plan without it.
@@ -29,12 +32,14 @@ mod job;
 mod kept;
 mod kit;
 mod layer;
+mod mix;
 mod offer;
 mod pass;
 mod picture;
 mod pixels;
 mod plan;
 mod renderer;
+mod takes;
 mod views;
 
 pub use canvas::{Canvas, Described, Easel, Foreign};
@@ -44,10 +49,11 @@ pub use card_share::ShareName;
 pub use error::Error;
 pub use kept::{Inputs, Kept};
 pub use layer::{Form, Layer, Layers};
-pub use offer::Offer;
+pub use offer::{Colours, Offer};
 pub use picture::{Picture, PictureMut, Size};
 pub use plan::{Plan, Share, Side};
 pub use renderer::{CardTimes, Program, Renderer};
+pub use takes::Takes;
 pub use views::{Drawn, Field, Offering, Overlay, Scene, Views, ViewsSetup};
 
 /// What to open.

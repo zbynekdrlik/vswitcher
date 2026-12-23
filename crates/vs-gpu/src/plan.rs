@@ -1,4 +1,4 @@
-use crate::{Kept, Layer};
+use crate::{Error, Inputs, Kept, Layer};
 
 /// What the program of one slot is made of.
 #[derive(Debug, Clone)]
@@ -50,6 +50,28 @@ impl Plan {
     pub fn sides_mut(&mut self) -> impl Iterator<Item = &mut Side> {
         let second = self.fade.as_mut().map(|(side, _)| side);
         [&mut self.first].into_iter().chain(second)
+    }
+}
+
+impl Inputs {
+    /// The same picture in a place here. One that was kept for a card that was open before is copied.
+    pub fn own(&self, picture: &Kept) -> Result<Kept, Error> {
+        if self.has(picture) {
+            Ok(picture.clone())
+        } else {
+            self.keep(&picture.picture())
+        }
+    }
+
+    /// The same plan with pictures that are here. A layer cannot be copied, so one of another card is left out;
+    /// a new one comes soon.
+    pub fn with_own(&self, plan: &Plan) -> Result<Plan, Error> {
+        let mut plan = plan.clone();
+        for Side { picture, over } in plan.sides_mut() {
+            *picture = self.own(picture)?;
+            over.retain(|(layer, _)| self.has_layer(layer));
+        }
+        Ok(plan)
     }
 }
 

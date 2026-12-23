@@ -1,19 +1,14 @@
 //! The way of a web page into the program picture, over a real card, as `vswitcher-pages` gives it to the engine.
-//! The test needs one and fails without it. `CLAUDE.md` says how to run it.
-
-#[allow(dead_code)]
-#[path = "all/common.rs"]
-mod common;
 
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::common::*;
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
-use common::*;
 use vs_api::{CgArgs, CgLayer, Command, Outcome, Signal, SourceAddress, SourceId, Switch};
-use vs_engine::Engine;
+use vs_engine::{Engine, Sharing};
 use vs_gpu::{Choice, Size};
 use vs_grid::Ticks;
 use vs_pages::{CardWall, Shot, Wall};
@@ -64,8 +59,8 @@ fn a_page_lies_over_the_camera_and_never_the_one_from_before() {
     let (camera, target) = (free_port(), free_port());
     let mut viewer = JxsReceiver::bind(ReceiverConfig::new(target)).unwrap();
     let mut config = config(&[camera], target, Choice::Best);
-    config.share = Some(share.path().into());
-    config.feeds = vs_engine::feeds(config.share.clone());
+    config.sharing = Some(Sharing::under(share.path()));
+    config.feeds = vs_engine::feeds(Some(share.path().into()));
     let engine = Engine::start(config).unwrap();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();

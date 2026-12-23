@@ -33,5 +33,9 @@ wildcards = "allow"
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-# Our own shared video code, pinned by its tag.
-allow-git = ["https://github.com/zbynekdrlik/vstack"]
+# Our own shared code for video, for Dante and for its clock, pinned by its tag.
+allow-git = [
+    "https://github.com/zbynekdrlik/dstack",
+    "https://github.com/zbynekdrlik/dsync",
+    "https://github.com/zbynekdrlik/vstack",
+]

@@ -1,7 +1,7 @@
 //! What the control bar says, and that nothing on it overlaps.
 
 use jiff::ZonedDateTime;
-use vs_api::{Alert, AlertCode, CgLayer, CgPhase, Fades, State, TransitionKind};
+use vs_api::{Alert, AlertCode, CgLayer, CgPhase, Fades, Recording, State, TransitionKind};
 use vs_core::Switcher;
 use vs_look::{Pen, Rect, colour};
 use vs_view::{Action, Bar, Look, Shown};
@@ -128,8 +128,8 @@ fn it_says_how_long_it_records() {
         state.recording.since = since.map(Into::into);
         words(&bar(&state))[8].to_string()
     };
-    assert_eq!(recording(None), "Nahráva sa");
-    assert_eq!(recording(Some("soon")), "Nahráva sa");
+    assert_eq!(recording(None), "Nahrávanie sa začína");
+    assert_eq!(recording(Some("soon")), "Nahrávanie sa začína");
     let since = "2026-12-22T10:00:00+01:00";
     assert_eq!(recording(Some(since)), "Nahráva sa 00:42:10");
     let yesterday = "2026-12-21T10:00:01+01:00";
@@ -137,6 +137,26 @@ fn it_says_how_long_it_records() {
     // The clocks of two boxes differ a little.
     let later = "2026-12-22T10:42:12+01:00";
     assert_eq!(recording(Some(later)), "Nahráva sa 00:00:00");
+}
+
+#[test]
+fn it_names_the_cameras_that_are_recorded_alone() {
+    let mut state = state();
+    let mut line = |cameras: &[&str], program| {
+        state.recording.active = program;
+        let cameras = cameras
+            .iter()
+            .map(|id| ((*id).into(), Recording::default()));
+        state.camera_recordings = cameras.collect();
+        words(&bar(&state))[8].to_string()
+    };
+    assert_eq!(line(&["cam2"], false), "Nahráva sa iba Cam 2");
+    assert_eq!(
+        line(&["cam3", "cam2"], false),
+        "Nahráva sa iba Cam 2, Cam 3"
+    );
+    let program = "Nahrávanie sa začína + Cam 2, Cam 3";
+    assert_eq!(line(&["cam2", "cam3"], true), program);
 }
 
 #[test]

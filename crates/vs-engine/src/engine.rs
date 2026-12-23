@@ -22,6 +22,8 @@ use crate::mixing::{Mixing, Shelf};
 use crate::output::Output;
 use crate::program::{Came, Program, Shown};
 use crate::report::Report;
+use crate::stand::Sharing;
+use crate::takes::{self, Takes};
 
 /// How many slots can be on the card at once. The engine waits for each before the next one, so the
 /// second place is for a slot that the card did not finish in time.
@@ -45,8 +47,9 @@ pub struct Config {
     pub store: Option<PathBuf>,
     /// Where the pictures of the pages and the NDI sources come from.
     pub feeds: Feeds,
-    /// The directory in which other programs on this computer find the views. `None` offers them nothing.
-    pub share: Option<PathBuf>,
+    /// Where other programs on this computer find the views and the pictures to record. `None` offers them
+    /// nothing.
+    pub sharing: Option<Sharing>,
     /// The time between two reports in the log.
     pub report: Duration,
 }
@@ -102,8 +105,9 @@ impl Engine {
             .map(|(id, feed)| Guest::start(id, grid, mixing.shelf(), feed))
             .collect::<Result<_, _>>()?;
         let output = Output::start(config.program, grid, config.size)?;
-        let gallery = Gallery::start(mixing.shelf(), VIEWS_PATIENCE, config.share)?;
+        let gallery = Gallery::start(mixing.shelf(), VIEWS_PATIENCE, config.sharing.clone())?;
         let wall = gallery.wall().clone();
+        let takes = Takes::start(mixing.shelf(), config.sharing)?;
         let (link, requests) = Link::new();
         let stop = Arc::new(AtomicBool::new(false));
         let line = Line {
@@ -115,6 +119,7 @@ impl Engine {
             program: Program::new(desk, requests, mixing, config.size),
             output,
             gallery,
+            takes,
             report: Report::new(config.report, Instant::now()),
         };
         let thread = thread::Builder::new().name("program".into()).spawn({
@@ -152,15 +157,20 @@ const VIEWED: usize = 2;
 /// How many pictures have a place at once. Of every camera there are those that wait for their slot
 /// (the whole slots of the delay and the one that has begun, and one may come a slot early), the one on
 /// air and the one just being written. The views hold the pictures of their slots longer, and with them
-/// those that they took over from another card.
+/// those that they took over from another card. The same holds for the takes: the slots that wait, the one in
+/// hand, and the two pictures of each on the card.
 fn places(cameras: usize, delay: u64) -> usize {
-    cameras * (delay as usize + 4) + MIXED + VIEWED * (cameras + 3)
+    let waiting = cameras * (delay as usize + 4);
+    let viewed = VIEWED * (cameras + 3);
+    let taken = (takes::WAITING + 1) * cameras + takes::PLACES * 2;
+    waiting + MIXED + viewed + taken
 }
 
-/// The same for the pages and the NDI sources. The slots on the card and those of the views can each hold
-/// one that is not shown any more.
+/// The same for the pages and the NDI sources. The slots on the card, those of the views and those of the takes
+/// can each hold one that is not shown any more.
 fn rooms(guests: usize, delay: u64) -> usize {
-    let of_each: usize = [delay as usize, 4, SLOTS, VIEWED].iter().sum();
+    let taken = takes::WAITING + 1 + takes::PLACES;
+    let of_each: usize = [delay as usize, 4, SLOTS, VIEWED, taken].iter().sum();
     guests * of_each
 }
 
@@ -230,6 +240,7 @@ struct Line {
     program: Program,
     output: Output,
     gallery: Gallery,
+    takes: Takes,
     report: Report,
 }
 
@@ -250,10 +261,11 @@ impl Line {
             self.program.set_unheard(self.output.is_lost());
             self.report.slot(tick.missed, started.elapsed());
             match made {
-                // Only now: the views would share the way to the card with the program (#4).
+                // Only now: these would share the way to the card with the program (#4).
                 Ok(()) => {
                     let grid_ns = self.grid.start_ns(slot);
                     if let Some(moment) = self.program.moment(grid_ns, shown) {
+                        self.takes.add(&moment);
                         self.gallery.show(moment);
                     }
                 }
@@ -283,9 +295,10 @@ impl Line {
         let sent = self.output.sent();
         let by_processor = self.program.mixing().by_processor();
         let left_out = self.gallery.left_out();
+        let not_taken = self.takes.left_out();
         info!(
             "{report}; since the start {sent:?}, {by_processor} made by the processor, \
-             {left_out} without views"
+             {left_out} without views, {not_taken} not given to the recorder"
         );
         for input in &self.cameras {
             let counts = input.camera.counts();
@@ -306,11 +319,12 @@ mod tests {
     fn every_picture_has_a_place() {
         // Of each of the seven cameras: two whole slots of delay, the slot that has begun, one that came
         // early, the one on air and the one being written. Two plans of two pictures on the card. Black.
-        // Two slots of the views, each with all cameras and the three that it can have taken over.
-        assert_eq!(places(7, 2), 7 * 6 + 4 + 1 + 2 * 10);
-        assert_eq!(places(0, 5), SLOTS * 2 + 1 + 2 * 3);
+        // Two slots of the views, each with all cameras and the three that it can have taken over. Four slots
+        // for the recorder, and four plans of two pictures on the card.
+        assert_eq!(places(7, 2), 7 * 6 + 4 + 1 + 2 * 10 + 4 * 7 + 4 * 2);
+        assert_eq!(places(0, 5), SLOTS * 2 + 1 + 2 * 3 + 4 * 2);
         // The same six of each guest, and one for each of the slots of the program and of the views.
-        assert_eq!(rooms(6, 2), 6 * 6 + 6 * 4);
+        assert_eq!(rooms(6, 2), 6 * 6 + 6 * 4 + 6 * 8);
         assert_eq!(rooms(0, 2), 0);
     }
 

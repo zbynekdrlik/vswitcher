@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use vs_gpu::{
-    Choice, Error, Field, Inputs, Kept, Overlay, Plan, Renderer, Scene, Setup, Share, ShareName,
-    Size, Views, ViewsSetup,
+    Choice, Colours, Error, Field, Inputs, Kept, Overlay, Plan, Renderer, Scene, Setup, Share,
+    ShareName, Size, Views, ViewsSetup,
 };
 
 const PICTURE: Size = size(64, 36);
@@ -311,12 +311,12 @@ fn a_view_nobody_takes_is_not_drawn() {
 fn the_processor_does_not_share_its_pictures() {
     let name = ShareName::under("/nowhere", "vswitcher/multiview").unwrap();
     let (inputs, _renderer) = open(PICTURE, 1);
-    let offer = inputs.offer(&name, PICTURE);
+    let offer = inputs.offer(&name, PICTURE, Colours::Screen, None);
     // Mesa 25 does not have it, Mesa 26 has it and refuses.
     assert!(matches!(offer, Err(Error::CannotShare | Error::Sharing(_))));
 
     let without_card = Inputs::without_card(PICTURE, 1).unwrap();
-    let offer = without_card.offer(&name, PICTURE);
+    let offer = without_card.offer(&name, PICTURE, Colours::Screen, None);
     assert!(matches!(offer, Err(Error::WithoutCard)));
 }
 

@@ -15,6 +15,9 @@ use crate::{Layout, ViewId};
 pub struct SourceId(pub String);
 
 impl SourceId {
+    /// The program picture itself, where it stands among the sources.
+    pub const PROGRAM: &str = "program";
+
     pub fn new(id: impl Into<String>) -> Self {
         Self(id.into())
     }
@@ -61,7 +64,16 @@ pub struct State {
     pub moderatori: Moderatori,
     pub grading: Grading,
     pub crew: Crew,
+    /// The recording of the program.
     pub recording: Recording,
+    /// The recordings of cameras alone, by the camera. One that nobody asked for is not here. They came in
+    /// 0.6.0, and so did `recorder` and `sound`.
+    #[serde(default)]
+    pub camera_recordings: BTreeMap<SourceId, Recording>,
+    #[serde(default)]
+    pub recorder: Recorder,
+    #[serde(default)]
+    pub sound: Sound,
     pub sources: Vec<Source>,
     /// The pictures put together from fields.
     pub views: BTreeMap<ViewId, Layout>,
@@ -200,12 +212,74 @@ pub enum Show {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Recording {
+    /// It was asked for. Whether it is really being written, says `file`.
     pub active: bool,
-    /// When the running recording started (RFC 3339 with the offset of the box).
+    /// When the file was begun (RFC 3339 with the offset of the box).
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub since: Option<String>,
+    /// The name of the file, only while it is being written.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub file: Option<String>,
+}
+
+/// The part of vswitcher that writes the recordings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Recorder {
+    /// The rate of the program's recording in Mb/s. A part of the settings.
+    pub program_mbps: u32,
+    /// The rate of the recording of a camera in Mb/s. A part of the settings.
+    pub camera_mbps: u32,
+    /// Not here while the recorder does not run.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub disk: Option<Disk>,
+}
+
+/// The disk of the recordings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Disk {
+    /// In whole GB (10^9 bytes).
+    pub free_gb: u32,
+    /// For how long there is room: for what is recorded now, or for the program when nothing is.
+    pub minutes_left: u32,
+}
+
+impl Disk {
+    /// So many bytes the recordings leave free, for the box itself.
+    pub const KEPT: u64 = 2_000_000_000;
+    /// The rate of the sound in a recording, which is not compressed, a little rounded up.
+    pub const SOUND_MBPS: u32 = 3;
+
+    /// Of a disk with so many bytes free, for what is recorded with `mbps` together.
+    pub fn of(free: u64, mbps: u32) -> Self {
+        let whole = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
+        Self {
+            free_gb: whole(free / 1_000_000_000),
+            minutes_left: whole(
+                free.saturating_sub(Self::KEPT) / (u64::from(mbps.max(1)) * 125_000 * 60),
+            ),
+        }
+    }
+}
+
+/// The sound of the program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Sound {
+    /// `off` when this vswitcher takes no sound.
+    pub signal: Signal,
+    /// How much later than it comes the sound belongs to the picture, in ms. A part of the settings.
+    pub delay_ms: i32,
+}
+
+impl Default for Sound {
+    fn default() -> Self {
+        Self {
+            signal: Signal::Off,
+            delay_ms: 0,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -280,6 +354,15 @@ pub enum AlertCode {
     CardFailed,
     /// Nobody takes the program: the one it goes to does not answer, or it does not leave vswitcher.
     ProgramUnheard,
+    /// A recording was asked for and is not being written: of the camera in `source`, or of the program.
+    NotRecording,
+    /// The end of a recording that was stopped is not in its file: of the camera in `source`, or of the program.
+    /// Told until it is there, or for a minute when it is lost.
+    RecordingCut,
+    /// There is room for less than an hour of what is being recorded. Never while nothing is.
+    DiskLow,
+    /// The sound of the program does not come.
+    SoundLost,
     /// Something a newer vswitcher knows and this version of the types does not.
     #[serde(other)]
     #[schemars(skip)]

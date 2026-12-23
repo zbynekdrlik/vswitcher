@@ -1,0 +1,683 @@
+//! What is recorded and what should be.
+
+use std::collections::BTreeMap;
+use std::num::NonZeroU32;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use tracing::warn;
+use vs_api::{Disk, Report, Signal, SourceId, State, Trouble, TroubleReason};
+
+use crate::Said;
+use crate::disk::Room;
+use crate::h265::Colour;
+use crate::recording::{Failure, Order, Place, Quality, Recording};
+
+/// The time after a failure before it is tried again.
+const REST: Duration = Duration::from_secs(2);
+/// How long the operator is told that a file lost its end.
+const TOLD: Duration = Duration::from_secs(60);
+/// A file that was stopped so long ago should have its end.
+const ENOUGH: Duration = Duration::from_secs(3);
+
+pub(crate) struct Recorder {
+    place: Place,
+    rate: NonZeroU32,
+    news: Arc<dyn Fn() + Send + Sync>,
+    /// What vswitcher asked for last.
+    wanted: BTreeMap<SourceId, Order>,
+    running: BTreeMap<SourceId, Recording>,
+    /// Those that were stopped and still write their last pictures.
+    ending: Vec<Ending>,
+    /// Those that lost the end of their file a moment ago.
+    cut: BTreeMap<SourceId, Cut>,
+    /// Those that failed and did not write anything since.
+    failed: BTreeMap<SourceId, Failed>,
+    room: Room,
+    /// What is wrong with the disk.
+    trouble: Said,
+    /// The rate that a recording of the program would have.
+    program_mbps: u32,
+}
+
+struct Failed {
+    /// Only then it is tried again.
+    until: Instant,
+    reason: TroubleReason,
+    why: Said,
+}
+
+struct Ending {
+    source: SourceId,
+    since: Instant,
+    /// Whether it had one when it was stopped.
+    has_file: bool,
+    recording: Recording,
+}
+
+impl Ending {
+    /// Asks the recording to end.
+    fn of(source: SourceId, recording: Recording) -> Self {
+        recording.stop();
+        Self {
+            source,
+            since: Instant::now(),
+            has_file: recording.has_file(),
+            recording,
+        }
+    }
+}
+
+struct Cut {
+    /// So long it is told.
+    until: Instant,
+    reason: TroubleReason,
+}
+
+impl Recorder {
+    /// `news` is called from other threads when a recording has something new to say.
+    pub fn new(place: Place, rate: NonZeroU32, news: impl Fn() + Send + Sync + 'static) -> Self {
+        Self {
+            place,
+            rate,
+            news: Arc::new(news),
+            wanted: BTreeMap::new(),
+            running: BTreeMap::new(),
+            ending: Vec::new(),
+            cut: BTreeMap::new(),
+            failed: BTreeMap::new(),
+            room: Room::default(),
+            trouble: Said::default(),
+            program_mbps: 0,
+        }
+    }
+
+    /// Takes over what vswitcher wants.
+    ///
+    /// A vswitcher that has just started knows nothing of the recordings that run. It learns of them from the
+    /// first report, and from then on the state has the disk in it. Until then nothing is stopped.
+    pub fn follow(&mut self, state: &State) {
+        let orders = self.orders(state);
+        if state.recorder.disk.is_some() {
+            self.wanted.retain(|source, _| orders.contains_key(source));
+        }
+        for (source, order) in orders {
+            let running = self.running.get(&source);
+            if running.is_some_and(Recording::has_file) {
+                // It keeps what it began with.
+                self.wanted.entry(source).or_insert(order);
+            } else if self.wanted.insert(source.clone(), order.clone()) != Some(order)
+                && let Some(running) = self.running.remove(&source)
+            {
+                // It waits for its first picture with what was asked for before.
+                self.ending.push(Ending::of(source, running));
+            }
+        }
+        self.program_mbps = state.recorder.program_mbps;
+        self.tend();
+    }
+
+    fn orders(&self, state: &State) -> BTreeMap<SourceId, Order> {
+        let order = |source: SourceId, colour, mbps| {
+            let order = Order {
+                source: source.clone(),
+                quality: Quality {
+                    colour,
+                    mbps,
+                    rate: self.rate,
+                },
+                sound_delay_ms: state.sound.delay_ms,
+            };
+            (source, order)
+        };
+        let rates = &state.recorder;
+        let program = SourceId::from(SourceId::PROGRAM);
+        let program = order(program, Colour::Quarter, rates.program_mbps);
+        let program = state.recording.active.then_some(program);
+        let cameras = state.camera_recordings.iter();
+        let cameras = cameras.filter(|(_, recording)| recording.active);
+        let cameras = cameras.map(|(id, _)| order(id.clone(), Colour::Full, rates.camera_mbps));
+        cameras.chain(program).collect()
+    }
+
+    /// Begins and ends recordings as it is needed now. To be called every second.
+    pub fn tend(&mut self) {
+        self.look_at_the_disk();
+        self.arrange();
+    }
+
+    /// Lets run what is wanted and what the disk has room for, and nothing else.
+    fn arrange(&mut self) {
+        self.look_at_the_ends();
+        let ended = self
+            .running
+            .extract_if(.., |_, recording| recording.has_ended());
+        for (source, recording) in ended {
+            let Some(Failure { reason, why }) = recording.failure() else {
+                continue;
+            };
+            let why = format!("{why:#}");
+            let before = self.failed.remove(&source);
+            let mut said = before.map(|before| before.why).unwrap_or_default();
+            if said.is_new(&why) {
+                warn!("the recording of {source} failed: {why}");
+            }
+            let until = Instant::now() + REST;
+            let why = said;
+            self.failed.insert(source, Failed { until, reason, why });
+        }
+        let (wanted, room) = (&self.wanted, self.room);
+        let is_full = matches!(room, Room::Full(_));
+        let is_wanted = |source: &SourceId| wanted.contains_key(source) && !is_full;
+        for (source, recording) in self.running.extract_if(.., |source, _| !is_wanted(source)) {
+            self.ending.push(Ending::of(source, recording));
+        }
+        let running = &self.running;
+        let writes =
+            |source: &SourceId| (running.get(source)).is_some_and(|r| r.told().file.is_some());
+        self.failed
+            .retain(|source, _| is_wanted(source) && !writes(source));
+        let Room::Free(_) = room else { return };
+        for (source, order) in &self.wanted {
+            let rests = (self.failed.get(source)).is_some_and(|failed| is_ahead(failed.until));
+            if rests || self.running.contains_key(source) {
+                continue;
+            }
+            let news = Arc::clone(&self.news);
+            match Recording::start(order.clone(), self.place.clone(), move || news()) {
+                Ok(recording) => {
+                    self.running.insert(source.clone(), recording);
+                }
+                Err(why) => warn!("the recording of {source} does not start: {why}"),
+            }
+        }
+    }
+
+    /// Those that were asked to end and did. One that failed at it lost the last pictures of its file.
+    fn look_at_the_ends(&mut self) {
+        self.cut.retain(|_, cut| is_ahead(cut.until));
+        for ended in (self.ending).extract_if(.., |ending| ending.recording.has_ended()) {
+            let Ending {
+                source,
+                has_file,
+                recording,
+                ..
+            } = ended;
+            let Some(Failure { reason, why }) = recording.failure() else {
+                continue;
+            };
+            warn!("the recording of {source} failed as it ended: {why:#}");
+            if has_file {
+                let until = Instant::now() + TOLD;
+                self.cut.insert(source, Cut { until, reason });
+            }
+        }
+    }
+
+    fn look_at_the_disk(&mut self) {
+        let room = self.place.folder.room(self.room);
+        let trouble = match &room {
+            Ok(Room::Full(left)) => format!("only {} GB are left", left / 1_000_000_000),
+            Ok(_) => String::new(),
+            Err(why) => why.to_string(),
+        };
+        if self.trouble.is_new(&trouble) {
+            warn!("the disk of the recordings: {trouble}");
+        }
+        self.room = room.unwrap_or_default();
+    }
+
+    pub fn report(&self, sound: Signal) -> Report {
+        let told: BTreeMap<_, _> = self.running.iter().map(|(s, r)| (s, r.told())).collect();
+        let trouble = |source| {
+            let now = told.get(source).and_then(|told| told.trouble);
+            // A new attempt has proved nothing yet.
+            let before = self.failed.get(source).map(|failed| failed.reason);
+            match self.room {
+                Room::Away => Some(TroubleReason::CannotWrite),
+                Room::Full(_) => Some(TroubleReason::DiskFull),
+                Room::Free(_) => now.or(before),
+            }
+        };
+        let troubles = self.wanted.keys().filter_map(|source| {
+            Some(Trouble {
+                source: source.clone(),
+                reason: trouble(source)?,
+            })
+        });
+        let files = told.values().filter_map(|told| told.file.clone());
+        // Those that still wait for their end may get it yet, or not.
+        let late = self.ending.iter().filter(|ending| {
+            let is_late = ending.since.elapsed() >= ENOUGH;
+            ending.has_file && is_late && !ending.recording.has_ended()
+        });
+        let late = late.map(|ending| {
+            let trouble = ending.recording.told().trouble;
+            let reason = trouble.unwrap_or(TroubleReason::CannotWrite);
+            (&ending.source, reason)
+        });
+        let cut = self.cut.iter().map(|(source, cut)| (source, cut.reason));
+        let cut: BTreeMap<_, _> = cut.chain(late).collect();
+        let cut = cut.into_iter().map(|(source, reason)| Trouble {
+            source: source.clone(),
+            reason,
+        });
+        Report {
+            wanted: self.wanted.keys().cloned().collect(),
+            troubles: troubles.collect(),
+            cut: cut.collect(),
+            recordings: files.collect(),
+            disk: Disk::of(self.room.left(), self.mbps()),
+            sound,
+        }
+    }
+
+    /// The rate of all that is to be recorded, or of the program alone when nothing is.
+    fn mbps(&self) -> u32 {
+        let rates = self.wanted.values().map(|order| order.quality.mbps);
+        match rates.map(|mbps| mbps + Disk::SOUND_MBPS).sum() {
+            0 => self.program_mbps + Disk::SOUND_MBPS,
+            mbps => mbps,
+        }
+    }
+
+    /// Ends everything and waits for the files, at most for `within`.
+    pub fn end(mut self, within: Duration) {
+        self.wanted.clear();
+        self.tend();
+        let until = Instant::now() + within;
+        let late = |ending: &&Ending| !ending.recording.has_ended();
+        while let Some(late) = self.ending.iter().find(late) {
+            if Instant::now() >= until {
+                warn!("the recording of {} does not come to its end", late.source);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.look_at_the_ends();
+    }
+}
+
+fn is_ahead(moment: Instant) -> bool {
+    Instant::now().checked_duration_since(moment).is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+    use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel, sync_channel};
+    use std::thread::sleep;
+
+    use tempfile::tempdir;
+    use vs_core::Switcher;
+    use vs_grid::Ticks;
+
+    use super::*;
+    use crate::disk::standing::Standing;
+    use crate::disk::{Folder, Store};
+    use crate::files::{HEIGHT, WIDTH, probe, unit};
+    use crate::recording::{Card, Encoding, Next, Packet, Packets, Reel, Refused};
+    use crate::tape::Tape;
+
+    /// Its packets end long after everything was asked to end.
+    #[derive(Default)]
+    struct Slow {
+        reels: AtomicU32,
+        is_dark: Arc<AtomicBool>,
+        /// The rate that was asked for last.
+        mbps: Arc<AtomicU32>,
+        news: Arc<AtomicU32>,
+    }
+
+    struct SlowReel {
+        is_dark: Arc<AtomicBool>,
+        mbps: Arc<AtomicU32>,
+        to: Option<Sender<Packet>>,
+    }
+
+    struct SlowPackets(Receiver<Packet>);
+
+    impl Card for Slow {
+        fn reel(&self, _: &SourceId) -> anyhow::Result<Box<dyn Reel>> {
+            self.reels.fetch_add(1, Relaxed);
+            Ok(Box::new(SlowReel {
+                is_dark: Arc::clone(&self.is_dark),
+                mbps: Arc::clone(&self.mbps),
+                to: None,
+            }))
+        }
+    }
+
+    impl Reel for SlowReel {
+        fn next(&mut self, within: Duration) -> anyhow::Result<Option<i64>> {
+            sleep(within / 10);
+            Ok((!self.is_dark.load(Relaxed)).then(|| (Ticks::now() * 100) as i64))
+        }
+
+        fn begin(&mut self, quality: &Quality) -> anyhow::Result<Encoding> {
+            self.mbps.store(quality.mbps, Relaxed);
+            let (to, from) = channel();
+            self.to = Some(to);
+            Ok(Encoding {
+                width: WIDTH,
+                height: HEIGHT,
+                packets: Box::new(SlowPackets(from)),
+            })
+        }
+
+        fn fresh(&mut self, grid_ns: i64) -> anyhow::Result<()> {
+            let (data, key) = unit(0);
+            let packet = Packet { grid_ns, key, data };
+            let sent = self.to.as_ref().unwrap().send(packet);
+            Ok(sent.map_err(|_| Refused::NobodyTakes)?)
+        }
+
+        fn again(&mut self, grid_ns: i64) -> anyhow::Result<()> {
+            self.fresh(grid_ns)
+        }
+    }
+
+    impl Packets for SlowPackets {
+        fn next(&mut self, within: Duration) -> anyhow::Result<Next> {
+            Ok(match self.0.recv_timeout(within) {
+                Ok(packet) => Next::Packet(packet),
+                Err(RecvTimeoutError::Timeout) => Next::Nothing,
+                Err(RecvTimeoutError::Disconnected) => {
+                    sleep(Duration::from_millis(300));
+                    Next::End
+                }
+            })
+        }
+    }
+
+    fn recorder(folder: &Path, card: &Arc<Slow>) -> Recorder {
+        recorder_to(Folder::new(folder), card)
+    }
+
+    fn recorder_to(folder: impl Store + 'static, card: &Arc<Slow>) -> Recorder {
+        let place = Place {
+            card: Arc::<Slow>::clone(card),
+            folder: Arc::new(folder),
+            tape: Arc::new(Tape::default()),
+        };
+        let news = Arc::clone(&card.news);
+        Recorder::new(place, 30.try_into().unwrap(), move || {
+            news.fetch_add(1, Relaxed);
+        })
+    }
+
+    fn standing(folder: &Path, gate: &Arc<Mutex<bool>>) -> Standing<Folder> {
+        Standing {
+            on: Folder::new(folder),
+            gate: Arc::clone(gate),
+        }
+    }
+
+    fn wait(what: &str, is_so: impl Fn() -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !is_so() {
+            assert!(Instant::now() < end, "{what} does not come");
+            sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn state(is_recording: bool) -> State {
+        let mut state = Switcher::new(vs_desk::strih("test", "0")).unwrap().state();
+        state.recording.active = is_recording;
+        // It knows the recorder already.
+        state.recorder.disk = Some(Disk::of(1, 1));
+        state
+    }
+
+    fn reasons(recorder: &Recorder) -> Vec<TroubleReason> {
+        let troubles = recorder.report(Signal::Off).troubles;
+        troubles.into_iter().map(|trouble| trouble.reason).collect()
+    }
+
+    #[test]
+    fn a_file_is_complete_when_the_program_ends_right_after_the_recording() {
+        let dir = tempdir().unwrap();
+        let card = Arc::default();
+        let mut recorder = recorder(dir.path(), &card);
+        recorder.follow(&state(true));
+        wait("the file", || {
+            !recorder.report(Signal::Off).recordings.is_empty()
+        });
+        // Some pictures later there is still nothing else to say.
+        sleep(Duration::from_millis(100));
+        assert_eq!(card.news.load(Relaxed), 1);
+        let file = recorder.report(Signal::Off).recordings.remove(0).file;
+        recorder.follow(&state(false));
+        assert_eq!(recorder.report(Signal::Off).recordings, []);
+        recorder.end(Duration::from_secs(20));
+        // Only a complete file knows its length.
+        let duration = probe(&dir.path().join(file))["format"]["duration"].clone();
+        assert!(duration.is_string(), "{duration}");
+    }
+
+    #[test]
+    fn nothing_begins_on_a_full_disk_and_what_runs_ends() {
+        let dir = tempdir().unwrap();
+        let card = Arc::default();
+        let mut recorder = recorder(dir.path(), &card);
+        recorder.follow(&state(true));
+        wait("the reel", || card.reels.load(Relaxed) == 1);
+        assert_eq!((recorder.running.len(), reasons(&recorder).len()), (1, 0));
+        recorder.room = Room::Full(7);
+        recorder.arrange();
+        assert_eq!((recorder.running.len(), recorder.ending.len()), (0, 1));
+        assert_eq!(reasons(&recorder), [TroubleReason::DiskFull]);
+        let disk = recorder.report(Signal::Off).disk;
+        assert_eq!((disk.free_gb, disk.minutes_left), (0, 0));
+        recorder.room = Room::Away;
+        recorder.arrange();
+        assert_eq!(reasons(&recorder), [TroubleReason::CannotWrite]);
+        assert_eq!(card.reels.load(Relaxed), 1, "nothing began");
+        // There is room on this disk.
+        recorder.tend();
+        assert_eq!((recorder.running.len(), reasons(&recorder).len()), (1, 0));
+        recorder.end(Duration::from_secs(20));
+    }
+
+    #[test]
+    fn a_picture_may_take_a_moment_to_come() {
+        let dir = tempdir().unwrap();
+        let card = Arc::<Slow>::default();
+        card.is_dark.store(true, Relaxed);
+        let mut recorder = recorder(dir.path(), &card);
+        let start = Instant::now();
+        recorder.follow(&state(true));
+        wait("the trouble", || !reasons(&recorder).is_empty());
+        assert_eq!(reasons(&recorder), [TroubleReason::NoPicture]);
+        assert!(start.elapsed() >= Duration::from_secs(2));
+        recorder.end(Duration::from_secs(20));
+    }
+
+    #[test]
+    fn a_disk_that_stands_is_told_until_it_goes_on() {
+        let dir = tempdir().unwrap();
+        let gate = Arc::default();
+        let mut recorder = recorder_to(standing(dir.path(), &gate), &Arc::default());
+        recorder.follow(&state(true));
+        let files = |recorder: &Recorder| recorder.report(Signal::Off).recordings;
+        wait("the file", || !files(&recorder).is_empty());
+        let stands = gate.lock().unwrap();
+        wait("the trouble", || !reasons(&recorder).is_empty());
+        assert_eq!(reasons(&recorder), [TroubleReason::CannotWrite]);
+        assert_eq!(files(&recorder), [], "nothing is written");
+        drop(stands);
+        wait("the file", || !files(&recorder).is_empty());
+        assert_eq!(reasons(&recorder), []);
+        recorder.end(Duration::from_secs(20));
+    }
+
+    #[test]
+    fn a_disk_that_stands_before_there_is_a_file_is_told() {
+        let dir = tempdir().unwrap();
+        let gate = Arc::default();
+        let mut recorder = recorder_to(standing(dir.path(), &gate), &Arc::default());
+        let stands = gate.lock().unwrap();
+        recorder.follow(&state(true));
+        wait("the trouble", || !reasons(&recorder).is_empty());
+        assert_eq!(reasons(&recorder), [TroubleReason::CannotWrite]);
+        drop(stands);
+        wait("the file", || {
+            !recorder.report(Signal::Off).recordings.is_empty()
+        });
+        assert_eq!(reasons(&recorder), []);
+        recorder.end(Duration::from_secs(20));
+    }
+
+    #[test]
+    fn new_settings_leave_a_file_alone_also_while_the_disk_stands() {
+        let dir = tempdir().unwrap();
+        let (gate, card) = (Arc::default(), Arc::<Slow>::default());
+        let mut recorder = recorder_to(standing(dir.path(), &gate), &card);
+        recorder.follow(&state(true));
+        let files = |recorder: &Recorder| recorder.report(Signal::Off).recordings;
+        wait("the file", || !files(&recorder).is_empty());
+        let file = files(&recorder);
+        let stands = gate.lock().unwrap();
+        wait("the trouble", || !reasons(&recorder).is_empty());
+        let mut changed = state(true);
+        changed.recorder.program_mbps += 1;
+        recorder.follow(&changed);
+        drop(stands);
+        wait("the file", || !files(&recorder).is_empty());
+        assert_eq!(files(&recorder), file);
+        assert_eq!(card.reels.load(Relaxed), 1);
+        recorder.end(Duration::from_secs(20));
+    }
+
+    #[test]
+    fn a_file_that_loses_its_end_is_told_for_a_while() {
+        let dir = tempdir().unwrap();
+        let gate = Arc::default();
+        let mut recorder = recorder_to(standing(dir.path(), &gate), &Arc::default());
+        recorder.follow(&state(true));
+        wait("the file", || {
+            !recorder.report(Signal::Off).recordings.is_empty()
+        });
+        recorder.follow(&state(false));
+        assert_eq!(recorder.report(Signal::Off).cut, []);
+        // It still has to write what came last.
+        *gate.lock().unwrap() = true;
+        let end = Instant::now() + Duration::from_secs(20);
+        while recorder.report(Signal::Off).cut.is_empty() {
+            assert!(Instant::now() < end, "nothing is told");
+            sleep(Duration::from_millis(5));
+            recorder.tend();
+        }
+        let cut = recorder.report(Signal::Off).cut.remove(0);
+        assert_eq!(cut.source.as_str(), SourceId::PROGRAM);
+        assert_eq!(cut.reason, TroubleReason::CannotWrite);
+        recorder.tend();
+        assert_eq!(recorder.report(Signal::Off).cut, [cut], "it stays");
+        let cut = recorder.cut.values_mut().next().unwrap();
+        cut.until = Instant::now();
+        recorder.tend();
+        assert_eq!(recorder.report(Signal::Off).cut, []);
+    }
+
+    #[test]
+    fn a_file_that_waits_for_its_end_is_told_until_it_has_it() {
+        let dir = tempdir().unwrap();
+        let gate = Arc::default();
+        let mut recorder = recorder_to(standing(dir.path(), &gate), &Arc::default());
+        recorder.follow(&state(true));
+        wait("the file", || {
+            !recorder.report(Signal::Off).recordings.is_empty()
+        });
+        let stands = gate.lock().unwrap();
+        recorder.follow(&state(false));
+        recorder.tend();
+        assert_eq!(recorder.report(Signal::Off).cut, [], "it needs a moment");
+        wait("the trouble", || {
+            !recorder.report(Signal::Off).cut.is_empty()
+        });
+        let cut = recorder.report(Signal::Off).cut.remove(0);
+        assert_eq!(cut.source.as_str(), SourceId::PROGRAM);
+        assert_eq!(cut.reason, TroubleReason::CannotWrite);
+        drop(stands);
+        let end = Instant::now() + Duration::from_secs(20);
+        while !recorder.report(Signal::Off).cut.is_empty() {
+            assert!(Instant::now() < end, "it is told for ever");
+            sleep(Duration::from_millis(5));
+            recorder.tend();
+        }
+        assert!(recorder.ending.is_empty() && recorder.cut.is_empty());
+    }
+
+    #[test]
+    fn a_file_that_fails_is_never_told_as_a_trouble_of_the_card() {
+        let dir = tempdir().unwrap();
+        let gate = Arc::default();
+        let recorder = recorder_to(standing(dir.path(), &gate), &Arc::default());
+        let state = state(true);
+        let order = recorder.orders(&state).into_values().next().unwrap();
+        // Every news waits until it was looked at.
+        let (news, comes) = sync_channel(0);
+        let (look, looked) = channel();
+        let looked = Mutex::new(looked);
+        let recording = Recording::start(order, recorder.place.clone(), move || {
+            news.send(()).unwrap();
+            looked.lock().unwrap().recv().unwrap();
+        });
+        let recording = recording.unwrap();
+        let next = || {
+            comes.recv_timeout(Duration::from_secs(20)).unwrap();
+            let told = recording.told();
+            look.send(()).unwrap();
+            (told.file.is_some(), told.trouble)
+        };
+        assert_eq!(next(), (true, None));
+        *gate.lock().unwrap() = true;
+        assert_eq!(next(), (false, Some(TroubleReason::CannotWrite)));
+        wait("the end", || recording.has_ended());
+    }
+
+    #[test]
+    fn new_settings_are_for_what_has_no_file_yet() {
+        let dir = tempdir().unwrap();
+        let card = Arc::<Slow>::default();
+        card.is_dark.store(true, Relaxed);
+        let mut recorder = recorder(dir.path(), &card);
+        let with = |mbps| {
+            let mut state = state(true);
+            state.recorder.program_mbps = mbps;
+            state
+        };
+        recorder.follow(&with(20));
+        wait("the reel", || card.reels.load(Relaxed) == 1);
+        recorder.follow(&with(30));
+        card.is_dark.store(false, Relaxed);
+        let files = |recorder: &Recorder| recorder.report(Signal::Off).recordings;
+        wait("the file", || !files(&recorder).is_empty());
+        assert_eq!(card.mbps.load(Relaxed), 30);
+
+        let file = files(&recorder);
+        recorder.follow(&with(40));
+        assert_eq!(files(&recorder), file, "it goes on");
+        assert_eq!(card.reels.load(Relaxed), 2);
+        recorder.end(Duration::from_secs(20));
+    }
+
+    #[test]
+    fn without_a_recording_the_time_left_is_for_the_program() {
+        let dir = tempdir().unwrap();
+        let mut recorder = recorder(dir.path(), &Arc::default());
+        recorder.follow(&state(false));
+        recorder.room = Room::Free(400_000_000_000);
+        let disk = recorder.report(Signal::Off).disk;
+        assert_eq!(disk, Disk::of(400_000_000_000, 20 + 3));
+    }
+
+    #[test]
+    fn a_failure_rests_for_a_while() {
+        let now = Instant::now();
+        assert!(is_ahead(now + Duration::from_secs(60)));
+        assert!(!is_ahead(now));
+    }
+}

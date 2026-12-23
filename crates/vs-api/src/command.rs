@@ -1,7 +1,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{CgLayer, Show, SourceId, TransitionKind};
+use crate::{CgLayer, Disk, Show, Signal, SourceId, TransitionKind};
 
 /// The longest fade vswitcher accepts.
 pub const MAX_FADE_MS: u32 = 10_000;
@@ -25,12 +25,16 @@ pub enum Command {
     Grading(GradingArgs),
     /// Sets the picture for the cameramen.
     Crew(CrewArgs),
-    /// Starts or stops recording.
+    /// Starts or stops the recording of the program.
     Recording(RecordingArgs),
+    /// Starts or stops the recording of a camera alone, without CG.
+    CameraRecording(CameraRecordingArgs),
     /// Chooses what an output to a screen shows.
     Output(OutputArgs),
     /// Loads a web page again.
     Reload(ReloadArgs),
+    /// What the recorder of vswitcher does. Only it sends this, every second.
+    Recorder(Report),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -122,6 +126,60 @@ pub struct CrewArgs {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RecordingArgs {
     pub active: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CameraRecordingArgs {
+    pub source: SourceId,
+    pub active: bool,
+}
+
+/// What the recorder of vswitcher does now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Report {
+    /// Everything it was asked to record, also what has no file yet: a camera, or `program`.
+    pub wanted: Vec<SourceId>,
+    /// The files that are being written.
+    pub recordings: Vec<Recorded>,
+    pub disk: Disk,
+    /// Of the sound of the program.
+    pub sound: Signal,
+    /// Why something that was asked for is not being written.
+    #[serde(default)]
+    pub troubles: Vec<Trouble>,
+    /// What was stopped a moment ago and does not have the end of its file, or lost it.
+    #[serde(default)]
+    pub cut: Vec<Trouble>,
+}
+
+/// A file that is being written.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Recorded {
+    /// A camera, or `program`.
+    pub source: SourceId,
+    /// When it was begun (RFC 3339 with the offset of the box).
+    pub since: String,
+    pub file: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Trouble {
+    /// A camera, or `program`.
+    pub source: SourceId,
+    pub reason: TroubleReason,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TroubleReason {
+    DiskFull,
+    CannotWrite,
+    CannotEncode,
+    NoPicture,
+    /// Something a newer vswitcher knows and this version of the types does not.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

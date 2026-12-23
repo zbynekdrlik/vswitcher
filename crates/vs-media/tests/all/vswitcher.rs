@@ -1,0 +1,125 @@
+//! The server and the logic of vswitcher, without anything else.
+
+use std::net::{SocketAddr, TcpListener};
+use std::time::{Duration, Instant};
+
+use tokio::runtime::Runtime;
+use vs_api::{CameraRecordingArgs, Command, Outcome, RecordingArgs, State};
+use vs_desk::Desk;
+use vs_server::{Identity, Link};
+
+/// More than anything here takes on a busy computer.
+pub const LIMIT: Duration = Duration::from_secs(20);
+
+pub struct Vswitcher {
+    pub address: SocketAddr,
+    link: Link,
+    runtime: Runtime,
+}
+
+impl Vswitcher {
+    pub fn start() -> Self {
+        Self::start_at(([127, 0, 0, 1], 0).into())
+    }
+
+    /// Ends it and starts another one at the same address, which knows nothing of what was.
+    pub fn restart(&mut self) {
+        // The old one has to be gone before the new one can take its address.
+        let old = std::mem::replace(&mut self.runtime, Runtime::new().unwrap());
+        old.shutdown_timeout(LIMIT);
+        *self = Self::start_at(self.address);
+    }
+
+    fn start_at(address: SocketAddr) -> Self {
+        let runtime = Runtime::new().unwrap();
+        let mut desk = Desk::open(vs_desk::strih("test", "0.0.0"), None).unwrap();
+        let (link, mut requests) = Link::new();
+        runtime.spawn(async move {
+            let start = Instant::now();
+            let mut frames = tokio::time::interval(Duration::from_millis(33));
+            loop {
+                let frame = start.elapsed().as_millis() as u64 * 30 / 1000;
+                tokio::select! {
+                    _ = frames.tick() => desk.step(frame),
+                    request = requests.recv() => match request {
+                        Some(request) => desk.serve(request, frame, |_| None),
+                        None => return,
+                    },
+                }
+            }
+        });
+        let identity = Identity {
+            version: "0.0.0".into(),
+            box_name: "test".into(),
+        };
+        let router = vs_server::router(identity, link.clone());
+        let end = Instant::now() + LIMIT;
+        let listener = loop {
+            match TcpListener::bind(address) {
+                Ok(listener) => break listener,
+                Err(why) => assert!(Instant::now() < end, "{address}: {why}"),
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        runtime.spawn(async move {
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            axum::serve(listener, router).await.unwrap();
+        });
+        Self {
+            address,
+            link,
+            runtime,
+        }
+    }
+
+    pub fn state(&self) -> State {
+        self.runtime.block_on(self.link.watch()).unwrap().state
+    }
+
+    fn command(&self, command: Command) {
+        let outcome = self.runtime.block_on(self.link.command(command));
+        assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
+    }
+
+    /// Records the program or a camera, or does not any more.
+    pub fn record(&self, source: &str, active: bool) {
+        self.command(match source {
+            "program" => Command::Recording(RecordingArgs { active }),
+            camera => Command::CameraRecording(CameraRecordingArgs {
+                source: camera.into(),
+                active,
+            }),
+        });
+    }
+
+    /// Waits until something is so in the state.
+    pub fn wait<T>(&self, what: &str, is_so: impl Fn(&State) -> Option<T>) -> T {
+        let end = Instant::now() + LIMIT;
+        loop {
+            let state = self.state();
+            if let Some(found) = is_so(&state) {
+                return found;
+            }
+            assert!(Instant::now() < end, "{what} does not come: {state:#?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Waits for the file of the program.
+    pub fn file(&self) -> String {
+        self.wait("the file", |state| state.recording.file.clone())
+    }
+
+    /// Waits for the text of an alert.
+    pub fn alert(&self, text: &str) {
+        self.wait(text, |state| {
+            state
+                .alerts
+                .iter()
+                .any(|alert| alert.text == text)
+                .then_some(())
+        });
+    }
+}

@@ -19,6 +19,15 @@ pub struct Settings {
     /// The page or the NDI source that lies over the camera in Moderatori. Left out, it stays.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub moderatori_over: Option<SourceId>,
+    /// The rate of the program's recording, 1 to 120 Mb/s. Left out, it stays, and so do the two below.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub program_mbps: Option<u32>,
+    /// The rate of the recording of a camera, 1 to 120 Mb/s.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub camera_mbps: Option<u32>,
+    /// How much later than it comes the sound belongs to the picture, -500 to 1000 ms.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub sound_delay_ms: Option<i32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
