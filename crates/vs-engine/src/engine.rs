@@ -100,7 +100,7 @@ impl Engine {
             .collect::<anyhow::Result<Vec<_>>>()?;
         let guests = guests
             .into_iter()
-            .map(|(id, feed)| Guest::start(id, grid, mixing.shelf(), feed))
+            .map(|(id, feed)| Guest::start(id, grid, mixing.shelf(), feed, GUESTS_PATIENCE))
             .collect::<Result<_, _>>()?;
         let output = Output::start(config.program, grid, config.size)?;
         let gallery = Gallery::start(mixing.shelf(), VIEWS_PATIENCE, config.sharing.clone())?;
@@ -145,6 +145,9 @@ impl Drop for Engine {
 
 /// The places of the mix itself: the two pictures of each of the [`SLOTS`] on the card, and black.
 const MIXED: usize = 5;
+
+/// How long the card may take for one picture of a page or of NDI. It does the program first.
+const GUESTS_PATIENCE: Duration = Duration::from_millis(100);
 
 /// How long the views of a slot may take. They leave slots out much earlier; this is for a card that hangs.
 const VIEWS_PATIENCE: Duration = Duration::from_secs(1);

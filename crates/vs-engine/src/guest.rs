@@ -28,8 +28,6 @@ use crate::track::Track;
 pub(crate) const TURN: Duration = Duration::from_millis(100);
 /// The time after a failure before it is tried again.
 const AGAIN: Duration = Duration::from_secs(1);
-/// How long the card may take for one layer. It does the program first.
-const PATIENCE: Duration = Duration::from_millis(100);
 
 /// Where the pictures of a guest come from.
 pub trait Feed: Send {
@@ -80,16 +78,19 @@ struct Reception {
     held: Arc<Mutex<Held>>,
     stop: Arc<AtomicBool>,
     feed: Box<dyn Feed>,
+    patience: Duration,
     /// Why nothing came the last time, so that the log tells it once.
     trouble: String,
 }
 
 impl Guest {
+    /// The card may take `patience` for one layer. After more than that it rests for a while.
     pub fn start(
         id: SourceId,
         grid: Grid,
         shelf: Shelf,
         feed: Box<dyn Feed>,
+        patience: Duration,
     ) -> std::io::Result<Self> {
         let held = Arc::new(Mutex::new(Held {
             address: String::new(),
@@ -103,6 +104,7 @@ impl Guest {
             held: Arc::clone(&held),
             stop: Arc::clone(&stop),
             feed,
+            patience,
             trouble: String::new(),
         };
         let thread = thread::Builder::new()
@@ -207,7 +209,7 @@ impl Reception {
             _ => {
                 self.feed.leave();
                 *layers = None;
-                layers.insert(inputs.layers(PATIENCE)?)
+                layers.insert(inputs.layers(self.patience)?)
             }
         };
         let Some((layer, stamp)) = self.feed.next(address, layers)? else {

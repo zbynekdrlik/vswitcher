@@ -111,7 +111,7 @@ fn guest(mixing: &Mixing, size: Size) -> (Guest, Script) {
         told: Arc::default(),
     };
     let feed = Box::new(script.clone());
-    let guest = Guest::start("bible".into(), grid(), mixing.shelf(), feed).unwrap();
+    let guest = Guest::start("bible".into(), grid(), mixing.shelf(), feed, LONG).unwrap();
     (guest, script)
 }
 
