@@ -150,3 +150,36 @@ impl Recordings {
         not_recording.chain(little).chain(silent).collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn time_alone_changes_something_only_at_the_end_of_the_patience() {
+        let mut recordings = Recordings::new(30);
+        assert!(!recordings.changes(0, 1000));
+
+        recordings.ask("cam1".into(), true, 10);
+        for (from, to, changes) in [
+            (10, 99, false),
+            (10, 100, true),
+            (99, 100, true),
+            (99, 500, true),
+            (100, 101, false),
+        ] {
+            assert_eq!(recordings.changes(from, to), changes, "from {from} to {to}");
+        }
+
+        let report = Report {
+            recordings: Vec::new(),
+            disk: Disk::default(),
+            sound: Signal::Ok,
+            troubles: Vec::new(),
+        };
+        recordings.ask("cam1".into(), false, 200);
+        recordings.tell(report, 200, |_| true);
+        assert!(!recordings.changes(200, 289));
+        assert!(recordings.changes(200, 290));
+    }
+}
