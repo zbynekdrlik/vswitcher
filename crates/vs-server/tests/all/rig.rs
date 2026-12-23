@@ -635,6 +635,22 @@ async fn wrong_settings_are_refused_with_the_reason() {
     }
     assert_eq!(service.config().await, (config, tag));
 
+    // The engine ends in the middle of the change.
+    let own = vs_sim::start(vs_sim::strih("test-box"), None).await;
+    let own = own.unwrap().link;
+    let (link, mut requests) = Link::new();
+    tokio::spawn(async move {
+        while let Some(request) = requests.recv().await {
+            if let Request::Settings { reply } = request {
+                drop(reply.send(own.settings().await.unwrap()));
+            }
+        }
+    });
+    let service = Service::with(about(), link).await;
+    let (config, tag) = service.config().await;
+    let (code, answer) = service.set_config(&config, &tag).await;
+    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{answer}");
+
     let service = Service::with(about(), Link::new().0).await;
     for path in ["/api/config", "/api/schema", "/api/sources"] {
         let answer = service.http.get(format!("{}{path}", service.url)).send();

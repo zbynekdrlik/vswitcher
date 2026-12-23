@@ -86,16 +86,25 @@ impl Traffic {
 struct Gaps {
     /// The slot of the last picture.
     last: Option<Slot>,
+    /// What the receiver has counted of those that nobody read.
+    unread: u64,
     lost: u64,
 }
 
 impl Gaps {
-    /// A picture of this slot came. So many before it came too, and nobody read them.
+    /// Another receiver counts from the beginning.
+    fn begin(&mut self) {
+        self.unread = 0;
+    }
+
+    /// A picture of this slot came. So many came until now and nobody read them.
     fn came(&mut self, slot: Slot, unread: u64, rate: u64) {
         let last = self.last.replace(slot).unwrap_or(slot);
         let missing = slot.0.saturating_sub(last.0 + 1);
+        let came = unread.saturating_sub(self.unread);
+        self.unread = unread;
         if missing <= OFF * rate {
-            self.lost += missing.saturating_sub(unread);
+            self.lost += missing.saturating_sub(came);
         }
     }
 }
@@ -266,7 +275,7 @@ impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
             None => self.origin.open(&self.name)?,
         };
         self.before = lock(&self.held).traffic;
-        let mut unread = 0;
+        self.gaps.begin();
         while !self.is_stopped() {
             let mut came = None;
             if let Some(arrived) = arrivals.next(PATIENCE)? {
@@ -276,9 +285,7 @@ impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
             }
             let now = arrivals.traffic();
             if let Some(slot) = came {
-                let before = std::mem::replace(&mut unread, now.left_out);
-                let rate = self.grid.rate();
-                self.gaps.came(slot, now.left_out - before, rate);
+                self.gaps.came(slot, now.left_out, self.grid.rate());
             }
             let mut traffic = self.before.and(now);
             // Not every camera over NDI sends as many pictures as the program has.
@@ -346,12 +353,15 @@ mod tests {
         );
         assert_eq!([1_000_001, 1_000_003].map(|slot| lost(slot, 0)), [0, 1]);
         assert_eq!(lost(1_000_006, 1), 2, "one of the two came");
-        assert_eq!(lost(1_000_008, 5), 2);
+        assert_eq!(lost(1_000_008, 6), 2);
         // One slot twice, and a clock that was set back.
-        assert_eq!([1_000_008, 1_000_000].map(|slot| lost(slot, 0)), [2, 2]);
-        assert_eq!(lost(1_000_301, 0), 302, "ten seconds");
-        assert_eq!(lost(1_000_603, 0), 302, "it was off");
-        assert_eq!(lost(9_000_000, 0), 302, "its clock was set");
-        assert_eq!(lost(9_000_002, 0), 303);
+        assert_eq!([1_000_008, 1_000_000].map(|slot| lost(slot, 6)), [2, 2]);
+        assert_eq!(lost(1_000_301, 6), 302, "ten seconds");
+        assert_eq!(lost(1_000_603, 6), 302, "it was off");
+        assert_eq!(lost(9_000_000, 6), 302, "its clock was set");
+        assert_eq!(lost(9_000_002, 6), 303);
+        gaps.begin();
+        gaps.came(Slot(9_000_005), 1, 30);
+        assert_eq!(gaps.lost, 304, "another receiver, and one of the two came");
     }
 }
