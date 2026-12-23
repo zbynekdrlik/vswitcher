@@ -1,0 +1,345 @@
+use std::fs;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use jiff::Timestamp;
+use tempfile::{TempDir, tempdir};
+use vs_api::{Signal, SourceId};
+use vs_grid::Ticks;
+use vs_media::{Colour, Ears, Media, Setup, Tape, place};
+
+use crate::files::{decode, probe, unit};
+use crate::pretend::Pretend;
+use crate::vswitcher::{LIMIT, Vswitcher};
+
+/// The loudest value of a sample.
+const LOUDEST: f32 = 8_388_607.0;
+
+/// A program that records, and what is around it.
+struct Studio {
+    vswitcher: Vswitcher,
+    card: Pretend,
+    folder: TempDir,
+    signal: Arc<Mutex<Signal>>,
+    media: Option<Media>,
+    ends: Arc<AtomicBool>,
+}
+
+struct Hears(Arc<Mutex<Signal>>);
+
+impl Ears for Hears {
+    fn signal(&mut self) -> Signal {
+        *self.0.lock().unwrap()
+    }
+}
+
+/// The sample that is at a place of the tape. It says which one it is.
+fn sample(place: u64) -> i32 {
+    (place % 1_000_000) as i32
+}
+
+impl Studio {
+    fn open() -> Self {
+        // The first one takes a while, and the card is not to be late with it.
+        unit(0);
+        let folder = tempdir().unwrap();
+        let mut studio = Self {
+            vswitcher: Vswitcher::start(),
+            card: Pretend::default(),
+            folder,
+            signal: Arc::new(Mutex::new(Signal::Ok)),
+            media: None,
+            ends: Arc::default(),
+        };
+        studio.start();
+        studio
+    }
+
+    fn start(&mut self) {
+        let tape = Arc::new(Tape::default());
+        thread::spawn({
+            let (tape, ends) = (Arc::clone(&tape), Arc::clone(&self.ends));
+            move || {
+                let now = || place((Ticks::now() * 100) as i64);
+                // It was there for a second already.
+                let mut at = now() - 48_000;
+                while !ends.load(Ordering::Relaxed) {
+                    let to = now();
+                    let value = |at| sample(at) as f32 / LOUDEST;
+                    let sound: Vec<_> = (at..to).map(|at| [value(at), -value(at)]).collect();
+                    tape.write(at, &sound);
+                    at = to;
+                    thread::sleep(Duration::from_millis(2));
+                }
+            }
+        });
+        let setup = Setup {
+            vswitcher: self.vswitcher.address.to_string(),
+            folder: self.folder.path().join("rec"),
+            rate: 30.try_into().unwrap(),
+        };
+        let ears = Hears(Arc::clone(&self.signal));
+        let _ = fs::create_dir(&setup.folder);
+        let media = Media::start(setup, Arc::new(self.card.clone()), tape, ears);
+        self.media = Some(media.unwrap());
+        self.vswitcher
+            .wait("the recorder", |state| state.recorder.disk);
+    }
+
+    fn stop(&mut self) {
+        self.media.take().unwrap().stop();
+    }
+
+    fn files(&self) -> Vec<String> {
+        let files = fs::read_dir(self.folder.path().join("rec")).unwrap();
+        let mut files: Vec<_> = files
+            .map(|file| file.unwrap().file_name().into_string().unwrap())
+            .collect();
+        files.sort();
+        files
+    }
+
+    /// Waits until so many pictures of the source were encoded.
+    fn pictures(&self, source: &str, count: usize) {
+        let end = Instant::now() + LIMIT;
+        let source = SourceId::from(source);
+        while self.encoded(&source).len() < count {
+            assert!(Instant::now() < end, "the pictures do not come");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// The times of the source's pictures, and whether each was new.
+    fn encoded(&self, source: &SourceId) -> Vec<(i64, bool)> {
+        let encoded = self.card.play().encoded;
+        let of = encoded.into_iter().filter(|(of, ..)| of == source);
+        of.map(|(_, at, fresh)| (at, fresh)).collect()
+    }
+
+    /// Checks a complete file: its pictures are these, and each sample is the one of its time.
+    fn check(&self, name: &str, pictures: &[(i64, bool)]) {
+        let path = self.folder.path().join("rec").join(name);
+        let is = probe(&path);
+        let packets = is["packets"].as_array().unwrap();
+        let count = packets.iter().filter(|p| p["stream_index"] == 0).count();
+        assert_eq!(count, pictures.len());
+        let length = 1_000_000_000.0 / 30.0;
+        for (n, (at, _)) in pictures.iter().enumerate() {
+            let meant = pictures[0].0 + (n as f64 * length) as i64;
+            assert!(
+                (at - meant).abs() < 1000,
+                "the picture {n} is of another slot"
+            );
+        }
+
+        let begun: Timestamp = is["format"]["tags"]["creation_time"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(begun.as_microsecond(), pictures[0].0 / 1000);
+        // The state says how much later than it comes the sound belongs to the picture.
+        let delay = self.vswitcher.state().sound.delay_ms;
+        let first = place(pictures[0].0) - delay as u64 * 48;
+        let heard = heard(&path);
+        assert_eq!(heard.len(), count * 1600);
+        for (n, frame) in (0..).zip(heard) {
+            let sample = sample(first + n);
+            assert_eq!(frame, [sample, -sample], "the sample {n}");
+        }
+    }
+}
+
+impl Drop for Studio {
+    fn drop(&mut self) {
+        self.ends.store(true, Ordering::Relaxed);
+    }
+}
+
+fn heard(path: &Path) -> Vec<[i32; 2]> {
+    let bytes = decode(path, "-map 0:a -c:a pcm_s32le -f s32le");
+    // The 24 bits are the upper ones of the 32.
+    let value = |bytes: &[u8; 4]| i32::from_le_bytes(*bytes) >> 8;
+    let values: Vec<_> = bytes.as_chunks().0.iter().map(value).collect();
+    values.as_chunks().0.to_vec()
+}
+
+#[test]
+fn the_program_and_a_camera_are_recorded_with_the_sound() {
+    let mut studio = Studio::open();
+    let state = studio.vswitcher.state();
+    assert_eq!((state.sound.signal, studio.files().len()), (Signal::Ok, 0));
+
+    studio.vswitcher.record("program", true);
+    let program = studio.vswitcher.file();
+    studio.vswitcher.record("cam2", true);
+    let camera = studio.vswitcher.wait("the file of the camera", |state| {
+        state.camera_recordings.get(&"cam2".into())?.file.clone()
+    });
+    assert!(camera.ends_with(" cam2.mkv"), "{camera}");
+    assert_eq!(program.len(), "2026-12-20 10-00-00.mkv".len());
+    assert_eq!(studio.files().len(), 2);
+    let begun = studio.card.play().begun;
+    let quality = |n: usize| (begun[n].0.as_str(), begun[n].1.colour, begun[n].1.mbps);
+    assert_eq!(quality(0), ("program", Colour::Quarter, 20));
+    assert_eq!(quality(1), ("cam2", Colour::Full, 100));
+
+    studio.pictures("cam2", 45);
+    studio.vswitcher.record("program", false);
+    studio.vswitcher.wait("the end", |state| {
+        (!state.recording.active && state.recording.file.is_none()).then_some(())
+    });
+    assert!(
+        studio.vswitcher.state().camera_recordings[&"cam2".into()]
+            .file
+            .is_some()
+    );
+    studio.stop();
+    for (source, name) in [("program", &program), ("cam2", &camera)] {
+        let pictures = studio.encoded(&source.into());
+        assert!(pictures.iter().all(|(_, fresh)| *fresh));
+        studio.check(name, &pictures);
+    }
+}
+
+#[test]
+fn a_recording_goes_on_when_vswitcher_starts_again() {
+    let mut studio = Studio::open();
+    studio.vswitcher.record("program", true);
+    let file = studio.vswitcher.file();
+    studio.vswitcher.restart();
+    // Nobody asked the new one for anything.
+    let (active, same) = studio.vswitcher.wait("the file", |state| {
+        Some((state.recording.active, state.recording.file.clone()?))
+    });
+    assert!(active);
+    assert_eq!(same, file);
+    let before = studio.encoded(&"program".into()).len();
+    studio.pictures("program", before + 10);
+    assert_eq!(studio.files(), std::slice::from_ref(&file));
+    studio.vswitcher.record("program", false);
+    studio.stop();
+    studio.check(&file, &studio.encoded(&"program".into()));
+}
+
+#[test]
+fn a_recorder_that_starts_again_begins_a_new_file() {
+    let mut studio = Studio::open();
+    studio.vswitcher.record("program", true);
+    let first = studio.vswitcher.file();
+    studio.stop();
+    let count = studio.encoded(&"program".into()).len();
+    studio
+        .vswitcher
+        .alert("Program sa nenahráva, nahrávač nebeží");
+    studio.start();
+    let second = studio.vswitcher.file();
+    assert_ne!(first, second);
+    studio.pictures("program", count + 5);
+    studio.stop();
+    let pictures = studio.encoded(&"program".into());
+    let (before, after) = pictures.split_at(count);
+    studio.check(&first, before);
+    studio.check(&second, after);
+}
+
+#[test]
+fn without_a_picture_the_last_one_stays_and_the_operator_knows() {
+    let mut studio = Studio::open();
+    studio.vswitcher.record("program", true);
+    let file = studio.vswitcher.file();
+    studio.card.set(|play| play.is_dark = true);
+    studio
+        .vswitcher
+        .alert("Program sa nenahráva, neprichádza obraz");
+    assert_eq!(studio.vswitcher.file(), file, "it goes on");
+    studio.card.set(|play| play.is_dark = false);
+    studio.vswitcher.wait("the end of the alert", |state| {
+        state.alerts.is_empty().then_some(())
+    });
+    studio.stop();
+    let pictures = studio.encoded(&"program".into());
+    let stayed = pictures.iter().filter(|(_, fresh)| !fresh).count();
+    assert!(stayed >= 30, "only {stayed} pictures were there for longer");
+    assert_eq!(studio.files().len(), 1);
+    studio.check(&file, &pictures);
+}
+
+#[test]
+fn a_source_that_shows_nothing_yet_has_no_file() {
+    let mut studio = Studio::open();
+    studio.card.set(|play| play.is_dark = true);
+    studio.vswitcher.record("cam3", true);
+    studio
+        .vswitcher
+        .alert("Cam 3 sa nenahráva, neprichádza obraz");
+    assert_eq!(studio.files().len(), 0);
+    studio.vswitcher.record("cam3", false);
+    studio.vswitcher.wait("the end of the alert", |state| {
+        state.alerts.is_empty().then_some(())
+    });
+    studio.stop();
+    assert_eq!(studio.files().len(), 0);
+}
+
+#[test]
+fn what_fails_is_tried_again_and_again() {
+    let mut studio = Studio::open();
+    studio.vswitcher.record("program", true);
+    let first = studio.vswitcher.file();
+    let count = studio.encoded(&"program".into()).len();
+    studio
+        .card
+        .set(|play| play.fails = Some("the card is full"));
+    studio
+        .vswitcher
+        .alert("Program sa nenahráva, grafická karta ho nekóduje");
+    studio.card.set(|play| play.fails = None);
+    let second = studio.vswitcher.wait("another file", |state| {
+        state.recording.file.clone().filter(|file| *file != first)
+    });
+    studio.vswitcher.wait("the end of the alert", |state| {
+        state.alerts.is_empty().then_some(())
+    });
+    studio.stop();
+    assert_eq!(studio.files(), [first.clone(), second.clone()]);
+    // What was encoded before is not lost.
+    let pictures = studio.encoded(&"program".into());
+    let next = pictures
+        .windows(2)
+        .position(|two| two[1].0 - two[0].0 > 1_000_000_000);
+    let next = next.expect("a pause") + 1;
+    assert!(next >= count);
+    studio.check(&first, &pictures[..next]);
+    studio.check(&second, &pictures[next..]);
+}
+
+#[test]
+fn a_folder_that_is_away_is_told() {
+    let mut studio = Studio::open();
+    let (here, away) = (
+        studio.folder.path().join("rec"),
+        studio.folder.path().join("away"),
+    );
+    fs::rename(&here, &away).unwrap();
+    studio.vswitcher.record("program", true);
+    studio
+        .vswitcher
+        .alert("Program sa nenahráva, na disk sa nedá zapisovať");
+    let disk = studio.vswitcher.state().recorder.disk.unwrap();
+    assert_eq!((disk.free_gb, disk.minutes_left), (0, 0));
+    fs::rename(&away, &here).unwrap();
+    studio.vswitcher.file();
+    studio.stop();
+    assert_eq!(studio.files().len(), 1);
+}
+
+#[test]
+fn a_sound_that_is_lost_is_told() {
+    let studio = Studio::open();
+    *studio.signal.lock().unwrap() = Signal::Lost;
+    studio.vswitcher.alert("Neprichádza zvuk programu");
+}

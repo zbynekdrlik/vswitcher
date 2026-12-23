@@ -1,0 +1,273 @@
+//! The folder of the recordings: names that nobody has yet, the room, and a thread that writes.
+
+use std::fs::{File, OpenOptions};
+use std::io::{self, ErrorKind, Seek, SeekFrom, Write};
+use std::os::unix::fs::FileExt;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::{Arc, OnceLock};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use jiff::{SignedDuration, ZonedDateTime};
+use rustix::fs::statvfs;
+use tracing::warn;
+use vs_api::{Recorded, SourceId};
+
+/// The recording of the program has a name without a source.
+const PROGRAM: &str = "program";
+/// How many names are tried, each a second later than the one before.
+const NAMES: i64 = 60;
+/// How many pieces of a file can wait for the disk. A piece has about 1 MB, so it is some seconds at the highest
+/// rate.
+const WAITING: usize = 64;
+/// How often what was written is made sure of. A power failure takes no more than that.
+const SURE: Duration = Duration::from_secs(1);
+/// A disk that takes longer for that is worth a line in the log.
+const SLOW: Duration = Duration::from_millis(500);
+
+pub(crate) struct Folder(PathBuf);
+
+impl Folder {
+    pub fn new(path: &Path) -> Self {
+        Self(path.to_owned())
+    }
+
+    /// The bytes that can still be written.
+    pub fn free(&self) -> io::Result<u64> {
+        let disk = statvfs(&self.0)?;
+        Ok(disk.f_bavail * disk.f_frsize)
+    }
+
+    /// Begins a file for the source. When its name is taken, it gets the one of the next second. A file that is
+    /// there is never touched.
+    pub fn begin(&self, source: &SourceId, start: &ZonedDateTime) -> io::Result<(File, Recorded)> {
+        for later in 0..NAMES {
+            let named = start.saturating_add(SignedDuration::from_secs(later));
+            let name = name(source, &named);
+            let mut options = OpenOptions::new();
+            let file = match options
+                .write(true)
+                .create_new(true)
+                .open(self.0.join(&name))
+            {
+                Ok(file) => file,
+                Err(taken) if taken.kind() == ErrorKind::AlreadyExists => continue,
+                Err(why) => return Err(why),
+            };
+            // The name is in the folder also after a power failure.
+            File::open(&self.0)?.sync_all()?;
+            let recorded = Recorded {
+                source: source.clone(),
+                since: start.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string(),
+                file: name,
+            };
+            return Ok((file, recorded));
+        }
+        Err(io::Error::new(
+            ErrorKind::AlreadyExists,
+            "all names are taken",
+        ))
+    }
+}
+
+fn name(source: &SourceId, start: &ZonedDateTime) -> String {
+    let start = start.strftime("%Y-%m-%d %H-%M-%S");
+    match source.as_str() {
+        PROGRAM => format!("{start}.mkv"),
+        camera => format!("{start} {}.mkv", camera.replace('/', "-")),
+    }
+}
+
+struct Piece {
+    at: u64,
+    bytes: Vec<u8>,
+}
+
+/// A file whose bytes a thread of its own writes. So a disk that is busy for a moment stops nobody.
+pub(crate) struct Later {
+    pieces: SyncSender<Piece>,
+    failed: Arc<OnceLock<String>>,
+    at: u64,
+    end: u64,
+}
+
+/// The thread that writes. It ends when the [`Later`] is gone and everything is on the disk.
+pub(crate) struct Writing(JoinHandle<io::Result<()>>);
+
+impl Later {
+    pub fn new(file: File) -> io::Result<(Self, Writing)> {
+        let (pieces, waiting) = sync_channel(WAITING);
+        let failed = Arc::new(OnceLock::new());
+        let thread = thread::Builder::new().name("disk".into()).spawn({
+            let failed = Arc::clone(&failed);
+            move || {
+                let written = write(&file, &waiting);
+                if let Err(why) = &written {
+                    // Before the queue goes, so that whoever finds it gone finds the reason, too.
+                    let _ = failed.set(why.to_string());
+                }
+                written
+            }
+        })?;
+        let later = Self {
+            pieces,
+            failed,
+            at: 0,
+            end: 0,
+        };
+        Ok((later, Writing(thread)))
+    }
+}
+
+impl Writing {
+    pub fn end(self) -> io::Result<()> {
+        let ended = self.0.join();
+        ended.unwrap_or_else(|_| Err(io::Error::other("the thread of the disk is gone")))
+    }
+}
+
+fn write(file: &File, pieces: &Receiver<Piece>) -> io::Result<()> {
+    let mut sure = Instant::now();
+    for Piece { at, bytes } in pieces {
+        file.write_all_at(&bytes, at)?;
+        if sure.elapsed() >= SURE {
+            let start = Instant::now();
+            file.sync_data()?;
+            let took = start.elapsed();
+            if took >= SLOW {
+                warn!("the disk took {} ms", took.as_millis());
+            }
+            sure = Instant::now();
+        }
+    }
+    file.sync_all()
+}
+
+impl Write for Later {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let piece = Piece {
+            at: self.at,
+            bytes: bytes.to_vec(),
+        };
+        if self.pieces.send(piece).is_err() {
+            let why = self.failed.get().map_or("the disk is gone", String::as_str);
+            return Err(io::Error::other(why.to_owned()));
+        }
+        self.at += bytes.len() as u64;
+        self.end = self.end.max(self.at);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Seek for Later {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        let at = match to {
+            SeekFrom::Start(at) => Some(at),
+            SeekFrom::End(by) => self.end.checked_add_signed(by),
+            SeekFrom::Current(by) => self.at.checked_add_signed(by),
+        };
+        self.at = at.ok_or_else(|| io::Error::from(ErrorKind::InvalidInput))?;
+        Ok(self.at)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use tempfile::tempdir;
+
+    use super::*;
+
+    fn at(time: &str) -> ZonedDateTime {
+        time.parse().unwrap()
+    }
+
+    #[test]
+    fn a_name_that_is_taken_becomes_the_one_of_the_next_second() {
+        let dir = tempdir().unwrap();
+        let folder = Folder::new(dir.path());
+        let start = at("2026-12-20T09:59:59+01:00[Europe/Bratislava]");
+        let begin = |source: &str| {
+            let (mut file, recorded) = folder.begin(&source.into(), &start).unwrap();
+            file.write_all(recorded.file.as_bytes()).unwrap();
+            assert_eq!(recorded.source, source.into());
+            assert_eq!(recorded.since, "2026-12-20T09:59:59+01:00");
+            recorded.file
+        };
+        assert_eq!(begin("program"), "2026-12-20 09-59-59.mkv");
+        assert_eq!(begin("program"), "2026-12-20 10-00-00.mkv");
+        assert_eq!(begin("cam2"), "2026-12-20 09-59-59 cam2.mkv");
+        assert_eq!(begin("a/b"), "2026-12-20 09-59-59 a-b.mkv");
+        for name in ["2026-12-20 09-59-59.mkv", "2026-12-20 10-00-00.mkv"] {
+            let content = fs::read_to_string(dir.path().join(name)).unwrap();
+            assert_eq!(content, name, "nothing was written over");
+        }
+    }
+
+    #[test]
+    fn it_does_not_look_for_a_name_for_ever() {
+        let dir = tempdir().unwrap();
+        let folder = Folder::new(dir.path());
+        let start = at("2026-12-20T10:00:00+01:00[Europe/Bratislava]");
+        for _ in 0..NAMES {
+            folder.begin(&"program".into(), &start).unwrap();
+        }
+        let why = folder.begin(&"program".into(), &start).unwrap_err();
+        assert_eq!(why.kind(), ErrorKind::AlreadyExists);
+    }
+
+    #[test]
+    fn a_folder_that_is_not_there_is_not_made() {
+        let dir = tempdir().unwrap();
+        let folder = Folder::new(&dir.path().join("disk"));
+        let start = at("2026-12-20T10:00:00+01:00[Europe/Bratislava]");
+        let why = folder.begin(&"program".into(), &start).unwrap_err();
+        assert_eq!(why.kind(), ErrorKind::NotFound, "the disk may be away");
+        assert_eq!(folder.free().unwrap_err().kind(), ErrorKind::NotFound);
+        assert!(Folder::new(dir.path()).free().unwrap() > 0);
+    }
+
+    #[test]
+    fn what_is_written_later_is_the_same_file() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("file");
+        let (mut later, writing) = Later::new(File::create(&path).unwrap()).unwrap();
+        later.write_all(b"0123456789").unwrap();
+        assert_eq!(later.seek(SeekFrom::Start(2)).unwrap(), 2);
+        later.write_all(b"ab").unwrap();
+        assert_eq!(later.seek(SeekFrom::Current(1)).unwrap(), 5);
+        later.write_all(b"c").unwrap();
+        assert_eq!(later.seek(SeekFrom::End(-1)).unwrap(), 9);
+        later.write_all(b"de").unwrap();
+        assert_eq!(later.stream_position().unwrap(), 11);
+        let before = later.seek(SeekFrom::End(-12)).unwrap_err();
+        assert_eq!(before.kind(), ErrorKind::InvalidInput);
+        later.flush().unwrap();
+        drop(later);
+        writing.end().unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"01ab4c678de");
+    }
+
+    #[test]
+    fn the_one_who_writes_learns_why_it_failed() {
+        // Every write to it says that the disk is full.
+        let full = OpenOptions::new().write(true).open("/dev/full").unwrap();
+        let (mut later, writing) = Later::new(full).unwrap();
+        let end = Instant::now() + Duration::from_secs(20);
+        let why = loop {
+            if let Err(why) = later.write_all(b"x") {
+                break why;
+            }
+            assert!(Instant::now() < end, "it is never told");
+        };
+        assert!(why.to_string().contains("No space left"), "{why}");
+        let why = writing.end().unwrap_err();
+        assert_eq!(why.kind(), ErrorKind::StorageFull);
+    }
+}

@@ -1,0 +1,116 @@
+//! A graphics card that only pretends.
+
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::thread::sleep;
+use std::time::Duration;
+
+use anyhow::bail;
+use vs_api::SourceId;
+use vs_grid::{Grid, Ticks};
+use vs_media::{Card, Encoding, Packet, Packets, Quality, Reel};
+
+use crate::files::{HEIGHT, WIDTH, unit};
+
+/// What the card does.
+#[derive(Clone, Debug, Default)]
+pub struct Play {
+    /// No picture comes.
+    pub is_dark: bool,
+    /// The encoder fails with this.
+    pub fails: Option<&'static str>,
+    /// What was encoded for which time, and whether it was a new picture.
+    pub encoded: Vec<(SourceId, i64, bool)>,
+    /// What was asked for.
+    pub begun: Vec<(SourceId, Quality)>,
+}
+
+#[derive(Clone, Default)]
+pub struct Pretend(pub Arc<Mutex<Play>>);
+
+impl Pretend {
+    pub fn set(&self, change: impl FnOnce(&mut Play)) {
+        change(&mut self.0.lock().unwrap());
+    }
+
+    pub fn play(&self) -> Play {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+impl Card for Pretend {
+    fn reel(&self, source: &SourceId) -> anyhow::Result<Box<dyn Reel>> {
+        let grid = Grid::new(30.try_into()?);
+        Ok(Box::new(PretendReel {
+            card: self.clone(),
+            source: source.clone(),
+            grid,
+            ticks: Ticks::new(grid),
+            to: None,
+            count: 0,
+        }))
+    }
+}
+
+struct PretendReel {
+    card: Pretend,
+    source: SourceId,
+    grid: Grid,
+    ticks: Ticks,
+    to: Option<Sender<Packet>>,
+    count: usize,
+}
+
+impl PretendReel {
+    fn encode(&mut self, grid_ns: i64, fresh: bool) -> anyhow::Result<()> {
+        if let Some(why) = self.card.play().fails {
+            bail!("{why}");
+        }
+        let done = (self.source.clone(), grid_ns, fresh);
+        self.card.set(|play| play.encoded.push(done));
+        let (data, key) = unit(self.count);
+        self.count += 1;
+        let packet = Packet { grid_ns, key, data };
+        let to = self.to.as_ref().expect("the encoder was made");
+        Ok(to.send(packet)?)
+    }
+}
+
+impl Reel for PretendReel {
+    fn next(&mut self, within: Duration) -> anyhow::Result<Option<i64>> {
+        if self.card.play().is_dark {
+            sleep(within);
+            return Ok(None);
+        }
+        let tick = self.ticks.wait();
+        Ok(Some(self.grid.start_ns(tick.slot)))
+    }
+
+    fn begin(&mut self, quality: &Quality) -> anyhow::Result<Encoding> {
+        let begun = (self.source.clone(), *quality);
+        self.card.set(|play| play.begun.push(begun));
+        let (to, from) = channel();
+        self.to = Some(to);
+        Ok(Encoding {
+            width: WIDTH,
+            height: HEIGHT,
+            packets: Box::new(PretendPackets(from)),
+        })
+    }
+
+    fn fresh(&mut self, grid_ns: i64) -> anyhow::Result<()> {
+        self.encode(grid_ns, true)
+    }
+
+    fn again(&mut self, grid_ns: i64) -> anyhow::Result<()> {
+        self.encode(grid_ns, false)
+    }
+}
+
+struct PretendPackets(Receiver<Packet>);
+
+impl Packets for PretendPackets {
+    fn next(&mut self) -> anyhow::Result<Option<Packet>> {
+        Ok(self.0.recv().ok())
+    }
+}

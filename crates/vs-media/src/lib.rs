@@ -1,0 +1,155 @@
+//! Records the program and single cameras: takes their pictures from the engine over the graphics card, encodes
+//! them there and writes them to files with the sound of the program. What is recorded, it learns from API v1 of
+//! vswitcher, and there it says what it does.
+//!
+//! `unsafe` is allowed only in `card`, which talks to Vulkan.
+#![deny(clippy::undocumented_unsafe_blocks)]
+
+#[allow(unsafe_code)]
+mod card;
+mod disk;
+#[cfg(test)]
+#[path = "../tests/all/files.rs"]
+mod files;
+mod film;
+mod h265;
+mod recorder;
+mod recording;
+mod slots;
+mod sound;
+mod tape;
+
+use std::num::NonZeroU32;
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use sd_notify::NotifyState;
+use tracing::info;
+use vs_api::{Command, Signal};
+use vs_client::{News, Remote};
+
+pub use card::GraphicsCard;
+pub use h265::Colour;
+pub use recording::{Card, Encoding, Packet, Packets, Quality, Reel};
+pub use sound::{Dante, Setup as SoundSetup};
+pub use tape::{Frame, SAMPLES, Tape, place};
+
+use disk::Folder;
+use recorder::Recorder;
+use recording::Place;
+
+/// How often vswitcher is told what is recorded.
+const EVERY: Duration = Duration::from_secs(1);
+/// How long the last pictures may take to get to the disk.
+const LAST: Duration = Duration::from_secs(8);
+
+pub struct Setup {
+    /// The address of vswitcher, a host with a port.
+    pub vswitcher: String,
+    /// Where the files go.
+    pub folder: PathBuf,
+    /// Pictures a second, as the engine makes them.
+    pub rate: NonZeroU32,
+}
+
+/// Whom the sound of the program comes from.
+pub trait Ears: Send {
+    /// Whether it comes.
+    fn signal(&mut self) -> Signal;
+}
+
+impl<T: Ears + ?Sized> Ears for Box<T> {
+    fn signal(&mut self) -> Signal {
+        (**self).signal()
+    }
+}
+
+/// No sound at all.
+pub struct Deaf;
+
+impl Ears for Deaf {
+    fn signal(&mut self) -> Signal {
+        Signal::Off
+    }
+}
+
+enum Wake {
+    News(News),
+    /// A recording has something new to say.
+    Changed,
+    Stop,
+}
+
+/// The program at work, on threads of its own.
+pub struct Media {
+    wakes: Sender<Wake>,
+    thread: JoinHandle<()>,
+}
+
+impl Media {
+    /// The `ears` put what they hear on the `tape`.
+    pub fn start(
+        setup: Setup,
+        card: Arc<dyn Card>,
+        tape: Arc<Tape>,
+        ears: impl Ears + 'static,
+    ) -> std::io::Result<Self> {
+        let (wakes, waiting) = channel();
+        let news = wakes.clone();
+        let news = move |news_of| news.send(Wake::News(news_of)).is_ok();
+        let remote = Remote::start("vswitcher-media", setup.vswitcher, news)?;
+        let place = Place {
+            card,
+            folder: Arc::new(Folder::new(&setup.folder)),
+            tape,
+        };
+        let changed = wakes.clone();
+        // Nobody listens any more only when the program ends.
+        let changed = move || drop(changed.send(Wake::Changed));
+        let recorder = Recorder::new(place, setup.rate, changed);
+        let thread = thread::Builder::new()
+            .name("recorder".into())
+            .spawn(move || run(recorder, &remote, ears, &waiting))?;
+        Ok(Self { wakes, thread })
+    }
+
+    /// Ends the recordings, so that their files are complete.
+    pub fn stop(self) {
+        // It is gone only after a panic, which is in the log.
+        let _ = self.wakes.send(Wake::Stop);
+        let _ = self.thread.join();
+    }
+}
+
+fn run(mut recorder: Recorder, remote: &Remote, mut ears: impl Ears, wakes: &Receiver<Wake>) {
+    let _ = sd_notify::notify(&[NotifyState::Ready]);
+    let mut due = Instant::now();
+    loop {
+        match wakes.recv_timeout(due.saturating_duration_since(Instant::now())) {
+            Ok(Wake::News(News::State(state))) => {
+                recorder.follow(&state);
+                continue;
+            }
+            // What is recorded goes on without vswitcher.
+            Ok(Wake::News(_)) => continue,
+            Ok(Wake::Changed) => {}
+            Ok(Wake::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => {
+                recorder.tend();
+                due = Instant::now() + EVERY;
+                let _ = sd_notify::notify(&[NotifyState::Watchdog]);
+            }
+        }
+        remote.send(Command::Recorder(recorder.report(ears.signal())));
+    }
+    info!("the recordings end");
+    recorder.end(LAST);
+}
+
+fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // Whoever holds one only puts whole values there, so a panic has broken nothing.
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}

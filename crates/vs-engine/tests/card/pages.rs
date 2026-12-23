@@ -1,17 +1,12 @@
 //! The way of a web page into the program picture, over a real card, as `vswitcher-pages` gives it to the engine.
-//! The test needs one and fails without it. `CLAUDE.md` says how to run it.
-
-#[allow(dead_code)]
-#[path = "all/common.rs"]
-mod common;
 
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::common::*;
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
-use common::*;
 use vs_api::{CgArgs, CgLayer, Command, Outcome, Signal, SourceAddress, SourceId, Switch};
 use vs_engine::{Engine, Sharing};
 use vs_gpu::{Choice, Size};
