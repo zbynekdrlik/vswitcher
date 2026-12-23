@@ -503,6 +503,28 @@ mod tests {
         assert!(opens_anew(&mut t));
     }
 
+    /// Both can be stored for a long time, and then nobody asks the server again.
+    #[test]
+    fn an_error_and_a_way_elsewhere_are_answers_too() {
+        let mut t = Test::new();
+        let opens_anew = |t: &mut Test| match t.step() {
+            Some(Order::Open { tab, anew, .. }) => (tab.0, anew),
+            other => panic!("{other:?}"),
+        };
+        t.want("http://a/", 0);
+        assert_eq!(opens_anew(&mut t), (1, true));
+        t.page.leaves(Tab(1));
+        t.page.answered(Tab(1), 502, t.now);
+        t.wait(SOON);
+        assert_eq!(opens_anew(&mut t), (2, true));
+        // The server sends the browser to another one, and that one is off.
+        t.page.leaves(Tab(2));
+        t.page.leaves(Tab(2));
+        t.page.failed(Tab(2), "no way there", t.now);
+        t.wait(LATER);
+        assert_eq!(opens_anew(&mut t), (3, true));
+    }
+
     #[test]
     fn a_server_that_does_not_answer_is_given_up() {
         let mut t = Test::new();
