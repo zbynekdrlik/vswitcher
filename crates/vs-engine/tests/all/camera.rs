@@ -127,18 +127,31 @@ fn what_is_lost_or_damaged_on_the_way_is_counted() {
     let port = free_port();
     let camera = Camera::start("cam1", jxs(port), grid(), first_byte).unwrap();
     let way = network(port, |picture, part| match picture {
-        // The first ones cannot be read without it.
-        1 | 2 => part == 0,
+        // The first part says what is in the others, and it is as in the picture before.
+        10 | 11 => part == 0,
         20 | 25 => part == 2,
-        30 => true,
+        // One or two of them only measure the way.
+        30..38 => true,
         _ => false,
     });
-    send_until(&sender(way, 1), |_| camera.traffic().received >= 35);
+    send_until(&sender(way, 1), |_| camera.traffic().received >= 40);
     let traffic = camera.traffic();
-    assert!(traffic.damaged >= Some(2), "{traffic:?}");
+    assert!(traffic.damaged >= Some(4), "{traffic:?}");
     // A busy computer leaves some out.
-    assert!(traffic.lost >= Some(3), "{traffic:?}");
+    assert!(traffic.lost >= Some(6), "{traffic:?}");
     assert_eq!(traffic.left_out, 0, "{traffic:?}");
+}
+
+/// The receiver is made anew when nothing comes for so long.
+#[test]
+fn what_is_lost_in_a_long_gap_is_counted_too() {
+    let port = free_port();
+    let camera = Camera::start("cam1", jxs(port), grid(), first_byte).unwrap();
+    let gap = 10..100;
+    let way = network(port, move |picture, _| gap.contains(&picture));
+    send_until(&sender(way, 1), |_| camera.traffic().received >= 20);
+    let lost = camera.traffic().lost.unwrap();
+    assert!((80..200).contains(&lost), "{lost}");
 }
 
 #[test]

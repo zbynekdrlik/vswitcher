@@ -26,6 +26,9 @@ const PATIENCE: Duration = Duration::from_millis(100);
 /// The shortest time between two attempts to receive.
 const AGAIN: Duration = Duration::from_secs(1);
 
+/// So many seconds without a picture are no loss: the camera was off, or its clock was set.
+const OFF: u64 = 10;
+
 /// How a camera sends its pictures.
 #[derive(Clone, Debug)]
 pub enum Origin {
@@ -74,6 +77,25 @@ impl Traffic {
             damaged: sum(self.damaged, next.damaged),
             lost: sum(self.lost, next.lost),
             left_out: self.left_out + next.left_out,
+        }
+    }
+}
+
+/// Counts the pictures that should have been between those that came, whatever happens to the receiver.
+#[derive(Debug, Default)]
+struct Gaps {
+    /// The slot of the last picture.
+    last: Option<Slot>,
+    lost: u64,
+}
+
+impl Gaps {
+    /// A picture of this slot came. So many before it came too, and nobody read them.
+    fn came(&mut self, slot: Slot, unread: u64, rate: u64) {
+        let last = self.last.replace(slot).unwrap_or(slot);
+        let missing = slot.0.saturating_sub(last.0 + 1);
+        if missing <= OFF * rate {
+            self.lost += missing.saturating_sub(unread);
         }
     }
 }
@@ -142,6 +164,7 @@ impl<P: Clone + Send + 'static> Camera<P> {
             trouble: String::new(),
             refused: None,
             before: Traffic::default(),
+            gaps: Gaps::default(),
         };
         let thread = thread::Builder::new()
             .name(name.to_owned())
@@ -206,6 +229,7 @@ struct Reception<P, K> {
     refused: Option<Refused>,
     /// What the receivers before this one counted, and the pictures that were refused.
     before: Traffic,
+    gaps: Gaps,
 }
 
 impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
@@ -242,12 +266,27 @@ impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
             None => self.origin.open(&self.name)?,
         };
         self.before = lock(&self.held).traffic;
+        let mut unread = 0;
         while !self.is_stopped() {
+            let mut came = None;
             if let Some(arrived) = arrivals.next(PATIENCE)? {
                 self.tell(String::new());
                 self.put(&arrived);
+                came = Some(self.grid.slot_of_stamp(arrived.stamp));
             }
-            lock(&self.held).traffic = self.before.and(arrivals.traffic());
+            let now = arrivals.traffic();
+            if let Some(slot) = came {
+                let before = std::mem::replace(&mut unread, now.left_out);
+                let rate = self.grid.rate();
+                self.gaps.came(slot, now.left_out - before, rate);
+            }
+            let mut traffic = self.before.and(now);
+            // Not every camera over NDI sends as many pictures as the program has.
+            traffic.lost = match self.origin {
+                Origin::JpegXs(_) => Some(self.gaps.lost),
+                Origin::Ndi(_) => None,
+            };
+            lock(&self.held).traffic = traffic;
         }
         Ok(())
     }
@@ -286,5 +325,33 @@ impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
             }
             self.refused = refused;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pictures_between_those_that_came_are_lost() {
+        let mut gaps = Gaps::default();
+        let mut lost = |slot, unread| {
+            gaps.came(Slot(slot), unread, 30);
+            gaps.lost
+        };
+        assert_eq!(
+            lost(1_000_000, 0),
+            0,
+            "nobody knows when it was switched on"
+        );
+        assert_eq!([1_000_001, 1_000_003].map(|slot| lost(slot, 0)), [0, 1]);
+        assert_eq!(lost(1_000_006, 1), 2, "one of the two came");
+        assert_eq!(lost(1_000_008, 5), 2);
+        // One slot twice, and a clock that was set back.
+        assert_eq!([1_000_008, 1_000_000].map(|slot| lost(slot, 0)), [2, 2]);
+        assert_eq!(lost(1_000_301, 0), 302, "ten seconds");
+        assert_eq!(lost(1_000_603, 0), 302, "it was off");
+        assert_eq!(lost(9_000_000, 0), 302, "its clock was set");
+        assert_eq!(lost(9_000_002, 0), 303);
     }
 }

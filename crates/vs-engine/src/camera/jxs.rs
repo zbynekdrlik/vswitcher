@@ -68,11 +68,11 @@ impl Arrivals for Jxs {
 
     fn traffic(&mut self) -> Traffic {
         let totals = self.receiver.totals();
-        let missing = self.receiver.take_hold_stats().frames_skipped;
         Traffic {
             received: totals.frames,
             damaged: Some(totals.concealed_frames),
-            lost: Some(missing + totals.undecodable_frames),
+            // It knows nothing of the time before it was opened, so they are counted by their times.
+            lost: None,
             left_out: totals.dropped_unread,
         }
     }
