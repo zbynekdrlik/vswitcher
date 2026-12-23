@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Its GTK 3 holds other crates at old versions. It has a lock file of its own and shares no code with the others.
+exclude = ["crates/vs-tray"]
 
 [workspace.package]
 version = "0.10.0"

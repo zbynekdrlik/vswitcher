@@ -25,6 +25,7 @@ A Rust workspace, version in the root `Cargo.toml` (`dev` must be above `main`).
 | `vs-feed` | Follows one of those pictures: connects again and again, says when it is too old to be shown. For `vs-view`, `vs-out`, the pages in the engine and NDI |
 | `vs-view` | `vswitcher-view`: the operator's window with the multiview and the control bar. A client of API v1 like any other (`winit`, `wgpu`); the picture comes over the card (`feed.rs`) |
 | `vs-out` | `vswitcher-output HDMI-1`: takes a connector away from X and shows the picture for it there, straight through Vulkan. One process for each connector, made anew after any trouble: a connector that was given back can be taken only by a new instance |
+| `vs-tray` | `vswitcher-tray`: the icon in the bar of the strih, which says how vswitcher is and opens its page. A workspace of its own, because GTK 3 holds other crates at old versions: its checks run in its folder. The test clicks in the real menu over a D-Bus of its own |
 | `vs-sim` | `vswitcher-sim`: the server and the logic with pretended cameras |
 
 - The approved design is one text: https://github.com/zbynekdrlik/vswitcher/issues/1#issuecomment-7948240179. The API's ideas: `docs/API.md`.
