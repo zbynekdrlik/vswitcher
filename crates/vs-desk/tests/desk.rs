@@ -7,7 +7,7 @@ use tokio::sync::oneshot::{self, Receiver, error::TryRecvError};
 use vs_api::*;
 use vs_core::Effect;
 use vs_desk::{Desk, strih};
-use vs_link::{Request, Watch};
+use vs_link::{Reply, Request, Watch};
 
 fn desk(store: Option<PathBuf>) -> Desk {
     Desk::open(strih("test", "0.0.0"), store).unwrap()
@@ -30,13 +30,13 @@ fn settings(desk: &mut Desk) -> Settings {
     answer.blocking_recv().unwrap()
 }
 
-fn set_settings(desk: &mut Desk, settings: Settings) -> Receiver<Outcome> {
+fn set_settings(desk: &mut Desk, settings: Settings) -> Receiver<Reply> {
     let (request, answer) = command(Command::Settings(Box::new(settings)));
     desk.serve(request, 0, nothing);
     answer
 }
 
-fn command(command: Command) -> (Request, Receiver<Outcome>) {
+fn command(command: Command) -> (Request, Receiver<Reply>) {
     let (reply, answer) = oneshot::channel();
     (Request::Command { command, reply }, answer)
 }
@@ -48,8 +48,14 @@ fn cut() -> Command {
     })
 }
 
-fn done(answer: Receiver<Outcome>) -> Done {
-    match answer.blocking_recv().unwrap() {
+/// The last word, also from the disk.
+fn outcome(answer: Receiver<Reply>) -> Outcome {
+    let Reply { outcome, stored } = answer.blocking_recv().unwrap();
+    stored.map_or(outcome, |stored| stored.blocking_recv().unwrap())
+}
+
+fn done(answer: Receiver<Reply>) -> Done {
+    match outcome(answer) {
         Outcome::Done(done) => done,
         Outcome::Failed(failed) => panic!("{failed:?}"),
     }
@@ -120,7 +126,7 @@ fn what_the_logic_cannot_do_is_told() {
     });
     let (request, answer) = command(nowhere);
     desk.serve(request, 1, nothing);
-    let outcome = answer.blocking_recv().unwrap();
+    let outcome = outcome(answer);
     assert!(matches!(outcome, Outcome::Failed(_)), "{outcome:?}");
 }
 
@@ -199,7 +205,10 @@ fn a_disk_that_hangs_does_not_hold_a_cut() {
 
     let mut desk = desk(Some(folder.store()));
     let same = settings(&mut desk);
-    let mut stored = set_settings(&mut desk, same);
+    let reply = set_settings(&mut desk, same).blocking_recv().unwrap();
+    // They hold already.
+    assert!(matches!(reply.outcome, Outcome::Done(_)));
+    let mut stored = reply.stored.unwrap();
     let (request, answer) = command(cut());
     desk.serve(request, 1, nothing);
     done(answer);
@@ -229,7 +238,7 @@ fn the_end_of_a_fade_is_told_also_when_a_command_fails_just_then() {
         source: "cam99".into(),
     }));
     desk.serve(request, 130, nothing);
-    let refused = answer.blocking_recv().unwrap();
+    let refused = outcome(answer);
     assert!(matches!(refused, Outcome::Failed(_)), "{refused:?}");
     desk.step(130);
     let end = watch.changes.try_recv().expect("nobody hears of the end");

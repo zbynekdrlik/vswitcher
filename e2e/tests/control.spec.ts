@@ -208,6 +208,29 @@ test('nothing moves under the finger when something comes or goes', async ({ pag
   expect(await cut.boundingBox()).toEqual(before);
 });
 
+test('the cameras of Moderatori stay under the finger when an alert comes', async ({ page, vswitcher }) => {
+  await page.getByRole('button', { name: /^Kamera Moderatori/ }).click();
+  const camera = page.getByRole('group').getByRole('button', { name: 'Cam 5' });
+  const before = await camera.boundingBox();
+  await vswitcher.signal('cam3', 'lost');
+  await expect(page.getByRole('alert')).toContainText('Cam 3 nemá obraz');
+  expect(await camera.boundingBox()).toEqual(before);
+});
+
+test('that the connection is lost is said as clearly as any other alert', async ({ page, network }) => {
+  await page.goto(network.address);
+  await expect(page.getByRole('button', { name: 'Strih' })).toBeVisible();
+  network.hold();
+  const alert = page.getByRole('alert').getByText('Bez spojenia');
+  await expect(alert).toBeVisible();
+  const opacity = await alert.evaluate((alert) => {
+    let seen = 1;
+    for (let it: Element | null = alert; it; it = it.parentElement) seen *= Number(getComputedStyle(it).opacity);
+    return seen;
+  });
+  expect(opacity).toBe(1);
+});
+
 test('quick taps, however many, end no recording', async ({ page, vswitcher }) => {
   await vswitcher.command('recording', { active: true });
   await expect(page.getByRole('button', { name: /^Program sa nahráva/ })).toContainText(/00:00:0[1-9]/);

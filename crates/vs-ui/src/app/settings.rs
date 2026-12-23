@@ -77,7 +77,8 @@ fn Fields(
                 spawn_local(async move {
                     if remote.ask(Command::Settings(Box::new(new))).await {
                         remote.tell("Uložené");
-                        load.run(());
+                        // The screen may be gone by now.
+                        let _ = load.try_run(());
                     } else {
                         is_saving.try_set(false);
                     }

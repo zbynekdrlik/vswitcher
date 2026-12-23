@@ -26,7 +26,9 @@ impl Saves {
         Ok(Self(saves))
     }
 
-    pub(crate) fn save(&self, stored: Stored, done: Done, reply: oneshot::Sender<Outcome>) {
+    /// Gives where it says that they are there.
+    pub(crate) fn save(&self, stored: Stored, done: Done) -> oneshot::Receiver<Outcome> {
+        let (reply, answer) = oneshot::channel();
         // The thread ends only with this value. If it panicked, the reply is dropped with the job, and
         // the one who waits hears that there is no answer.
         let _ = self.0.send(Save {
@@ -34,6 +36,7 @@ impl Saves {
             done,
             reply,
         });
+        answer
     }
 }
 

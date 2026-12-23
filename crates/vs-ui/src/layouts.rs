@@ -1,5 +1,7 @@
 //! The layouts of the views: what each field shows.
 
+use std::collections::BTreeMap;
+
 use vs_api::*;
 
 /// The field that is picked. It stays the same one when its area is divided again.
@@ -25,6 +27,31 @@ impl Picked {
         let area = layout.areas.get(self.area)?;
         let is_there = self.col < area.cols && self.row < area.rows;
         is_there.then_some((area, (self.row * area.cols + self.col) as usize))
+    }
+}
+
+/// Does to the layouts what vswitcher is asked for. The next press is made to that, because that is what the operator
+/// sees.
+pub fn change(views: &mut BTreeMap<ViewId, Layout>, command: &Command) {
+    let mut change = |view: ViewId, act: &dyn Fn(&mut Layout) -> Option<()>| {
+        views.get_mut(&view).and_then(act);
+    };
+    match command {
+        Command::Divide(it) => change(it.view, &|layout| {
+            layout.areas.get_mut(it.area)?.divide(it.cols, it.rows);
+            Some(())
+        }),
+        Command::Field(it) => change(it.view, &|layout| {
+            layout.field_mut(it.area, it.field)?.source = it.source.clone();
+            Some(())
+        }),
+        Command::FalseColor(it) => change(it.view, &|layout| {
+            if let FalseColorWish::Set(one) = it.false_color {
+                layout.field_mut(it.area, it.field)?.false_color = one;
+            }
+            Some(())
+        }),
+        _ => {}
     }
 }
 

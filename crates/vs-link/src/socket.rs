@@ -1,6 +1,7 @@
 //! A link between two processes. Every question has a connection of its own: one line of JSON goes there, and
-//! the answer is one line. Only the answer to [`Ask::Watch`] goes on, with a line for every change. So nothing
-//! has to be numbered or kept in step, and whoever does not want the answer any more hangs up.
+//! the answer is one line. A change that is stored has a second one, when the disk has it, and the answer to
+//! [`Ask::Watch`] goes on with a line for every change. So nothing has to be numbered or kept in step, and whoever
+//! does not want the answer any more hangs up.
 
 use std::fs::{self, Permissions};
 use std::io::{self, ErrorKind};
@@ -21,7 +22,7 @@ use tokio::time::sleep;
 use tracing::{debug, info, warn};
 use vs_api::{Command, ErrorCode, Failed, Layout, Outcome, ViewId};
 
-use crate::{Link, Request, Watch};
+use crate::{Link, Reply, Request, Watch};
 
 /// The first line of a connection.
 #[derive(Debug, Serialize, Deserialize)]
@@ -32,6 +33,16 @@ enum Ask {
     Settings,
     Cameras,
     Watch,
+}
+
+/// The answer to a change.
+#[derive(Debug, Serialize, Deserialize)]
+struct Said {
+    #[serde(flatten)]
+    outcome: Outcome,
+    /// The next line says what came of storing it.
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    is_storing: bool,
 }
 
 /// The longest question, in bytes. It is more than the server takes from a client.
@@ -98,8 +109,10 @@ async fn answer(connection: UnixStream, link: Link) -> io::Result<()> {
 
 async fn reply(line: &str, link: Link, to: &mut OwnedWriteHalf) -> io::Result<()> {
     let outcome = match serde_json::from_str(line) {
-        Ok(Ask::Command(command)) => link.command(command).await,
-        Ok(Ask::SetView { view, layout }) => link.set_view(view, layout).await,
+        Ok(Ask::Command(command)) => return changed(to, link.begin(command).await).await,
+        Ok(Ask::SetView { view, layout }) => {
+            return changed(to, link.set_view(view, layout).await).await;
+        }
         Ok(Ask::Settings) => match link.settings().await {
             Ok(settings) => return say(to, &settings).await,
             Err(failed) => Outcome::Failed(failed),
@@ -120,6 +133,20 @@ async fn reply(line: &str, link: Link, to: &mut OwnedWriteHalf) -> io::Result<()
         }
     };
     say(to, &outcome).await
+}
+
+async fn changed(to: &mut OwnedWriteHalf, reply: Reply) -> io::Result<()> {
+    let is_storing = reply.stored.is_some();
+    let outcome = reply.outcome.clone();
+    let said = Said {
+        outcome,
+        is_storing,
+    };
+    say(to, &said).await?;
+    if is_storing {
+        say(to, &reply.last().await).await?;
+    }
+    Ok(())
 }
 
 /// The state and then every change, until one is lost: then the other side has to ask anew.
@@ -148,13 +175,13 @@ pub(crate) async fn carry(path: PathBuf, mut requests: mpsc::Receiver<Request>) 
         tokio::spawn(async move {
             match request {
                 Request::Command { command, reply } => {
-                    way.ask(&Ask::Command(command), reply).await;
+                    way.change(&Ask::Command(command), reply).await;
                 }
                 Request::SetView {
                     view,
                     layout,
                     reply,
-                } => way.ask(&Ask::SetView { view, layout }, reply).await,
+                } => way.change(&Ask::SetView { view, layout }, reply).await,
                 Request::Settings { reply } => way.ask(&Ask::Settings, reply).await,
                 Request::Cameras { reply } => way.ask(&Ask::Cameras, reply).await,
                 Request::Watch { reply } => way.watch(reply).await,
@@ -179,6 +206,30 @@ impl Way {
         };
         if let Some((answer, _)) = answered {
             let _ = reply.send(answer);
+        }
+    }
+
+    async fn change(&self, ask: &Ask, mut reply: oneshot::Sender<Reply>) {
+        let answered = tokio::select! {
+            () = reply.closed() => return,
+            answered = self.first(ask) => answered,
+        };
+        let Some((said, mut answers)) = answered else {
+            return;
+        };
+        let Said {
+            outcome,
+            is_storing,
+        } = said;
+        let (mut told, stored) = oneshot::channel();
+        let stored = is_storing.then_some(stored);
+        let _ = reply.send(Reply { outcome, stored });
+        // Without a last line it is dropped, and who waits hears that the disk does not answer.
+        tokio::select! {
+            () = told.closed() => {}
+            last = read(&mut answers.lines) => if let Ok(last) = last {
+                let _ = told.send(last);
+            },
         }
     }
 

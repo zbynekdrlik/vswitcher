@@ -114,8 +114,8 @@ The exact description is made from the code and served by vswitcher itself: a pa
 | `POST /grading` | `{"source":"cam3"}` or `{"source":"program"}` | the picture for shading |
 | `POST /crew` | `{"cam4":true}` | camera 4 over Ableset in the cameramen's picture |
 | `POST /views/shading/false-color` | `{"area":1,"field":0,"falseColor":"arri"}` or `{"area":1,"field":0,"falseColor":"next"}` | false colour of one field of a view; `area` and `field` count from 0, as in the layout, and `next` is the type after the present one, with `off` among them |
-| `POST /views/shading/field` | `{"area":2,"field":1,"source":"cam6"}` or `{"area":2,"field":1}` | what one field of a view shows; without `source` it is empty |
-| `POST /views/shading/divide` | `{"area":2,"cols":3,"rows":2}` | divides an area of a view into 1 to 8 columns and rows; a field stays in its column and row as long as there is one |
+| `POST /views/shading/field` | `{"area":2,"field":1,"source":"cam6"}` or `{"area":2,"field":1,"source":null}` | what one field of a view shows, `null` for nothing; its false colour stays |
+| `POST /views/shading/divide` | `{"area":2,"cols":3,"rows":2}` | divides an area of a view into 1 to 8 columns and rows; a field stays in its column and row as long as there is one, so its number can be another one afterwards |
 | `POST /recording` | `{"active":true}` | starts or stops the recording of the program |
 | `POST /recording/cam2` | `{"active":true}` | starts or stops the recording of a camera alone |
 | `POST /outputs/HDMI-1` | `{"show":"multiview"}` or `{"show":"program"}` | what an output to a screen shows |
@@ -186,8 +186,9 @@ server: { "type": "alive", "rev": 1844 }
 - `change` carries every changed top-level part whole; the client replaces that part. `rev` grows by one with each change. After a gap the client asks for `state` again; a client that is too slow gets it without asking.
 - The change a command made comes before its `result`.
 - `alive` comes every second. Nothing for 3 seconds means the connection is dead: connect again and take the new whole state.
-- After `unavailable`, vswitcher does not answer and the server ends the connection: the commands behind that one would only wait. Connect again.
 - The server sends a WebSocket ping with it, which the libraries answer by themselves. A client that has not been heard for 3 seconds is disconnected: what it sent into a network that stands still must not be done later, when nobody expects it any more.
+- What is stored has its `result` when it is on the disk. A slow disk holds nothing else: the change itself comes at once, and the results of later commands can come first.
+- After `unavailable`, vswitcher does not answer and the server ends the connection: the commands behind that one would only wait. Connect again.
 - The command `recorder` is only for the part of vswitcher that writes the recordings and sends over NDI: it says every second what it does.
 - All clients see the same changes, whoever caused them: the Stream Deck, the mouse on the multiview, the phone.
 

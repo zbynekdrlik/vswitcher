@@ -39,7 +39,7 @@ fn one_field_shows_something_else_and_it_is_stored() {
         false_color: FalseColor::Arri,
     };
     assert_eq!(m.state().views, expected, "nothing else changed");
-    let empty = json!({ "view": "shading", "area": 2, "field": 1 });
+    let empty = json!({ "view": "shading", "area": 2, "field": 1, "source": null });
     send(&mut m, 3, "field", empty);
     assert_eq!(names(&m), ["cam1", "-", "cam3", "program"]);
 }

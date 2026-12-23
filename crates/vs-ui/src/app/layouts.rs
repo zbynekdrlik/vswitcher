@@ -34,8 +34,9 @@ pub fn Layouts() -> impl IntoView {
         }
     });
     let layout = Memo::new(move |_| {
-        let state = remote.state.read();
-        state.as_deref()?.views.get(&view.get()).cloned()
+        let (made, state) = (remote.views.now.read(), remote.state.read());
+        let views = made.as_ref().or(state.as_deref().map(|state| &state.views));
+        views?.get(&view.get()).cloned()
     });
     let field = Memo::new(move |_| {
         let picked = picked.get()?;
@@ -130,7 +131,7 @@ fn Edit(field: Memo<Option<Now>>) -> impl IntoView {
     };
     let send = move |command: &dyn Fn(Now) -> Command| {
         if let Some(now) = field.get_untracked() {
-            remote.send(command(now));
+            remote.change(command(now));
         }
     };
     let choose = move |source: Option<SourceId>| {

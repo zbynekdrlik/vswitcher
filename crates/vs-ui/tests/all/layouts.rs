@@ -52,3 +52,57 @@ fn an_area_is_drawn_where_it_is_in_the_picture() {
         [0.0, 50.0, 100.0, 50.0]
     );
 }
+
+#[test]
+fn the_operator_sees_what_was_asked_for() {
+    let mut views = state().views;
+    let mut expected = views.clone();
+    let mut ask = |command: Command| change(&mut views, &command);
+    let divide = |view, area, cols| {
+        Command::Divide(DivideArgs {
+            view,
+            area,
+            cols,
+            rows: 2,
+        })
+    };
+    let show = |view, field, source: Option<&str>| {
+        Command::Field(FieldArgs {
+            view,
+            area: 2,
+            field,
+            source: source.map(SourceId::from),
+        })
+    };
+    let color = |field, false_color| {
+        Command::FalseColor(FalseColorArgs {
+            view: ViewId::Shading,
+            area: 2,
+            field,
+            false_color,
+        })
+    };
+    let arri = FalseColorWish::Set(FalseColor::Arri);
+    ask(divide(ViewId::Shading, 2, 3));
+    // After the division it is the one that was the third.
+    ask(show(ViewId::Shading, 3, Some("cam6")));
+    ask(color(3, arri));
+    ask(show(ViewId::Shading, 0, None));
+    ask(divide(ViewId::Crew, 0, 5));
+    // Those that are not there, one that only vswitcher can count, and one of something else.
+    ask(divide(ViewId::Shading, 99, 1));
+    ask(show(ViewId::Shading, 99, Some("cam7")));
+    ask(color(99, arri));
+    ask(color(1, FalseColorWish::NEXT));
+    ask(Command::Preview(PreviewArgs {
+        source: "cam7".into(),
+    }));
+    let shading = &mut expected.get_mut(&ViewId::Shading).unwrap().areas[2];
+    shading.divide(3, 2);
+    shading.fields[0].source = None;
+    shading.fields[3].source = Some("cam6".into());
+    shading.fields[3].false_color = FalseColor::Arri;
+    let crew = expected.get_mut(&ViewId::Crew).unwrap();
+    crew.areas[0].divide(5, 2);
+    assert_eq!(views, expected);
+}

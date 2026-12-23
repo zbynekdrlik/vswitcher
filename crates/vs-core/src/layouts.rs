@@ -113,8 +113,7 @@ pub(crate) fn field(
     area: usize,
     field: usize,
 ) -> Result<&mut Field, CommandError> {
-    let area = layout.areas.get_mut(area);
-    let field = area.and_then(|area| area.fields.get_mut(field));
+    let field = layout.field_mut(area, field);
     field.ok_or(CommandError::NotFound("field in this view"))
 }
 
@@ -127,7 +126,6 @@ fn check_split(area: usize, cols: u32, rows: u32) -> Result<(), LayoutError> {
     Err(LayoutError::Wrong(text))
 }
 
-/// Divides an area again. A field stays in its column and its row as long as there is one.
 pub(crate) fn divide(
     number: usize,
     area: &mut Area,
@@ -135,13 +133,7 @@ pub(crate) fn divide(
     rows: u32,
 ) -> Result<(), LayoutError> {
     check_split(number, cols, rows)?;
-    let field = |(row, col): (u32, u32)| {
-        let old = area.fields.get((row * area.cols + col) as usize);
-        old.filter(|_| col < area.cols).cloned().unwrap_or_default()
-    };
-    let places = (0..rows).flat_map(|row| (0..cols).map(move |col| (row, col)));
-    area.fields = places.map(field).collect();
-    (area.cols, area.rows) = (cols, rows);
+    area.divide(cols, rows);
     Ok(())
 }
 

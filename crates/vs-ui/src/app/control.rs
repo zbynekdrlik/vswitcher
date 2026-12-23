@@ -34,8 +34,6 @@ pub fn Control() -> impl IntoView {
             <button class="big" on:click=move |_| take(TransitionKind::Fade)>"Prelínačka"</button>
             <Cg/>
         </section>
-        // Under what cuts, so that nothing moves under the finger when one comes or goes.
-        <News/>
         <section class="more">
             <Choose
                 label="Kamera Moderatori"
@@ -44,6 +42,10 @@ pub fn Control() -> impl IntoView {
                     remote.send(Command::Moderatori(ModeratoriArgs { camera: choice.id }))
                 }
             />
+        </section>
+        // Under what changes the program, so that nothing of that moves under the finger when one comes or goes.
+        <News/>
+        <section class="more">
             <Choose
                 label="Obraz pre shading"
                 choices=remote.show(control::grading)
@@ -337,7 +339,7 @@ fn Arrange() -> impl IntoView {
     let remote = expect_context::<Remote>();
     let shown = Memo::new(move |_| {
         let usual = || Some(control::shown(remote.state.read().as_deref()?));
-        remote.buttons.get().or_else(usual).unwrap_or_default()
+        remote.buttons.now.get().or_else(usual).unwrap_or_default()
     });
     let names = move |of: fn(&State, &[SourceId]) -> Names| {
         let state = remote.state.read();
