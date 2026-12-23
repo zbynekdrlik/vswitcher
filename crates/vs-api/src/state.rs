@@ -364,11 +364,21 @@ pub struct Reception {
     /// part of it.
     pub address: String,
     pub signal: Signal,
-    /// Since the start of vswitcher, as the numbers below: the slots of the program with a new picture.
+    /// Since the start of vswitcher, as the numbers below: the pictures that came and were read.
+    pub received: u64,
+    /// Those of them that came with a part missing. Not here for NDI, which does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub damaged: Option<u64>,
+    /// The pictures that never came or could not be read. The camera may have left some of them out itself. Not here
+    /// for NDI either.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost: Option<u64>,
+    /// The slots of the program with a new picture.
     pub shown: u64,
     /// The slots without one, so that the last picture stayed.
     pub repeated: u64,
-    /// The pictures that were never shown: they came too late, or another one took their place.
+    /// The pictures that came and were never shown: too late, or another one took their place, or vswitcher did not
+    /// manage to read them.
     pub dropped: u64,
     /// The pictures whose time was far from the clock of the box.
     pub off_clock: u64,

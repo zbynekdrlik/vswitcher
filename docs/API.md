@@ -91,14 +91,15 @@ The exact description is made from the code and served by vswitcher itself: a pa
 ```json cameras
 [
   { "camera": "cam1", "way": "jpeg-xs", "address": "0.0.0.0:7001", "signal": "ok",
-    "shown": 107892, "repeated": 3, "dropped": 1, "offClock": 0 },
+    "received": 107893, "damaged": 0, "lost": 2, "shown": 107892, "repeated": 3, "dropped": 1, "offClock": 0 },
   { "camera": "cam6", "way": "ndi", "address": "CAM6", "signal": "off",
-    "shown": 0, "repeated": 0, "dropped": 0, "offClock": 0 }
+    "received": 0, "shown": 0, "repeated": 0, "dropped": 0, "offClock": 0 }
 ]
 ```
 
 - `way` and `address` say where vswitcher takes the camera from: the port where it waits for JPEG XS, or the name of the NDI source or a part of it.
-- `shown` counts the slots of the program with a new picture since the start of vswitcher, and `repeated` those without one, in which the last picture stayed. `dropped` are pictures that were never shown, because they came too late or another one took their place; `offClock` are those whose time was far from the clock of the strih.
+- All numbers count from the start of vswitcher. `received` are the pictures that came and were read, `damaged` those of them with a part missing, and `lost` those that never came or could not be read. The camera may have left some of these out itself. NDI does not say what was damaged or lost, so both are left out there.
+- `shown` counts the slots of the program with a new picture, and `repeated` those without one, in which the last picture stayed. `dropped` are pictures that came and were never shown, because they came too late, another one took their place, or vswitcher did not manage to read them; `offClock` are those whose time was far from the clock of the strih.
 
 ## Commands
 
@@ -204,7 +205,7 @@ These addresses follow the contract of the services on the rig, version 2 (`docs
   "links": [
     { "id": "camera/cam1", "to": "cam1", "kind": "jpeg-xs", "direction": "up", "health": "warn",
       "problems": ["nemá obraz"],
-      "detail": "0.0.0.0:7001: 107892 nových snímok, 3 zopakovaných, 1 zahodených" }
+      "detail": "0.0.0.0:7001: snímky: prijaté 107892, poškodené 0, stratené 2, nezobrazené 1, zopakované 3" }
   ],
   "name": "vswitcher", "box": "strih-snv", "uptimeS": 3600
 }

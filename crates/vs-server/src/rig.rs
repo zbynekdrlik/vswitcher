@@ -80,13 +80,15 @@ struct Link {
 
 impl Link {
     fn of(camera: &Reception) -> Self {
-        let Reception {
-            address,
-            shown,
-            repeated,
-            dropped,
-            ..
-        } = camera;
+        let mut detail = format!("{}: snímky: prijaté {}", camera.address, camera.received);
+        for (what, count) in [
+            ("poškodené", camera.damaged),
+            ("stratené", camera.lost),
+            ("nezobrazené", Some(camera.dropped)),
+            ("zopakované", Some(camera.repeated)),
+        ] {
+            detail.extend(count.map(|count| format!(", {what} {count}")));
+        }
         let is_well = camera.signal == Signal::Ok;
         Self {
             id: format!("camera/{}", camera.camera),
@@ -98,9 +100,7 @@ impl Link {
                 true => Vec::new(),
                 false => vec![vs_words::signal(camera.signal).into()],
             },
-            detail: format!(
-                "{address}: {shown} nových snímok, {repeated} zopakovaných, {dropped} zahodených"
-            ),
+            detail,
         }
     }
 }

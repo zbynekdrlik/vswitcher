@@ -114,7 +114,7 @@ async fn the_status_says_who_it_is_and_what_it_is_connected_to() {
     assert_eq!(links.len(), 7);
     let cam2 = json!({
         "id": "camera/cam2", "to": "cam2", "kind": "jpeg-xs", "direction": "up", "health": "ok", "problems": [],
-        "detail": "0.0.0.0:7002: 0 nových snímok, 0 zopakovaných, 0 zahodených",
+        "detail": "0.0.0.0:7002: snímky: prijaté 0, poškodené 0, stratené 0, nezobrazené 0, zopakované 0",
     });
     assert_eq!(links[1], cam2);
 
@@ -273,6 +273,8 @@ async fn it_is_turned_off_and_on() {
         (&status["state"], &status["switchable"]),
         (&json!("on"), &json!(true))
     );
+    // Systemd knows it.
+    assert_eq!(status["problems"], json!([]));
 
     let (code, status) = service.put("/api/state", r#"{"state":"off"}"#).await;
     assert_eq!(code, StatusCode::ACCEPTED);
@@ -498,6 +500,8 @@ async fn the_schema_describes_every_setting() {
     let pages = &schema["properties"]["addresses"]["properties"];
     let page = pages["bible"]["properties"].as_object().unwrap();
     assert_eq!(page.keys().collect::<Vec<_>>(), ["address", "zoom"]);
+    let titles = ["bible", "sp-program"].map(|id| &pages[id]["title"]);
+    assert_eq!(titles, ["Bible", "SP-program"]);
     let ndi = pages["sp-program"]["properties"].as_object();
     assert_eq!(
         ndi.map(|it| it.len()),

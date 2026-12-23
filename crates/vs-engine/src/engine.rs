@@ -206,15 +206,18 @@ impl Input {
     }
 
     fn reception(&self) -> Reception {
-        let counts = self.camera.counts();
+        let (counts, traffic) = (self.camera.counts(), self.camera.traffic());
         Reception {
             camera: self.id.clone(),
             way: self.way,
             address: self.address.clone(),
             signal: self.signal,
+            received: traffic.received,
+            damaged: traffic.damaged,
+            lost: traffic.lost,
             shown: counts.new,
             repeated: counts.repeated,
-            dropped: counts.dropped,
+            dropped: counts.dropped + traffic.left_out,
             off_clock: counts.off_clock,
         }
     }

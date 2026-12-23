@@ -235,3 +235,25 @@ fn the_end_of_a_fade_is_told_also_when_a_command_fails_just_then() {
     let end = watch.changes.try_recv().expect("nobody hears of the end");
     assert_eq!(end.set["transition"]["active"], false);
 }
+
+#[test]
+fn who_asks_for_the_cameras_hears_how_their_pictures_come() {
+    let mut desk = Desk::open(strih("test-box", "9.8.7"), None).unwrap();
+    let camera = Reception {
+        camera: "cam2".into(),
+        way: Way::Ndi,
+        address: "CAM2".into(),
+        signal: Signal::Ok,
+        received: 45,
+        damaged: None,
+        lost: None,
+        shown: 40,
+        repeated: 3,
+        dropped: 2,
+        off_clock: 1,
+    };
+    desk.set_cameras(vec![camera.clone()]);
+    let (reply, answer) = oneshot::channel();
+    desk.serve(Request::Cameras { reply }, 0, nothing);
+    assert_eq!(answer.blocking_recv().unwrap(), [camera]);
+}

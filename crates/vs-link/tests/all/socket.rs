@@ -15,6 +15,8 @@ use vs_core::Switcher;
 use vs_desk::{Desk, strih};
 use vs_link::{Link, Request, bind, serve};
 
+use crate::log::Log;
+
 const SOON: Duration = Duration::from_secs(5);
 
 /// The logic of vswitcher at a socket, without an engine.
@@ -36,6 +38,9 @@ impl Owner {
             way: Way::JpegXs,
             address: "0.0.0.0:7002".into(),
             signal: Signal::Ok,
+            received: 45,
+            damaged: Some(4),
+            lost: None,
             shown: 40,
             repeated: 3,
             dropped: 2,
@@ -111,9 +116,11 @@ async fn everything_that_is_asked_gets_there_and_back() {
 
     let cameras = link.cameras().await.unwrap();
     assert_eq!(cameras.len(), 1);
+    let cam2 = &cameras[0];
+    assert_eq!((cam2.address.as_str(), cam2.shown), ("0.0.0.0:7002", 40));
     assert_eq!(
-        (cameras[0].address.as_str(), cameras[0].shown),
-        ("0.0.0.0:7002", 40)
+        (cam2.received, cam2.damaged, cam2.lost),
+        (45, Some(4), None)
     );
     let settings = Settings {
         fade_ms: 1200,
@@ -261,4 +268,30 @@ async fn a_question_without_an_end_is_not_read_for_ever() {
     let mut answer = Vec::new();
     let end = timeout(SOON, reader.read_to_end(&mut answer)).await;
     end.expect("it holds the connection").ok();
+}
+
+#[tokio::test]
+async fn that_vswitcher_does_not_answer_is_written_down_once() {
+    let (log, _guard) = Log::catch();
+    let mut owner = nobody();
+    let link = Link::to(owner.path());
+    for _ in 0..3 {
+        assert!(link.settings().await.is_err());
+    }
+    owner.start();
+    for _ in 0..3 {
+        assert!(link.settings().await.is_ok());
+    }
+    owner.end().await;
+    for _ in 0..3 {
+        assert!(link.settings().await.is_err());
+    }
+    let text = log.text();
+    let words = ["does not answer", "answers again", "does not answer"];
+    let lines = text.lines().filter(|line| line.contains("answer"));
+    assert_eq!(lines.clone().count(), 3, "{text}");
+    assert!(
+        lines.zip(words).all(|(line, words)| line.contains(words)),
+        "{text}"
+    );
 }

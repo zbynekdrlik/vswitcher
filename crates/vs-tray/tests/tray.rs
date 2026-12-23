@@ -76,6 +76,55 @@ fn the_icon_has_a_point_when_something_is_wrong() {
 }
 
 #[test]
+fn the_point_is_round_and_in_its_corner() {
+    let icon = icon(Some([1, 2, 3]));
+    let rows = icon.chunks(SIZE as usize * 4).map(|row| {
+        let pixels = row.chunks(4).map(|pixel| match pixel {
+            [1, 2, 3, 255] => 'o',
+            [.., 255] => '#',
+            _ => '.',
+        });
+        pixels.collect::<String>()
+    });
+    let expected = [
+        "................................",
+        "................................",
+        "................................",
+        "................................",
+        "................................",
+        "..#############..#############..",
+        "..#############..#############..",
+        "..#############..#############..",
+        "..#############..#############..",
+        "..#############..#############..",
+        "..#############..#############..",
+        "..#############..#############..",
+        "..#############..#############..",
+        "..#############..###......####..",
+        "..#############..#..........##..",
+        "..#############.....oooooo......",
+        "..................oooooooooo....",
+        ".................oooooooooooo...",
+        "................oooooooooooooo..",
+        "..############..oooooooooooooo..",
+        "..###########..oooooooooooooooo.",
+        "..###########..oooooooooooooooo.",
+        "..###########..oooooooooooooooo.",
+        "..###########..oooooooooooooooo.",
+        "..###########..oooooooooooooooo.",
+        "..###########..oooooooooooooooo.",
+        "..############..oooooooooooooo..",
+        "................oooooooooooooo..",
+        ".................oooooooooooo...",
+        "..................oooooooooo....",
+        "....................oooooo......",
+        "................................",
+    ];
+    let rows = rows.collect::<Vec<_>>();
+    assert_eq!(rows, expected, "{rows:#?}");
+}
+
+#[test]
 fn the_page_is_opened_in_firefox_also_when_its_folder_is_not_on_the_path() {
     let browser = |there: &'static str| {
         let is_there = move |program: &Path| program == Path::new(there);

@@ -47,6 +47,35 @@ impl Origin {
 trait Arrivals: Send {
     /// Waits for the next one. After an error it is of no use any more.
     fn next(&mut self, within: Duration) -> anyhow::Result<Option<Arrived<'_>>>;
+
+    /// What was counted since it was opened.
+    fn traffic(&mut self) -> Traffic;
+}
+
+/// What came from a camera and what did not.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Traffic {
+    /// Pictures that came and were read, the damaged ones too.
+    pub received: u64,
+    /// Those that came with a part missing. `None` when the way does not say it, as below.
+    pub damaged: Option<u64>,
+    /// Pictures that never came or could not be read.
+    pub lost: Option<u64>,
+    /// Pictures that came and got no place on the grid: nobody read them in time, or they were refused.
+    pub left_out: u64,
+}
+
+impl Traffic {
+    /// Together with what the next receiver has counted.
+    fn and(self, next: Self) -> Self {
+        let sum = |a: Option<u64>, b: Option<u64>| Some(a.unwrap_or(0) + b?);
+        Self {
+            received: self.received + next.received,
+            damaged: sum(self.damaged, next.damaged),
+            lost: sum(self.lost, next.lost),
+            left_out: self.left_out + next.left_out,
+        }
+    }
 }
 
 /// A picture that came.
@@ -80,6 +109,7 @@ pub struct Camera<P> {
 struct Held<P> {
     track: Track<P>,
     ages: Times,
+    traffic: Traffic,
 }
 
 impl<P: Clone + Send + 'static> Camera<P> {
@@ -94,6 +124,7 @@ impl<P: Clone + Send + 'static> Camera<P> {
         let held = Arc::new(Mutex::new(Held {
             track: Track::new(grid.rate()),
             ages: Times::default(),
+            traffic: Traffic::default(),
         }));
         let stop = Arc::new(AtomicBool::new(false));
         // An address in use is a wrong setting, and it is told at once. A source of NDI may come later.
@@ -110,6 +141,7 @@ impl<P: Clone + Send + 'static> Camera<P> {
             keep,
             trouble: String::new(),
             refused: None,
+            before: Traffic::default(),
         };
         let thread = thread::Builder::new()
             .name(name.to_owned())
@@ -132,6 +164,11 @@ impl<P: Clone + Send + 'static> Camera<P> {
 
     pub fn counts(&self) -> Counts {
         lock(&self.held).track.counts()
+    }
+
+    /// Since the start, whatever happened to the receiver.
+    pub fn traffic(&self) -> Traffic {
+        lock(&self.held).traffic
     }
 
     /// How old the pictures were when they were ready, since the last question: from the start of the slot
@@ -167,6 +204,8 @@ struct Reception<P, K> {
     trouble: String,
     /// The same of the last picture that was refused.
     refused: Option<Refused>,
+    /// What the receivers before this one counted, and the pictures that were refused.
+    before: Traffic,
 }
 
 impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
@@ -202,11 +241,13 @@ impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
             Some(open) => open,
             None => self.origin.open(&self.name)?,
         };
+        self.before = lock(&self.held).traffic;
         while !self.is_stopped() {
             if let Some(arrived) = arrivals.next(PATIENCE)? {
                 self.tell(String::new());
                 self.put(&arrived);
             }
+            lock(&self.held).traffic = self.before.and(arrivals.traffic());
         }
         Ok(())
     }
@@ -233,7 +274,10 @@ impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
                 held.track.put(slot, self.grid.slot_at(now), picture);
                 None
             }
-            Err(e) => Some(e),
+            Err(e) => {
+                self.before.left_out += 1;
+                Some(e)
+            }
         };
         if self.refused != refused {
             match &refused {

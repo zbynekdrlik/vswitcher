@@ -1,6 +1,8 @@
 //! The server as it is started on a box: a process of its own, beside the one that owns vswitcher.
 
+use std::fs::Permissions;
 use std::io::{BufRead, BufReader};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -27,6 +29,9 @@ impl Process {
             .arg(folder.join("engine.sock"))
             .arg("--machine")
             .arg(folder.join("machine.json"))
+            .args(["--parts", "vswitcher.target"])
+            // For the program that stands for `systemctl`.
+            .env("PATH", folder)
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
@@ -54,11 +59,15 @@ async fn the_server_runs_without_the_engine_and_finds_it_when_it_comes() {
     let folder = tempfile::tempdir().unwrap();
     let machine = json!({"name": "strih-snv", "venue": "snv", "addresses": ["10.77.9.22"]});
     std::fs::write(folder.path().join("machine.json"), machine.to_string()).unwrap();
+    let systemctl = folder.path().join("systemctl");
+    std::fs::write(&systemctl, "#!/bin/sh\necho active\n").unwrap();
+    std::fs::set_permissions(&systemctl, Permissions::from_mode(0o755)).unwrap();
     let server = Process::start(folder.path());
     let status = server.get("/api/status").await;
     assert_eq!(status["health"], "bad");
     assert_eq!(status["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(status["machine"]["name"], "strih-snv");
+    assert_eq!(status["switchable"], true);
     let answer = server.get("/api/v1/state").await;
     assert_eq!(answer["error"]["code"], "unavailable");
 
