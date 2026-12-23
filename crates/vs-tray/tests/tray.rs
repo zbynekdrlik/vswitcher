@@ -250,6 +250,8 @@ impl Desk {
         let (hears, icons) = channel();
         let bus = Builder::address(address.as_str())
             .serve_at("/StatusNotifierWatcher", Bar(hears))
+            // Whoever is asked while it still connects to the bus never answers.
+            .method_timeout(Duration::from_secs(1))
             .build();
         let bus = block_on(bus).unwrap();
 
