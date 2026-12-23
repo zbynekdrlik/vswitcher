@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tokio::runtime::Runtime;
-use vs_api::{CameraRecordingArgs, Command, Level, Outcome, RecordingArgs, Settings, State};
+use vs_api::{
+    CameraRecordingArgs, Command, CountedSound, Level, Outcome, RecordingArgs, Settings, State,
+};
 use vs_desk::Desk;
 use vs_link::Link;
 use vs_server::About;
@@ -87,6 +89,10 @@ impl Vswitcher {
 
     pub fn level(&self) -> Option<Level> {
         *self.level.lock().unwrap()
+    }
+
+    pub fn sound(&self) -> CountedSound {
+        self.runtime.block_on(self.link.sound()).unwrap()
     }
 
     pub fn settings(&self) -> Settings {

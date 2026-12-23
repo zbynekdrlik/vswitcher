@@ -1,9 +1,11 @@
 //! A camera whose picture is made larger, so that the bars at its edges are not seen.
 
-use vs_gpu::{Enlarger, Error, Inputs, Size};
+use std::time::Duration;
+
+use vs_gpu::{Choice, Enlarger, Error, Inputs, Setup, Size};
 
 const SIZE: Size = Size {
-    width: 100,
+    width: 104,
     height: 80,
 };
 
@@ -16,14 +18,52 @@ fn picture(of: impl Fn(u32, u32) -> u8) -> Vec<u8> {
     [plane(1), plane(2), plane(2)].concat()
 }
 
+/// The Vulkan of the processor takes its time with a new shader.
+fn enlarger() -> Enlarger {
+    Enlarger::new(Duration::from_secs(20))
+}
+
+/// So many places for pictures, on the card or without one.
+fn inputs(size: Size, pictures: usize, on_card: bool) -> Inputs {
+    if !on_card {
+        return Inputs::without_card(size, pictures).unwrap();
+    }
+    let setup = Setup {
+        choice: Choice::Software,
+        size,
+        pictures,
+        layers: 0,
+        slots: 1,
+    };
+    vs_gpu::open(&setup).expect("Vulkan on the processor").0
+}
+
 /// The three planes of it when it is made so large.
-fn enlarged(percent: u32, bytes: &[u8]) -> [Vec<u8>; 3] {
-    let inputs = Inputs::without_card(SIZE, 1).unwrap();
+fn enlarged_by(on_card: bool, percent: u32, bytes: &[u8]) -> [Vec<u8>; 3] {
     let picture = SIZE.split(bytes).unwrap();
-    let kept = inputs.keep_enlarged(&picture, percent, &mut Enlarger::default());
+    let inputs = inputs(SIZE, 1, on_card);
+    let kept = inputs.keep_enlarged(&picture, percent, &mut enlarger());
     let kept = kept.unwrap();
     let seen = kept.picture();
     [seen.y, seen.u, seen.v].map(<[u8]>::to_vec)
+}
+
+/// The same from the processor, after the card has shown no other one.
+fn enlarged(percent: u32, bytes: &[u8]) -> [Vec<u8>; 3] {
+    let own = enlarged_by(false, percent, bytes);
+    let of_card = enlarged_by(true, percent, bytes);
+    let far = furthest(&own.concat(), &of_card.concat());
+    assert!(far <= ROUNDING, "{far} at {percent} %");
+    own
+}
+
+/// The processor has its shares in whole numbers, and the card in broken ones.
+const ROUNDING: u8 = 2;
+
+fn furthest(one: &[u8], other: &[u8]) -> u8 {
+    assert_eq!(one.len(), other.len());
+    let apart = one.iter().zip(other).map(|(a, b)| a.abs_diff(*b));
+    apart.max().unwrap()
 }
 
 /// Where the left column and the upper row of a plane go from dark to light, in its pixels.
@@ -51,17 +91,17 @@ fn bars_at_the_edges_are_gone() {
 #[test]
 fn it_grows_from_its_middle_and_the_colours_with_it() {
     // An edge 30 from the middle on the left and 20 above it.
-    let corner = picture(|x, y| if x >= 20 && y >= 20 { 200 } else { 40 });
-    for (percent, column, row) in [(100, 20, 20), (120, 14, 16), (140, 8, 12), (160, 2, 8)] {
+    let corner = picture(|x, y| if x >= 22 && y >= 20 { 200 } else { 40 });
+    for (percent, column, row) in [(100, 22, 20), (120, 16, 16), (140, 10, 12), (160, 4, 8)] {
         let [y, u, v] = enlarged(percent, &corner);
-        assert_eq!(edges(&y, 100), [column, row], "{percent}");
-        assert_eq!(edges(&u, 50), [column / 2, row], "{percent}");
+        assert_eq!(edges(&y, 104), [column, row], "{percent}");
+        assert_eq!(edges(&u, 52), [column / 2, row], "{percent}");
         assert_eq!(u, v);
     }
     // What is on the right and below grows the other way.
-    let opposite = picture(|x, y| if x >= 80 || y >= 60 { 200 } else { 40 });
+    let opposite = picture(|x, y| if x >= 82 || y >= 60 { 200 } else { 40 });
     let [y, ..] = enlarged(120, &opposite);
-    assert_eq!(edges(&y, 100), [86, 64]);
+    assert_eq!(edges(&y, 104), [88, 64]);
 }
 
 #[test]
@@ -75,13 +115,13 @@ fn a_picture_that_is_not_enlarged_stays_as_it_is() {
 
 #[test]
 fn what_cannot_be_kept_takes_no_place() {
-    let inputs = Inputs::without_card(SIZE, 1).unwrap();
+    let inputs = inputs(SIZE, 1, true);
     let bytes = picture(|_, _| 90);
     let small = Size {
         width: 50,
         height: 80,
     };
-    let mut enlarger = Enlarger::default();
+    let mut enlarger = enlarger();
     let mut keep = |size: Size, bytes| {
         let picture = size.split(bytes).unwrap();
         inputs.keep_enlarged(&picture, 105, &mut enlarger)

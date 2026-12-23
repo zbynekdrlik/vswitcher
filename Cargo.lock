@@ -264,8 +264,8 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "av-capture"
-version = "1.9.34"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.34#a49070c65cad5bc11c309d83dbdb0f5d0826be72"
+version = "1.9.37"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.37#3dad691de1ec1d9de4cc7fc8e0c9429c891b7ca5"
 dependencies = [
  "anyhow",
  "rig-core",
@@ -275,8 +275,8 @@ dependencies = [
 
 [[package]]
 name = "av-ndi"
-version = "1.9.34"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.34#a49070c65cad5bc11c309d83dbdb0f5d0826be72"
+version = "1.9.37"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.37#3dad691de1ec1d9de4cc7fc8e0c9429c891b7ca5"
 dependencies = [
  "anyhow",
  "av-capture",
@@ -466,6 +466,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
+name = "burn-geom"
+version = "1.9.37"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.37#3dad691de1ec1d9de4cc7fc8e0c9429c891b7ca5"
+dependencies = [
+ "crc",
+ "image",
+ "qrcode",
+ "rqrr",
+ "serde",
+ "tracing",
+]
+
+[[package]]
 name = "bytemuck"
 version = "1.25.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -490,6 +503,12 @@ name = "byteorder"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
+
+[[package]]
+name = "byteorder-lite"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f1fe948ff07f4bd06c30984e69f5b4899c516a3ef74f34df92a2df2ab535495"
 
 [[package]]
 name = "bytes"
@@ -522,8 +541,8 @@ dependencies = [
 
 [[package]]
 name = "camera-box-jxs"
-version = "1.9.34"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.34#a49070c65cad5bc11c309d83dbdb0f5d0826be72"
+version = "1.9.37"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.37#3dad691de1ec1d9de4cc7fc8e0c9429c891b7ca5"
 dependencies = [
  "libc",
  "rig-core",
@@ -539,8 +558,8 @@ checksum = "bbbad30e4b4c14a39e3cc8aed085a12a327257c316619c93581e017bc52be591"
 
 [[package]]
 name = "card-encode"
-version = "1.9.34"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.34#a49070c65cad5bc11c309d83dbdb0f5d0826be72"
+version = "1.9.37"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.37#3dad691de1ec1d9de4cc7fc8e0c9429c891b7ca5"
 dependencies = [
  "card-share",
  "pixelforge",
@@ -551,8 +570,8 @@ dependencies = [
 
 [[package]]
 name = "card-share"
-version = "1.9.34"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.34#a49070c65cad5bc11c309d83dbdb0f5d0826be72"
+version = "1.9.37"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.37#3dad691de1ec1d9de4cc7fc8e0c9429c891b7ca5"
 dependencies = [
  "ash",
  "libc",
@@ -919,6 +938,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "crc"
+version = "3.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5eb8a2a1cd12ab0d987a5d5e825195d372001a4094a0376319d5a0ad71c1ba0d"
+dependencies = [
+ "crc-catalog",
+]
+
+[[package]]
+name = "crc-catalog"
+version = "2.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "217698eaf96b4a3f0bc4f3662aaa55bdf913cd54d7204591faa790070c6d0853"
+
+[[package]]
 name = "crc32fast"
 version = "1.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1281,6 +1315,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
+name = "fdeflate"
+version = "0.3.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
+dependencies = [
+ "simd-adler32",
+]
+
+[[package]]
 name = "filetime"
 version = "0.2.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1303,7 +1346,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
 dependencies = [
  "crc32fast",
- "miniz_oxide",
+ "miniz_oxide 0.9.1",
  "zlib-rs",
 ]
 
@@ -1315,6 +1358,12 @@ checksum = "5e139bc46ca777eb5efaf62df0ab8cc5fd400866427e56c68b22e414e53bd3be"
 dependencies = [
  "spin",
 ]
+
+[[package]]
+name = "foldhash"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
 
 [[package]]
 name = "foldhash"
@@ -1465,6 +1514,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "g2gen"
+version = "1.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c5a7e0eb46f83a20260b850117d204366674e85d3a908d90865c78df9a6b1dfc"
+dependencies = [
+ "g2poly",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "g2p"
+version = "1.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "539e2644c030d3bf4cd208cb842d2ce2f80e82e6e8472390bcef83ceba0d80ad"
+dependencies = [
+ "g2gen",
+ "g2poly",
+]
+
+[[package]]
+name = "g2poly"
+version = "1.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "312d2295c7302019c395cfb90dacd00a82a2eabd700429bba9c7a3f38dbbe11b"
+
+[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1606,13 +1683,24 @@ dependencies = [
 
 [[package]]
 name = "hashbrown"
+version = "0.15.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
+dependencies = [
+ "allocator-api2",
+ "equivalent",
+ "foldhash 0.1.5",
+]
+
+[[package]]
+name = "hashbrown"
 version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "841d1cc9bed7f9236f321df977030373f4a4163ae1a7dbfe1a51a2c1a51d9100"
 dependencies = [
  "allocator-api2",
  "equivalent",
- "foldhash",
+ "foldhash 0.2.0",
 ]
 
 [[package]]
@@ -1621,7 +1709,7 @@ version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 dependencies = [
- "foldhash",
+ "foldhash 0.2.0",
 ]
 
 [[package]]
@@ -1885,6 +1973,19 @@ checksum = "c0a05c691e1fae256cf7013d99dad472dc52d5543322761f83ec8d47eab40d2b"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "image"
+version = "0.25.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
+dependencies = [
+ "bytemuck",
+ "byteorder-lite",
+ "moxcms",
+ "num-traits",
+ "png",
 ]
 
 [[package]]
@@ -2321,6 +2422,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "lru"
+version = "0.12.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "234cf4f4a04dc1f57e24b96cc0cd600cf2af460d4161ac5ecdd0af8e1f3b2a38"
+dependencies = [
+ "hashbrown 0.15.5",
+]
+
+[[package]]
 name = "macro_rules_attribute"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2428,6 +2538,16 @@ checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 
 [[package]]
 name = "miniz_oxide"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316"
+dependencies = [
+ "adler2",
+ "simd-adler32",
+]
+
+[[package]]
+name = "miniz_oxide"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
@@ -2446,6 +2566,16 @@ dependencies = [
  "log",
  "wasi",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "moxcms"
+version = "0.8.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c43bc72de2af4ccf9054523f29f90a5d5358c7fa55b10cbed92de2208ba71191"
+dependencies = [
+ "num-traits",
+ "pxfm",
 ]
 
 [[package]]
@@ -3025,7 +3155,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 [[package]]
 name = "pixelforge"
 version = "0.16.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.34#a49070c65cad5bc11c309d83dbdb0f5d0826be72"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.37#3dad691de1ec1d9de4cc7fc8e0c9429c891b7ca5"
 dependencies = [
  "futures-channel",
  "futures-core",
@@ -3054,6 +3184,19 @@ name = "plain"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
+
+[[package]]
+name = "png"
+version = "0.18.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "60769b8b31b2a9f263dae2776c37b1b28ae246943cf719eb6946a1db05128a61"
+dependencies = [
+ "bitflags 2.13.2",
+ "crc32fast",
+ "fdeflate",
+ "flate2",
+ "miniz_oxide 0.8.9",
+]
 
 [[package]]
 name = "polling"
@@ -3186,6 +3329,21 @@ name = "profiling"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
+
+[[package]]
+name = "pxfm"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ea015e6c901a4b227b5ac92585b059d1720fe90df351638af4557da4823a5aca"
+
+[[package]]
+name = "qrcode"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
+dependencies = [
+ "image",
+]
 
 [[package]]
 name = "quinn-udp"
@@ -3366,7 +3524,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a39d2f8f681030a7bcbbcf3e8568775ac2393afd51401a2e2133ee89e3953897"
 dependencies = [
  "bytemuck",
- "foldhash",
+ "foldhash 0.2.0",
  "font-types",
  "once_cell",
  "smallvec",
@@ -3488,8 +3646,8 @@ dependencies = [
 
 [[package]]
 name = "rig-core"
-version = "1.9.34"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.34#a49070c65cad5bc11c309d83dbdb0f5d0826be72"
+version = "1.9.37"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.37#3dad691de1ec1d9de4cc7fc8e0c9429c891b7ca5"
 dependencies = [
  "libc",
  "tracing",
@@ -3507,6 +3665,17 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "rqrr"
+version = "0.9.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f2260da7f69877ba68c49a0c2d9946829848236c708dd40d2a6baf8c868ee887"
+dependencies = [
+ "g2p",
+ "image",
+ "lru",
 ]
 
 [[package]]
@@ -4139,8 +4308,8 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "svt-jpegxs-sys"
-version = "1.9.34"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.34#a49070c65cad5bc11c309d83dbdb0f5d0826be72"
+version = "1.9.37"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.37#3dad691de1ec1d9de4cc7fc8e0c9429c891b7ca5"
 dependencies = [
  "cmake",
  "libc",
@@ -4838,7 +5007,7 @@ dependencies = [
 
 [[package]]
 name = "vs-api"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "schemars",
  "serde",
@@ -4847,7 +5016,7 @@ dependencies = [
 
 [[package]]
 name = "vs-client"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -4863,7 +5032,7 @@ dependencies = [
 
 [[package]]
 name = "vs-core"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4875,7 +5044,7 @@ dependencies = [
 
 [[package]]
 name = "vs-desk"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -4889,14 +5058,16 @@ dependencies = [
 
 [[package]]
 name = "vs-engine"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "av-ndi",
  "axum",
+ "burn-geom",
  "camera-box-jxs",
  "clap",
  "futures-util",
+ "image",
  "nix 0.32.0",
  "quinn-udp",
  "sd-notify",
@@ -4923,7 +5094,7 @@ dependencies = [
 
 [[package]]
 name = "vs-feed"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "card-share",
@@ -4933,7 +5104,7 @@ dependencies = [
 
 [[package]]
 name = "vs-gpu"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -4947,14 +5118,14 @@ dependencies = [
 
 [[package]]
 name = "vs-grid"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "rig-core",
 ]
 
 [[package]]
 name = "vs-link"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4969,7 +5140,7 @@ dependencies = [
 
 [[package]]
 name = "vs-look"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "swash",
  "vs-api",
@@ -4979,7 +5150,7 @@ dependencies = [
 
 [[package]]
 name = "vs-media"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -5019,7 +5190,7 @@ dependencies = [
 
 [[package]]
 name = "vs-out"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -5042,7 +5213,7 @@ dependencies = [
 
 [[package]]
 name = "vs-pages"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5068,7 +5239,7 @@ dependencies = [
 
 [[package]]
 name = "vs-server"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "aide",
  "anyhow",
@@ -5094,7 +5265,7 @@ dependencies = [
 
 [[package]]
 name = "vs-sim"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5115,7 +5286,7 @@ dependencies = [
 
 [[package]]
 name = "vs-ui"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "console_error_panic_hook",
  "futures-channel",
@@ -5136,7 +5307,7 @@ dependencies = [
 
 [[package]]
 name = "vs-view"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "card-share",
@@ -5164,7 +5335,7 @@ dependencies = [
 
 [[package]]
 name = "vs-words"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "vs-api",
  "vs-core",

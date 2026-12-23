@@ -19,6 +19,14 @@ use crate::log::Log;
 
 const SOON: Duration = Duration::from_secs(5);
 
+const RESENDS: Resends = Resends {
+    resend_hold_ms: 27,
+    asked: 8,
+    asked_slices: 5,
+    recovered: 7,
+    too_late: 2,
+};
+
 /// The logic of vswitcher at a socket, without an engine.
 struct Owner {
     folder: tempfile::TempDir,
@@ -45,6 +53,8 @@ impl Owner {
             repeated: 3,
             dropped: 2,
             off_clock: 1,
+            latency_ms: Some(80),
+            resends: Some(RESENDS),
         }]);
         let socket = bind(&self.path()).unwrap();
         self.work.push(tokio::spawn(serve(socket, link)));
@@ -122,6 +132,9 @@ async fn everything_that_is_asked_gets_there_and_back() {
         (cam2.received, cam2.damaged, cam2.lost),
         (45, Some(4), None)
     );
+    assert_eq!((cam2.latency_ms, cam2.resends), (Some(80), Some(RESENDS)));
+    let heard = link.sound().await.unwrap();
+    assert_eq!((heard.sound.delay_ms, heard.counts), (31, None));
     let settings = Settings {
         fade_ms: 1200,
         ..link.settings().await.unwrap()

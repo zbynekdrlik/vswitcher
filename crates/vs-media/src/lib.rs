@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 
 use sd_notify::NotifyState;
 use tracing::info;
-use vs_api::{Command, Report, Signal};
+use vs_api::{Command, Report, Signal, SoundCounts};
 use vs_client::{News, Remote};
 
 pub use card::{CardFeeds, GraphicsCard};
@@ -69,11 +69,18 @@ pub struct Setup {
 pub trait Ears: Send {
     /// Whether it comes.
     fn signal(&mut self) -> Signal;
+
+    /// What came and what did not, since the start. Nothing when there is no sound to take.
+    fn counts(&mut self) -> Option<SoundCounts>;
 }
 
 impl<T: Ears + ?Sized> Ears for Box<T> {
     fn signal(&mut self) -> Signal {
         (**self).signal()
+    }
+
+    fn counts(&mut self) -> Option<SoundCounts> {
+        (**self).counts()
     }
 }
 
@@ -90,6 +97,10 @@ pub struct Deaf;
 impl Ears for Deaf {
     fn signal(&mut self) -> Signal {
         Signal::Off
+    }
+
+    fn counts(&mut self) -> Option<SoundCounts> {
+        None
     }
 }
 
@@ -189,6 +200,7 @@ fn run(
         }
         let report = Report {
             ndi: outputs.report(),
+            sound_counts: ears.counts(),
             ..recorder.report(ears.signal())
         };
         remote.send(Command::Recorder(report));
@@ -227,5 +239,35 @@ mod tests {
         let mut said = Said::default();
         let new = ["", "away", "away", "full", "away", "", ""].map(|it| said.is_new(it));
         assert_eq!(new, [false, true, false, true, true, true, false]);
+    }
+
+    /// Has heard three packets.
+    struct Three;
+
+    impl Ears for Three {
+        fn signal(&mut self) -> Signal {
+            Signal::Ok
+        }
+
+        fn counts(&mut self) -> Option<SoundCounts> {
+            Some(SoundCounts {
+                packets: 3,
+                ..SoundCounts::default()
+            })
+        }
+    }
+
+    #[test]
+    fn ears_in_a_box_say_what_they_heard() {
+        let mut boxed: Box<dyn Ears> = Box::new(Three);
+        let ears: &mut dyn Ears = &mut boxed;
+        assert_eq!(ears.signal(), Signal::Ok);
+        assert_eq!(ears.counts().map(|it| it.packets), Some(3));
+    }
+
+    #[test]
+    fn who_takes_no_sound_counts_nothing() {
+        assert_eq!(Deaf.signal(), Signal::Off);
+        assert_eq!(Deaf.counts(), None);
     }
 }

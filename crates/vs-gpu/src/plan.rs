@@ -1,4 +1,6 @@
-use crate::{Error, Inputs, Kept, Layer};
+use std::sync::Arc;
+
+use crate::{Code, Error, Inputs, Kept, Layer};
 
 /// What the program of one slot is made of.
 #[derive(Debug, Clone)]
@@ -6,6 +8,8 @@ pub struct Plan {
     pub first: Side,
     /// A second one over the first, and how much of it.
     pub fade: Option<(Side, Share)>,
+    /// Over everything else. The views leave it out.
+    pub code: Option<Arc<Code>>,
 }
 
 /// One of the two pictures of a fade, or the only one.
@@ -36,6 +40,7 @@ impl Plan {
         Self {
             first: picture.into(),
             fade: None,
+            code: None,
         }
     }
 
@@ -43,6 +48,7 @@ impl Plan {
         Self {
             first: from.into(),
             fade: Some((to.into(), share)),
+            code: None,
         }
     }
 

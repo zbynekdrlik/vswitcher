@@ -19,7 +19,7 @@ use crate::gallery::{Gallery, Wall};
 use crate::guest::{Feeds, Guest};
 use crate::mixing::{Mixing, Shelf};
 use crate::output::Output;
-use crate::program::{Came, Program, Shown};
+use crate::program::{Came, Due, Program, Shown};
 use crate::pulse::Pulse;
 use crate::report::Report;
 use crate::stand::Sharing;
@@ -96,12 +96,13 @@ impl Engine {
             let twice = config.cameras[..n].iter().any(|(other, _)| other == id);
             ensure!(!twice, "camera {id} is given twice");
         }
+        let latency = u32::try_from(config.delay.as_millis()).context("the delay is too long")?;
         let cameras = config
             .cameras
             .into_iter()
             .map(|(id, origin)| {
                 let zoom = Arc::new(AtomicU32::new(zoom(&sources, &id)));
-                Input::start(id, origin, grid, mixing.shelf(), zoom)
+                Input::start(id, origin, grid, latency, mixing.shelf(), zoom)
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
         let guests = guests
@@ -153,6 +154,10 @@ impl Drop for Engine {
 /// The places of the mix itself: the two pictures of each of the [`SLOTS`] on the card, and black.
 const MIXED: usize = 5;
 
+/// How long a camera waits for the card to make its picture larger, before the processor does it. The card
+/// needs less than two milliseconds for each, and all cameras may come at once.
+const LARGER: Duration = Duration::from_millis(30);
+
 /// How long the card may take for one picture of a page or of NDI. It does the program first.
 const GUESTS_PATIENCE: Duration = Duration::from_millis(100);
 
@@ -164,11 +169,11 @@ const VIEWED: usize = 2;
 
 /// How many pictures have a place at once. Of every camera there are those that wait for their slot
 /// (the whole slots of the delay and the one that has begun, and one may come a slot early), the one on
-/// air and the one just being written. The views hold the pictures of their slots longer, and with them
+/// air, the one just being written, and one that the card did not make larger in time. The views hold the pictures of their slots longer, and with them
 /// those that they took over from another card. The same holds for the takes: the slots that wait, the one in
 /// hand, and the two pictures of each on the card.
 fn places(cameras: usize, delay: u64) -> usize {
-    let waiting = cameras * (delay as usize + 4);
+    let waiting = cameras * (delay as usize + 5);
     let viewed = VIEWED * (cameras + 3);
     let taken = (takes::WAITING + 1) * cameras + takes::PLACES * 2;
     waiting + MIXED + viewed + taken
@@ -194,6 +199,8 @@ struct Input {
     camera: Camera<Kept>,
     way: Way,
     address: String,
+    /// How long after it was captured its picture is mixed, in ms.
+    latency: u32,
     /// The last one told in the log.
     signal: Signal,
     /// How large its picture is made, in percent, for the thread of the camera.
@@ -205,6 +212,7 @@ impl Input {
         id: SourceId,
         origin: Origin,
         grid: Grid,
+        latency: u32,
         shelf: Shelf,
         zoom: Arc<AtomicU32>,
     ) -> anyhow::Result<Self> {
@@ -212,7 +220,7 @@ impl Input {
             Origin::JpegXs(config) => (Way::JpegXs, config.listen.to_string()),
             Origin::Ndi(source) => (Way::Ndi, source.clone()),
         };
-        let (percent, mut enlarger) = (Arc::clone(&zoom), Enlarger::default());
+        let (percent, mut enlarger) = (Arc::clone(&zoom), Enlarger::new(LARGER));
         let keep = move |arrived: &Arrived| {
             let percent = percent.load(Ordering::Relaxed);
             let kept = shelf.keep_enlarged(&arrived.picture, percent, &mut enlarger);
@@ -223,6 +231,7 @@ impl Input {
             id,
             way,
             address,
+            latency,
             signal: Signal::Off,
             zoom,
         })
@@ -241,6 +250,8 @@ impl Input {
             repeated: 0,
             dropped: 0,
             off_clock: 0,
+            latency_ms: Some(self.latency),
+            resends: None,
         };
         counted(empty, self.camera.counts(), self.camera.traffic())
     }
@@ -296,9 +307,14 @@ impl Line {
                 layers: self.guests.iter_mut().map(|g| g.take(tick.slot)).collect(),
             };
             let slot = tick.slot.later(self.delay);
+            let due = Due {
+                missed: tick.missed,
+                slot: slot.0,
+                grid_ns: self.grid.start_ns(slot),
+            };
             let output = &mut self.output;
             let send = |picture: &Picture| output.send(slot, picture);
-            let made = self.program.make(tick.missed, &shown, send);
+            let made = self.program.make(due, &shown, send);
             self.program.set_unheard(self.output.is_lost());
             // Once a second is enough for people and for the rig test.
             if self.pulse.is_due(started) {
@@ -311,8 +327,7 @@ impl Line {
             match made {
                 // Only now: these would share the way to the card with the program (#4).
                 Ok(()) => {
-                    let grid_ns = self.grid.start_ns(slot);
-                    if let Some(moment) = self.program.moment(grid_ns, shown) {
+                    if let Some(moment) = self.program.moment(shown) {
                         self.takes.add(&moment);
                         self.gallery.show(moment);
                     }
@@ -373,12 +388,15 @@ fn counted(reception: Reception, counts: Counts, traffic: Traffic) -> Reception 
         repeated: counts.repeated,
         dropped: counts.dropped + traffic.left_out,
         off_clock: counts.off_clock,
+        resends: traffic.resends,
         ..reception
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use vs_api::Resends;
+
     use super::*;
 
     #[test]
@@ -395,7 +413,16 @@ mod tests {
             repeated: 0,
             dropped: 0,
             off_clock: 0,
+            latency_ms: Some(80),
+            resends: None,
         };
+        let resends = Some(Resends {
+            resend_hold_ms: 27,
+            asked: 8,
+            asked_slices: 5,
+            recovered: 7,
+            too_late: 2,
+        });
         let counts = Counts {
             new: 90,
             repeated: 4,
@@ -407,6 +434,7 @@ mod tests {
             damaged: Some(5),
             lost: Some(6),
             left_out: 4,
+            resends,
         };
         let expected = Reception {
             received: 98,
@@ -416,6 +444,7 @@ mod tests {
             repeated: 4,
             dropped: 7,
             off_clock: 1,
+            resends,
             ..reception.clone()
         };
         assert_eq!(counted(reception, counts, traffic), expected);
@@ -427,7 +456,7 @@ mod tests {
         // early, the one on air and the one being written. Two plans of two pictures on the card. Black.
         // Two slots of the views, each with all cameras and the three that it can have taken over. Four slots
         // for the recorder, and four plans of two pictures on the card.
-        assert_eq!(places(7, 2), 7 * 6 + 4 + 1 + 2 * 10 + 4 * 7 + 4 * 2);
+        assert_eq!(places(7, 2), 7 * 7 + 4 + 1 + 2 * 10 + 4 * 7 + 4 * 2);
         assert_eq!(places(0, 5), SLOTS * 2 + 1 + 2 * 3 + 4 * 2);
         // The same six of each guest, and one for each of the slots of the program and of the views.
         assert_eq!(rooms(6, 2), 6 * 6 + 6 * 4 + 6 * 8);

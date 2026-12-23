@@ -14,3 +14,6 @@ One line for each ticket: when it was live, the ticket, the pull request, the ve
 - 23.12.2026 #21 the level of the sound and LUFS in the multiview: 0.11.0
 - 23.12.2026 #22 a recording goes on after a start of the whole strih: 0.11.0
 - 23.12.2026 #24 a camera can be made larger: 0.11.0
+- 23.12.2026 #26 a measurement code in the program for the release test: 0.12.0
+- 23.12.2026 #27 cameras made larger on the graphics card: 0.12.0
+- 23.12.2026 #29 what of a camera was asked again and what the sound lost, for the rig test: 0.12.0

@@ -60,6 +60,10 @@ pub(crate) fn routes(app: App) -> Router {
             ),
         )
         .api_route(
+            "/sound",
+            get_with(sound, about("State", "How the sound of the program comes")),
+        )
+        .api_route(
             "/ws",
             get_with(ws::upgrade, |op| {
                 about("State", "WebSocket: the state, every change, commands")(op)
@@ -104,6 +108,16 @@ pub(crate) fn routes(app: App) -> Router {
             post_with(
                 crew,
                 about("Commands", "Sets the picture for the cameramen"),
+            ),
+        )
+        .api_route(
+            "/measurement-code",
+            post_with(
+                measurement_code,
+                about(
+                    "Commands",
+                    "Puts a code for measuring over the program, for tests",
+                ),
             ),
         )
         .api_route(
@@ -196,6 +210,10 @@ async fn cameras(Shared(app): Shared<App>) -> Read<Vec<Reception>> {
     Read(app.link.cameras().await)
 }
 
+async fn sound(Shared(app): Shared<App>) -> Read<CountedSound> {
+    Read(app.link.sound().await)
+}
+
 async fn state(Shared(app): Shared<App>) -> Read<State> {
     Read(app.link.watch().await.map(|w| w.state))
 }
@@ -269,6 +287,14 @@ async fn grading(Shared(app): Shared<App>, who: Who, Body(a): Body<GradingArgs>)
 
 async fn crew(Shared(app): Shared<App>, who: Who, Body(a): Body<CrewArgs>) -> Answer {
     Answer(run(&app, &who, Command::Crew(a)).await)
+}
+
+async fn measurement_code(
+    Shared(app): Shared<App>,
+    who: Who,
+    Body(a): Body<MeasurementCodeArgs>,
+) -> Answer {
+    Answer(run(&app, &who, Command::MeasurementCode(a)).await)
 }
 
 async fn recording(Shared(app): Shared<App>, who: Who, Body(a): Body<RecordingArgs>) -> Answer {

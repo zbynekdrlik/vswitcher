@@ -2,10 +2,11 @@
 //! (Ubuntu: `mesa-vulkan-drivers`) these tests fail.
 
 use std::fs;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use vs_gpu::{Choice, Error, Inputs, Kept, Picture, Plan, Renderer, Setup, Share, Size, cpu};
+use vs_gpu::{Choice, Code, Error, Inputs, Kept, Picture, Plan, Renderer, Setup, Share, Size, cpu};
 
 /// Every pair of two bytes has a place in a picture of this size.
 const PAIRS: Size = Size {
@@ -118,6 +119,61 @@ fn a_fade_covers_a_whole_picture() {
     renderer.render(7, plan).unwrap();
     let program = renderer.finish(7, PATIENCE).unwrap();
     assert!(bytes(&program.picture) == reference);
+}
+
+/// It is not a layer: a fade under it goes on, and the slots before and after are without it.
+#[test]
+fn a_code_covers_a_part_of_the_finished_program() {
+    let side = Size {
+        width: 302,
+        height: 302,
+    };
+    let code = |level: u8| {
+        let luma = (0..302 * 302).map(|i| (i % 200) as u8 + level).collect();
+        Some(Arc::new(Code::new(40, 738, side, luma).unwrap()))
+    };
+    let size = Size::FULL_HD;
+    let (inputs, mut renderer) = open(size, 2, 4);
+    let [a, b] = [6, 7].map(|number| keep(&inputs, size, &noise(size, number)));
+    let fade = Plan::fade(a.clone(), b, Share::of(1, 3));
+    let clean = reference(&fade);
+    let plans = [None, code(16), code(40), None].map(|code| Plan {
+        code,
+        ..fade.clone()
+    });
+    for (slot, plan) in plans.iter().enumerate() {
+        renderer.render(slot as u64, plan.clone()).unwrap();
+    }
+    let programs: Vec<Vec<u8>> = (0..4)
+        .map(|slot| bytes(&renderer.finish(slot, PATIENCE).unwrap().picture))
+        .collect();
+    for (program, plan) in programs.iter().zip(&plans) {
+        assert!(*program == reference(plan));
+    }
+    assert!(programs[0] == clean && programs[3] == clean);
+
+    let split = |bytes| size.split(bytes).unwrap();
+    let (picture, clean) = (split(&programs[1]), split(&clean));
+    let at = |x: usize, y: usize| y * 1920 + x;
+    assert_eq!(picture.y[at(40, 738)], 16);
+    assert_eq!(picture.y[at(341, 1039)], ((302 * 302 - 1) % 200 + 16) as u8);
+    assert_eq!([picture.u, picture.v].map(|c| c[at(40, 738) / 2]), [128; 2]);
+    let others = |plane: &[u8], y: usize| [plane[at(38, y)], plane[at(342, y)]];
+    assert_eq!(others(picture.y, 800), others(clean.y, 800));
+
+    // It has to be inside, and the card says so as the processor does.
+    let outside = Code::new(1620, 738, side, vec![0; 302 * 302]).unwrap();
+    let plan = Plan {
+        code: Some(Arc::new(outside)),
+        ..Plan::cut(a)
+    };
+    let mut own = vec![0; size.bytes()];
+    let mixed = cpu::mix(&plan, &mut size.split_mut(&mut own).unwrap());
+    assert!(matches!(mixed, Err(Error::WrongPixels(_))));
+    assert!(matches!(
+        renderer.render(4, plan),
+        Err(Error::WrongPixels(_))
+    ));
 }
 
 #[test]

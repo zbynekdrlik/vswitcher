@@ -57,6 +57,8 @@ const GROUP: u32 = 64;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Work {
     Program,
+    /// What is done to the pictures of the cameras before anybody has them. The cameras wait for it.
+    Cameras,
     /// What will lie over the pictures of a later program.
     Layers,
     /// The pictures for people. The card does them when the others leave it time.
@@ -74,6 +76,7 @@ pub(crate) struct Card {
     limits: vk::PhysicalDeviceLimits,
     pub(crate) memory: vk::PhysicalDeviceMemoryProperties,
     program: Lane,
+    cameras: Lane,
     layers: Lane,
     views: Lane,
     takes: Lane,
@@ -234,8 +237,8 @@ impl Card {
         let instance = Instance::load()?;
         let found = instance.find(choice, purpose)?;
 
-        // The program first, the views and the takes when there is time.
-        let priorities = [1.0, 0.5, 0.0, 0.0];
+        // The program and the cameras first, the views and the takes when there is time.
+        let priorities = [1.0, 1.0, 0.5, 0.0, 0.0];
         let count = priorities.len().min(found.queues as usize);
         let queues = [vk::DeviceQueueCreateInfo::default()
             .queue_family_index(found.family)
@@ -264,8 +267,8 @@ impl Card {
                 handle.create_device(found.card, &info, None)?,
             )
         };
-        let [program, layers, views, takes] =
-            lanes(&device, found.family, count).inspect_err(|_| {
+        let [program, cameras, layers, views, takes] = lanes(&device, found.family, count)
+            .inspect_err(|_| {
                 // SAFETY: nothing is left of what was made on the device, and nobody uses it after this.
                 unsafe { device.destroy_device(None) };
             })?;
@@ -294,6 +297,7 @@ impl Card {
             limits: found.limits,
             memory,
             program,
+            cameras,
             layers,
             views,
             takes,
@@ -306,6 +310,7 @@ impl Card {
     pub(crate) fn lane(&self, work: Work) -> &Lane {
         match work {
             Work::Program => &self.program,
+            Work::Cameras => &self.cameras,
             Work::Layers => &self.layers,
             Work::Views => &self.views,
             Work::Takes => &self.takes,
@@ -336,7 +341,8 @@ impl Card {
     }
 
     /// Hands recorded commands to the card and gives the number of the submission. They start after
-    /// `waits`, and when they are done, the card also does `signals`.
+    /// `waits`, and when they are done, the card also does `signals`. They see the pictures of the cameras as
+    /// the card left them.
     ///
     /// # Safety
     ///
@@ -354,10 +360,12 @@ impl Card {
         let mut submitted = held(&lane.submitted);
         let number = *submitted + 1;
         let commands = [vk::CommandBufferSubmitInfo::default().command_buffer(commands)];
+        let mut before = waits.to_vec();
+        before.push(self.cameras_done()?);
         let own = [counted(lane.timeline, number)];
         let infos = [
             vk::SubmitInfo2::default()
-                .wait_semaphore_infos(waits)
+                .wait_semaphore_infos(&before)
                 .command_buffer_infos(&commands)
                 .signal_semaphore_infos(&own),
             // What is signalled later waits for all that was handed over before.
@@ -371,6 +379,15 @@ impl Card {
         }
         *submitted = number;
         Ok(number)
+    }
+
+    /// A wait for what the card has done for the cameras. It is over at once: a camera gives a picture out only
+    /// when the card is done with it. But only one who waited on the card sees what it wrote before.
+    fn cameras_done(&self) -> Result<vk::SemaphoreSubmitInfo<'static>, Error> {
+        let timeline = self.cameras.timeline;
+        // SAFETY: the semaphore lives as long as the card.
+        let done = unsafe { self.device.get_semaphore_counter_value(timeline)? };
+        Ok(counted(timeline, done))
     }
 
     pub(crate) fn is_done(&self, work: Work, submission: u64) -> Result<bool, Error> {
@@ -428,8 +445,9 @@ pub(crate) fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The lanes of the program, the layers, the views and the takes on a device that was made with `queues` queues.
-fn lanes(device: &ash::Device, family: u32, queues: usize) -> Result<[Lane; 4], Error> {
+/// The lanes of the program, the cameras, the layers, the views and the takes on a device that was made with
+/// `queues` queues.
+fn lanes(device: &ash::Device, family: u32, queues: usize) -> Result<[Lane; 5], Error> {
     let queue = |index| {
         // SAFETY: the device has as many queues of this family.
         let queue = unsafe { device.get_device_queue(family, index) };
@@ -437,7 +455,7 @@ fn lanes(device: &ash::Device, family: u32, queues: usize) -> Result<[Lane; 4], 
     };
     let queues: Vec<_> = (0..queues as u32).map(queue).collect();
     let mut timelines = Vec::new();
-    for _ in 0..4 {
+    for _ in 0..5 {
         let made = timeline(device).inspect_err(|_| {
             for before in &timelines {
                 // SAFETY: nobody has used the semaphore, and nobody will.
@@ -458,7 +476,8 @@ impl Drop for Card {
         // SAFETY: every kit holds the card, so all that was made on it is gone, and whoever handed it work
         // waited for the end of it first. The semaphores go, then the device, then the instance, each once.
         unsafe {
-            for lane in [&self.program, &self.layers, &self.views, &self.takes] {
+            let first = [&self.program, &self.cameras, &self.layers];
+            for lane in first.into_iter().chain([&self.views, &self.takes]) {
                 self.device.destroy_semaphore(lane.timeline, None);
             }
             self.device.destroy_device(None);

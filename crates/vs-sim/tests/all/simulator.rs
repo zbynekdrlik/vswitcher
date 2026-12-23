@@ -131,4 +131,9 @@ async fn it_has_the_seven_cameras_at_their_ports() {
         .iter()
         .map(|(id, address)| (id.as_str(), address.as_str()));
     assert!(said.eq(expected), "{cameras:?}");
+    // They ask again as the engine does.
+    let holds = cameras
+        .iter()
+        .map(|it| it.resends.map(|it| it.resend_hold_ms));
+    assert!(holds.eq([Some(27); 7]), "{cameras:?}");
 }

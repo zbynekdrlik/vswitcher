@@ -60,6 +60,7 @@ pub struct Switcher {
     settings_incomplete: bool,
     /// What was changed does not get to the disk.
     not_stored: bool,
+    measurement_code: bool,
     /// The graphics card does not work and the processor makes the pictures.
     card_failed: bool,
     /// Nobody takes the program.
@@ -115,6 +116,7 @@ impl Switcher {
             settings_incomplete: false,
             card_failed: false,
             not_stored: false,
+            measurement_code: false,
             program_unheard: false,
             health: Health::default(),
             frame: 0,
@@ -235,6 +237,7 @@ impl Switcher {
                 self.grading = a.source;
             }
             Command::Crew(a) => self.crew = Crew { cam4: a.cam4 },
+            Command::MeasurementCode(a) => self.measurement_code = a.active,
             Command::FalseColor(a) => {
                 let layout = self.views.get_mut(&a.view);
                 let layout = layout.ok_or(CommandError::NotFound("layout"))?;
@@ -327,6 +330,11 @@ impl Switcher {
         }
         self.card_failed = failed;
         self.commit()
+    }
+
+    /// Whether a code for measuring lies over the program.
+    pub fn has_measurement_code(&self) -> bool {
+        self.measurement_code
     }
 
     /// The one who stores the settings says whether they get to the disk.

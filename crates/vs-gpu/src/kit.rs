@@ -58,8 +58,6 @@ impl Kit {
         bytes: usize,
         usage: vk::BufferUsageFlags,
     ) -> Result<vk::Buffer, Error> {
-        // Vulkan forbids it, but no driver says so.
-        debug_assert!(!usage.is_empty(), "a buffer for nothing");
         let (buffer, _) = self.buffer(bytes, usage, Place::Card)?;
         Ok(buffer)
     }
@@ -88,6 +86,8 @@ impl Kit {
         usage: vk::BufferUsageFlags,
         place: Place,
     ) -> Result<(vk::Buffer, vk::DeviceMemory), Error> {
+        // Vulkan forbids it, but no driver says so.
+        debug_assert!(!usage.is_empty(), "a buffer for nothing");
         let info = vk::BufferCreateInfo::default()
             .size(bytes as u64)
             .usage(usage)

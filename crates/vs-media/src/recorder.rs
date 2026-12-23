@@ -303,6 +303,7 @@ impl Recorder {
             recordings: files.collect(),
             disk: Disk::of(self.room.left(), self.mbps()),
             sound,
+            sound_counts: None,
         }
     }
 

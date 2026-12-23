@@ -2,6 +2,7 @@
 //! it captured, and one program picture shows what all cameras captured in one slot.
 
 mod camera;
+mod code;
 mod engine;
 mod gallery;
 mod guest;
@@ -17,13 +18,14 @@ mod takes;
 mod track;
 
 pub use camera::{Arrived, Camera, Origin, Refused, Traffic};
+pub use code::RUN;
 pub use engine::{Config, Engine};
 pub use gallery::{Drawing, Gallery, Subject, Taker, Wall};
 pub use guest::{Feed, Feeds, Guest, feeds};
 pub use mixing::{Mixing, Shelf};
 pub use moment::Moment;
 pub use output::{Output, Sent};
-pub use program::{Came, Program, Shown};
+pub use program::{Came, Due, Program, Shown};
 pub use report::Times;
 pub use stand::Sharing;
 pub use track::{Counts, Track};

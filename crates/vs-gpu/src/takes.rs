@@ -195,7 +195,7 @@ mod tests {
     use crate::card::Mapped;
     use crate::gate::Gate;
     use crate::job::{READING, UPLOADED};
-    use crate::{Choice, Form, Kept, Layer, Renderer, Setup, Share, Side};
+    use crate::{Choice, Code, Form, Kept, Layer, Renderer, Setup, Share, Side};
 
     const SIZE: Size = Size {
         width: 34,
@@ -298,9 +298,19 @@ mod tests {
                 picture: b.clone(),
                 over: vec![(layer(&inputs), Share::of(3, 4))],
             };
-            // One more than there are places.
+            let square = Size {
+                width: 8,
+                height: 8,
+            };
+            let code = Code::new(4, 6, square, (100..164).collect()).unwrap();
+            let with_code = Plan {
+                code: Some(Arc::new(code)),
+                ..Plan::cut(a.clone())
+            };
+            // More than there are places.
             for plan in [
                 Plan::cut(a.clone()),
+                with_code,
                 Plan::fade(a, cg.clone(), Share::of(1, 3)),
                 Plan::cut(cg),
                 Plan::cut(b),

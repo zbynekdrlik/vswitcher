@@ -30,6 +30,17 @@ pub(crate) const DOWNLOADING: Access = (
 );
 pub(crate) const READING: Access = (vk::PipelineStageFlags2::HOST, vk::AccessFlags2::HOST_READ);
 
+/// What a finished picture is for: a shader or a copy.
+pub(crate) const USING: Access = (
+    vk::PipelineStageFlags2::from_raw(
+        vk::PipelineStageFlags2::COMPUTE_SHADER.as_raw()
+            | vk::PipelineStageFlags2::ALL_TRANSFER.as_raw(),
+    ),
+    vk::AccessFlags2::from_raw(
+        vk::AccessFlags2::SHADER_STORAGE_READ.as_raw() | vk::AccessFlags2::TRANSFER_READ.as_raw(),
+    ),
+);
+
 /// The commands of one slot while they are being recorded.
 pub(crate) struct Job<'a> {
     pub(crate) card: &'a Card,
@@ -138,6 +149,18 @@ mod tests {
         use vk::AccessFlags2 as Access;
         assert!(DRAWING.1.contains(Access::SHADER_STORAGE_READ));
         assert!(DRAWING.1.contains(Access::SHADER_STORAGE_WRITE));
+    }
+
+    #[test]
+    fn using_is_reading_in_a_shader_or_a_copy() {
+        use vk::{AccessFlags2 as Access, PipelineStageFlags2 as Stage};
+        assert!(
+            USING
+                .0
+                .contains(Stage::COMPUTE_SHADER | Stage::ALL_TRANSFER)
+        );
+        assert!(USING.1.contains(Access::SHADER_STORAGE_READ));
+        assert!(USING.1.contains(Access::TRANSFER_READ));
     }
 
     #[test]
