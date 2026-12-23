@@ -417,10 +417,15 @@ fn what_was_stopped_without_a_recorder_does_not_begin_after_a_start() {
     send(&mut third, 1, "recorder", from_before.clone());
     assert_eq!(recorded(&third), "");
 
-    // A recording that runs is never stopped by what is stored.
+    // A recording that runs is never stopped by what is stored, and it speaks only for itself.
     let mut again = start(&stored);
-    send(&mut again, 1, "recorder", report(&["program", "cam2"]));
-    assert_eq!(recorded(&again), "program cam2");
+    send(&mut again, 1, "recorder", report(&["program"]));
+    assert_eq!(recorded(&again), "program");
+    let mut again = start(&stored);
+    let mut only_the_camera = report(&["cam2"]);
+    only_the_camera["wanted"] = json!(["program", "cam2"]);
+    send(&mut again, 1, "recorder", only_the_camera);
+    assert_eq!(recorded(&again), "cam2");
 
     // A file from before it says nothing of recordings.
     let mut old = serde_json::to_value(&stored).unwrap();
