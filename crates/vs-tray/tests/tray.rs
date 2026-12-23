@@ -250,7 +250,6 @@ impl Desk {
         let (hears, icons) = channel();
         let bus = Builder::address(address.as_str())
             .serve_at("/StatusNotifierWatcher", Bar(hears))
-            .name("org.kde.StatusNotifierWatcher")
             .build();
         let bus = block_on(bus).unwrap();
 
@@ -280,6 +279,10 @@ impl Desk {
             .envs([("NO_AT_BRIDGE", "1"), ("GIO_USE_VFS", "local")])
             .env_remove("WAYLAND_DISPLAY");
         let tray = Process(tray.spawn().unwrap());
+        // The bar comes when the icon is on the bus. The library (0.5.93) never tells a bar of its icon when it
+        // hears of the bar a moment before it has the bus itself.
+        until("the icon is not on the bus", || is_there(&bus));
+        block_on(bus.request_name("org.kde.StatusNotifierWatcher")).unwrap();
         Self {
             bus,
             icons,
@@ -318,6 +321,30 @@ impl Desk {
     fn run(&self) -> PathBuf {
         self.folder.path().join("run")
     }
+}
+
+/// Whether a program on the bus has an icon.
+fn is_there(bus: &Connection) -> bool {
+    let ask = |name: &str, path, interface, what| {
+        let answer = bus.call_method(Some(name), path, Some(interface), what, &());
+        block_on(answer).ok()
+    };
+    let bus = "org.freedesktop.DBus";
+    let names = ask(bus, "/", bus, "ListNames").unwrap();
+    let names: Vec<String> = names.body().deserialize().unwrap();
+    names.iter().any(|name| {
+        let path = "/org/ayatana/NotificationItem";
+        let below = ask(
+            name,
+            path,
+            "org.freedesktop.DBus.Introspectable",
+            "Introspect",
+        );
+        below.is_some_and(|below| {
+            let below: String = below.body().deserialize().unwrap();
+            below.contains("<node name=")
+        })
+    })
 }
 
 /// The lines of the menu with their numbers.
@@ -389,7 +416,11 @@ fn its_menu_says_how_vswitcher_is_and_opens_the_page() {
     let (menu, pictures) = desk.menu();
     let own = desk.folder.path().join("vswitcher-tray");
     assert_eq!(Path::new(&pictures), own, "other icons have the usual one");
-    let first = |wanted: &str| until(wanted, || lines(&menu)[0].1 == wanted);
+    // For a moment the menu has no lines.
+    let first = |wanted: &str| {
+        let is = || lines(&menu).first().is_some_and(|line| line.1 == wanted);
+        until(wanted, is);
+    };
     first("vswitcher 1.2.3 beží");
     let labels: Vec<_> = lines(&menu).into_iter().map(|line| line.1).collect();
     let expected = [
