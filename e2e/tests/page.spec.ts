@@ -33,8 +33,13 @@ test('without a connection the page says so, and it comes back by itself', async
 test('the page says that vswitcher is switched off, and shows it when it is on again', async ({ page, vswitcher }) => {
   // The server answers also then, but it closes the connection: there is nobody who could say something.
   let isOff = true;
+  let isBroken = false;
   let tries = 0;
   await page.route('**/api/status', async (route) => {
+    if (isBroken) {
+      await route.fulfill({ contentType: 'text/html', body: '<h1>Bad gateway</h1>' });
+      return;
+    }
     const status = await (await fetch(`${vswitcher.address}/api/status`)).json();
     await route.fulfill({ json: { ...status, state: isOff ? 'off' : 'on' } });
   });
@@ -56,6 +61,12 @@ test('the page says that vswitcher is switched off, and shows it when it is on a
   tries = 0;
   await page.waitForTimeout(3000);
   expect(tries).toBeLessThanOrEqual(2);
+
+  // Somebody on the way answers in the place of vswitcher. Then nobody knows how it is.
+  isBroken = true;
+  await expect(page.getByText('Pripájam sa')).toBeVisible();
+  isBroken = false;
+  await expect(page.getByText('vswitcher je vypnutý')).toBeVisible();
 
   isOff = false;
   await expect(page.getByLabel('Program', { exact: true })).toContainText('Cam 1');
