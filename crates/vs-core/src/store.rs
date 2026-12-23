@@ -52,6 +52,17 @@ impl Stored {
         })
     }
 
+    /// Keeps a file that is there but could not be read as `*.unread`, so the next save does not write over it.
+    pub fn put_aside(path: &Path) -> Result<(), StoreError> {
+        match fs::rename(path, path.with_extension("unread")) {
+            Err(source) if source.kind() != io::ErrorKind::NotFound => Err(StoreError::Io {
+                path: path.into(),
+                source,
+            }),
+            _ => Ok(()),
+        }
+    }
+
     /// Writes a new file and puts it in place of the old one, so a power cut leaves one of the two
     /// whole.
     pub fn save(&self, path: &Path) -> Result<(), StoreError> {
