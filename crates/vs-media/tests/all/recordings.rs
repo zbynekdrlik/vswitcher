@@ -6,6 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use tempfile::{TempDir, tempdir};
 use vs_api::{Signal, SourceId};
 use vs_grid::Ticks;
@@ -152,6 +153,9 @@ impl Studio {
             .parse()
             .unwrap();
         assert_eq!(begun.as_microsecond(), pictures[0].0 / 1000);
+        let local = begun.to_zoned_datetime(TimeZone::system());
+        let time = local.strftime("%Y-%m-%d %H-%M-%S").to_string();
+        assert!(name.starts_with(&time), "{name}, not {time}");
         // The state says how much later than it comes the sound belongs to the picture.
         let delay = self.vswitcher.state().sound.delay_ms;
         let first = place(pictures[0].0) - delay as u64 * 48;

@@ -347,8 +347,7 @@ impl Binding {
         let end = self.grid.start_ns(slot.next());
         let delay = i64::from(self.order.sound_delay_ms) * 1_000_000;
         let now = i64::try_from(Ticks::now() * 100).unwrap_or(i64::MAX);
-        let wait = (end - delay + SETTLED - now).clamp(0, LONGEST);
-        thread::sleep(Duration::from_nanos(wait.unsigned_abs()));
+        thread::sleep(until_heard(end - delay, now));
         // The delay is taken off the places and not off the times, so that no sample comes twice or is left out.
         let places = tape::place(grid_ns)..tape::place(end);
         let count = places.end - places.start;
@@ -357,7 +356,30 @@ impl Binding {
     }
 }
 
+/// How long to wait until the sound up to the time `end` is on the tape.
+fn until_heard(end: i64, now: i64) -> Duration {
+    let wait = (end + SETTLED).saturating_sub(now).clamp(0, LONGEST);
+    Duration::from_nanos(wait.unsigned_abs())
+}
+
 fn zoned(ns: i64) -> anyhow::Result<jiff::ZonedDateTime> {
     let time = Timestamp::from_nanosecond(i128::from(ns)).context("the time of the picture")?;
     Ok(time.to_zoned_datetime(TimeZone::system()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sound_gets_the_time_to_come() {
+        let ms = |n: i64| n * 1_000_000;
+        let wait = |end, now| until_heard(ms(end), ms(now)).as_millis();
+        assert_eq!(wait(1000, 1000), 50);
+        assert_eq!(wait(1000, 990), 60);
+        assert_eq!(wait(1000, 1049), 1);
+        assert_eq!(wait(1000, 1051), 0);
+        assert_eq!(wait(90_000, 1000), 2000, "a wrong clock holds up nothing");
+        assert_eq!(until_heard(ms(1000), i64::MAX), Duration::ZERO);
+    }
 }

@@ -215,6 +215,14 @@ mod tests {
     const SECOND: i64 = 1_000_000_000;
 
     #[test]
+    fn the_time_of_the_device_becomes_the_time_of_the_day() {
+        let heard = clock_gettime(ClockId::Monotonic);
+        let heard = heard.tv_sec * SECOND + heard.tv_nsec + since_1970();
+        let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos() as i64;
+        assert!((now - heard).abs() < SECOND, "{heard} is not {now}");
+    }
+
+    #[test]
     fn a_block_goes_to_the_tape_by_its_time() {
         let tape = Arc::new(Tape::default());
         let (starts, rings) = channel();
