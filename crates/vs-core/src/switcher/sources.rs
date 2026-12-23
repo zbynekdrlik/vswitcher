@@ -2,7 +2,8 @@
 
 use vs_api::{Signal, SourceAddress, SourceId, SourceKind, SourceName};
 
-use super::{PROGRAM, Switcher};
+use super::Switcher;
+use crate::recordings::PROGRAM;
 use crate::{CommandError, SourceDef, address};
 
 const MAX_NAME: usize = 64;

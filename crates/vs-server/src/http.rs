@@ -108,7 +108,17 @@ pub(crate) fn routes(app: App) -> Router {
         )
         .api_route(
             "/recording",
-            post_with(recording, about("Commands", "Starts or stops recording")),
+            post_with(
+                recording,
+                about("Commands", "Starts or stops the recording of the program"),
+            ),
+        )
+        .api_route(
+            "/recording/{id}",
+            post_with(
+                camera_recording,
+                about("Commands", "Starts or stops the recording of a camera"),
+            ),
         )
         .api_route(
             "/outputs/{output}",
@@ -169,8 +179,12 @@ async fn state(Shared(app): Shared<App>) -> Read<State> {
 
 /// Passes a command on and keeps who sent it in the log.
 pub(crate) async fn run(app: &App, who: &Who, command: Command) -> Outcome {
-    let said = format!("{command:?}");
     let link = app.link.clone();
+    // It comes every second. What it changes can be seen in the state.
+    if let Command::Recorder(_) = command {
+        return link.command(command).await;
+    }
+    let said = format!("{command:?}");
     to_the_end(who, said, async move { link.command(command).await }).await
 }
 
@@ -236,6 +250,16 @@ async fn crew(Shared(app): Shared<App>, who: Who, Body(a): Body<CrewArgs>) -> An
 
 async fn recording(Shared(app): Shared<App>, who: Who, Body(a): Body<RecordingArgs>) -> Answer {
     Answer(run(&app, &who, Command::Recording(a)).await)
+}
+
+async fn camera_recording(
+    Shared(app): Shared<App>,
+    who: Who,
+    Place(SourcePlace { id }): Place<SourcePlace>,
+    Body(RecordingArgs { active }): Body<RecordingArgs>,
+) -> Answer {
+    let command = Command::CameraRecording(CameraRecordingArgs { source: id, active });
+    Answer(run(&app, &who, command).await)
 }
 
 async fn output(

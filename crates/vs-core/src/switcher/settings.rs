@@ -2,7 +2,7 @@
 
 use vs_api::{Layout, Settings, Show, SourceAddress, SourceName, ViewId};
 
-use super::{Switcher, check_fade};
+use super::{Switcher, check_delay, check_fade, check_mbps};
 use crate::layouts::{self, LayoutError};
 use crate::{Applied, CommandError, Effect, Stored};
 
@@ -17,6 +17,9 @@ impl Switcher {
             names,
             addresses,
             moderatori_over,
+            program_mbps,
+            camera_mbps,
+            sound_delay_ms,
         } = stored.settings;
         match check_fade(fade_ms) {
             Ok(()) => self.fade_ms = fade_ms,
@@ -41,6 +44,22 @@ impl Switcher {
         if let Some(over) = moderatori_over {
             match self.check_over(&over) {
                 Ok(_) => self.moderatori.over = Some(over),
+                Err(e) => left_out.push(e),
+            }
+        }
+        for (mbps, own) in [
+            (program_mbps, &mut self.program_mbps),
+            (camera_mbps, &mut self.camera_mbps),
+        ] {
+            let Some(mbps) = mbps else { continue };
+            match check_mbps(mbps) {
+                Ok(()) => *own = mbps,
+                Err(e) => left_out.push(e),
+            }
+        }
+        if let Some(ms) = sound_delay_ms {
+            match check_delay(ms) {
+                Ok(()) => self.sound_delay_ms = ms,
                 Err(e) => left_out.push(e),
             }
         }
@@ -103,6 +122,9 @@ impl Switcher {
                 })
                 .collect(),
             moderatori_over: self.moderatori.over.clone(),
+            program_mbps: Some(self.program_mbps),
+            camera_mbps: Some(self.camera_mbps),
+            sound_delay_ms: Some(self.sound_delay_ms),
         }
     }
 
@@ -118,6 +140,11 @@ impl Switcher {
         if let Some(over) = &settings.moderatori_over {
             self.check_over(over)?;
         }
+        [settings.program_mbps, settings.camera_mbps]
+            .into_iter()
+            .flatten()
+            .try_for_each(check_mbps)?;
+        settings.sound_delay_ms.map_or(Ok(()), check_delay)?;
         self.fade_ms = settings.fade_ms;
         self.cg_fade_ms = settings.cg_fade_ms;
         for name in settings.names {
@@ -129,6 +156,9 @@ impl Switcher {
         if settings.moderatori_over.is_some() {
             self.moderatori.over = settings.moderatori_over;
         }
+        self.program_mbps = settings.program_mbps.unwrap_or(self.program_mbps);
+        self.camera_mbps = settings.camera_mbps.unwrap_or(self.camera_mbps);
+        self.sound_delay_ms = settings.sound_delay_ms.unwrap_or(self.sound_delay_ms);
         self.settings_incomplete = false;
         Ok(self.applied(None, vec![Effect::Store]))
     }

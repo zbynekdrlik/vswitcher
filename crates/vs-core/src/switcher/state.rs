@@ -54,7 +54,17 @@ impl Switcher {
                 source: self.grading.clone(),
             },
             crew: self.crew,
-            recording: self.recording.clone(),
+            recording: self.recordings.of_program(self.frame),
+            camera_recordings: self.recordings.of_cameras(self.frame),
+            recorder: Recorder {
+                program_mbps: self.program_mbps,
+                camera_mbps: self.camera_mbps,
+                disk: self.recordings.disk(self.frame),
+            },
+            sound: Sound {
+                signal: self.recordings.sound(self.frame),
+                delay_ms: self.sound_delay_ms,
+            },
             sources: self
                 .sources
                 .iter()
@@ -161,7 +171,10 @@ impl Switcher {
                 text: format!("{} {text}", s.def.name),
             })
         });
+        let name = |id: &SourceId| self.find(id).map_or(id.to_string(), |s| s.def.name.clone());
         let ours = [unheard, card, settings].into_iter().flatten();
-        ours.chain(sources).collect()
+        ours.chain(self.recordings.alerts(self.frame, name))
+            .chain(sources)
+            .collect()
     }
 }

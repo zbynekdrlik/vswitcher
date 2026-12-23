@@ -62,3 +62,43 @@ async fn the_answer_to_a_reload_has_the_number_of_the_state() {
     assert_eq!(after.rev, done.rev);
     assert!(after.alerts.is_empty());
 }
+
+#[tokio::test(start_paused = true)]
+async fn it_records_what_it_is_asked_for() {
+    let simulator = start(strih("test"), None).await.unwrap();
+    let state = async || simulator.link.watch().await.unwrap().state;
+    let record = async |command: Command| {
+        done(simulator.link.command(command).await);
+        // The recorder says it only after it was asked.
+        state().await
+    };
+    let program = |active| Command::Recording(RecordingArgs { active });
+    let camera = |active| {
+        let source = "cam2".into();
+        Command::CameraRecording(CameraRecordingArgs { source, active })
+    };
+    let before = state().await;
+    // 20 Mb/s on a disk with 500 GB.
+    let disk = before.recorder.disk.unwrap();
+    assert_eq!((disk.free_gb, disk.minutes_left), (500, 3333));
+    assert_eq!(before.sound.signal, Signal::Ok);
+
+    let one = record(program(true)).await.recording;
+    let start = one.since.unwrap();
+    let written = |since: &str| since[..19].replace('T', " ").replace(':', "-");
+    assert_eq!(one.file.unwrap(), format!("{}.mkv", written(&start)));
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let both = record(camera(true)).await;
+    assert_eq!(both.recording.since.as_ref(), Some(&start), "it goes on");
+    assert_eq!(both.recorder.disk.unwrap().minutes_left, 555);
+    let second = &both.camera_recordings[&"cam2".into()];
+    let start = written(second.since.as_ref().unwrap());
+    assert_eq!(second.file, Some(format!("{start} cam2.mkv")));
+
+    let camera_only = record(program(false)).await;
+    assert_eq!(camera_only.recording, Recording::default());
+    assert_eq!(camera_only.recorder.disk.unwrap().minutes_left, 666);
+    let nothing = record(camera(false)).await;
+    assert_eq!(nothing.camera_recordings, Default::default());
+    assert_eq!(nothing.alerts, []);
+}

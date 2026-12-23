@@ -1,0 +1,152 @@
+//! What is to be recorded, and what the recorder says about it.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use vs_api::{Alert, AlertCode, Disk, Recording, Report, Signal, SourceId, TroubleReason};
+
+/// The id that means the program picture itself.
+pub(crate) const PROGRAM: &str = "program";
+
+/// The recorder reports every second. After so many seconds without a word it is gone, and a recording
+/// without a file so long is told.
+const PATIENCE: u64 = 3;
+
+/// With less room than for so many minutes the operator is told.
+const LITTLE: u32 = 60;
+
+pub(crate) struct Recordings {
+    /// [`PATIENCE`] in frames.
+    patience: u64,
+    /// What was asked for, and the last frame in which all was well with it: it was asked for, or it had its
+    /// file.
+    wanted: BTreeMap<SourceId, u64>,
+    /// The last report and its frame.
+    told: Option<(Report, u64)>,
+    /// What somebody asked for or stopped before the first report. None after it.
+    early: Option<BTreeSet<SourceId>>,
+}
+
+impl Recordings {
+    pub fn new(rate: u32) -> Self {
+        Self {
+            patience: PATIENCE * u64::from(rate),
+            wanted: BTreeMap::new(),
+            told: None,
+            early: Some(BTreeSet::new()),
+        }
+    }
+
+    pub fn ask(&mut self, source: SourceId, active: bool, frame: u64) {
+        if let Some(early) = &mut self.early {
+            early.insert(source.clone());
+        }
+        if active {
+            self.wanted.entry(source).or_insert(frame);
+        } else {
+            self.wanted.remove(&source);
+        }
+    }
+
+    /// The recorder goes on while vswitcher is away. So what it does when vswitcher comes back is what was
+    /// asked for, as far as the sources are `known`.
+    pub fn tell(&mut self, report: Report, frame: u64, known: impl Fn(&SourceId) -> bool) {
+        let written = || report.recordings.iter().map(|r| &r.source);
+        if let Some(early) = self.early.take() {
+            let kept = written().filter(|source| !early.contains(*source) && known(source));
+            self.wanted
+                .extend(kept.map(|source| (source.clone(), frame)));
+        }
+        for source in written() {
+            if let Some(well) = self.wanted.get_mut(source) {
+                *well = frame;
+            }
+        }
+        self.told = Some((report, frame));
+    }
+
+    /// Whether the time alone changes something on the way from one frame to another.
+    pub fn changes(&self, from: u64, to: u64) -> bool {
+        let told = self.told.iter().map(|(_, frame)| frame);
+        let mut ends = told.chain(self.wanted.values()).map(|f| f + self.patience);
+        ends.any(|end| from < end && end <= to)
+    }
+
+    fn report(&self, frame: u64) -> Option<&Report> {
+        let (report, told) = self.told.as_ref()?;
+        (frame < told + self.patience).then_some(report)
+    }
+
+    pub fn of_program(&self, frame: u64) -> Recording {
+        self.of(&PROGRAM.into(), frame)
+    }
+
+    pub fn of_cameras(&self, frame: u64) -> BTreeMap<SourceId, Recording> {
+        let wanted = self.wanted.keys();
+        let cameras = wanted.filter(|source| source.as_str() != PROGRAM);
+        cameras
+            .map(|source| (source.clone(), self.of(source, frame)))
+            .collect()
+    }
+
+    fn of(&self, source: &SourceId, frame: u64) -> Recording {
+        let report = self.report(frame);
+        let file = report.and_then(|r| r.recordings.iter().find(|r| r.source == *source));
+        Recording {
+            active: self.wanted.contains_key(source),
+            since: file.map(|f| f.since.clone()),
+            file: file.map(|f| f.file.clone()),
+        }
+    }
+
+    pub fn disk(&self, frame: u64) -> Option<Disk> {
+        self.report(frame).map(|report| report.disk)
+    }
+
+    pub fn sound(&self, frame: u64) -> Signal {
+        self.report(frame)
+            .map_or(Signal::Off, |report| report.sound)
+    }
+
+    /// `name` gives the name of a camera.
+    pub fn alerts(&self, frame: u64, name: impl Fn(&SourceId) -> String) -> Vec<Alert> {
+        let report = self.report(frame);
+        let not_recording = self.wanted.iter().filter_map(|(source, well)| {
+            let troubles = report.map_or(&[][..], |report| &report.troubles);
+            let trouble = troubles.iter().find(|t| t.source == *source);
+            if trouble.is_none() && frame < well + self.patience {
+                return None;
+            }
+            let why = match (report, trouble.map(|t| t.reason)) {
+                (None, _) => ", nahrávač nebeží",
+                (_, Some(TroubleReason::DiskFull)) => ", disk je plný",
+                (_, Some(TroubleReason::CannotWrite)) => ", na disk sa nedá zapisovať",
+                (_, Some(TroubleReason::CannotEncode)) => ", grafická karta ho nekóduje",
+                (_, Some(TroubleReason::NoPicture)) => ", neprichádza obraz",
+                (_, Some(TroubleReason::Unknown) | None) => "",
+            };
+            let camera = Some(source).filter(|source| source.as_str() != PROGRAM);
+            let what = camera.map_or("Program".into(), &name);
+            Some(Alert {
+                code: AlertCode::NotRecording,
+                source: camera.cloned(),
+                text: format!("{what} sa nenahráva{why}"),
+            })
+        });
+        let little = report
+            .filter(|report| !report.recordings.is_empty() && report.disk.minutes_left < LITTLE);
+        let little = little.map(|report| Alert {
+            code: AlertCode::DiskLow,
+            source: None,
+            text: format!(
+                "Na disku je miesto už len na {} min nahrávania",
+                report.disk.minutes_left
+            ),
+        });
+        let silent = (self.sound(frame) == Signal::Lost).then(|| Alert {
+            code: AlertCode::SoundLost,
+            source: None,
+            text: "Neprichádza zvuk programu".into(),
+        });
+        not_recording.chain(little).chain(silent).collect()
+    }
+}

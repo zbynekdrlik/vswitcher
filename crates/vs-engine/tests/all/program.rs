@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_util::FutureExt;
-use vs_api::{AlertCode, Command, ErrorCode, Outcome, ProgramArgs, Signal, TransitionKind};
+use vs_api::{AlertCode, Command, Outcome, ProgramArgs, Signal, TransitionKind};
 use vs_desk::Desk;
 use vs_engine::{Came, Mixing, Program, Shown};
 use vs_gpu::{Choice, Form, Kept, Layer, Setup, Size};
@@ -182,9 +182,8 @@ async fn signals_and_the_card_are_in_the_state() {
 }
 
 #[tokio::test]
-async fn what_it_cannot_do_yet_is_refused() {
+async fn commands_are_done_with_the_next_slot() {
     let (mut program, link) = program(Choice::Software);
-    let watch = |link: Link| async move { link.watch().await.unwrap().state };
     let mut ask = async |command: &str| {
         let command = serde_json::from_str(command).unwrap();
         let mut asked = pin!(link.command(command));
@@ -192,22 +191,15 @@ async fn what_it_cannot_do_yet_is_refused() {
         program.make(0, &Shown::default(), |_| ()).unwrap();
         asked.await
     };
-    let Outcome::Failed(failed) = ask(r#"{"name":"recording","args":{"active":true}}"#).await
-    else {
-        panic!("it is not refused");
-    };
-    assert_eq!(failed.error.code, ErrorCode::NotSupported, "{failed:?}");
     for command in [
+        r#"{"name":"recording","args":{"active":true}}"#,
         r#"{"name":"cg","args":{"layer":"presenter","on":true}}"#,
         r#"{"name":"reload","args":{"source":"bible"}}"#,
     ] {
         let outcome = ask(command).await;
         assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
     }
-    let mut state = pin!(watch(link.clone()));
-    assert!(state.as_mut().now_or_never().is_none());
-    program.make(0, &Shown::default(), |_| ()).unwrap();
-    assert!(!state.await.recording.active);
+    assert!(program.state().recording.active);
 }
 
 #[tokio::test]

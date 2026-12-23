@@ -1,22 +1,10 @@
-use jiff::ZonedDateTime;
 use vs_api::{Change, Done, ErrorCode, Failed, SourceId};
 
 use crate::Look;
 
-/// The moment of a command: the frame of the grid, and the clock on the wall for names of files.
-#[derive(Clone, Debug)]
-pub struct Now {
-    pub frame: u64,
-    pub clock: ZonedDateTime,
-}
-
 /// What somebody else has to do after a command.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
-    StartRecording {
-        file: String,
-    },
-    StopRecording,
     /// For one who only pretends. The real pages see it in the state, as another number of `reloads`.
     ReloadPage(SourceId),
     /// The settings, a layout or an output changed and belong on disk.

@@ -36,7 +36,12 @@ The exact description is made from the code and served by vswitcher itself: a pa
   "moderatori": { "camera": "cam3", "over": "moderatori-page" },
   "grading": { "source": "cam3" },
   "crew": { "cam4": false },
-  "recording": { "active": true, "since": "2026-12-22T10:00:00+01:00", "file": "2026-12-22_10-00-00.mkv" },
+  "recording": { "active": true, "since": "2026-12-22T10:00:00+01:00", "file": "2026-12-22 10-00-00.mkv" },
+  "cameraRecordings": {
+    "cam2": { "active": true, "since": "2026-12-22T10:05:00+01:00", "file": "2026-12-22 10-05-00 cam2.mkv" }
+  },
+  "recorder": { "programMbps": 20, "cameraMbps": 100, "disk": { "freeGb": 347, "minutesLeft": 385 } },
+  "sound": { "signal": "ok", "delayMs": 31 },
   "sources": [
     { "id": "cam5", "name": "Cam 5", "kind": "camera", "signal": "ok" },
     { "id": "cam6", "name": "Cam 6", "kind": "camera", "signal": "lost" },
@@ -66,6 +71,9 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - `kind` is `camera`, `composition` (Moderatori), `page` or `ndi`. A page and an NDI source have an `address`; one without it is not used.
 - `signal` is `ok`, `late`, `lost`, or `off` for a source of which nothing has come yet: since the start, since it has another address, or since the graphics card was opened again. A page or an NDI source that has an address and is `off` raises the alert `source_lost` too; a camera does not, because it may be left at home.
 - `views` are the layouts of the pictures put together from fields: `multiview`, `crew` (for the cameramen) and `shading`. A field shows a source, or `program`, `preview`, `grading`, `cg`.
+- `recording` is the program with everything over it, as it goes on air. `cameraRecordings` has the cameras that are recorded alone, without CG; one that is not there is not recorded. `active` means that it was asked for, and `file` and `since` are there only while it is really being written. When the file is missing for three seconds, the alert `not_recording` comes, with the camera in `source`.
+- `recorder` says with how many Mb/s it is recorded and how much room there is on the `disk`: `minutesLeft` for what is recorded now, or for the program when nothing is. Without `disk` the part of vswitcher that records does not run. With less than an hour left the alert `disk_low` comes.
+- `sound` is the sound of the program, in the recordings and over NDI. Its `signal` is `off` when this vswitcher takes none; `lost` raises the alert `sound_lost`.
 - `outputs` are the screens connected to the strih outside of its desktop, by the names of their connectors. Each shows `program` or `multiview`.
 
 ## Commands
@@ -80,7 +88,8 @@ The exact description is made from the code and served by vswitcher itself: a pa
 | `POST /moderatori` | `{"camera":"cam1"}` | the camera in Moderatori |
 | `POST /grading` | `{"source":"cam3"}` or `{"source":"program"}` | the picture for shading |
 | `POST /crew` | `{"cam4":true}` | camera 4 over Ableset in the cameramen's picture |
-| `POST /recording` | `{"active":true}` | starts or stops recording |
+| `POST /recording` | `{"active":true}` | starts or stops the recording of the program |
+| `POST /recording/cam2` | `{"active":true}` | starts or stops the recording of a camera alone |
 | `POST /outputs/HDMI-1` | `{"show":"multiview"}` or `{"show":"program"}` | what an output to a screen shows |
 | `POST /sources/bible/reload` | | loads a web page again; `reloads` counts it |
 
@@ -94,11 +103,14 @@ The exact description is made from the code and served by vswitcher itself: a pa
     { "id": "bible", "address": "http://bible.example/", "zoom": 150 },
     { "id": "sp-program", "address": "SP-program" }
   ],
-  "moderatoriOver": "moderatori-page"
+  "moderatoriOver": "moderatori-page",
+  "programMbps": 20, "cameraMbps": 100, "soundDelayMs": 31
 }
 ```
 
 `PUT` always needs `fadeMs`, `cgFadeMs` and `names`, which may be empty. What is left out of `names` or `addresses` keeps what it has, and so do `addresses` and `moderatoriOver`, the page or the NDI source that lies over the camera in Moderatori. An address of a page starts with `http://` or `https://` and has no password in it; of an NDI source it is its name or a part of it; an empty one means that the source is not used. `zoom` says how large a page is drawn, 25 to 500 percent, as in a browser; left out, it stays.
+
+`programMbps` and `cameraMbps` are the rates of the recordings, 1 to 120 Mb/s; a running recording keeps its own. `soundDelayMs` says how much later than it comes the sound belongs to the picture, -500 to 1000 ms. Left out, each of them stays.
 
 The answer is one of:
 
@@ -116,7 +128,7 @@ The answer is one of:
 
 ## WebSocket
 
-The commands have the same names as the addresses, with the body in `args`. `cg` takes the layer there too, `output` the connector, and `reload` the source.
+The commands have the same names as the addresses, with the body in `args`. `cg` takes the layer there too, `output` the connector, and `reload` the source. The recording of a camera is `camera-recording` with the camera in `source`.
 
 ```json messages
 client: { "type": "hello", "client": "companion-snv" }
@@ -125,6 +137,7 @@ client: { "type": "command", "id": "17", "name": "take", "args": { "kind": "fade
 server: { "type": "result", "id": "17", "ok": true, "rev": 1844 }
 client: { "type": "command", "id": "18", "name": "cg", "args": { "layer": "presenter", "on": "toggle" } }
 client: { "type": "command", "id": "19", "name": "reload", "args": { "source": "bible" } }
+client: { "type": "command", "id": "21", "name": "camera-recording", "args": { "source": "cam2", "active": true } }
 client: { "type": "command", "id": "20", "name": "output", "args": { "output": "HDMI-1", "show": "program" } }
 client: { "type": "state" }
 server: { "type": "alive", "rev": 1844 }
@@ -134,12 +147,13 @@ server: { "type": "alive", "rev": 1844 }
 - `change` carries every changed top-level part whole; the client replaces that part. `rev` grows by one with each change. After a gap the client asks for `state` again; a client that is too slow gets it without asking.
 - The change a command made comes before its `result`.
 - `alive` comes every second. Nothing for 3 seconds means the connection is dead: connect again and take the new whole state.
+- The command `recorder` is only for the part of vswitcher that writes the recordings: it says every second what it does.
 - All clients see the same changes, whoever caused them: the Stream Deck, the mouse on the multiview, the phone.
 
 ## What a Companion module can make of it
 
 - **Actions:** the commands above.
-- **Feedbacks:** source in program (red), in preview (green), CG on, recording, source without a picture.
+- **Feedbacks:** source in program (red), in preview (green), CG on, recording, a camera recorded alone, source without a picture.
 - **Variables:** names of program and preview, camera in Moderatori and Grading, recording time, first alert.
 - **Presets:** generated from `sources`, so a new camera gets its button by itself.
 

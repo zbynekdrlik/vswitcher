@@ -6,7 +6,8 @@ use vs_api::*;
 use crate::cg::Layer;
 use crate::layouts;
 use crate::looks::CG;
-use crate::outcome::{Applied, CommandError, Effect, Now};
+use crate::outcome::{Applied, CommandError, Effect};
+use crate::recordings::{PROGRAM, Recordings};
 use crate::setup::Setup;
 
 mod settings;
@@ -14,9 +15,6 @@ mod sources;
 mod state;
 
 use sources::Entry;
-
-/// The id that means the program picture itself.
-const PROGRAM: &str = "program";
 
 #[derive(Clone, Debug)]
 struct Fade {
@@ -41,11 +39,13 @@ pub struct Switcher {
     moderatori: Moderatori,
     grading: SourceId,
     crew: Crew,
-    recording: Recording,
-    /// The start of the name of the last recording, and how many recordings have it.
-    last_recording: (String, u32),
+    recordings: Recordings,
     fade_ms: u32,
     cg_fade_ms: u32,
+    /// The rates of the recordings.
+    program_mbps: u32,
+    camera_mbps: u32,
+    sound_delay_ms: i32,
     views: BTreeMap<ViewId, Layout>,
     outputs: BTreeMap<String, Show>,
     /// A part of the stored settings could not be used and nobody has set them again yet.
@@ -87,10 +87,14 @@ impl Switcher {
             },
             grading: setup.grading,
             crew: Crew { cam4: false },
-            recording: Recording::default(),
-            last_recording: Default::default(),
+            recordings: Recordings::new(setup.rate),
             fade_ms: 500,
             cg_fade_ms: 500,
+            // As OBS records it (22.12.2026).
+            program_mbps: 20,
+            camera_mbps: 100,
+            // OBS has 34 ms with the cameras 70 ms after their capture. The program is the slot 66.7 ms after it.
+            sound_delay_ms: 31,
             views: layouts::defaults(),
             outputs: setup.outputs,
             settings_incomplete: false,
@@ -124,16 +128,20 @@ impl Switcher {
 
     /// Moves to a frame of the grid. A fade that has reached its end stops here.
     pub fn step(&mut self, frame: u64) -> Option<Change> {
-        // Between two commands only a fade changes the state, so an idle vswitcher costs nothing.
+        // Between two commands only a fade and a recorder that is silent change the state, so an idle
+        // vswitcher costs nothing.
         let moves =
             |l: &Layer| matches!(l.phase(self.frame), CgPhase::FadingIn | CgPhase::FadingOut);
-        let moving = self.fade.is_some() || self.cg.values().any(moves);
+        let moving = self.fade.is_some()
+            || self.cg.values().any(moves)
+            || self.recordings.changes(self.frame, frame);
         self.move_to(frame);
         if moving { self.commit() } else { None }
     }
 
-    pub fn apply(&mut self, command: Command, now: &Now) -> Result<Applied, CommandError> {
-        self.move_to(now.frame);
+    /// Does a command in this frame.
+    pub fn apply(&mut self, command: Command, frame: u64) -> Result<Applied, CommandError> {
+        self.move_to(frame);
         let mut effects = Vec::new();
         let mut on_air = None;
         match command {
@@ -196,7 +204,20 @@ impl Switcher {
                 self.grading = a.source;
             }
             Command::Crew(a) => self.crew = Crew { cam4: a.cam4 },
-            Command::Recording(a) => effects.extend(self.record(a.active, now)),
+            Command::Recording(a) => {
+                self.recordings.ask(PROGRAM.into(), a.active, self.frame);
+            }
+            Command::CameraRecording(a) => {
+                self.camera(&a.source)?;
+                self.recordings.ask(a.source, a.active, self.frame);
+            }
+            Command::Recorder(report) => {
+                let sources = &self.sources;
+                let known = |id: &SourceId| {
+                    id.as_str() == PROGRAM || sources.iter().any(|s| s.def.id == *id)
+                };
+                self.recordings.tell(report, self.frame, known);
+            }
             Command::Output(a) => {
                 let shown = self.outputs.get_mut(&a.output);
                 let shown = shown.ok_or(CommandError::NotFound("output"))?;
@@ -302,32 +323,6 @@ impl Switcher {
         (u64::from(ms) * u64::from(self.rate) + 500) / 1000
     }
 
-    fn record(&mut self, active: bool, now: &Now) -> Option<Effect> {
-        if active == self.recording.active {
-            return None;
-        }
-        if !active {
-            self.recording = Recording::default();
-            return Some(Effect::StopRecording);
-        }
-        let start = now.clock.strftime("%Y-%m-%d_%H-%M-%S").to_string();
-        let count = match &self.last_recording {
-            (last, count) if *last == start => count + 1,
-            _ => 1,
-        };
-        let file = match count {
-            1 => format!("{start}.mkv"),
-            _ => format!("{start}_{count}.mkv"),
-        };
-        self.last_recording = (start, count);
-        self.recording = Recording {
-            active: true,
-            since: Some(now.clock.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string()),
-            file: Some(file.clone()),
-        };
-        Some(Effect::StartRecording { file })
-    }
-
     fn applied(&mut self, on_air: Option<SourceId>, effects: Vec<Effect>) -> Applied {
         let change = self.commit();
         let warning = on_air
@@ -365,6 +360,25 @@ impl Switcher {
 
 fn unknown_transition() -> CommandError {
     CommandError::BadValue("the kind of the change is not cut or fade".into())
+}
+
+/// `HIGHEST_RATE` of vstack's encoder.
+const HIGHEST_MBPS: u32 = 120;
+
+fn check_mbps(mbps: u32) -> Result<(), CommandError> {
+    if !(1..=HIGHEST_MBPS).contains(&mbps) {
+        let text = format!("a recording with {mbps} Mb/s is not between 1 and {HIGHEST_MBPS}");
+        return Err(CommandError::BadValue(text));
+    }
+    Ok(())
+}
+
+fn check_delay(ms: i32) -> Result<(), CommandError> {
+    if !(-500..=1000).contains(&ms) {
+        let text = format!("a sound {ms} ms later is not between -500 and 1000");
+        return Err(CommandError::BadValue(text));
+    }
+    Ok(())
 }
 
 fn check_fade(ms: u32) -> Result<(), CommandError> {

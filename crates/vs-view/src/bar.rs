@@ -1,5 +1,5 @@
 use jiff::{Timestamp, ZonedDateTime};
-use vs_api::{CgLayer, CgPhase, SourceId, State, TransitionKind};
+use vs_api::{CgLayer, CgPhase, Source, SourceId, State, TransitionKind};
 use vs_look::colour::{
     ACCENT, BAR, BUTTON, DARK, LIGHT, MUTED, PANEL, PREVIEW, PROGRAM, WARNING, WHITE,
 };
@@ -234,10 +234,19 @@ impl Bar {
             return;
         };
         let since = (state.recording.since.as_ref()).and_then(|since| since.parse().ok());
-        let recording = match since {
-            _ if !state.recording.active => "Nenahráva sa".into(),
-            None => "Nahráva sa".into(),
+        let recorded = |source: &&Source| state.camera_recordings.contains_key(&source.id);
+        let cameras = state.sources.iter().filter(recorded);
+        let cameras: Vec<&str> = cameras.map(|source| source.name.as_str()).collect();
+        let cameras = cameras.join(", ");
+        let program = match since {
+            None => "Nahrávanie sa začína".into(),
             Some(since) => format!("Nahráva sa {}", elapsed(since, shown.now.timestamp())),
+        };
+        let recording = match (state.recording.active, cameras.as_str()) {
+            (false, "") => "Nenahráva sa".into(),
+            (false, cameras) => format!("Nahráva sa iba {cameras}"),
+            (true, "") => program,
+            (true, cameras) => format!("{program} + {cameras}"),
         };
         let no_view = (!shown.has_view).then_some("Multiview sa nedá zobraziť");
         let texts = state.alerts.iter().map(|alert| alert.text.as_str());

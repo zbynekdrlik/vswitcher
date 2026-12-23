@@ -17,8 +17,12 @@ use vs_server::{Link, Request};
 struct Log(Arc<Mutex<Vec<u8>>>);
 
 impl Log {
+    fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+
     fn line_with(&self, part: &str) -> String {
-        let text = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
+        let text = self.text();
         let line = text.lines().find(|l| l.contains(part));
         line.unwrap_or_else(|| panic!("no '{part}' in:\n{text}"))
             .to_string()
@@ -82,6 +86,11 @@ async fn every_command_is_there_with_its_client() {
     for _ in 0..4 {
         c.next().await;
     }
+    // This comes every second, and what it changes is in the state.
+    let report = json!({"recordings": [], "disk": {"freeGb": 1, "minutesLeft": 7}, "sound": "ok"});
+    c.command("3", "recorder", report).await;
+    while c.next().await["id"] != "3" {}
+    assert!(!log.text().contains("minutes_left: 7"), "{}", log.text());
 
     let line = log.line_with("cam6");
     assert!(line.contains("Preview"), "{line}");

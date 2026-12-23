@@ -3551,7 +3551,6 @@ dependencies = [
 name = "vs-core"
 version = "0.5.0"
 dependencies = [
- "jiff",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -3693,7 +3692,6 @@ dependencies = [
  "aide",
  "axum",
  "futures-util",
- "jiff",
  "reqwest",
  "schemars",
  "serde",
@@ -3713,6 +3711,7 @@ dependencies = [
  "anyhow",
  "axum",
  "clap",
+ "jiff",
  "reqwest",
  "serde",
  "serde_json",

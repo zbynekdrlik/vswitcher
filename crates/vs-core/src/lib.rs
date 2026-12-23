@@ -8,12 +8,13 @@ mod cg;
 mod layouts;
 mod looks;
 mod outcome;
+mod recordings;
 mod setup;
 mod store;
 mod switcher;
 
 pub use looks::{Look, Over};
-pub use outcome::{Applied, CommandError, Effect, Fading, Now, OnAir};
+pub use outcome::{Applied, CommandError, Effect, Fading, OnAir};
 pub use setup::{Setup, SourceDef};
 pub use store::{StoreError, Stored};
 pub use switcher::Switcher;
