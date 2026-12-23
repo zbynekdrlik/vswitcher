@@ -15,10 +15,13 @@ TimeoutStopSec=5
 # worked for a while, the next start draws on the processor.
 Restart=always
 RestartSec=1
-# After a start the pages load everything they have, and Chromium takes two cores for half a minute. With seven
-# cameras nothing is left for that, and at 5 it still took so much that they were late (strih-snv, 23.12.2026). The
-# cameras and the program come before it.
+# After a start the pages load everything they have, and Chromium takes two cores for some seconds. With seven cameras
+# nothing is left for that, and at 5 it still took so much that they were late (strih-snv, 23.12.2026). The cameras and
+# the program come before it.
 Nice=15
+# Chromium gives its processes a priority of its own when it is allowed to, and the user of a strih is: half of them ran
+# at 0 there. With this nobody in the service can raise it.
+LimitNICE=0
 
 [Install]
 WantedBy=vswitcher.target
