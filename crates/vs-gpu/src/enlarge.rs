@@ -24,8 +24,8 @@ struct OnCard {
     of: Weak<Home>,
     /// Nothing before the first picture, and when the card did not give it.
     grower: Option<Grower>,
-    /// Before this the processor does it.
-    again: Instant,
+    /// When it last did not do it in time.
+    missed: Option<Instant>,
 }
 
 /// So long a card is left alone that did not do it in time. Trying it with every picture would cost the camera
@@ -60,10 +60,11 @@ impl Enlarger {
             None => self.card.insert(OnCard {
                 of: Arc::downgrade(home),
                 grower: None,
-                again: Instant::now(),
+                missed: None,
             }),
         };
-        if Instant::now() < card.again {
+        let is_resting = |missed: Instant| REST.checked_sub(missed.elapsed()).is_some();
+        if card.missed.is_some_and(is_resting) {
             return Ok(None);
         }
         if card.grower.is_none() {
@@ -76,7 +77,7 @@ impl Enlarger {
             None => None,
         };
         if kept.is_none() {
-            card.again = Instant::now() + REST;
+            card.missed = Some(Instant::now());
         }
         Ok(kept)
     }
