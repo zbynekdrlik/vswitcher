@@ -267,8 +267,8 @@ mod tests {
             "presenter",
             "moderatori-page",
         ];
-        let all = [&pages[..], &["sp-program"]].concat();
+        let all = [&pages[..], &["moderatori-ndi", "sp-program"]].concat();
         assert_eq!(ids(feeds(Some("/run/vstack/share".into()))), all);
-        assert_eq!(ids(feeds(None)), ["sp-program"]);
+        assert_eq!(ids(feeds(None)), ["moderatori-ndi", "sp-program"]);
     }
 }

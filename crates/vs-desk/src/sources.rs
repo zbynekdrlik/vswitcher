@@ -16,6 +16,7 @@ pub fn strih(box_name: &str, version: &str) -> Setup {
         SourceDef::new("ableset", "Ableset", SourceKind::Page),
         SourceDef::new("presenter", "Presenter", SourceKind::Page),
         SourceDef::new("moderatori-page", "Moderatori – stránka", SourceKind::Page),
+        SourceDef::new("moderatori-ndi", "Moderatori – NDI", SourceKind::Ndi),
         SourceDef::new("sp-program", "SP-program", SourceKind::Ndi),
     ]);
     Setup {

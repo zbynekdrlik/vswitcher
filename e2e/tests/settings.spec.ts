@@ -35,9 +35,9 @@ test('a camera is recorded together with the program', async ({ page, vswitcher,
   expect((await vswitcher.settings()).recordWithProgram).toEqual([]);
   await press(page.getByRole('button', { name: 'Uložiť' }));
   await expect(page.getByRole('status')).toHaveText('Zmeny platia');
-  await vswitcher.send('recording', { active: true });
+  await vswitcher.command('recording', { active: true });
   await expect.poll(async () => (await vswitcher.state()).cameraRecordings).toMatchObject({ cam2: { withProgram: true } });
-  await vswitcher.send('recording', { active: false });
+  await vswitcher.command('recording', { active: false });
   await expect.poll(async () => (await vswitcher.state()).cameraRecordings).toEqual({});
 });
 

@@ -94,6 +94,34 @@ fn the_sound_and_the_disk_have_their_lines() {
 }
 
 #[test]
+fn it_says_since_when_something_is_recorded() {
+    let mut state = state();
+    let program = |state: &State| line(state, "Nahrávanie programu");
+    let cameras = |state: &State| line(state, "Nahrávanie kamier");
+    assert_eq!(program(&state), is("nenahráva sa", Mood::Plain));
+    let none = is("nenahráva sa žiadna", Mood::Plain);
+    assert_eq!(cameras(&state), none);
+
+    let since = |time: &str| Recording {
+        active: true,
+        since: Some(format!("2026-12-24T{time}:07+01:00")),
+        ..Recording::default()
+    };
+    state.recording.active = true;
+    assert_eq!(program(&state), is("začína sa", Mood::Plain));
+    state.recording = since("09:58");
+    assert_eq!(program(&state), is("od 09:58", Mood::Good));
+    let late = Recording {
+        active: true,
+        ..Recording::default()
+    };
+    let recordings = [("cam4", late), ("cam2", since("10:05"))];
+    state.camera_recordings = recordings.map(|(id, it)| (id.into(), it)).into();
+    let both = is("Cam 2 od 10:05, Cam 4 sa začína", Mood::Good);
+    assert_eq!(cameras(&state), both);
+}
+
+#[test]
 fn the_pages_and_the_ndi_sources_that_are_used_are_there() {
     let mut switcher = switcher();
     assert_eq!(guests(&switcher.state()), []);

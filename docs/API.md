@@ -9,7 +9,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - HTTP `http://<strih>:8780/api/v1/...`, WebSocket `ws://<strih>:8780/api/v1/ws`. JSON everywhere.
 - **WebSocket** is for a module: the whole state at connect, every change at once, commands on the same connection.
 - **HTTP** has the same commands and the same state, for scripts and for Companion's generic HTTP buttons.
-- **Ids, not names.** `cam1` ... `cam7`, `moderatori`, `bible`, `camera-info`, `ableset`, `presenter`, `moderatori-page`, `sp-program`. An id never changes; the name shown to people (`name`) can. A module builds its lists from `sources`.
+- **Ids, not names.** `cam1` ... `cam7`, `moderatori`, `bible`, `camera-info`, `ableset`, `presenter`, `moderatori-page`, `moderatori-ndi`, `sp-program`. An id never changes; the name shown to people (`name`) can. A module builds its lists from `sources`.
 - **Commands say the wanted result** (`"on": true`), so sending one twice does no harm. `"toggle"` exists for simple buttons. The exceptions are `take`, which swaps preview and program each time, and `"next"` for false colour.
 - **v1 only grows.** New fields, commands, messages and new values of the words in the state (a new `kind` of source, a new `code` of an alert) may come; a client passes over what it does not know. A change that would break a client becomes v2.
 - No password inside the strih's network, as with OBS today. Each client says its name (`hello` over WebSocket, the header `x-client` over HTTP), and the log keeps who sent which command. A web page may use the API only from the strih itself; a page from elsewhere asks its own server to do it.

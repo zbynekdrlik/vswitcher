@@ -55,6 +55,11 @@ impl Hand {
         since: Instant,
         now: Instant,
     ) -> Option<Command> {
+        // Grading is no source, but the one that shading looks at is.
+        let source = match source.as_str() {
+            "grading" => &state.grading.source,
+            _ => source,
+        };
         let known = state.sources.iter().find(|s| s.id == *source)?;
         if self.is_choosing {
             if known.kind != SourceKind::Camera {

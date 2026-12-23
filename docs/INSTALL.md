@@ -23,7 +23,7 @@ As the user of the desktop, without root:
 
 ## What belongs to the box and is not in the archive
 
-- **`~/.config/vswitcher/engine.env`**, needed: `OPTIONS=--box strih-snv --camera cam2=0.0.0.0:7002 ... --program HOST:PORT`, and `--output HDMI-1=program` for each connector. `vswitcher-engine --help` has the rest, for example how long the program is held for sending again.
+- **`~/.config/vswitcher/engine.env`**, needed: `OPTIONS=--box strih-snv --camera cam2=0.0.0.0:7002 ... --program HOST:PORT`, and `--output CONNECTOR=program` for each connector. Its name is the one that `xrandr` says on that box: `HDMI-0` on strih-snv, and NVIDIA counts from zero. `vswitcher-engine --help` has the rest, for example how long the program is held for sending again.
 - **`~/.config/vswitcher/media.env`**, needed: `FOLDER=` where the recordings go, and in `OPTIONS=` the Dante device that receives the sound. Its name and channels are dcontroller's, its slot is dstack's.
 - **`view.env`, `tray.env`, `output-CONNECTOR.env`** in the same folder, when they need an option: the screen of the operator, the address of the page for a phone, another mode of a screen.
 - **`/run/vstack/share`**, the folder in which programs pass pictures to each other on the graphics card. It has to be there after each boot and belong to the user of vswitcher, so it is made by `tmpfiles.d`. Programs of another user read them when `--share-group` of the engine names a group that they share.
@@ -32,7 +32,18 @@ As the user of the desktop, without root:
 - **`dleg.slice`.** `vswitcher-media` runs in it, because the network of Dante takes nothing from outside of it. Which programs may be in it on which box is dstack's to say.
 - The sound card, NDI (`libndi`, found as OBS finds it) and the driver of the card are used as they are there.
 
-What vswitcher keeps itself is in `~/.local/state/vswitcher` (names, layouts, settings) and `~/.local/state/vswitcher-pages`. A new version leaves both.
+## The first start
+
+An empty vswitcher knows the sources but not where they come from. All of this is in *Nastavenia* and *Stav* of its page, or in one `PUT /api/v1/settings`:
+
+- the addresses of the pages with their zoom, and the names of the NDI sources as they are on the network, `COMPUTER (NAME)`;
+- which of the two lies over Moderatori, `moderatori-page` or `moderatori-ndi`;
+- the five outputs over NDI are off, because OBS sends the same names until it is stopped. Then they are switched on;
+- the names of the cameras, the layouts, the quality of the recordings, and which cameras are recorded together with the program.
+
+It keeps them, and also what is on air: after another start everything goes on as it was.
+
+What vswitcher keeps itself is in `~/.local/state/vswitcher` (names, layouts, settings, what is on air) and `~/.local/state/vswitcher-pages`. A new version leaves both.
 
 The ports: 8780 for the API and the page, on every address of the box, and the ports of the cameras from `engine.env`. OBS uses the same ones for the cameras, so only one of the two can run.
 

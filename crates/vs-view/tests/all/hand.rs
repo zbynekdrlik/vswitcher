@@ -46,11 +46,26 @@ fn a_click_is_preview_and_a_double_click_is_program() {
     // Every source can go to program, not only a camera.
     assert_eq!(click(3, "bible", 3000), preview("bible"));
     assert_eq!(click(3, "bible", 3100), cut_to("bible"));
-    // What always shows the preview or the program is no source.
-    for (field, source) in [(0, "preview"), (1, "program"), (14, "grading"), (13, "cg")] {
+    // Grading is the camera that shading looks at.
+    assert_eq!(click(14, "grading", 4000), preview("cam1"));
+    assert_eq!(click(14, "grading", 4100), cut_to("cam1"));
+    // What always shows the preview or the program is no source, and CG is a layer.
+    for (field, source) in [(0, "preview"), (1, "program"), (13, "cg")] {
         assert_eq!(click(field, source, 5000), Value::Null, "{source}");
     }
     assert_eq!(DOUBLE_CLICK, Duration::from_millis(300));
+}
+
+/// Shading looks at the program now and then.
+#[test]
+fn the_program_in_grading_is_nothing_to_choose() {
+    let (mut state, now) = (state(), Instant::now());
+    state.grading.source = "program".into();
+    let mut hand = Hand::default();
+    for _ in 0..2 {
+        let command = hand.field(14, &"grading".into(), &state, now, now);
+        assert_eq!(json(command), Value::Null);
+    }
 }
 
 /// The window was busy, and then it learns of both at once.
