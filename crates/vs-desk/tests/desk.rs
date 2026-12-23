@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command as Process;
 use std::sync::Arc;
@@ -282,6 +283,57 @@ fn what_a_disk_did_not_take_is_stored_when_it_does() {
     );
     let stored = Stored::load(&store).unwrap().unwrap();
     assert_eq!(stored.settings.names[0].name, "First");
+}
+
+/// A disk that does not take the settings, and a change that waits for it.
+fn full(name: &str) -> (Folder, Desk) {
+    let folder = Folder::new(name);
+    fs::write(folder.0.join("place"), "").unwrap();
+    let mut desk = desk(Some(folder.0.join("place/vswitcher.json")));
+    rename(&mut desk, "First");
+    wait_for_alert(&mut desk, true);
+    (folder, desk)
+}
+
+#[test]
+fn the_end_tries_once_more_what_the_disk_did_not_take() {
+    let (folder, desk) = full("last");
+    let place = folder.0.join("place");
+    fs::remove_file(&place).unwrap();
+    drop(desk);
+    let stored = Stored::load(&place.join("vswitcher.json"));
+    assert_eq!(stored.unwrap().unwrap().settings.names[0].name, "First");
+}
+
+#[test]
+fn what_is_lost_at_the_end_is_written_down() {
+    let (folder, desk) = full("lost");
+    let log = folder.0.join("log");
+    let to_log = Arc::new(fs::File::create(&log).unwrap());
+    tracing_subscriber::fmt().with_writer(to_log).init();
+    drop(desk);
+    let log = fs::read_to_string(&log).unwrap();
+    assert!(log.contains("the last changes"), "{log}");
+}
+
+#[test]
+fn settings_that_could_not_be_read_are_kept() {
+    let folder = Folder::new("kept");
+    let mut first = desk(Some(folder.store()));
+    rename(&mut first, "Old");
+    drop(first);
+    // It is there, but not for us.
+    let nobody = fs::Permissions::from_mode(0o000);
+    fs::set_permissions(folder.store(), nobody).unwrap();
+
+    let mut second = desk(Some(folder.store()));
+    rename(&mut second, "New");
+    drop(second);
+    assert_eq!(stored_name(&folder), "New");
+    let old = folder.store().with_extension("unread");
+    fs::set_permissions(&old, fs::Permissions::from_mode(0o600)).unwrap();
+    let old = Stored::load(&old).unwrap().unwrap();
+    assert_eq!(old.settings.names[0].name, "Old");
 }
 
 #[test]

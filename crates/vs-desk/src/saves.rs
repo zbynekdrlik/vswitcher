@@ -126,3 +126,28 @@ fn run(path: &Path, jobs: &Receiver<Save>, disk: &OnDisk) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn once_told_it_holds_until_the_newest_are_there() {
+        let (_, ended) = channel();
+        let mut saves = Saves {
+            to: None,
+            ended,
+            disk: Arc::default(),
+            newest: 7,
+            seen: 0,
+            waits: Some(Instant::now()),
+        };
+        assert!(!saves.do_not_get_there());
+        saves.waits = Instant::now().checked_sub(PATIENCE);
+        assert!(saves.do_not_get_there());
+        saves.disk.number.store(6, Ordering::Relaxed);
+        assert!(saves.do_not_get_there(), "the newest are not there");
+        saves.disk.number.store(7, Ordering::Relaxed);
+        assert!(!saves.do_not_get_there());
+    }
+}
