@@ -1,0 +1,399 @@
+use std::mem::replace;
+use std::time::Duration;
+
+use leptos::html::Button;
+use leptos::prelude::*;
+use leptos::wasm_bindgen::JsCast;
+use vs_api::*;
+use web_sys::HtmlElement;
+
+use super::News;
+use crate::control::{self, Choice, Look, Move, Names, Tile};
+use crate::remote::Remote;
+
+#[component]
+pub fn Control() -> impl IntoView {
+    let remote = expect_context::<Remote>();
+    let is_arranging = RwSignal::new(false);
+    let ids = remote.show(control::shown);
+    let take = move |kind| {
+        remote.send(Command::Take(TakeArgs {
+            kind,
+            duration_ms: None,
+        }))
+    };
+    view! {
+        <OnAir/>
+        <section class="tiles" aria-label="Zdroje">
+            <For each=move || ids.get().unwrap_or_default() key=SourceId::clone let:id>
+                <Source id/>
+            </For>
+        </section>
+        <section class="pair">
+            <button class="big take" on:click=move |_| take(TransitionKind::Cut)>"Strih"</button>
+            <button class="big" on:click=move |_| take(TransitionKind::Fade)>"Prelínačka"</button>
+            <Cg/>
+        </section>
+        <section class="more">
+            <Choose
+                label="Kamera Moderatori"
+                choices=remote.show(control::moderatori)
+                choose=move |choice: Choice| {
+                    remote.send(Command::Moderatori(ModeratoriArgs { camera: choice.id }))
+                }
+            />
+        </section>
+        // Under what changes the program, so that nothing of that moves under the finger when one comes or goes.
+        <News/>
+        <section class="more">
+            <Choose
+                label="Obraz pre shading"
+                choices=remote.show(control::grading)
+                choose=move |choice: Choice| {
+                    remote.send(Command::Grading(GradingArgs { source: choice.id }))
+                }
+            />
+            <Crew/>
+            <Record/>
+            <Choose
+                label="Nahrávať samotnú kameru"
+                many=true
+                choices=remote.show(control::recorded)
+                choose=move |choice: Choice| {
+                    remote.send(Command::CameraRecording(CameraRecordingArgs {
+                        source: choice.id,
+                        active: !choice.is_chosen,
+                    }))
+                }
+            />
+            <button
+                class="row"
+                aria-expanded=move || is_arranging.get().to_string()
+                on:click=move |_| is_arranging.update(|is| *is = !*is)
+            >
+                "Upraviť tlačidlá"
+            </button>
+            <Show when=move || is_arranging.get()>
+                <Arrange/>
+            </Show>
+        </section>
+    }
+}
+
+/// What is in program and in preview.
+#[component]
+fn OnAir() -> impl IntoView {
+    let remote = expect_context::<Remote>();
+    let name = |state: &State, id: &SourceId| vs_words::picture(state, id);
+    let program = remote.show(move |state| name(state, &state.program));
+    let preview = remote.show(move |state| name(state, &state.preview));
+    let fades = remote.show(|state| state.transition.active);
+    view! {
+        <section class="onair">
+            <p class="preview" aria-label="Náhľad"><small>"NÁHĽAD"</small> {move || preview.get()}</p>
+            <p
+                class="program"
+                aria-label="Program"
+                class:fades=move || fades.get() == Some(true)
+            >
+                <small>"PROGRAM"</small>
+                {move || program.get()}
+            </p>
+        </section>
+    }
+}
+
+/// The button of a source puts it in preview.
+#[component]
+fn Source(id: SourceId) -> impl IntoView {
+    let remote = expect_context::<Remote>();
+    let wanted = id.clone();
+    let tile = remote.show(move |state| {
+        let mut tiles = control::tiles(state).into_iter();
+        tiles.find(|tile| tile.id == wanted)
+    });
+    let of = move |part: fn(Tile) -> String| tile.get().flatten().map(part);
+    let look = move || {
+        tile.get()
+            .flatten()
+            .map(|tile| tile.look)
+            .unwrap_or_default()
+    };
+    view! {
+        <button
+            class=move || format!("tile {}", look().class())
+            aria-description=move || look().words()
+            on:click=move |_| remote.send(Command::Preview(PreviewArgs { source: id.clone() }))
+        >
+            <span>{move || of(|tile| tile.name)}</span>
+            <small>{move || tile.get().flatten().and_then(|tile| tile.trouble)}</small>
+        </button>
+    }
+}
+
+#[component]
+fn Cg() -> impl IntoView {
+    let remote = expect_context::<Remote>();
+    [CgLayer::Presenter, CgLayer::SpProgram]
+        .map(|layer| {
+            let button = remote.show(move |state| {
+                let mut all = control::cg(state).into_iter();
+                all.find(|button| button.layer == layer)
+            });
+            let get = move || button.get().flatten();
+            let is_on = move || get().is_some_and(|button| button.is_on);
+            let turn = move |_| {
+                remote.send(Command::Cg(CgArgs {
+                    layer,
+                    on: Switch::Set(!is_on()),
+                    fade_ms: None,
+                }))
+            };
+            let class = move || {
+                let look = if is_on() { Look::On } else { Look::Plain };
+                format!("big {}", look.class())
+            };
+            view! {
+                <button class=class aria-pressed=move || is_on().to_string() on:click=turn>
+                    {move || get().map(|button| button.name)}
+                    <small>{move || get().map(|button| button.note)}</small>
+                </button>
+            }
+        })
+        .collect_view()
+}
+
+/// Something that only a second press does.
+#[derive(Clone, Copy)]
+struct Twice {
+    /// When it was pressed the last time, while the second press is waited for.
+    pressed: RwSignal<Option<f64>>,
+    wait: StoredValue<Option<TimeoutHandle>>,
+}
+
+impl Twice {
+    /// How long the second press is waited for.
+    const LONG: Duration = Duration::from_secs(4);
+    /// The next of quick taps comes sooner, in milliseconds. It is not the answer to a question.
+    const TAP: f64 = 600.0;
+
+    fn new() -> Self {
+        Self {
+            pressed: RwSignal::new(None),
+            wait: StoredValue::new(None),
+        }
+    }
+
+    fn asks(self) -> bool {
+        self.pressed.with(Option::is_some)
+    }
+
+    /// Whether this is the second press.
+    fn press(self) -> bool {
+        let now = js_sys::Date::now();
+        let last = self.pressed.get_untracked();
+        let is_second = last.is_some_and(|last| now - last >= Self::TAP);
+        self.pressed.set((!is_second).then_some(now));
+        let forget = move || {
+            // The button may be gone by now.
+            let _ = self.pressed.try_set(None);
+        };
+        let wait = set_timeout_with_handle(forget, Self::LONG).ok();
+        let old = self.wait.try_update_value(|own| replace(own, wait));
+        if let Some(old) = old.flatten() {
+            old.clear();
+        }
+        is_second
+    }
+}
+
+/// A line that opens a few choices.
+#[component]
+fn Choose(
+    label: &'static str,
+    /// More of them can be chosen together, and one is taken back only by a second press.
+    #[prop(optional)]
+    many: bool,
+    choices: Memo<Option<Vec<Choice>>>,
+    #[prop(into)] choose: Callback<Choice>,
+) -> impl IntoView {
+    let is_open = RwSignal::new(false);
+    let row = NodeRef::<Button>::new();
+    let chosen = move || {
+        let all = choices.get().unwrap_or_default();
+        let names = all.into_iter().filter(|c| c.is_chosen).map(|c| c.name);
+        let names = names.collect::<Vec<_>>();
+        if names.is_empty() {
+            "žiadnu".into()
+        } else {
+            names.join(", ")
+        }
+    };
+    let one = move |choice: Choice| {
+        let class = if choice.is_chosen { "tile on" } else { "tile" };
+        let pressed = choice.is_chosen.to_string();
+        let name = choice.name.clone();
+        let back = Twice::new();
+        let click = move |_| {
+            if many && choice.is_chosen && !back.press() {
+                return;
+            }
+            choose.run(choice.clone());
+            is_open.set(many);
+            if let Some(row) = row.get_untracked().filter(|_| !many) {
+                // This button is gone now, and the next Enter would be for another one.
+                let _ = row.focus();
+            }
+        };
+        view! {
+            <button class=class aria-pressed=pressed on:click=click>
+                <span>{name}</span>
+                <small>{move || back.asks().then_some("naozaj zastaviť?")}</small>
+            </button>
+        }
+    };
+    view! {
+        <button
+            class="row"
+            node_ref=row
+            aria-expanded=move || is_open.get().to_string()
+            on:click=move |_| is_open.update(|is| *is = !*is)
+        >
+            <span>{label}</span>
+            <b>{chosen}</b>
+        </button>
+        <Show when=move || is_open.get()>
+            <div class="tiles" role="group" aria-label=label>
+                {move || choices.get().unwrap_or_default().into_iter().map(one).collect_view()}
+            </div>
+        </Show>
+    }
+}
+
+/// Camera 4 in the picture for the cameramen.
+#[component]
+fn Crew() -> impl IntoView {
+    let remote = expect_context::<Remote>();
+    let cam4 = remote.show(|state| state.crew.cam4);
+    let is_on = move || cam4.get() == Some(true);
+    view! {
+        <button
+            class="row"
+            aria-pressed=move || is_on().to_string()
+            on:click=move |_| remote.send(Command::Crew(CrewArgs { cam4: !is_on() }))
+        >
+            <span>"Kameramani vidia kameru 4"</span>
+            <b>{move || if is_on() { "áno" } else { "nie, Ableset" }}</b>
+        </button>
+    }
+}
+
+/// The recording of the program. Nobody stops it by one wrong press.
+#[component]
+fn Record() -> impl IntoView {
+    let remote = expect_context::<Remote>();
+    let recording = remote.show(|state| state.recording.clone());
+    let stop = Twice::new();
+    let now = RwSignal::new(js_sys::Date::now());
+    let ticking = set_interval_with_handle(
+        move || now.set(js_sys::Date::now()),
+        Duration::from_millis(500),
+    );
+    on_cleanup(move || ticking.into_iter().for_each(|handle| handle.clear()));
+    let is_active = move || recording.get().is_some_and(|it| it.active);
+    let press = move |_| {
+        if is_active() && !stop.press() {
+            return;
+        }
+        remote.send(Command::Recording(RecordingArgs {
+            active: !is_active(),
+        }));
+    };
+    let words = move || match (is_active(), stop.asks()) {
+        (false, _) => "Nahrávať program",
+        (true, false) => "Program sa nahráva",
+        (true, true) => "Naozaj zastaviť nahrávanie?",
+    };
+    let clock = move || {
+        let since = recording.get()?.since?;
+        let there = now.get() - remote.ahead.get();
+        let passed = (there - js_sys::Date::parse(&since)) / 1000.0;
+        Some(vs_words::clock(passed.max(0.0) as u64))
+    };
+    view! {
+        <button
+            class="row"
+            class:records=is_active
+            aria-pressed=move || is_active().to_string()
+            on:click=press
+        >
+            <span>{words}</span>
+            <b>{move || clock().unwrap_or_else(|| if is_active() { "začína" } else { "nie" }.into())}</b>
+        </button>
+    }
+}
+
+/// Which sources have a button, and in what order. It is the same on every phone.
+#[component]
+fn Arrange() -> impl IntoView {
+    let remote = expect_context::<Remote>();
+    let shown = Memo::new(move |_| {
+        let usual = || Some(control::shown(remote.state.read().as_deref()?));
+        remote.buttons.now.get().or_else(usual).unwrap_or_default()
+    });
+    let names = move |of: fn(&State, &[SourceId]) -> Names| {
+        let state = remote.state.read();
+        let named = state.as_deref().map(|state| of(state, &shown.read()));
+        named.unwrap_or_default()
+    };
+    let button =
+        move |(id, name): &(SourceId, String), how: Move, sign: &'static str, does: &str| {
+            let (id, label) = (id.clone(), format!("{name}: {does}"));
+            let value = id.to_string();
+            let press = move |event: leptos::ev::MouseEvent| {
+                let Some(new) = control::moved(&shown.get_untracked(), &id, how) else {
+                    return;
+                };
+                remote.set_buttons(new);
+                let button: HtmlElement = event_target(&event);
+                let same = format!(".arrange [value='{id}']");
+                request_animation_frame(move || {
+                    // A button that was moved in the page has no focus any more, and the next Enter would be for
+                    // another one. One that is gone has left the source in the other half of the list.
+                    let there = document().query_selector(&same).ok().flatten();
+                    let there = there.and_then(|there| there.dyn_into().ok());
+                    let next = Some(button).filter(|it| it.is_connected()).or(there);
+                    if let Some(next) = next {
+                        let _ = next.focus();
+                    }
+                });
+            };
+            view! {
+                <button class="small" value=value aria-label=label on:click=press>{sign}</button>
+            }
+        };
+    let with = move |tile: (SourceId, String)| {
+        view! {
+            <li>
+                <span>{tile.1.clone()}</span>
+                {button(&tile, Move::Before, "↑", "skôr")}
+                {button(&tile, Move::After, "↓", "neskôr")}
+                {button(&tile, Move::Away, "×", "skryť")}
+            </li>
+        }
+    };
+    let without = move |tile: (SourceId, String)| {
+        view! {
+            <li class="muted">
+                <span>{tile.1.clone()}</span>
+                {button(&tile, Move::Here, "+", "ukázať")}
+            </li>
+        }
+    };
+    view! {
+        <ul class="arrange">
+            <For each=move || names(control::with_button) key=Clone::clone children=with/>
+            <For each=move || names(control::without_button) key=Clone::clone children=without/>
+        </ul>
+    }
+}

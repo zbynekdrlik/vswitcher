@@ -8,12 +8,14 @@
 //! know is read as `Unknown`, and a field added later needs `#[serde(default)]`.
 
 mod command;
+mod follow;
 mod layout;
 mod message;
 mod settings;
 mod state;
 
 pub use command::*;
+pub use follow::*;
 pub use layout::*;
 pub use message::*;
 pub use settings::*;

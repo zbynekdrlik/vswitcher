@@ -1,5 +1,6 @@
 //! The JSON the clients see. Changing one of these breaks them.
 
+use schemars::schema_for;
 use serde_json::{from_value, json, to_value};
 use vs_api::*;
 
@@ -252,4 +253,123 @@ fn false_colour_is_a_type_or_the_next_one() {
     assert_eq!(seen, ["red-video", "arri", "spectrum", "off"]);
     let from_unknown = FalseColorWish::NEXT.resolve(FalseColor::Unknown);
     assert_eq!(from_unknown, FalseColor::Off);
+}
+
+fn message(message: serde_json::Value) -> String {
+    message.to_string()
+}
+
+#[test]
+fn a_client_follows_the_state_change_by_change() {
+    let mut follower = Follower::default();
+    let change = |rev: u64| {
+        let set = json!({"program": "cam2", "buttons": ["cam2"]});
+        message(json!({"type": "change", "rev": rev, "set": set}))
+    };
+    let state = json!({
+        "api": 1, "version": "0.9.0", "box": "strih-snv", "rev": 7,
+        "program": "cam1", "preview": "cam2",
+        "transition": {"active": false, "kind": "cut", "durationMs": 500},
+        "fades": {"sourcesMs": 500, "cgMs": 500},
+        "tally": {"program": ["cam1"], "preview": ["cam2"]},
+        "cg": {}, "moderatori": {"camera": "cam3"}, "grading": {"source": "cam3"},
+        "crew": {"cam4": false},
+        "recording": {"active": false}, "sources": [], "views": {}, "alerts": []
+    });
+    // Nothing is known that could change.
+    assert_eq!(follower.hear(&change(8)).unwrap(), Heard::Gap);
+    let whole = message(json!({"type": "state", "state": state}));
+    let Heard::State(first) = follower.hear(&whole).unwrap() else {
+        panic!("it is the state");
+    };
+    assert_eq!((first.rev, first.program.as_str()), (7, "cam1"));
+    let Heard::State(second) = follower.hear(&change(8)).unwrap() else {
+        panic!("it is a change");
+    };
+    assert_eq!((second.rev, second.program.as_str()), (8, "cam2"));
+    assert_eq!(second.preview, first.preview);
+    assert_eq!(second.buttons, [SourceId::from("cam2")]);
+    // One was missed, and one came twice.
+    assert_eq!(follower.hear(&change(10)).unwrap(), Heard::Gap);
+    assert_eq!(follower.hear(&change(8)).unwrap(), Heard::Gap);
+}
+
+#[test]
+fn a_client_hears_answers_and_what_is_no_news() {
+    let mut follower = Follower::default();
+    let mut hear = |value: serde_json::Value| follower.hear(&message(value));
+    let answer = hear(json!({"type": "result", "id": "5", "ok": true, "rev": 9})).unwrap();
+    let Heard::Answer { id, outcome } = answer else {
+        panic!("{answer:?}");
+    };
+    assert!(id == "5" && matches!(outcome, Outcome::Done(_)));
+    let error = json!({"code": "bad_request", "message": "no JSON"});
+    let error = hear(json!({"type": "error", "error": error})).unwrap();
+    assert!(matches!(error, Heard::Error(e) if e.code == ErrorCode::BadRequest));
+    assert_eq!(hear(json!({"type": "newer"})).unwrap(), Heard::Nothing);
+    assert!(hear(json!({"kind": "of another API"})).is_err());
+}
+
+#[test]
+fn a_layer_that_fades_counts_as_what_it_will_be() {
+    use CgPhase::*;
+    let is_on = [On, FadingIn, FadingOut, Off, Unknown].map(CgPhase::is_on);
+    assert_eq!(is_on, [true, true, false, false, false]);
+}
+
+#[test]
+fn the_sound_can_also_be_moved_ahead() {
+    let is_right = [-501, -500, 0, 1000, 1001].map(|ms| SOUND_DELAY_MS.contains(&ms));
+    assert_eq!(is_right, [false, true, true, true, false]);
+}
+
+#[test]
+fn what_a_field_shows_has_to_be_said() {
+    let read = |json: &str| serde_json::from_str::<FieldBody>(json).map(|body| body.source);
+    let cam6 = read(r#"{"area":2,"field":1,"source":"cam6"}"#).unwrap();
+    assert_eq!(cam6, Some("cam6".into()));
+    assert_eq!(read(r#"{"area":2,"field":1,"source":null}"#).unwrap(), None);
+    // Otherwise a slip of the pen would empty the field.
+    assert!(read(r#"{"area":2,"field":1,"sorce":"cam6"}"#).is_err());
+    for schema in [schema_for!(FieldArgs), schema_for!(FieldBody)] {
+        let required = schema.get("required").unwrap().as_array().unwrap();
+        assert!(required.contains(&json!("source")), "{required:?}");
+    }
+}
+
+#[test]
+fn a_field_stays_in_its_column_and_row_when_its_area_is_divided_again() {
+    let mut area = Area {
+        x: 0,
+        y: 0,
+        width: 1280,
+        height: 720,
+        cols: 2,
+        rows: 2,
+        fields: ["cam1", "cam2", "cam3", "cam4"].map(Field::of).into(),
+    };
+    let names = |area: &Area| {
+        let name = |field: &Field| {
+            field
+                .source
+                .as_ref()
+                .map_or("-", SourceId::as_str)
+                .to_owned()
+        };
+        area.fields.iter().map(name).collect::<Vec<_>>().join(" ")
+    };
+    area.divide(3, 2);
+    assert_eq!((area.cols, area.rows), (3, 2));
+    assert_eq!(names(&area), "cam1 cam2 - cam3 cam4 -");
+    area.divide(1, 3);
+    assert_eq!(names(&area), "cam1 cam3 -");
+    let mut layout = Layout {
+        width: 1280,
+        height: 720,
+        areas: vec![area],
+    };
+    layout.field_mut(0, 2).unwrap().source = Some("bible".into());
+    assert_eq!(names(&layout.areas[0]), "cam1 cam3 bible");
+    assert_eq!(layout.field_mut(0, 3), None);
+    assert_eq!(layout.field_mut(1, 0), None);
 }

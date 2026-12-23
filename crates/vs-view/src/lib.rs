@@ -9,7 +9,6 @@ mod frame;
 mod glass;
 mod hand;
 mod keyboard;
-mod notice;
 mod window;
 
 pub use bar::{Bar, Button, Look, Shown};

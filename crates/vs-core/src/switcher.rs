@@ -47,11 +47,15 @@ pub struct Switcher {
     program_mbps: u32,
     camera_mbps: u32,
     sound_delay_ms: i32,
+    /// The sources with a button in a browser.
+    buttons: Vec<SourceId>,
     views: BTreeMap<ViewId, Layout>,
     outputs: BTreeMap<String, Show>,
     ndi: Outputs,
     /// A part of the stored settings could not be used and nobody has set them again yet.
     settings_incomplete: bool,
+    /// What was changed does not get to the disk.
+    not_stored: bool,
     /// The graphics card does not work and the processor makes the pictures.
     card_failed: bool,
     /// Nobody takes the program.
@@ -98,11 +102,13 @@ impl Switcher {
             camera_mbps: 100,
             // OBS has 34 ms with the cameras 70 ms after their capture. The program is the slot 66.7 ms after it.
             sound_delay_ms: 31,
+            buttons: Vec::new(),
             views: layouts::defaults(),
             outputs: setup.outputs,
             ndi: Outputs::default(),
             settings_incomplete: false,
             card_failed: false,
+            not_stored: false,
             program_unheard: false,
             health: Health::default(),
             frame: 0,
@@ -213,9 +219,8 @@ impl Switcher {
             Command::Crew(a) => self.crew = Crew { cam4: a.cam4 },
             Command::FalseColor(a) => {
                 let layout = self.views.get_mut(&a.view);
-                let area = layout.and_then(|layout| layout.areas.get_mut(a.area));
-                let field = area.and_then(|area| area.fields.get_mut(a.field));
-                let field = field.ok_or(CommandError::NotFound("field in this view"))?;
+                let layout = layout.ok_or(CommandError::NotFound("layout"))?;
+                let field = layouts::field(layout, a.area, a.field)?;
                 let wanted = a.false_color.resolve(field.false_color);
                 if wanted == FalseColor::Unknown {
                     let text = "an unknown type of false colour";
@@ -224,6 +229,9 @@ impl Switcher {
                 field.false_color = wanted;
                 effects.push(Effect::Store);
             }
+            Command::Field(a) => return self.set_field(a),
+            Command::Divide(a) => return self.divide(a),
+            Command::Settings(settings) => return self.set_settings(*settings),
             Command::Recording(a) => {
                 self.recordings.ask(PROGRAM.into(), a.active, self.frame);
             }
@@ -296,6 +304,15 @@ impl Switcher {
             return None;
         }
         self.card_failed = failed;
+        self.commit()
+    }
+
+    /// The one who stores the settings says whether they get to the disk.
+    pub fn set_not_stored(&mut self, not_stored: bool) -> Option<Change> {
+        if self.not_stored == not_stored {
+            return None;
+        }
+        self.not_stored = not_stored;
         self.commit()
     }
 
@@ -397,20 +414,19 @@ fn unknown_transition() -> CommandError {
     CommandError::BadValue("the kind of the change is not cut or fade".into())
 }
 
-/// `HIGHEST_RATE` of vstack's encoder.
-const HIGHEST_MBPS: u32 = 120;
-
 fn check_mbps(mbps: u32) -> Result<(), CommandError> {
-    if !(1..=HIGHEST_MBPS).contains(&mbps) {
-        let text = format!("a recording with {mbps} Mb/s is not between 1 and {HIGHEST_MBPS}");
+    if !RECORDING_MBPS.contains(&mbps) {
+        let (least, most) = RECORDING_MBPS.into_inner();
+        let text = format!("a recording with {mbps} Mb/s is not between {least} and {most}");
         return Err(CommandError::BadValue(text));
     }
     Ok(())
 }
 
 fn check_delay(ms: i32) -> Result<(), CommandError> {
-    if !(-500..=1000).contains(&ms) {
-        let text = format!("a sound {ms} ms later is not between -500 and 1000");
+    if !SOUND_DELAY_MS.contains(&ms) {
+        let (least, most) = SOUND_DELAY_MS.into_inner();
+        let text = format!("a sound {ms} ms later is not between {least} and {most}");
         return Err(CommandError::BadValue(text));
     }
     Ok(())

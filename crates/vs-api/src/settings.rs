@@ -1,7 +1,21 @@
+use std::ops::RangeInclusive;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::SourceId;
+
+/// The rates a recording can have, in Mb/s. The highest is `HIGHEST_RATE` of vstack's encoder.
+pub const RECORDING_MBPS: RangeInclusive<u32> = 1..=120;
+
+/// How much later than it comes the sound can belong to the picture.
+pub const SOUND_DELAY_MS: RangeInclusive<i32> = -500..=1000;
+
+/// How large Chromium can draw a page, in percent.
+pub const PAGE_ZOOM: RangeInclusive<u32> = 25..=500;
+
+/// How many letters a name of a source or of an output over NDI can have.
+pub const LONGEST_NAME: usize = 64;
 
 /// What stays the same between two starts of vswitcher.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -31,6 +45,10 @@ pub struct Settings {
     /// All outputs over NDI: one that is not in the list is gone. Left out, they stay as they are.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub ndi: Option<Vec<NdiSetting>>,
+    /// The sources that have a button on the control screen in a browser, in their order. Empty, the cameras and
+    /// the compositions have one. Left out, it stays.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub buttons: Option<Vec<SourceId>>,
 }
 
 /// An output over NDI.

@@ -1,12 +1,10 @@
 //! The sources: finding one, and whether it fits where it is wanted.
 
-use vs_api::{Signal, SourceAddress, SourceId, SourceKind, SourceName};
+use vs_api::{LONGEST_NAME, Signal, SourceAddress, SourceId, SourceKind, SourceName};
 
 use super::Switcher;
 use crate::recordings::PROGRAM;
 use crate::{CommandError, SourceDef, address};
-
-const MAX_NAME: usize = 64;
 
 #[derive(Clone, Debug)]
 pub(super) struct Entry {
@@ -90,8 +88,8 @@ impl Switcher {
         if name.trim().is_empty() {
             return Err(CommandError::BadValue(format!("'{id}' has no name")));
         }
-        if name.chars().count() > MAX_NAME {
-            let text = format!("the name of '{id}' is longer than {MAX_NAME}");
+        if name.chars().count() > LONGEST_NAME {
+            let text = format!("the name of '{id}' is longer than {LONGEST_NAME}");
             return Err(CommandError::BadValue(text));
         }
         Ok(())

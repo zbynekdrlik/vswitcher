@@ -1,57 +1,176 @@
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
+use std::time::{Duration, Instant};
 
-use tokio::sync::oneshot;
-use tracing::error;
-use vs_api::{Done, ErrorCode, Failed, Outcome};
+use tracing::{error, info, warn};
 use vs_core::Stored;
 
-/// Stores settings one after another on a thread of its own: a slow disk must not hold a cut.
-pub(crate) struct Saves(Sender<Save>);
+/// How long a disk may take before it is told. One that is busy with recordings can need seconds.
+const PATIENCE: Duration = Duration::from_secs(5);
+/// How soon a write that failed is tried again.
+const AGAIN: Duration = Duration::from_secs(2);
+/// How long the end of vswitcher waits for what is not on the disk yet. There is no program for so long, and it is
+/// started again only then.
+const LAST: Duration = Duration::from_secs(2);
 
-/// Settings on their way to the disk, and who waits until they are there.
+/// Stores settings on a thread of its own: a slow disk must not hold a cut. Only the newest ones count.
+pub(crate) struct Saves {
+    /// `None` only at the end.
+    to: Option<Sender<Save>>,
+    /// Says nothing, only ends with the thread.
+    ended: Receiver<()>,
+    disk: Arc<OnDisk>,
+    /// The number of the newest settings.
+    newest: u64,
+    /// The number of those that were on the disk at the last look.
+    seen: u64,
+    /// Since when something waits for the disk and nothing gets there.
+    waits: Option<Instant>,
+    /// It was told that something does not get there. It holds until the newest settings are there.
+    is_told: bool,
+}
+
+/// Settings on their way to the disk.
 struct Save {
+    number: u64,
     stored: Stored,
-    done: Done,
-    reply: oneshot::Sender<Outcome>,
+}
+
+#[derive(Default)]
+struct OnDisk {
+    /// The number of the settings that are there.
+    number: AtomicU64,
+    /// The last write failed.
+    failed: AtomicBool,
 }
 
 impl Saves {
-    pub(crate) fn start(path: PathBuf) -> std::io::Result<Self> {
-        let (saves, jobs) = channel();
-        thread::Builder::new()
-            .name("settings".into())
-            .spawn(move || run(&path, &jobs))?;
-        Ok(Self(saves))
+    /// `is_unread`: there are settings which could not be read. They are kept.
+    pub(crate) fn start(path: PathBuf, is_unread: bool) -> std::io::Result<Self> {
+        let (to, jobs) = channel();
+        let disk = Arc::<OnDisk>::default();
+        let (ends, ended) = channel::<()>();
+        thread::Builder::new().name("settings".into()).spawn({
+            let disk = Arc::clone(&disk);
+            move || {
+                run(&path, is_unread, &jobs, &disk);
+                drop(ends);
+            }
+        })?;
+        Ok(Self {
+            to: Some(to),
+            ended,
+            disk,
+            newest: 0,
+            seen: 0,
+            waits: None,
+            is_told: false,
+        })
     }
 
-    pub(crate) fn save(&self, stored: Stored, done: Done, reply: oneshot::Sender<Outcome>) {
-        // The thread ends only with this value. If it panicked, the reply is dropped with the job, and
-        // the one who waits hears that there is no answer.
-        let _ = self.0.send(Save {
-            stored,
-            done,
-            reply,
-        });
+    pub(crate) fn save(&mut self, stored: Stored) {
+        self.newest += 1;
+        self.waits.get_or_insert_with(Instant::now);
+        let number = self.newest;
+        if let Some(to) = &self.to {
+            // The thread ends only with this value.
+            let _ = to.send(Save { number, stored });
+        }
+    }
+
+    /// Whether what was changed does not get to the disk. To be asked again and again.
+    pub(crate) fn do_not_get_there(&mut self) -> bool {
+        let there = self.disk.number.load(Ordering::Relaxed);
+        if there != self.seen {
+            self.seen = there;
+            self.waits = (there != self.newest).then(Instant::now);
+        }
+        let is_late = self.waits.is_some_and(|since| since.elapsed() >= PATIENCE);
+        let holds = self.is_told && self.waits.is_some();
+        self.is_told = is_late || holds || self.disk.failed.load(Ordering::Relaxed);
+        self.is_told
     }
 }
 
-fn run(path: &Path, jobs: &Receiver<Save>) {
-    while let Ok(Save {
-        stored,
-        done,
-        reply,
-    }) = jobs.recv()
-    {
-        let outcome = match stored.save(path) {
-            Ok(()) => Outcome::Done(done),
-            Err(e) => {
-                error!("settings are not stored: {e}");
-                Outcome::Failed(Failed::new(ErrorCode::NotStored, e.to_string()))
+/// What waits is still written, if the disk takes it.
+impl Drop for Saves {
+    fn drop(&mut self) {
+        self.to = None;
+        if let Err(RecvTimeoutError::Timeout) = self.ended.recv_timeout(LAST) {
+            warn!("the disk does not answer, the last changes of the settings may be lost");
+        }
+    }
+}
+
+fn run(path: &Path, mut is_unread: bool, jobs: &Receiver<Save>, disk: &OnDisk) {
+    let mut store = |stored: &Stored| {
+        if !is_unread {
+            return stored.save(path);
+        }
+        if let Some(kept) = stored.save_beside(path)? {
+            let kept = kept.display();
+            warn!("the settings that could not be read are kept as {kept}");
+        }
+        is_unread = false;
+        Ok(())
+    };
+    while let Ok(mut save) = jobs.recv() {
+        let mut is_end = false;
+        loop {
+            while let Ok(newer) = jobs.try_recv() {
+                save = newer;
             }
+            match store(&save.stored) {
+                Ok(()) => {
+                    disk.number.store(save.number, Ordering::Relaxed);
+                    if disk.failed.swap(false, Ordering::Relaxed) {
+                        info!("settings are stored again");
+                    }
+                    break;
+                }
+                Err(e) if is_end => {
+                    return error!("the last changes of the settings are lost: {e}");
+                }
+                Err(e) => {
+                    if !disk.failed.swap(true, Ordering::Relaxed) {
+                        error!("settings are not stored, it is tried again and again: {e}");
+                    }
+                }
+            }
+            match jobs.recv_timeout(AGAIN) {
+                Ok(newer) => save = newer,
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => is_end = true,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn once_told_it_holds_until_the_newest_are_there() {
+        let (_, ended) = channel();
+        let mut saves = Saves {
+            to: None,
+            ended,
+            disk: Arc::default(),
+            newest: 7,
+            seen: 0,
+            waits: Some(Instant::now()),
+            is_told: false,
         };
-        // Nobody may wait any more; the settings are stored all the same.
-        let _ = reply.send(outcome);
+        assert!(!saves.do_not_get_there());
+        saves.waits = Instant::now().checked_sub(PATIENCE);
+        assert!(saves.do_not_get_there());
+        saves.disk.number.store(6, Ordering::Relaxed);
+        assert!(saves.do_not_get_there(), "the newest are not there");
+        saves.disk.number.store(7, Ordering::Relaxed);
+        assert!(!saves.do_not_get_there());
     }
 }

@@ -1,11 +1,14 @@
 use std::fs;
-use std::path::PathBuf;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::process::Command as Process;
+use std::sync::Arc;
 use std::thread;
+use std::time::{Duration, Instant};
 
-use tokio::sync::oneshot::{self, Receiver, error::TryRecvError};
+use tokio::sync::oneshot::{self, Receiver};
 use vs_api::*;
-use vs_core::Effect;
+use vs_core::{Effect, Stored};
 use vs_desk::{Desk, strih};
 use vs_server::{Request, Watch};
 
@@ -31,8 +34,8 @@ fn settings(desk: &mut Desk) -> Settings {
 }
 
 fn set_settings(desk: &mut Desk, settings: Settings) -> Receiver<Outcome> {
-    let (reply, answer) = oneshot::channel();
-    desk.serve(Request::SetSettings { settings, reply }, 0, nothing);
+    let (request, answer) = command(Command::Settings(Box::new(settings)));
+    desk.serve(request, 0, nothing);
     answer
 }
 
@@ -172,6 +175,8 @@ fn settings_and_layouts_are_there_after_a_start() {
     };
     first.serve(request, 0, |effect| panic!("nobody else does {effect:?}"));
     done(answer);
+    // What waits for the disk is there at the end.
+    drop(first);
 
     let mut second = desk(Some(folder.store()));
     assert_eq!(settings(&mut second), wanted);
@@ -189,28 +194,203 @@ fn a_store_that_cannot_be_read_is_told() {
     assert_eq!(alerts[0].code, AlertCode::SettingsIncomplete);
 }
 
-#[test]
-fn a_disk_that_hangs_does_not_hold_a_cut() {
-    let folder = Folder::new("hang");
-    // Opening a pipe for writing waits until somebody reads it.
+/// Goes on with the frames until the alert of the disk is there, or is gone, and says how long that took.
+fn wait_for_alert(desk: &mut Desk, wanted: bool) -> Duration {
+    let start = Instant::now();
+    loop {
+        desk.step(1);
+        let alerts = desk.switcher().state().alerts;
+        if alerts.iter().any(|a| a.code == AlertCode::NotStored) == wanted {
+            return start.elapsed();
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "{alerts:?}");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn rename(desk: &mut Desk, name: &str) {
+    let mut wanted = settings(desk);
+    wanted.names[0].name = name.into();
+    done(set_settings(desk, wanted));
+}
+
+fn stored_name(folder: &Folder) -> String {
+    let stored = Stored::load(&folder.store()).unwrap().unwrap();
+    stored.settings.names[0].name.clone()
+}
+
+/// Opening a pipe for writing waits until somebody reads it.
+fn hang(folder: &Folder) -> PathBuf {
     let pipe = folder.0.join("vswitcher.new");
     let made = Process::new("mkfifo").arg(&pipe).status();
     assert!(made.unwrap().success());
+    pipe
+}
 
+#[test]
+fn a_disk_that_hangs_holds_nothing_and_everybody_hears_of_it() {
+    let folder = Folder::new("hang");
+    let pipe = hang(&folder);
     let mut desk = desk(Some(folder.store()));
-    let same = settings(&mut desk);
-    let mut stored = set_settings(&mut desk, same);
+    let start = Instant::now();
+    rename(&mut desk, "First");
     let (request, answer) = command(cut());
     desk.serve(request, 1, nothing);
     done(answer);
-    assert_eq!(stored.try_recv(), Err(TryRecvError::Empty));
+    assert!(start.elapsed() < Duration::from_secs(1));
 
-    // Lets every write go on. Nobody waits for this thread: without a write it would never end.
-    thread::spawn(move || while fs::read(&pipe).is_ok() {});
-    let Outcome::Failed(failed) = stored.blocking_recv().unwrap() else {
-        panic!("a pipe is no disk");
-    };
-    assert_eq!(failed.error.code, ErrorCode::NotStored);
+    // A disk that is only busy is nothing to tell of.
+    let told = wait_for_alert(&mut desk, true);
+    assert!(told > Duration::from_secs(4), "{told:?}");
+    rename(&mut desk, "Second");
+    rename(&mut desk, "Third");
+
+    // The write that hangs fails, because a pipe is no disk. The next one is a file.
+    fs::rename(&pipe, folder.0.join("pipe")).unwrap();
+    fs::read(folder.0.join("pipe")).unwrap();
+    wait_for_alert(&mut desk, false);
+    assert_eq!(stored_name(&folder), "Third");
+}
+
+#[test]
+fn what_a_disk_did_not_take_is_stored_when_it_does() {
+    let folder = Folder::new("full");
+    // The settings cannot be in a folder that is a file.
+    let place = folder.0.join("place");
+    fs::write(&place, "").unwrap();
+    let store = place.join("vswitcher.json");
+    let log = folder.0.join("log");
+    let to_log = Arc::new(fs::File::create(&log).unwrap());
+    tracing_subscriber::fmt().with_writer(to_log).init();
+    let mut desk = desk(Some(store.clone()));
+    rename(&mut desk, "First");
+    let told = wait_for_alert(&mut desk, true);
+    assert!(told < Duration::from_secs(2), "{told:?}");
+    thread::sleep(Duration::from_millis(500));
+    let is_told = |text: &str| fs::read_to_string(&log).unwrap().contains(text);
+    assert!(is_told("not stored"), "the first time is written down");
+    // It is tried a second time.
+    thread::sleep(Duration::from_millis(2000));
+    fs::remove_file(&place).unwrap();
+    wait_for_alert(&mut desk, false);
+    // One line when it begins and one when it ends.
+    let log = fs::read_to_string(&log).unwrap();
+    let lines: Vec<_> = log.lines().filter(|l| l.contains("stored")).collect();
+    assert_eq!(lines.len(), 2, "{log}");
+    assert!(
+        lines[0].contains("not stored") && lines[1].contains("again"),
+        "{log}"
+    );
+    let stored = Stored::load(&store).unwrap().unwrap();
+    assert_eq!(stored.settings.names[0].name, "First");
+}
+
+/// A disk that does not take the settings, and a change that waits for it.
+fn full(name: &str) -> (Folder, Desk) {
+    let folder = Folder::new(name);
+    fs::write(folder.0.join("place"), "").unwrap();
+    let mut desk = desk(Some(folder.0.join("place/vswitcher.json")));
+    rename(&mut desk, "First");
+    wait_for_alert(&mut desk, true);
+    (folder, desk)
+}
+
+#[test]
+fn the_end_tries_once_more_what_the_disk_did_not_take() {
+    let (folder, desk) = full("last");
+    let place = folder.0.join("place");
+    fs::remove_file(&place).unwrap();
+    drop(desk);
+    let stored = Stored::load(&place.join("vswitcher.json"));
+    assert_eq!(stored.unwrap().unwrap().settings.names[0].name, "First");
+}
+
+#[test]
+fn what_is_lost_at_the_end_is_written_down() {
+    let (folder, desk) = full("lost");
+    let log = folder.0.join("log");
+    let to_log = Arc::new(fs::File::create(&log).unwrap());
+    tracing_subscriber::fmt().with_writer(to_log).init();
+    drop(desk);
+    let log = fs::read_to_string(&log).unwrap();
+    assert!(log.contains("settings are lost"), "{log}");
+}
+
+/// Stores a name, and then the file is there, but not for us.
+fn unread(folder: &Folder, name: &str) {
+    let mut desk = desk(Some(folder.store()));
+    rename(&mut desk, name);
+    drop(desk);
+    let nobody = fs::Permissions::from_mode(0o000);
+    fs::set_permissions(folder.store(), nobody).unwrap();
+}
+
+fn name_in(path: &Path) -> String {
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    let stored = Stored::load(path).unwrap().unwrap();
+    stored.settings.names[0].name.clone()
+}
+
+#[test]
+fn settings_that_could_not_be_read_are_kept_every_time() {
+    let folder = Folder::new("kept");
+    let log = folder.0.join("log");
+    let to_log = Arc::new(fs::File::create(&log).unwrap());
+    tracing_subscriber::fmt().with_writer(to_log).init();
+    unread(&folder, "Years of work");
+    unread(&folder, "One more");
+    let mut desk = desk(Some(folder.store()));
+    rename(&mut desk, "New");
+    rename(&mut desk, "Newer");
+    drop(desk);
+    assert_eq!(stored_name(&folder), "Newer");
+    for (ending, name) in [("unread-1", "Years of work"), ("unread-2", "One more")] {
+        let kept = folder.store().with_extension(ending);
+        assert_eq!(name_in(&kept), name);
+        let log = fs::read_to_string(&log).unwrap();
+        let line = format!("could not be read are kept as {}", kept.display());
+        assert!(log.contains(&line), "{log}");
+    }
+    assert!(!folder.store().with_extension("unread-3").exists());
+}
+
+#[test]
+fn settings_that_could_not_be_read_stay_until_the_new_ones_are_there() {
+    let folder = Folder::new("stay");
+    unread(&folder, "Years of work");
+    let _pipe = hang(&folder);
+    let mut desk = desk(Some(folder.store()));
+    rename(&mut desk, "New");
+    drop(desk);
+    assert_eq!(name_in(&folder.store()), "Years of work");
+}
+
+#[test]
+fn what_is_on_the_disk_is_nothing_to_tell_of() {
+    let folder = Folder::new("good");
+    let mut desk = desk(Some(folder.store()));
+    rename(&mut desk, "First");
+    // Longer than a disk may take.
+    let end = Instant::now() + Duration::from_secs(6);
+    while Instant::now() < end {
+        desk.step(1);
+        assert_eq!(desk.switcher().state().alerts, []);
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(stored_name(&folder), "First");
+}
+
+#[test]
+fn the_end_waits_for_a_disk_but_not_for_ever() {
+    let folder = Folder::new("end");
+    hang(&folder);
+    let mut desk = desk(Some(folder.store()));
+    rename(&mut desk, "First");
+    let start = Instant::now();
+    drop(desk);
+    let took = start.elapsed();
+    let range = Duration::from_secs(1)..Duration::from_secs(4);
+    assert!(range.contains(&took), "{took:?}");
 }
 
 #[test]

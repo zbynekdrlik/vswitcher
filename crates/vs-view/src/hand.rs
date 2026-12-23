@@ -1,8 +1,8 @@
 use std::time::{Duration, Instant};
 
 use vs_api::{
-    CgArgs, CgLayer, CgPhase, Command, ModeratoriArgs, PreviewArgs, ProgramArgs, SourceId,
-    SourceKind, State, Switch, TakeArgs, TransitionKind,
+    CgArgs, CgLayer, Command, ModeratoriArgs, PreviewArgs, ProgramArgs, SourceId, SourceKind,
+    State, Switch, TakeArgs, TransitionKind,
 };
 
 /// The longest time between the two presses of a double click.
@@ -79,10 +79,9 @@ impl Hand {
         match action {
             Action::Cg(layer) => {
                 let now = state.cg.get(&layer)?.state;
-                let is_on = matches!(now, CgPhase::On | CgPhase::FadingIn);
                 Some(Command::Cg(CgArgs {
                     layer,
-                    on: Switch::Set(!is_on),
+                    on: Switch::Set(!now.is_on()),
                     fade_ms: None,
                 }))
             }

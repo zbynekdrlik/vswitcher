@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 
-use schemars::JsonSchema;
+use schemars::{JsonSchema, Schema};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use crate::{CgLayer, Disk, FalseColor, Show, Signal, SourceId, TransitionKind, ViewId};
+use crate::{CgLayer, Disk, FalseColor, Settings, Show, Signal, SourceId, TransitionKind, ViewId};
 
 /// The longest fade vswitcher accepts.
 pub const MAX_FADE_MS: u32 = 10_000;
@@ -29,6 +30,12 @@ pub enum Command {
     Crew(CrewArgs),
     /// Shows a field of a view in false colour, or as it is.
     FalseColor(FalseColorArgs),
+    /// Chooses what a field of a view shows.
+    Field(FieldArgs),
+    /// Divides an area of a view into other columns and rows. Every field that is still there keeps its place.
+    Divide(DivideArgs),
+    /// Changes the settings, as `PUT /settings` does.
+    Settings(Box<Settings>),
     /// Starts or stops the recording of the program.
     Recording(RecordingArgs),
     /// Starts or stops the recording of a camera alone, without CG.
@@ -149,6 +156,59 @@ pub struct FalseColorBody {
     /// The number of the field in the area, from 0.
     pub field: usize,
     pub false_color: FalseColorWish,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = needs_source)]
+pub struct FieldArgs {
+    pub view: ViewId,
+    /// The number of the area in the view, from 0.
+    pub area: usize,
+    /// The number of the field in the area, from 0.
+    pub field: usize,
+    /// The id of a source, or one of `preview`, `program`, `grading` and `cg`. `null` makes the field empty.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub source: Option<SourceId>,
+}
+
+/// It can be `null`, but it has to be there: a field must not be emptied by a mistake in its name.
+fn needs_source(schema: &mut Schema) {
+    if let Some(Value::Array(required)) = schema.ensure_object().get_mut("required") {
+        required.push("source".into());
+    }
+}
+
+/// The body of `POST /views/{view}/field`, where the view is in the address.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = needs_source)]
+pub struct FieldBody {
+    /// The number of the area in the view, from 0.
+    pub area: usize,
+    /// The number of the field in the area, from 0.
+    pub field: usize,
+    /// The id of a source, or one of `preview`, `program`, `grading` and `cg`. `null` makes the field empty.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub source: Option<SourceId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DivideArgs {
+    pub view: ViewId,
+    /// The number of the area in the view, from 0.
+    pub area: usize,
+    /// 1 to 8, and so are the rows.
+    pub cols: u32,
+    pub rows: u32,
+}
+
+/// The body of `POST /views/{view}/divide`, where the view is in the address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DivideBody {
+    /// The number of the area in the view, from 0.
+    pub area: usize,
+    /// 1 to 8, and so are the rows.
+    pub cols: u32,
+    pub rows: u32,
 }
 
 /// A type of false colour, `off`, or `next` for the one after the present one.
@@ -345,8 +405,6 @@ pub enum ErrorCode {
     NotFound,
     /// A fade is running and another one cannot start. A cut can.
     TransitionActive,
-    /// The change is in use, but it could not be written to disk and will be gone after a restart.
-    NotStored,
     /// This vswitcher does not have what the command needs. It is of no use to send it again.
     NotSupported,
     /// vswitcher does not answer.

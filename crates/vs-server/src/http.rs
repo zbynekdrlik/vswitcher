@@ -4,14 +4,13 @@ use aide::transform::TransformOperation;
 use axum::extract::State as Shared;
 use axum::http::StatusCode;
 use axum::middleware::from_fn;
-use axum::response::Redirect;
-use axum::routing::get;
 use axum::{Json, Router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 use vs_api::*;
 
+use crate::page::{self, Files};
 use crate::reply::{Answer, Body, OneLine, Place, Read, Who};
 use crate::{App, docs, origin, ws};
 
@@ -57,7 +56,7 @@ fn about(tag: &'static str, summary: &'static str) -> impl FnOnce(Op<'_>) -> Op<
     move |op| op.tag(tag).summary(summary)
 }
 
-pub(crate) fn routes(app: App) -> Router {
+pub(crate) fn routes(app: App, files: Option<Files>) -> Router {
     let mut description = docs::description(&app.identity.version);
     let v1 = ApiRouter::new()
         .api_route(
@@ -153,6 +152,23 @@ pub(crate) fn routes(app: App) -> Router {
             ),
         )
         .api_route(
+            "/views/{view}/field",
+            post_with(
+                field,
+                about("Commands", "Chooses what a field of a view shows"),
+            ),
+        )
+        .api_route(
+            "/views/{view}/divide",
+            post_with(
+                divide,
+                about(
+                    "Commands",
+                    "Divides an area of a view into other columns and rows",
+                ),
+            ),
+        )
+        .api_route(
             "/settings",
             get_with(settings, about("Settings", "Names and lengths of fades"))
                 .put_with(set_settings, about("Settings", "Changes the settings")),
@@ -163,14 +179,13 @@ pub(crate) fn routes(app: App) -> Router {
     );
     let api = api.finish_api_with(&mut description, docs::finish);
     api.merge(docs::routes(&description))
-        .route("/", get(|| async { Redirect::temporary(docs::PAGE) }))
-        .fallback(nothing)
+        .merge(page::routes(files))
         .method_not_allowed_fallback(wrong_method)
         .layer(from_fn(origin::guard))
         .with_state(app)
 }
 
-async fn nothing() -> Answer {
+pub(crate) async fn nothing() -> Answer {
     Failed::new(ErrorCode::NotFound, "nothing is at this address").into()
 }
 
@@ -348,12 +363,45 @@ async fn false_color(
     Answer(run(&app, &who, command).await)
 }
 
+async fn field(
+    Shared(app): Shared<App>,
+    who: Who,
+    Place(ViewPlace { view }): Place<ViewPlace>,
+    Body(body): Body<FieldBody>,
+) -> Answer {
+    let FieldBody {
+        area,
+        field,
+        source,
+    } = body;
+    let command = Command::Field(FieldArgs {
+        view,
+        area,
+        field,
+        source,
+    });
+    Answer(run(&app, &who, command).await)
+}
+
+async fn divide(
+    Shared(app): Shared<App>,
+    who: Who,
+    Place(ViewPlace { view }): Place<ViewPlace>,
+    Body(DivideBody { area, cols, rows }): Body<DivideBody>,
+) -> Answer {
+    let command = Command::Divide(DivideArgs {
+        view,
+        area,
+        cols,
+        rows,
+    });
+    Answer(run(&app, &who, command).await)
+}
+
 async fn settings(Shared(app): Shared<App>) -> Read<Settings> {
     Read(app.link.settings().await)
 }
 
 async fn set_settings(Shared(app): Shared<App>, who: Who, Body(s): Body<Settings>) -> Answer {
-    let said = format!("{s:?}");
-    let asked = async move { app.link.set_settings(s).await };
-    Answer(to_the_end(&who, said, asked).await)
+    Answer(run(&app, &who, Command::Settings(Box::new(s))).await)
 }
