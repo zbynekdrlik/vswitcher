@@ -466,6 +466,33 @@ mod tests {
         assert_eq!(t.step(), Some(Order::DrawAgain(Tab(1))));
     }
 
+    /// The browser goes elsewhere when the script of a page wants that.
+    #[test]
+    fn a_page_that_sends_the_browser_on_is_shown_when_the_last_one_is_loaded() {
+        let mut t = Test::with_a_page();
+        t.want("http://a/", 1);
+        t.opens();
+        t.loads(Tab(2));
+        t.wait(Duration::from_millis(400));
+        t.page.answered(Tab(2), 200, t.now);
+        t.wait(Duration::from_secs(3));
+        t.page.loaded(Tab(2), t.now);
+        t.wait(SETTLED);
+        assert_eq!(t.step(), Some(Order::DrawAgain(Tab(2))));
+    }
+
+    #[test]
+    fn a_page_that_sends_the_browser_on_and_on_is_shown_in_the_end() {
+        let mut t = Test::with_a_page();
+        t.want("http://a/", 1);
+        t.opens();
+        for _ in 0..10 {
+            t.loads(Tab(2));
+            t.wait(REST / 10);
+        }
+        assert_eq!(t.step(), Some(Order::DrawAgain(Tab(2))));
+    }
+
     #[test]
     fn a_page_that_broke_comes_back_at_once_and_one_that_breaks_every_time_does_not() {
         let mut t = Test::with_a_page();

@@ -324,6 +324,8 @@ mod tests {
         assert!(matches!(made(&mut late), Err(Error::Late)));
         drop(late);
         assert!(matches!(made(&mut other), Err(Error::Full)));
+        // Each new one would leave its memory on the card too.
+        assert!(matches!(inputs.layers(SHORT), Err(Error::Hanging)));
         drop(gate);
         let started = std::time::Instant::now();
         while made(&mut other).is_err() {

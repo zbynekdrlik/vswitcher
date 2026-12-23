@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use serde_json::json;
@@ -147,10 +147,21 @@ impl Web {
 }
 
 async fn answer(State(web): State<Web>, Path(page): Path<String>) -> Response {
+    // Long unchanged, so a browser thinks that it need not ask again so soon.
+    let old = [(header::LAST_MODIFIED, "Mon, 01 Jan 2024 00:00:00 GMT")];
     let time = web.asked(&page).fetch_add(1, Ordering::Relaxed);
     let colour = |colour: &str| format!("<body style='margin:0;background:{colour}'>");
     let script = |text: &str| format!("{}<script>{text}</script>", colour("red"));
     let html = match (page.as_str(), time) {
+        ("old", _) => {
+            return (old, Html("<body><script src='/old-script'></script>")).into_response();
+        }
+        ("old-script", _) => {
+            let colour = if time == 0 { "red" } else { "blue" };
+            let script = format!("document.body.style.background = '{colour}'");
+            let kind = [(header::CONTENT_TYPE, "text/javascript")];
+            return (old, kind, script).into_response();
+        }
         ("half", _) => colour("rgba(255, 0, 0, 0.5)"),
         ("moving", _) => script(
             "let n = 0; (function draw() { \
@@ -294,6 +305,17 @@ fn pages_do_what_vswitcher_wants(strih: &Strih, wall: &Kept) {
     assert_eq!(again.seen, [RED, BLUE]);
     assert!(again.gap < Duration::from_millis(700), "{:?}", again.gap);
     assert_eq!(web.asked("again").load(Ordering::Relaxed), 2);
+
+    println!(
+        "Loaded again means asked again, also when the page and its script look long unchanged."
+    );
+    set("bible", "old");
+    shows("bible", RED);
+    reload("bible");
+    shows("bible", BLUE);
+    for page in ["old", "old-script"] {
+        assert_eq!(web.asked(page).load(Ordering::Relaxed), 2, "{page}");
+    }
 
     println!("The error page of a server and the one of Chromium are never shown.");
     set("camera-info", "broken");
