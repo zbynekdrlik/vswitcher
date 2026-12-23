@@ -154,6 +154,45 @@ mod tests {
         assert!(is_gone.load(Ordering::Relaxed));
     }
 
+    /// The network, which only listens.
+    struct Listens(Sender<Vec<f32>>);
+
+    impl SoundSender for Listens {
+        fn sound(&mut self, _: i64, sound: &[f32]) -> anyhow::Result<()> {
+            Ok(self.0.send(sound.into())?)
+        }
+    }
+
+    #[test]
+    fn sound_that_comes_late_on_a_busy_computer_goes_out_whole() {
+        let track = Track {
+            tape: Arc::default(),
+            grid: Grid::new(30.try_into().unwrap()),
+            delay_ms: 0,
+        };
+        let place = || crate::tape::place(now_ns() - 100_000_000);
+        let (heard, sounds) = channel();
+        let tape = Arc::clone(&track.tape);
+        let is_over = AtomicBool::new(false);
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut next = place() - 48_000;
+                while !is_over.load(Ordering::Relaxed) {
+                    let until = place();
+                    tape.write(next, &vec![[0.5; 2]; (until - next) as usize]);
+                    next = until;
+                    thread::sleep(Duration::from_millis(5));
+                }
+            });
+            let voice = Voice::start("a name", track, Box::new(Listens(heard))).unwrap();
+            let is_whole = |sound: &Vec<f32>| sound.iter().all(|it| *it == 0.5);
+            let whole = sounds.iter().take(20).filter(is_whole).count();
+            is_over.store(true, Ordering::Relaxed);
+            drop(voice);
+            assert_eq!(whole, 20);
+        });
+    }
+
     #[test]
     fn the_sides_of_the_sound_follow_each_other() {
         assert_eq!(planes(&[[1.0, -1.0], [2.0, -2.0]]), [1.0, 2.0, -1.0, -2.0]);
