@@ -187,12 +187,13 @@ fn a_view_is_in_the_network_while_it_is_on_and_taken_while_somebody_wants_it() {
     studio.vswitcher.wait("no alert", no_alert);
 }
 
-/// NDI gives out its ports in the order in which they come, and a receiver goes back to the port it remembers.
+/// NDI gives out its ports in the order in which they come, and a receiver goes back to the port it remembers. On a
+/// strih the receivers remember the ones of this order.
 #[test]
-fn the_program_is_the_first_one_in_the_network_and_the_others_keep_their_order() {
+fn the_outputs_come_into_the_network_in_the_order_that_the_receivers_know() {
     let studio = Studio::open_full(Pretend::default());
     let sky = (studio.air).wait("all of them", |sky| sky.names.len() == 5);
-    let order = ["2ME PGM", "interkom", "Grading", "MULTIVIEW", "2ME PVW"];
+    let order = ["2ME PGM", "interkom", "MULTIVIEW", "Grading", "2ME PVW"];
     assert_eq!(sky.begun, order);
 }
 
@@ -202,7 +203,7 @@ fn an_output_that_cannot_come_into_the_network_does_not_hold_up_the_others() {
     air.set(|sky| sky.is_refused = Some("2ME PGM"));
     let studio = Studio::open_full(air);
     let sky = (studio.air).wait("the others", |sky| sky.names.len() == 4);
-    let order = ["interkom", "Grading", "MULTIVIEW", "2ME PVW"];
+    let order = ["interkom", "MULTIVIEW", "Grading", "2ME PVW"];
     assert_eq!(sky.begun, order);
     studio.told("program", Signal::Lost, 0);
     studio.air.set(|sky| sky.is_refused = None);
