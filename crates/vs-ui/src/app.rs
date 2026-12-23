@@ -76,8 +76,12 @@ pub fn App() -> impl IntoView {
                     <b>{move || box_name.get()}</b>
                     <span id="version">{move || version.get().map(|v| format!("v{v}"))}</span>
                 </p>
+                // Over the menu, which is always at the top: nothing under it changes the program.
+                <p class="notice" role="status">{move || remote.notice.get()}</p>
             </header>
-            <News/>
+            <Show when=move || !(screen.get() == Screen::Control && has_state.get().is_some())>
+                <News/>
+            </Show>
             <Show
                 when=move || has_state.get().is_some()
                 fallback=|| view! { <p class="wait">"Pripájam sa k vswitcheru…"</p> }
@@ -95,7 +99,7 @@ pub fn App() -> impl IntoView {
     }
 }
 
-/// What the operator should know now.
+/// What is wrong now.
 #[component]
 fn News() -> impl IntoView {
     let remote = expect_context::<Remote>();
@@ -118,7 +122,6 @@ fn News() -> impl IntoView {
     };
     view! {
         <ul class="alerts" role="alert">{away} {alerts}</ul>
-        <p class="notice" role="status">{move || remote.notice.get()}</p>
     }
 }
 

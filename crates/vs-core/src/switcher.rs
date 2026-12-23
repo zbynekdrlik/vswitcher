@@ -216,9 +216,8 @@ impl Switcher {
             Command::Crew(a) => self.crew = Crew { cam4: a.cam4 },
             Command::FalseColor(a) => {
                 let layout = self.views.get_mut(&a.view);
-                let area = layout.and_then(|layout| layout.areas.get_mut(a.area));
-                let field = area.and_then(|area| area.fields.get_mut(a.field));
-                let field = field.ok_or(CommandError::NotFound("field in this view"))?;
+                let layout = layout.ok_or(CommandError::NotFound("layout"))?;
+                let field = layouts::field(layout, a.area, a.field)?;
                 let wanted = a.false_color.resolve(field.false_color);
                 if wanted == FalseColor::Unknown {
                     let text = "an unknown type of false colour";
@@ -227,6 +226,9 @@ impl Switcher {
                 field.false_color = wanted;
                 effects.push(Effect::Store);
             }
+            Command::Field(a) => return self.set_field(a),
+            Command::Divide(a) => return self.divide(a),
+            Command::Settings(settings) => return self.set_settings(*settings),
             Command::Recording(a) => {
                 self.recordings.ask(PROGRAM.into(), a.active, self.frame);
             }

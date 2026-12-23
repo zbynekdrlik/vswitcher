@@ -57,7 +57,7 @@ fn the_messages_can_be_read() {
         }
         seen += 1;
     }
-    assert_eq!(seen, 11);
+    assert_eq!(seen, 14);
     block("answers").lines().for_each(check::<Outcome>);
 }
 
@@ -82,7 +82,7 @@ async fn the_requests_in_the_table_work() {
             sent += 1;
         }
     }
-    assert_eq!(sent, 20);
+    assert_eq!(sent, 23);
 }
 
 #[tokio::test]

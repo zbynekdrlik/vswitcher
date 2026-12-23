@@ -2,7 +2,8 @@ use aide::openapi::{Info, OpenApi};
 use aide::scalar::Scalar;
 use aide::transform::TransformOpenApi;
 use axum::Router;
-use axum::http::header::CONTENT_TYPE;
+use axum::http::HeaderName;
+use axum::http::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE};
 use axum::response::Html;
 use axum::routing::get;
 use serde_json::json;
@@ -13,6 +14,10 @@ use crate::App;
 pub(crate) const PAGE: &str = "/api/v1/docs";
 const OPENAPI: &str = "/api/v1/openapi.json";
 const MESSAGES: &str = "/api/v1/messages.json";
+
+/// A foreign page could lay ours under something else that people click on.
+pub(crate) const OWN_FRAMES: [(HeaderName, &str); 1] =
+    [(CONTENT_SECURITY_POLICY, "frame-ancestors 'self'")];
 
 pub(crate) const WEBSOCKET: &str = "The first message is the whole state, then every change comes \
     at once. Commands go over the same connection. The messages in both directions are described \
@@ -51,7 +56,7 @@ pub(crate) fn routes(description: &OpenApi) -> Router<App> {
     Router::new()
         .route(OPENAPI, json(openapi))
         .route(MESSAGES, json(messages))
-        .route(PAGE, get(move || async move { Html(page) }))
+        .route(PAGE, get(move || async move { (OWN_FRAMES, Html(page)) }))
 }
 
 /// The look of the page: fonts of the computer it is read on.

@@ -194,14 +194,15 @@ test('a notice never lies over something that changes the program', async ({ pag
 });
 
 test('nothing moves under the finger when something comes or goes', async ({ page, vswitcher }) => {
-  const cut = page.getByRole('button', { name: 'Strih' });
-  const before = await cut.boundingBox();
-  await vswitcher.signal('cam6', 'lost');
-  await expect(page.getByRole('alert')).toContainText('Cam 6 nemá obraz');
-  expect(await cut.boundingBox()).toEqual(before);
   const settings = await vswitcher.settings();
   settings.names[4].name = 'Kamera na žeriave nad celým pódiom vľavo';
   await vswitcher.setSettings(settings);
+  await expect(page.getByRole('button', { name: 'Kamera na žeriave' })).toBeVisible();
+  const cut = page.getByRole('button', { name: 'Strih' });
+  const before = await cut.boundingBox();
+  await vswitcher.signal('cam5', 'lost');
+  await expect(page.getByRole('alert')).toContainText('pódiom vľavo nemá obraz');
+  expect(await cut.boundingBox()).toEqual(before);
   await vswitcher.command('program', { source: 'cam5', kind: 'cut' });
   await expect(page.getByLabel('Program', { exact: true })).toContainText('Kamera na žeriave');
   expect(await cut.boundingBox()).toEqual(before);

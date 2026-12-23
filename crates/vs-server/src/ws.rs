@@ -16,11 +16,10 @@ use crate::reply::{Answer, OneLine, Who};
 use crate::{App, http};
 
 const ALIVE: Duration = Duration::from_secs(1);
-/// A client that takes nothing for so long is gone.
-const SEND: Duration = Duration::from_secs(5);
-/// A client answers a ping by itself. One that has not been heard for so long is behind a network that stands
-/// still, and what it has sent would be done when nobody expects it any more.
+/// A client answers a ping by itself. One that has not been heard for so long, or takes nothing, is behind a
+/// network that stands still, and what it has sent would be done when nobody expects it any more.
 const SILENCE: Duration = Duration::from_secs(3);
+const NOT_HEARD: End = "the client is not heard";
 const LARGEST: usize = 256 * 1024;
 
 pub(crate) async fn upgrade(
@@ -68,13 +67,17 @@ impl Session {
         let mut heard = Instant::now();
         loop {
             tokio::select! {
-                () = sleep_until(heard + SILENCE) => return Err("the client is not heard"),
+                () = sleep_until(heard + SILENCE) => return Err(NOT_HEARD),
                 change = watch.changes.recv() => self.pass_on(&mut watch, change).await?,
                 _ = alive.tick() => {
                     self.send(&ServerMessage::Alive { rev: watch.state.rev }).await?;
                     self.say(Message::Ping(Bytes::new())).await?;
                 }
                 message = self.socket.recv() => {
+                    // Both are ready when this computer itself had no time.
+                    if heard.elapsed() > SILENCE {
+                        return Err(NOT_HEARD);
+                    }
                     match message {
                         None | Some(Ok(Message::Close(_))) => return Ok(()),
                         Some(Ok(Message::Text(text))) => self.answer(&mut watch, &text).await?,
@@ -136,7 +139,14 @@ impl Session {
                         self.pass_on(watch, change).await?;
                     }
                 }
-                self.send(&ServerMessage::Result { id, outcome }).await
+                let is_dead = matches!(&outcome, Outcome::Failed(f) if f.error.code == ErrorCode::Unavailable);
+                self.send(&ServerMessage::Result { id, outcome }).await?;
+                // The next command would wait just as long, and be done when nobody expects it any more.
+                if is_dead {
+                    Err("vswitcher does not answer")
+                } else {
+                    Ok(())
+                }
             }
             Err(e) => {
                 let why = e.to_string();
@@ -168,7 +178,7 @@ impl Session {
     }
 
     async fn say(&mut self, message: Message) -> Result<(), End> {
-        match timeout(SEND, self.socket.send(message)).await {
+        match timeout(SILENCE, self.socket.send(message)).await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(_)) => Err("the connection broke"),
             Err(_) => Err("the client takes nothing"),

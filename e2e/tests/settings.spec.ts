@@ -184,7 +184,6 @@ test('what is written after the changes were thrown away is kept', async ({ page
     await route.continue();
   });
   await press(page.getByRole('button', { name: 'Zahodiť zmeny' }));
-  await press(page.getByText('Názvy zdrojov'));
   await expect(page.getByLabel('cam1', { exact: true })).toHaveValue('Cam 1');
   await page.getByLabel('cam2', { exact: true }).fill('Druhá');
   await page.waitForTimeout(1000);

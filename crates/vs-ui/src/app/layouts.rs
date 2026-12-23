@@ -1,8 +1,11 @@
 use leptos::prelude::*;
-use vs_api::{Area, FalseColor, Field, Layout, SourceId, ViewId};
+use vs_api::{
+    AREA_SPLIT, Area, Command, DivideArgs, FalseColor, FalseColorArgs, FalseColorWish, Field,
+    FieldArgs, Layout, SourceId, ViewId,
+};
 
 use super::parts::{Options, Select};
-use crate::layouts::{MOST, after_divide, divide, pictures, place, with_area, with_field};
+use crate::layouts::{Picked, pictures, place};
 use crate::remote::Remote;
 
 /// The colours of false colour that can be chosen.
@@ -18,8 +21,7 @@ const TYPES: [FalseColor; 4] = [
 pub fn Layouts() -> impl IntoView {
     let remote = expect_context::<Remote>();
     let view = RwSignal::new(ViewId::Multiview);
-    // The area and the field in it that is being changed.
-    let picked = RwSignal::new(None::<(usize, usize)>);
+    let picked = RwSignal::new(None::<Picked>);
     let tabs = ViewId::ALL.map(|one| {
         let press = move |_| {
             view.set(one);
@@ -31,24 +33,46 @@ pub fn Layouts() -> impl IntoView {
             </button>
         }
     });
-    let layout = Memo::new(move |_| remote.layout(view.get()));
-    let change = Callback::new(move |new: Layout| remote.set_layout(view.get_untracked(), new));
+    let layout = Memo::new(move |_| {
+        let state = remote.state.read();
+        state.as_deref()?.views.get(&view.get()).cloned()
+    });
+    let field = Memo::new(move |_| {
+        let picked = picked.get()?;
+        let layout = layout.read();
+        let (area, number) = picked.find(layout.as_ref()?)?;
+        Some(Now {
+            view: view.get(),
+            area_number: picked.area,
+            number,
+            area: area.clone(),
+        })
+    });
     view! {
         <a class="row" href="#nastavenia"><span>"← Nastavenia"</span></a>
         <div class="tabs">{tabs.collect_view()}</div>
         <Sketch layout picked/>
         <Show
-            when=move || picked.get().is_some()
+            when=move || field.with(Option::is_some)
             fallback=|| view! { <p class="hint">"Ťukni na pole, ktoré chceš zmeniť."</p> }
         >
-            <Edit layout picked change/>
+            <Edit field/>
         </Show>
     }
 }
 
+/// The picked field as it is now, with its area.
+#[derive(Clone, PartialEq)]
+struct Now {
+    view: ViewId,
+    area_number: usize,
+    number: usize,
+    area: Area,
+}
+
 /// The view as it is divided.
 #[component]
-fn Sketch(layout: Memo<Option<Layout>>, picked: RwSignal<Option<(usize, usize)>>) -> impl IntoView {
+fn Sketch(layout: Memo<Option<Layout>>, picked: RwSignal<Option<Picked>>) -> impl IntoView {
     let remote = expect_context::<Remote>();
     let names = remote.show(pictures);
     let name = move |id: &SourceId| {
@@ -57,7 +81,7 @@ fn Sketch(layout: Memo<Option<Layout>>, picked: RwSignal<Option<(usize, usize)>>
             .with(|all| all.as_ref().and_then(known))
             .unwrap_or_else(|| id.to_string())
     };
-    let field = move |at: (usize, usize), field: &Field| {
+    let field = move |at: Picked, field: &Field| {
         let words = field.source.as_ref().map(name);
         let label = words.clone().unwrap_or_else(|| "Prázdne pole".into());
         let is_false = field.false_color != FalseColor::Off;
@@ -79,11 +103,8 @@ fn Sketch(layout: Memo<Option<Layout>>, picked: RwSignal<Option<(usize, usize)>>
              grid-template-columns:repeat({},minmax(0,1fr));grid-template-rows:repeat({},minmax(0,1fr))",
             area.cols, area.rows
         );
-        let fields = area
-            .fields
-            .iter()
-            .enumerate()
-            .map(|(m, it)| field((n, m), it));
+        let fields = area.fields.iter().enumerate();
+        let fields = fields.map(|(m, it)| field(Picked::new(n, m, area.cols), it));
         view! { <div class="area" style=style>{fields.collect_view()}</div> }
     };
     move || {
@@ -98,44 +119,40 @@ fn Sketch(layout: Memo<Option<Layout>>, picked: RwSignal<Option<(usize, usize)>>
 
 /// What the picked field shows, and how its area is divided.
 #[component]
-fn Edit(
-    layout: Memo<Option<Layout>>,
-    picked: RwSignal<Option<(usize, usize)>>,
-    change: Callback<Layout>,
-) -> impl IntoView {
+fn Edit(field: Memo<Option<Now>>) -> impl IntoView {
     let remote = expect_context::<Remote>();
     let options = remote.show(pictures);
     let options = Signal::derive(move || options.get().unwrap_or_default());
-    let area = Memo::new(move |_| {
-        let (n, _) = picked.get()?;
-        layout.with(|it| it.as_ref()?.areas.get(n).cloned())
-    });
-    let field = Memo::new(move |_| {
-        let (_, m) = picked.get()?;
-        area.with(|it| it.as_ref()?.fields.get(m).cloned())
-    });
-    let with = move |new: &dyn Fn(Field) -> Field| {
-        let all = (
-            layout.get_untracked(),
-            field.get_untracked(),
-            picked.get_untracked(),
-        );
-        if let (Some(layout), Some(field), Some((n, m))) = all {
-            change.run(with_field(&layout, n, m, new(field)));
+    let shown = move || {
+        field
+            .get()
+            .and_then(|it| it.area.fields.get(it.number).cloned())
+    };
+    let send = move |command: &dyn Fn(Now) -> Command| {
+        if let Some(now) = field.get_untracked() {
+            remote.send(command(now));
         }
     };
     let choose = move |source: Option<SourceId>| {
-        with(&|field| Field {
-            source: source.clone(),
-            ..field
+        send(&|now| {
+            Command::Field(FieldArgs {
+                view: now.view,
+                area: now.area_number,
+                field: now.number,
+                source: source.clone(),
+            })
         })
     };
     let types = TYPES.map(|one| {
-        let is_it = move || field.get().is_some_and(|field| field.false_color == one);
+        let is_it = move || shown().is_some_and(|field| field.false_color == one);
         let press = move |_| {
-            with(&|field| Field {
-                false_color: one,
-                ..field
+            send(&|now| {
+                Command::FalseColor(FalseColorArgs {
+                    view: now.view,
+                    area: now.area_number,
+                    field: now.number,
+                    false_color: FalseColorWish::Set(one),
+                })
             })
         };
         view! {
@@ -144,50 +161,45 @@ fn Edit(
             </button>
         }
     });
-    let split = move |cols: u32, rows: u32| {
-        let all = (
-            layout.get_untracked(),
-            area.get_untracked(),
-            picked.get_untracked(),
-        );
-        if let (Some(layout), Some(area), Some((n, m))) = all {
-            change.run(with_area(&layout, n, divide(&area, cols, rows)));
-            picked.set(after_divide(&area, m, cols, rows).map(|m| (n, m)));
-        }
-    };
-    let sides =
-        move |label: &'static str, get: fn(&Area) -> u32, set: fn(&Area, u32) -> (u32, u32)| {
-            let step = move |by: i32, does: &str, sign: &'static str| {
-                let to = move || {
-                    let area = area.get()?;
-                    let to = get(&area).checked_add_signed(by)?;
-                    (1..=MOST).contains(&to).then(|| set(&area, to))
-                };
-                let press = move |_| {
-                    if let Some((cols, rows)) = untrack(to) {
-                        split(cols, rows);
-                    }
-                };
-                view! {
-                    <button
-                        class="small"
-                        aria-label=format!("{label}: {does}")
-                        disabled=move || to().is_none()
-                        on:click=press
-                    >
-                        {sign}
-                    </button>
-                }
+    let sides = move |label: &'static str, side: fn(&mut Area) -> &mut u32| {
+        let get = move || Some(*side(&mut field.get()?.area));
+        let step = move |by: i32, does: &str, sign: &'static str| {
+            let to = move || {
+                let to = get()?.checked_add_signed(by)?;
+                AREA_SPLIT.contains(&to).then_some(to)
+            };
+            let press = move |_| {
+                let Some(to) = untrack(to) else { return };
+                send(&|mut now| {
+                    *side(&mut now.area) = to;
+                    Command::Divide(DivideArgs {
+                        view: now.view,
+                        area: now.area_number,
+                        cols: now.area.cols,
+                        rows: now.area.rows,
+                    })
+                });
             };
             view! {
-                <li>
-                    <span class="label">{label}</span>
-                    {step(-1, "menej", "−")}
-                    <b>{move || area.get().map(|area| get(&area))}</b>
-                    {step(1, "viac", "+")}
-                </li>
+                <button
+                    class="small"
+                    aria-label=format!("{label}: {does}")
+                    disabled=move || to().is_none()
+                    on:click=press
+                >
+                    {sign}
+                </button>
             }
         };
+        view! {
+            <li>
+                <span class="label">{label}</span>
+                {step(-1, "menej", "−")}
+                <b>{get}</b>
+                {step(1, "viac", "+")}
+            </li>
+        }
+    };
     view! {
         <section class="edit">
             <label>
@@ -196,14 +208,14 @@ fn Edit(
                     label="V poli je"
                     options
                     nothing="nič"
-                    chosen=Signal::derive(move || field.get().and_then(|field| field.source))
+                    chosen=Signal::derive(move || shown().and_then(|field| field.source))
                     choose
                 />
             </label>
             <div class="tabs" role="group" aria-label="False color">{types.collect_view()}</div>
             <ul class="lines">
-                {sides("Stĺpce v tejto časti", |area| area.cols, |area, to| (to, area.rows))}
-                {sides("Riadky v tejto časti", |area| area.rows, |area, to| (area.cols, to))}
+                {sides("Stĺpce v tejto časti", |area| &mut area.cols)}
+                {sides("Riadky v tejto časti", |area| &mut area.rows)}
             </ul>
         </section>
     }
