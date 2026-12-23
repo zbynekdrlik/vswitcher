@@ -133,8 +133,8 @@ async fn a_slow_client_gets_the_whole_state_again() {
     // They must all come before the server gives the client up, also on a busy computer.
     for n in 0..350 {
         layout.areas[2].fields[17].source = [None, Some("cam1".into())][n % 2].clone();
-        let reply = s.link.set_view(ViewId::Multiview, layout.clone()).await;
-        assert!(matches!(reply.outcome, Outcome::Done(_)), "{reply:?}");
+        let outcome = s.link.set_view(ViewId::Multiview, layout.clone()).await;
+        assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
     }
     let last = s.link.watch().await.unwrap().state.rev;
 

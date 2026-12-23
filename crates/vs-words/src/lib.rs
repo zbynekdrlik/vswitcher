@@ -7,7 +7,6 @@ pub fn refused(code: ErrorCode) -> &'static str {
     match code {
         ErrorCode::NotSupported => "Táto verzia to ešte nevie",
         ErrorCode::TransitionActive => "Prelínačka ešte beží",
-        ErrorCode::NotStored => "Zmena platí, ale neuložila sa na disk",
         ErrorCode::Unavailable => "vswitcher neodpovedá",
         _ => "Príkaz sa nepodaril",
     }
@@ -110,7 +109,6 @@ mod tests {
         differ(&[
             refused(ErrorCode::NotSupported),
             refused(ErrorCode::TransitionActive),
-            refused(ErrorCode::NotStored),
             refused(ErrorCode::Unavailable),
             refused(ErrorCode::BadRequest),
             warned(Warning::NoSignal),

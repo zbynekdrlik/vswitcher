@@ -2,12 +2,13 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command as Process;
 use std::thread;
+use std::time::{Duration, Instant};
 
-use tokio::sync::oneshot::{self, Receiver, error::TryRecvError};
+use tokio::sync::oneshot::{self, Receiver};
 use vs_api::*;
-use vs_core::Effect;
+use vs_core::{Effect, Stored};
 use vs_desk::{Desk, strih};
-use vs_server::{Reply, Request, Watch};
+use vs_server::{Request, Watch};
 
 fn desk(store: Option<PathBuf>) -> Desk {
     Desk::open(strih("test", "0.0.0"), store).unwrap()
@@ -30,13 +31,13 @@ fn settings(desk: &mut Desk) -> Settings {
     answer.blocking_recv().unwrap()
 }
 
-fn set_settings(desk: &mut Desk, settings: Settings) -> Receiver<Reply> {
+fn set_settings(desk: &mut Desk, settings: Settings) -> Receiver<Outcome> {
     let (request, answer) = command(Command::Settings(Box::new(settings)));
     desk.serve(request, 0, nothing);
     answer
 }
 
-fn command(command: Command) -> (Request, Receiver<Reply>) {
+fn command(command: Command) -> (Request, Receiver<Outcome>) {
     let (reply, answer) = oneshot::channel();
     (Request::Command { command, reply }, answer)
 }
@@ -48,14 +49,8 @@ fn cut() -> Command {
     })
 }
 
-/// The last word, also from the disk.
-fn outcome(answer: Receiver<Reply>) -> Outcome {
-    let Reply { outcome, stored } = answer.blocking_recv().unwrap();
-    stored.map_or(outcome, |stored| stored.blocking_recv().unwrap())
-}
-
-fn done(answer: Receiver<Reply>) -> Done {
-    match outcome(answer) {
+fn done(answer: Receiver<Outcome>) -> Done {
+    match answer.blocking_recv().unwrap() {
         Outcome::Done(done) => done,
         Outcome::Failed(failed) => panic!("{failed:?}"),
     }
@@ -126,7 +121,7 @@ fn what_the_logic_cannot_do_is_told() {
     });
     let (request, answer) = command(nowhere);
     desk.serve(request, 1, nothing);
-    let outcome = outcome(answer);
+    let outcome = answer.blocking_recv().unwrap();
     assert!(matches!(outcome, Outcome::Failed(_)), "{outcome:?}");
 }
 
@@ -178,6 +173,8 @@ fn settings_and_layouts_are_there_after_a_start() {
     };
     first.serve(request, 0, |effect| panic!("nobody else does {effect:?}"));
     done(answer);
+    // What waits for the disk is there at the end.
+    drop(first);
 
     let mut second = desk(Some(folder.store()));
     assert_eq!(settings(&mut second), wanted);
@@ -195,31 +192,92 @@ fn a_store_that_cannot_be_read_is_told() {
     assert_eq!(alerts[0].code, AlertCode::SettingsIncomplete);
 }
 
-#[test]
-fn a_disk_that_hangs_does_not_hold_a_cut() {
-    let folder = Folder::new("hang");
-    // Opening a pipe for writing waits until somebody reads it.
+/// Goes on with the frames until the alert of the disk is there, or is gone, and says how long that took.
+fn wait_for_alert(desk: &mut Desk, wanted: bool) -> Duration {
+    let start = Instant::now();
+    loop {
+        desk.step(1);
+        let alerts = desk.switcher().state().alerts;
+        if alerts.iter().any(|a| a.code == AlertCode::NotStored) == wanted {
+            return start.elapsed();
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "{alerts:?}");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn rename(desk: &mut Desk, name: &str) {
+    let mut wanted = settings(desk);
+    wanted.names[0].name = name.into();
+    done(set_settings(desk, wanted));
+}
+
+fn stored_name(folder: &Folder) -> String {
+    let stored = Stored::load(&folder.store()).unwrap().unwrap();
+    stored.settings.names[0].name.clone()
+}
+
+/// Opening a pipe for writing waits until somebody reads it.
+fn hang(folder: &Folder) -> PathBuf {
     let pipe = folder.0.join("vswitcher.new");
     let made = Process::new("mkfifo").arg(&pipe).status();
     assert!(made.unwrap().success());
+    pipe
+}
 
+#[test]
+fn a_disk_that_hangs_holds_nothing_and_everybody_hears_of_it() {
+    let folder = Folder::new("hang");
+    let pipe = hang(&folder);
     let mut desk = desk(Some(folder.store()));
-    let same = settings(&mut desk);
-    let reply = set_settings(&mut desk, same).blocking_recv().unwrap();
-    // They hold already.
-    assert!(matches!(reply.outcome, Outcome::Done(_)));
-    let mut stored = reply.stored.unwrap();
+    let start = Instant::now();
+    rename(&mut desk, "First");
     let (request, answer) = command(cut());
     desk.serve(request, 1, nothing);
     done(answer);
-    assert_eq!(stored.try_recv(), Err(TryRecvError::Empty));
+    assert!(start.elapsed() < Duration::from_secs(1));
 
-    // Lets every write go on. Nobody waits for this thread: without a write it would never end.
-    thread::spawn(move || while fs::read(&pipe).is_ok() {});
-    let Outcome::Failed(failed) = stored.blocking_recv().unwrap() else {
-        panic!("a pipe is no disk");
-    };
-    assert_eq!(failed.error.code, ErrorCode::NotStored);
+    // A disk that is only busy is nothing to tell of.
+    let told = wait_for_alert(&mut desk, true);
+    assert!(told > Duration::from_secs(4), "{told:?}");
+    rename(&mut desk, "Second");
+    rename(&mut desk, "Third");
+
+    // The write that hangs fails, because a pipe is no disk. The next one is a file.
+    fs::rename(&pipe, folder.0.join("pipe")).unwrap();
+    fs::read(folder.0.join("pipe")).unwrap();
+    wait_for_alert(&mut desk, false);
+    assert_eq!(stored_name(&folder), "Third");
+}
+
+#[test]
+fn what_a_disk_did_not_take_is_stored_when_it_does() {
+    let folder = Folder::new("full");
+    // The settings cannot be in a folder that is a file.
+    let place = folder.0.join("place");
+    fs::write(&place, "").unwrap();
+    let store = place.join("vswitcher.json");
+    let mut desk = desk(Some(store.clone()));
+    rename(&mut desk, "First");
+    let told = wait_for_alert(&mut desk, true);
+    assert!(told < Duration::from_secs(2), "{told:?}");
+    fs::remove_file(&place).unwrap();
+    wait_for_alert(&mut desk, false);
+    let stored = Stored::load(&store).unwrap().unwrap();
+    assert_eq!(stored.settings.names[0].name, "First");
+}
+
+#[test]
+fn the_end_waits_for_a_disk_but_not_for_ever() {
+    let folder = Folder::new("end");
+    hang(&folder);
+    let mut desk = desk(Some(folder.store()));
+    rename(&mut desk, "First");
+    let start = Instant::now();
+    drop(desk);
+    let took = start.elapsed();
+    let range = Duration::from_secs(1)..Duration::from_secs(4);
+    assert!(range.contains(&took), "{took:?}");
 }
 
 #[test]
@@ -238,7 +296,7 @@ fn the_end_of_a_fade_is_told_also_when_a_command_fails_just_then() {
         source: "cam99".into(),
     }));
     desk.serve(request, 130, nothing);
-    let refused = outcome(answer);
+    let refused = answer.blocking_recv().unwrap();
     assert!(matches!(refused, Outcome::Failed(_)), "{refused:?}");
     desk.step(130);
     let end = watch.changes.try_recv().expect("nobody hears of the end");

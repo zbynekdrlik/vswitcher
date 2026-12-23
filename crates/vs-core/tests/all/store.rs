@@ -159,6 +159,17 @@ fn what_no_longer_fits_is_left_out_and_the_operator_is_told() {
     assert_eq!(m.state().alerts, [], "the operator has set them again");
 }
 
+#[test]
+fn everybody_hears_that_changes_do_not_get_to_the_disk() {
+    let mut m = Switcher::new(setup()).unwrap();
+    assert_eq!(m.set_not_stored(false), None);
+    let change = m.set_not_stored(true).unwrap();
+    assert_eq!(change.set["alerts"][0]["code"], "not_stored");
+    assert_eq!(m.set_not_stored(true), None);
+    let change = m.set_not_stored(false).unwrap();
+    assert_eq!(change.set["alerts"], serde_json::json!([]));
+}
+
 /// The connectors are said at the start, so an old file neither adds one nor takes one away.
 #[test]
 fn only_the_outputs_of_this_start_are_there() {

@@ -187,8 +187,7 @@ export const test = base.extend<{ vswitcher: Vswitcher; page: Page; press: Press
     await use(new Vswitcher(address, folder));
     child.removeAllListeners('exit');
     const ended = new Promise((resolve) => child.on('exit', resolve));
-    // One whose disk hangs would wait for it.
-    child.kill('SIGKILL');
+    child.kill();
     await ended;
     await rm(folder, { recursive: true });
   },

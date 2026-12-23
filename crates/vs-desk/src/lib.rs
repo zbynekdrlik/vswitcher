@@ -1,7 +1,7 @@
 //! The owner of the mixing logic. The simulator and the engine both have one: it does what the server
 //! asks for, tells everybody what changed, and stores the settings.
 //!
-//! It never waits, so it can live in the thread that makes the program.
+//! It never waits but at its end, so it can live in the thread that makes the program.
 
 mod saves;
 mod sources;
@@ -13,7 +13,7 @@ use tokio::sync::{broadcast, oneshot};
 use tracing::{error, info, warn};
 use vs_api::{Change, Done, Failed, Health, Outcome, Signal, SourceId};
 use vs_core::{Applied, CommandError, Effect, Setup, Stored, Switcher};
-use vs_server::{Reply, Request, Watch};
+use vs_server::{Request, Watch};
 
 use saves::Saves;
 
@@ -65,6 +65,10 @@ impl Desk {
     pub fn step(&mut self, frame: u64) {
         let change = self.switcher.step(frame);
         self.tell(change);
+        if let Some(saves) = &mut self.saves {
+            let change = self.switcher.set_not_stored(saves.do_not_get_there());
+            self.tell(change);
+        }
     }
 
     pub fn set_signal(&mut self, source: &SourceId, signal: Signal) -> Result<(), CommandError> {
@@ -131,21 +135,22 @@ impl Desk {
     fn finish(
         &mut self,
         applied: Result<Applied, CommandError>,
-        reply: oneshot::Sender<Reply>,
+        reply: oneshot::Sender<Outcome>,
         mut act: impl FnMut(Effect) -> Option<(SourceId, Signal)>,
     ) {
         let applied = match applied {
             Ok(applied) => applied,
             Err(e) => {
-                let _ = reply.send(Outcome::Failed(Failed::from(e)).into());
+                let _ = reply.send(Outcome::Failed(Failed::from(e)));
                 return;
             }
         };
         self.tell(applied.change);
-        let mut store = false;
         for effect in applied.effects {
             if effect == Effect::Store {
-                store = true;
+                if let Some(saves) = &mut self.saves {
+                    saves.save(self.switcher.stored());
+                }
             } else if let Some((source, signal)) = act(effect)
                 && let Err(e) = self.set_signal(&source, signal)
             {
@@ -157,10 +162,7 @@ impl Desk {
             rev: self.switcher.rev(),
             ..applied.done
         };
-        let saves = self.saves.as_ref().filter(|_| store);
-        let stored = saves.map(|saves| saves.save(self.switcher.stored(), done.clone()));
-        let outcome = Outcome::Done(done);
-        let _ = reply.send(Reply { outcome, stored });
+        let _ = reply.send(Outcome::Done(done));
     }
 
     fn tell(&self, change: Option<Change>) {
