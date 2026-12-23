@@ -186,6 +186,22 @@ async fn answer(State(web): State<Web>, Path(page): Path<String>) -> Response {
         ("box", _) => {
             "<body style='margin:0'><div style='width:100px;height:50px;background:blue'>".into()
         }
+        // What it shows is on another server, which lets everybody read it but answers no questions about that.
+        ("elsewhere", _) => script(
+            "fetch(location.search.slice(1) + '/open').then(it => it.text()).then(colour => { \
+             document.body.style.background = colour })",
+        ),
+        ("open", _) => {
+            let open = [(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")];
+            return (open, "blue").into_response();
+        }
+        // Later it only leads to another page, and that one takes its time.
+        ("leads", 0) => colour("lime"),
+        ("leads", _) => script("setTimeout(() => location.replace('/slow'), 100)"),
+        ("slow", _) => {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            colour("blue")
+        }
         // Red before it is loaded again, and then its content comes a moment after the page.
         ("again", 0) => colour("red"),
         ("again", _) => "<body><script>setTimeout(() => { \
@@ -340,6 +356,21 @@ fn pages_do_what_vswitcher_wants(strih: &Strih, wall: &Kept) {
         assert_eq!(web.asked(page).load(Ordering::Relaxed), 2, "{page}");
     }
 
+    println!("What a page takes from another server.");
+    let other = web.serve("127.0.0.1:0");
+    set("bible", "half");
+    shows("bible", [0, 0, 128, 128]);
+    set("bible", &format!("elsewhere?{other}"));
+    shows("bible", BLUE);
+
+    println!("A page that only leads to another one is not shown before that one.");
+    set("bible", "leads");
+    shows("bible", GREEN);
+    wall.start_again("bible");
+    reload("bible");
+    shows("bible", BLUE);
+    assert_eq!(wall.get("bible").seen, [GREEN, BLUE]);
+
     println!("The error page of a server and the one of Chromium are never shown.");
     set("camera-info", "broken");
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -395,10 +426,11 @@ fn pages_do_what_vswitcher_wants(strih: &Strih, wall: &Kept) {
     println!("Pages whose processes are killed come back.");
     wall.start_again("bible");
     wall.start_again("camera-info");
-    let drawing = renderers();
-    println!("{} processes draw", drawing.len());
-    assert!(drawing.len() >= 5, "one for each page");
-    for id in drawing {
+    // The server refuses the fifth one, so that one is asked for again and again anyway.
+    let shown = ["endless", "broken", "box", "keeps"].map(|page| web.asked(page));
+    let asked = || shown.each_ref().map(|page| page.load(Ordering::Relaxed));
+    let before = asked();
+    for id in renderers() {
         let mut kill = std::process::Command::new("kill");
         let killed = kill.args(["-9", &id.to_string()]).status().unwrap();
         assert!(killed.success());
@@ -408,6 +440,12 @@ fn pages_do_what_vswitcher_wants(strih: &Strih, wall: &Kept) {
         wall.start_again(source);
         wait(source, || wall.get(source).drawn > 3);
     }
+    wait("each page to be asked for again", || {
+        asked()
+            .iter()
+            .zip(before)
+            .all(|(now, before)| *now > before)
+    });
 
     println!("A page that hangs is loaded again, and its process does not stay.");
     set("ableset", "hangs");

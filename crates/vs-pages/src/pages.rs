@@ -62,6 +62,10 @@ impl Pages {
         self.each(|page| page.answered(tab, status, now));
     }
 
+    pub fn leaves(&mut self, tab: Tab) {
+        self.each(|page| page.leaves(tab));
+    }
+
     pub fn loaded(&mut self, tab: Tab, now: Instant) {
         self.each(|page| page.loaded(tab, now));
     }
@@ -114,7 +118,9 @@ mod tests {
 
     fn opened(orders: Vec<Order>) -> Vec<(u64, String, u32)> {
         let one = |order| match order {
-            Order::Open { tab, address, zoom } => (tab.0, address, zoom),
+            Order::Open {
+                tab, address, zoom, ..
+            } => (tab.0, address, zoom),
             Order::DrawAgain(tab) => panic!("{tab:?}"),
         };
         orders.into_iter().map(one).collect()
@@ -146,7 +152,9 @@ mod tests {
         for tab in [1, 2] {
             pages.answered(Tab(tab), 200, now);
         }
+        pages.loaded(Tab(1), now);
         pages.loaded(Tab(2), now);
+        pages.leaves(Tab(1));
         assert_eq!(pages.step(now), [Order::DrawAgain(Tab(2))]);
         assert_eq!(pages.drawn(Tab(1), now), None);
         let bible = ("bible".into(), "http://bible/".into());

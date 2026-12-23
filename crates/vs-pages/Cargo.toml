@@ -8,7 +8,7 @@ license.workspace = true
 
 # Without Chromium it is only the rules, so that nobody has to download a browser to test the other crates.
 [features]
-chromium = ["dep:cef", "dep:clap", "dep:sd-notify", "dep:tracing-subscriber", "dep:vs-client", "dep:vs-grid"]
+chromium = ["dep:cef", "dep:clap", "dep:sd-notify", "dep:signal-hook", "dep:tracing-subscriber", "dep:vs-client", "dep:vs-grid"]
 
 [[bin]]
 name = "vswitcher-pages"
@@ -26,6 +26,7 @@ anyhow.workspace = true
 cef = { workspace = true, optional = true }
 clap = { workspace = true, optional = true }
 sd-notify = { workspace = true, optional = true }
+signal-hook = { workspace = true, optional = true }
 tracing.workspace = true
 tracing-subscriber = { workspace = true, optional = true }
 vs-api.workspace = true

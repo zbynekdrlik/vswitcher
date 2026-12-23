@@ -26,8 +26,8 @@ struct Args {
     /// The directory for what the pages store. Without it, it is `vswitcher-pages` in the user's cache.
     #[arg(long)]
     store: Option<PathBuf>,
-    /// Chromium draws on the processor, as it does by itself after a start in which the card gave it nothing. The
-    /// pictures are offered on the card all the same.
+    /// Chromium draws on the processor, as it does by itself after a start in which the card failed. The pictures
+    /// are offered on the card all the same.
     #[arg(long)]
     on_processor: bool,
 }

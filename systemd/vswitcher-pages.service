@@ -14,8 +14,8 @@ Environment=DISPLAY=:0
 ExecStart=%h/.local/lib/vswitcher-pages/vswitcher-pages --store %h/.local/state/vswitcher-pages
 WatchdogSec=10
 TimeoutStopSec=5
-# Chromium ends itself when what it draws with fails several times in a row. When not a single picture came over
-# the card, the next start draws on the processor.
+# Chromium ends itself when what it draws with fails several times in a row. When that comes before the card has
+# worked for a while, the next start draws on the processor.
 Restart=always
 RestartSec=1
 
