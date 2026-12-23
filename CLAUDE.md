@@ -40,7 +40,7 @@ A Rust workspace, version in the root `Cargo.toml` (`dev` must be above `main`).
 - **The page in real browsers**: `scripts/build-ui.sh`, `cargo build -p vs-sim --features ui`, then `npm ci && npm test` in `e2e/` (Chromium and WebKit). The browsers come from `/opt/ms-playwright`, which airuleset fills (zbynekdrlik/airuleset#1532).
 - **A release** is an archive with everything that a strih needs; how it is installed and what belongs to the box is in `docs/INSTALL.md`. `CEF_PATH=~/cef scripts/pack.sh DIR` makes it (all of it is a release build, so it takes long) and `scripts/check-pack.sh DIR` installs it in an empty home folder and looks at it. CI does both for every pull request, and on `main` it publishes the version. What is published never changes.
 - A test reads the examples in `docs/API.md` and sends its requests to a real server, so change them together with the code.
-- The simulator runs on dev1 as the user service `vswitcher-sim` (`systemd/`), at `http://10.77.9.195:8780`. After a change of the API, the logic or the page: `scripts/build-ui.sh && cargo build --release -p vs-sim --features ui`, copy it to `~/.local/bin`, restart the service.
+- The simulator runs on dev1 as the user service `vswitcher-sim` (`systemd/`), at `http://dev1.lan:8780`. After a change of the API, the logic or the page: `scripts/build-ui.sh && cargo build --release -p vs-sim --features ui`, copy it to `~/.local/bin`, restart the service.
 
 Technologies outside the house stack, approved by the owner on 22.12.2026:
 
