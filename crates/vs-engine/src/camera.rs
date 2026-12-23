@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, anyhow};
 use camera_box_jxs::jxs_recv::ReceiverConfig;
 use tracing::{info, warn};
-use vs_api::Signal;
+use vs_api::{Resends, Signal};
 use vs_gpu::{Picture, Size};
 use vs_grid::{Grid, Slot, Ticks};
 
@@ -66,17 +66,29 @@ pub struct Traffic {
     pub lost: Option<u64>,
     /// Pictures that came and got no place on the grid: nobody read them in time, or they were refused.
     pub left_out: u64,
+    pub resends: Option<Resends>,
 }
 
 impl Traffic {
     /// Together with what the next receiver has counted. No receiver says what was lost.
     fn and(self, next: Self) -> Self {
         let damaged = next.damaged.map(|n| self.damaged.unwrap_or(0) + n);
+        let resends = next.resends.map(|next| {
+            let before = self.resends.unwrap_or_default();
+            Resends {
+                resend_hold_ms: next.resend_hold_ms,
+                asked: before.asked + next.asked,
+                asked_slices: before.asked_slices + next.asked_slices,
+                recovered: before.recovered + next.recovered,
+                too_late: before.too_late + next.too_late,
+            }
+        });
         Self {
             received: self.received + next.received,
             damaged,
             lost: None,
             left_out: self.left_out + next.left_out,
+            resends,
         }
     }
 }
@@ -345,6 +357,40 @@ impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_another_receiver_counted_is_added() {
+        let traffic = |n| Traffic {
+            received: n,
+            damaged: Some(n + 1),
+            lost: None,
+            left_out: n + 2,
+            resends: Some(Resends {
+                resend_hold_ms: 27,
+                asked: n + 3,
+                asked_slices: n + 4,
+                recovered: n + 5,
+                too_late: n + 6,
+            }),
+        };
+        let both = Traffic {
+            received: 101,
+            damaged: Some(103),
+            lost: None,
+            left_out: 105,
+            resends: Some(Resends {
+                resend_hold_ms: 27,
+                asked: 107,
+                asked_slices: 109,
+                recovered: 111,
+                too_late: 113,
+            }),
+        };
+        assert_eq!(traffic(1).and(traffic(100)), both);
+        assert_eq!(Traffic::default().and(traffic(1)), traffic(1));
+        let ndi = Traffic::default();
+        assert_eq!(ndi.and(ndi), ndi, "it says nothing of them");
+    }
 
     #[test]
     fn the_pictures_between_those_that_came_are_lost() {

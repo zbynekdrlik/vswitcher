@@ -64,6 +64,11 @@ fn cameras(state: &State) -> Vec<Reception> {
         repeated: 0,
         dropped: 0,
         off_clock: 0,
+        latency_ms: Some(80),
+        resends: Some(Resends {
+            resend_hold_ms: 27,
+            ..Resends::default()
+        }),
     };
     cameras.zip(7001..).map(reception).collect()
 }

@@ -4,7 +4,10 @@ use schemars::{JsonSchema, Schema};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{CgLayer, Disk, FalseColor, Settings, Show, Signal, SourceId, TransitionKind, ViewId};
+use crate::{
+    CgLayer, Disk, FalseColor, Settings, Show, Signal, SoundCounts, SourceId, TransitionKind,
+    ViewId,
+};
 
 /// The longest fade vswitcher accepts.
 pub const MAX_FADE_MS: u32 = 10_000;
@@ -46,6 +49,8 @@ pub enum Command {
     Ndi(NdiArgs),
     /// Loads a web page again.
     Reload(ReloadArgs),
+    /// Puts a code for measuring over the program, or takes it off. It is for tests, never for a service.
+    MeasurementCode(MeasurementCodeArgs),
     /// What the recorder of vswitcher does. Only it sends this, every second.
     Recorder(Report),
 }
@@ -248,6 +253,11 @@ pub struct RecordingArgs {
     pub active: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MeasurementCodeArgs {
+    pub active: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CameraRecordingArgs {
     pub source: SourceId,
@@ -268,6 +278,9 @@ pub struct Report {
     pub disk: Disk,
     /// Of the sound of the program.
     pub sound: Signal,
+    /// What came of it. It is not in the state, because it changes all the time.
+    #[serde(default)]
+    pub sound_counts: Option<SoundCounts>,
     /// Why something that was asked for is not being written.
     #[serde(default)]
     pub troubles: Vec<Trouble>,

@@ -146,6 +146,10 @@ impl Desk {
             Request::Cameras { reply } => {
                 let _ = reply.send(self.cameras.clone());
             }
+            Request::Sound { reply } => {
+                self.step(frame);
+                let _ = reply.send(self.switcher.heard());
+            }
             Request::Watch { reply } => {
                 let _ = reply.send(Watch {
                     state: self.switcher.state(),

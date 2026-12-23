@@ -8,11 +8,23 @@ use vs_desk::Desk;
 use vs_gpu::{Error, Kept, Layer, Picture, Plan, Share, Side, Size};
 use vs_link::Request;
 
+use crate::code::code;
 use crate::mixing::Mixing;
 use crate::moment::Moment;
 
 /// The most requests served in one slot. The others wait for the next one.
 const REQUESTS: usize = 64;
+
+/// When the picture that is made now is shown.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Due {
+    /// So many slots before it had no program.
+    pub missed: u64,
+    /// The number of its slot on the grid.
+    pub slot: u64,
+    /// The start of its slot, in nanoseconds since the Unix epoch.
+    pub grid_ns: i64,
+}
 
 /// What the sources have for the slot that is made now.
 #[derive(Clone, Debug, Default)]
@@ -69,6 +81,8 @@ pub struct Program {
     frame: u64,
     /// The slots that had no program.
     missed: u64,
+    /// The last one that was to be made.
+    due: Due,
     /// What the last program was made of.
     plan: Option<Plan>,
     /// The state as it was given out last. It is made again only when it changed.
@@ -85,6 +99,7 @@ impl Program {
             black: None,
             frame: 0,
             missed: 0,
+            due: Due::default(),
             plan: None,
             state: None,
         };
@@ -96,16 +111,17 @@ impl Program {
         &self.mixing
     }
 
-    /// Makes the program of the next slot and hands it to `send`. `missed` slots before it had none.
+    /// Makes the program of the next slot and hands it to `send`.
     pub fn make(
         &mut self,
-        missed: u64,
+        due: Due,
         shown: &Shown,
         send: impl FnOnce(&Picture),
     ) -> Result<(), Error> {
-        self.frame += 1 + missed;
+        self.frame += 1 + due.missed;
+        self.due = due;
         let made = self.mix(shown, send);
-        self.missed += missed + u64::from(made.is_err());
+        self.missed += due.missed + u64::from(made.is_err());
         self.desk.set_health(Health {
             missed: self.missed,
         });
@@ -134,13 +150,19 @@ impl Program {
         };
         let OnAir { program, fade } = self.desk.switcher().on_air();
         let to = side(&program);
-        let plan = match fade {
+        let mut plan = match fade {
             None => Plan::cut(to),
             Some(fade) => {
                 let share = Share::of(fade.passed, fade.frames);
                 Plan::fade(side(&fade.from), to, share)
             }
         };
+        if self.desk.switcher().has_measurement_code() {
+            match code(self.size, self.due) {
+                Ok(code) => plan.code = Some(Arc::new(code)),
+                Err(e) => warn!("no code for measuring: {e}"),
+            }
+        }
         self.plan = Some(plan.clone());
         self.mixing.make(self.frame, plan, send)?;
         self.tell_about_the_card();
@@ -148,11 +170,10 @@ impl Program {
     }
 
     /// What the views of the last program are made of. `None` before the first one.
-    /// The slot starts at `grid_ns`.
-    pub fn moment(&mut self, grid_ns: i64, shown: Shown) -> Option<Moment> {
+    pub fn moment(&mut self, shown: Shown) -> Option<Moment> {
         Some(Moment {
             frame: self.frame,
-            grid_ns,
+            grid_ns: self.due.grid_ns,
             state: self.state(),
             level: self.desk.switcher().level().copied(),
             program: self.plan.clone()?,

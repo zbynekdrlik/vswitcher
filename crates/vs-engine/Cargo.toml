@@ -19,6 +19,7 @@ test = false
 [dependencies]
 anyhow.workspace = true
 av-ndi.workspace = true
+burn-geom.workspace = true
 camera-box-jxs.workspace = true
 clap.workspace = true
 nix.workspace = true
@@ -40,7 +41,9 @@ vs-look.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
+burn-geom = { workspace = true, features = ["code-read"] }
 futures-util.workspace = true
+image.workspace = true
 quinn-udp.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true

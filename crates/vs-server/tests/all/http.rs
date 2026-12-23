@@ -68,6 +68,12 @@ async fn every_command_does_its_own_work() {
         ),
         ("/crew", json!({"cam4": true}), "/crew/cam4", json!(true)),
         (
+            "/measurement-code",
+            json!({"active": true}),
+            "/measurementCode",
+            json!(true),
+        ),
+        (
             "/recording",
             json!({"active": true}),
             "/recording/active",

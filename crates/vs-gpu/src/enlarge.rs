@@ -1,15 +1,93 @@
+use std::ptr;
+use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
+
 use fast_image_resize::images::{Image, ImageRef};
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
 
-use crate::{Error, Picture, PictureMut, Size};
+use crate::grow::Grower;
+use crate::kept::Home;
+use crate::{Error, Inputs, Kept, Picture, PictureMut, Size};
 
 /// Makes pictures larger, so that their edges are cut off: some cameras send bars there. It holds what one
 /// picture needs, so every camera has one of its own.
-#[derive(Debug, Default)]
-pub struct Enlarger(Resizer);
+pub struct Enlarger {
+    processor: Resizer,
+    /// How long a picture waits for the card.
+    pub(crate) patience: Duration,
+    card: Option<OnCard>,
+}
+
+/// What it has on a card.
+struct OnCard {
+    /// The card.
+    of: Weak<Home>,
+    /// Nothing before the first picture, and when the card did not give it.
+    grower: Option<Grower>,
+    /// When it last did not do it in time.
+    missed: Option<Instant>,
+}
+
+/// So long a card is left alone that did not do it in time. Trying it with every picture would cost the camera
+/// both ways each time.
+pub(crate) const REST: Duration = Duration::from_secs(1);
 
 impl Enlarger {
-    /// Writes the picture so many percent large, at least 100. It grows from its middle.
+    /// So long a picture waits for the card, before the processor makes it larger.
+    pub fn new(patience: Duration) -> Self {
+        Self {
+            processor: Resizer::default(),
+            patience,
+            card: None,
+        }
+    }
+
+    /// Keeps a picture so many percent large, at least 100, and the card makes it so. `None` when there is no
+    /// card or it does not get on.
+    pub(crate) fn keep_by_card(
+        &mut self,
+        inputs: &Inputs,
+        picture: &Picture,
+        percent: u32,
+    ) -> Result<Option<Kept>, Error> {
+        let Some(home) = inputs.home() else {
+            return Ok(None);
+        };
+        let is_of = |card: &OnCard| ptr::eq(card.of.as_ptr(), Arc::as_ptr(home));
+        // What there was on a card that was open before is given back.
+        let card = match self.card.take().filter(is_of) {
+            Some(card) => self.card.insert(card),
+            None => self.card.insert(OnCard {
+                of: Arc::downgrade(home),
+                grower: None,
+                missed: None,
+            }),
+        };
+        let is_resting = |missed: Instant| REST.checked_sub(missed.elapsed()).is_some();
+        if card.missed.is_some_and(is_resting) {
+            return Ok(None);
+        }
+        if card.grower.is_none() {
+            let made = Grower::new(home, inputs.size());
+            let made = made.inspect_err(|e| tracing::error!("nothing on the card enlarges: {e}"));
+            card.grower = made.ok();
+        }
+        let kept = match &mut card.grower {
+            Some(grower) => grower.keep(inputs, picture, percent, self.patience)?,
+            None => None,
+        };
+        if kept.is_none() {
+            card.missed = Some(Instant::now());
+        }
+        Ok(kept)
+    }
+
+    /// Gives back what it has on the card.
+    pub(crate) fn rest(&mut self) {
+        self.card = None;
+    }
+
+    /// Writes the picture so many percent large, at least 100, on the processor. It grows from its middle.
     pub(crate) fn enlarge(
         &mut self,
         size: Size,
@@ -30,7 +108,7 @@ impl Enlarger {
             let into = Image::from_slice_u8(width, height, into, PixelType::U8);
             let options = seen(width, height, percent);
             let done = self
-                .0
+                .processor
                 .resize(&from, &mut into.map_err(|_| wrong())?, &options);
             done.map_err(|_| wrong())?;
         }

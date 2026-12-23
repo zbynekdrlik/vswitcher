@@ -2,6 +2,7 @@
 
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -11,7 +12,7 @@ use dlink::bridge::{Fifo, RxPull};
 use dlink::{Block, Clock, Config, HostError, Kept, Link, Map, Place, Process, slots};
 use dstack_resample::{Converter, Fixed};
 use tracing::{info, warn};
-use vs_api::Signal;
+use vs_api::{Signal, SoundCounts};
 
 use crate::tape::{self, Frame, SAMPLES, Tape};
 use crate::track::now_ns;
@@ -30,8 +31,12 @@ const ROOM: usize = 32_768;
 const PIECE: usize = 64;
 /// Sound goes on where the last one ended as long as its time is no more than so many samples (2 ms) away.
 const NEAR: u64 = SAMPLES as u64 / 500;
+/// How many flows a device of dlink can have. For one that it does not have it counts 0.
+const FLOWS: usize = 32;
 /// A channel that brings nothing for so long is lost.
 const SILENCE: Duration = Duration::from_secs(2);
+/// When nothing at all happens in the device for so long, no sound comes, and the device does not count that.
+const STILL: Duration = Duration::from_secs(1);
 
 pub struct Setup {
     /// The name of the device in the Dante network. It belongs to dcontroller, and so do the labels.
@@ -52,6 +57,12 @@ pub struct Setup {
 pub struct Dante {
     kept: Kept,
     watch: Watch,
+    counted: Sum,
+    still: Still,
+    /// The rate of the Dante network.
+    rate: u32,
+    /// How often the sound did not go on where it ended.
+    jumps: Arc<AtomicU64>,
 }
 
 /// What takes the sound out of the device, while there is one.
@@ -74,15 +85,18 @@ impl Dante {
         let problems = config.device().err();
         ensure!(problems.is_none(), "the Dante device: {problems:?}");
         let rate = config.device_rate();
-        Stylus::new(rate)?;
+        let jumps = Arc::<AtomicU64>::default();
+        Stylus::new(rate, Arc::clone(&jumps))?;
         thread::Builder::new().name("tape".into()).spawn({
             let taker = Arc::downgrade(&taker);
             move || record(&taker, &tape)
         })?;
+        let counter = Arc::clone(&jumps);
         let kept = Kept::spawn(place, move |place| {
             // The one before may still hold the ports.
             *held(&taker) = None;
-            let stylus = Stylus::new(rate).map_err(|why| HostError::Setup(why.to_string()))?;
+            let stylus = Stylus::new(rate, Arc::clone(&counter));
+            let stylus = stylus.map_err(|why| HostError::Setup(why.to_string()))?;
             let map = Map {
                 rx: vec![0, 1],
                 tx: Vec::new(),
@@ -95,6 +109,10 @@ impl Dante {
         Ok(Self {
             kept: kept.context("the Dante device")?,
             watch: Watch::default(),
+            counted: Sum::default(),
+            still: Still::default(),
+            rate,
+            jumps,
         })
     }
 }
@@ -119,6 +137,98 @@ impl Ears for Dante {
             channels.iter().map(|channel| channel.written).collect()
         });
         self.watch.look(written.unwrap_or_default(), Instant::now())
+    }
+
+    fn counts(&mut self) -> Option<SoundCounts> {
+        let now = self.kept.with(counts);
+        let still = (self.still).look(now.map_or(0, |(_, passed)| passed), Instant::now());
+        if let Some((now, _)) = now {
+            self.counted.add(now);
+        }
+        let all = self.counted.all();
+        let samples = u64::from(SAMPLES);
+        Some(SoundCounts {
+            lost: (all.lost * samples).div_ceil(u64::from(self.rate))
+                + still.as_millis() as u64 * samples / 1000,
+            underruns: self.jumps.load(Ordering::Relaxed),
+            ..all
+        })
+    }
+}
+
+/// What a device counted since it started, in samples of the network, and how many samples passed on the side that
+/// has the fewest, with sound or without.
+fn counts(link: &Link) -> (SoundCounts, u64) {
+    let rx = &link.media().rx;
+    let flows: Vec<_> = (0..FLOWS).map(|flow| rx.lane(flow)).collect();
+    let sides: Vec<_> = rx.rings().iter().map(|side| side.counters()).collect();
+    let lost = sides.iter().map(|side| side.holes).max();
+    let passed = sides.iter().map(|side| side.written + side.holes).min();
+    let counts = SoundCounts {
+        packets: flows.iter().map(|flow| flow.packets).sum(),
+        // Both sides come in the same packets.
+        lost: lost.unwrap_or(0),
+        gaps: flows.iter().map(|flow| flow.gaps).sum(),
+        underruns: 0,
+    };
+    (counts, passed.unwrap_or(0))
+}
+
+/// The time in which nothing at all came, since the first sound. The device counts what is missing only between
+/// what comes, and for two seconds after it: then it asks for the sound anew. While it starts again it is not there.
+#[derive(Default)]
+struct Still {
+    /// How much had passed, and when that was so first.
+    last: Option<(u64, Instant)>,
+    /// The time of all that is over, and of the one that goes on.
+    over: Duration,
+    lasts: Duration,
+}
+
+impl Still {
+    /// `passed` is 0 without a device.
+    fn look(&mut self, passed: u64, now: Instant) -> Duration {
+        let since = |then: Instant| now.duration_since(then);
+        match self.last {
+            Some((before, then)) if passed == 0 || passed == before => {
+                if since(then) >= STILL {
+                    self.lasts = since(then);
+                }
+            }
+            None if passed == 0 => {}
+            _ => {
+                self.over += std::mem::take(&mut self.lasts);
+                self.last = Some((passed, now));
+            }
+        }
+        self.over + self.lasts
+    }
+}
+
+/// The counts of all devices, one after another. Each of them counts from 0.
+#[derive(Default)]
+struct Sum {
+    before: SoundCounts,
+    now: SoundCounts,
+}
+
+impl Sum {
+    fn add(&mut self, now: SoundCounts) {
+        if now.packets < self.now.packets {
+            self.before = self.all();
+            self.before.gaps += 1;
+        }
+        self.now = now;
+    }
+
+    fn all(&self) -> SoundCounts {
+        let (before, now) = (self.before, self.now);
+        SoundCounts {
+            packets: before.packets + now.packets,
+            lost: before.lost + now.lost,
+            gaps: before.gaps + now.gaps,
+            underruns: 0,
+        }
     }
 }
 
@@ -183,13 +293,13 @@ struct Stylus {
 }
 
 impl Stylus {
-    /// For a network with so many samples in a second.
-    fn new(rate: u32) -> anyhow::Result<Self> {
+    /// For a network with so many samples in a second. It counts how often the sound jumps.
+    fn new(rate: u32, jumps: Arc<AtomicU64>) -> anyhow::Result<Self> {
         let converter = Converter::new(rate, SAMPLES, 2, PIECE, Fixed::Input);
         let converter = converter.map_err(|why| anyhow!("the sound of the network: {why}"))?;
         Ok(Self {
             fifo: Arc::new(Fifo::new(2, ROOM)),
-            needle: Needle::default(),
+            needle: Needle { next: None, jumps },
             network: vec![0.0; 2 * PIECE],
             ours: vec![0.0; 2 * converter.output_frames_max()],
             converter,
@@ -218,7 +328,11 @@ impl Stylus {
 
 /// Where the sound goes on.
 #[derive(Default)]
-struct Needle(Option<u64>);
+struct Needle {
+    next: Option<u64>,
+    /// How often it did not go on where the last one ended.
+    jumps: Arc<AtomicU64>,
+}
 
 impl Needle {
     /// Writes sound that begins between two places. Consecutive sound stays in one piece, although each time is
@@ -229,10 +343,11 @@ impl Needle {
         }
         let first = *begins.start();
         let near = first.saturating_sub(NEAR)..=begins.end() + NEAR;
-        let at = match self.0 {
+        let at = match self.next {
             Some(next) if near.contains(&next) => next,
             Some(next) => {
                 warn!("the sound jumps by {} samples", first as i64 - next as i64);
+                self.jumps.fetch_add(1, Ordering::Relaxed);
                 first
             }
             None => {
@@ -241,7 +356,7 @@ impl Needle {
             }
         };
         tape.write(at, frames);
-        self.0 = Some(at + frames.len() as u64);
+        self.next = Some(at + frames.len() as u64);
     }
 }
 
@@ -261,7 +376,7 @@ mod tests {
     fn sound_goes_to_the_tape_by_the_time_of_its_last_sample() {
         for rate in [96_000, 48_000] {
             let tape = Tape::default();
-            let mut stylus = Stylus::new(rate).unwrap();
+            let mut stylus = Stylus::new(rate, Arc::default()).unwrap();
             // Silence, and then a step. It comes in pieces that fit nothing.
             let step = rate as usize / 2 + 7;
             let mut sent = 0;
@@ -295,21 +410,23 @@ mod tests {
         let one = [[1.0, 1.0]; 48];
         let ms = |n: u64| 48_000_000 + n * 48;
         needle.write(&tape, ms(0)..=ms(9), &[]);
-        assert_eq!(needle.0, None, "nothing came yet");
+        assert_eq!(needle.next, None, "nothing came yet");
         needle.write(&tape, ms(0)..=ms(9), &one);
-        assert_eq!(needle.0, Some(ms(1)));
+        assert_eq!(needle.next, Some(ms(1)));
         needle.write(&tape, ms(3)..=ms(4), &one);
-        assert_eq!(needle.0, Some(ms(2)), "2 ms too early");
+        assert_eq!(needle.next, Some(ms(2)), "2 ms too early");
         needle.write(&tape, 0..=0, &[]);
         needle.write(&tape, ms(0)..=ms(0), &one);
-        assert_eq!(needle.0, Some(ms(3)), "2 ms too late");
+        assert_eq!(needle.next, Some(ms(3)), "2 ms too late");
         // The computer held it up, so nobody knows the time so well.
         needle.write(&tape, ms(0)..=ms(1), &one);
-        assert_eq!(needle.0, Some(ms(4)));
+        assert_eq!(needle.next, Some(ms(4)));
+        assert_eq!(needle.jumps.load(Ordering::Relaxed), 0);
         needle.write(&tape, ms(6) + 1..=ms(20), &one);
-        assert_eq!(needle.0, Some(ms(7) + 1), "one sample more");
+        assert_eq!(needle.next, Some(ms(7) + 1), "one sample more");
         needle.write(&tape, ms(4)..=ms(5), &one);
-        assert_eq!(needle.0, Some(ms(5)), "one sample less");
+        assert_eq!(needle.next, Some(ms(5)), "one sample less");
+        assert_eq!(needle.jumps.load(Ordering::Relaxed), 2);
         let heard = tape.read(ms(3), 240);
         assert_eq!(heard[95], [1.0; 2]);
         assert_eq!([heard[96], heard[144]], [[0.0; 2]; 2]);
@@ -401,7 +518,77 @@ mod tests {
             }
             assert!(Instant::now() < end, "{holes} samples are missing");
         }
+        let before = dante.counts().unwrap();
+        assert!(before.packets > 1000, "{before:?}");
+
+        // The device keeps 0.34 s.
+        let late = held(&taker);
+        thread::sleep(Duration::from_millis(600));
+        drop(late);
+        let end = Instant::now() + Duration::from_secs(5);
+        while dante.counts().unwrap().underruns == before.underruns {
+            assert!(Instant::now() < end, "it is not told that it was late");
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        // Two seconds later the device does not count what is missing any more.
+        let lost = dante.counts().unwrap().lost;
+        let stopped = Instant::now();
         sender.stop();
+        loop {
+            let now = dante.counts().unwrap().lost - lost;
+            let passed = stopped.elapsed();
+            // Both sides are in the same time, and not twice.
+            assert!(now <= (passed.as_secs() + 2) * u64::from(SAMPLES), "{now}");
+            if now > 4 * u64::from(SAMPLES) {
+                break;
+            }
+            assert!(passed.as_secs() < 10, "{now} samples after {passed:?}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn the_time_without_any_sound_is_lost_too() {
+        let start = Instant::now();
+        let mut still = Still::default();
+        let mut look = |passed, ms| {
+            let time = still.look(passed, start + Duration::from_millis(ms));
+            time.as_millis()
+        };
+        assert_eq!([look(0, 0), look(0, 5000)], [0, 0], "nothing came yet");
+        assert_eq!([look(50, 6000), look(90, 7500), look(90, 8499)], [0; 3]);
+        assert_eq!([look(90, 8500), look(90, 9500)], [1000, 2000]);
+        // There is no device, and then a new one, which counts from 0.
+        assert_eq!([look(0, 9700), look(0, 10_000)], [2200, 2500]);
+        assert_eq!([look(40, 10_500), look(40, 11_499)], [2500, 2500]);
+        assert_eq!([look(40, 11_600), look(41, 12_000)], [3600, 3600]);
+        assert_eq!(
+            [look(0, 12_500), look(5, 12_900)],
+            [3600, 3600],
+            "too short"
+        );
+    }
+
+    #[test]
+    fn a_device_that_began_anew_goes_on_counting() {
+        let counts = |packets, lost, gaps| SoundCounts {
+            packets,
+            lost,
+            gaps,
+            underruns: 0,
+        };
+        let mut sum = Sum::default();
+        assert_eq!(sum.all(), counts(0, 0, 0));
+        sum.add(counts(10, 5, 1));
+        sum.add(counts(20, 6, 3));
+        sum.add(counts(20, 7, 3));
+        assert_eq!(sum.all(), counts(20, 7, 3));
+        sum.add(counts(4, 1, 2));
+        sum.add(counts(9, 2, 2));
+        assert_eq!(sum.all(), counts(29, 9, 6));
+        sum.add(counts(1, 1, 1));
+        assert_eq!(sum.all(), counts(30, 10, 8));
     }
 
     #[test]

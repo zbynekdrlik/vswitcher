@@ -2,7 +2,7 @@
 
 use crate::{Error, Picture, PictureMut, Plan, Share};
 
-/// Writes the program of a plan. What lies over the pictures is on the card only, so it is left out.
+/// Writes the program of a plan. The layers over the pictures are on the card only, so they are left out.
 pub fn mix(plan: &Plan, program: &mut PictureMut) -> Result<(), Error> {
     let size = plan.first.picture.size();
     let first = plan.first.picture.picture();
@@ -25,6 +25,10 @@ pub fn mix(plan: &Plan, program: &mut PictureMut) -> Result<(), Error> {
             mix_plane(first.u, second.u, *share, program.u);
             mix_plane(first.v, second.v, *share, program.v);
         }
+    }
+    if let Some(code) = &plan.code {
+        code.check(size)?;
+        code.cover(size, program);
     }
     Ok(())
 }

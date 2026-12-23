@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use tempfile::{TempDir, tempdir};
-use vs_api::{Signal, SourceId, State};
+use vs_api::{Signal, SoundCounts, SourceId, State};
 use vs_media::{Colour, Ears, Media, Setup, place};
 
 use crate::air::Pretend as Air;
@@ -31,9 +31,20 @@ struct Studio {
 
 struct Hears(Arc<Mutex<Signal>>);
 
+const HEARD: SoundCounts = SoundCounts {
+    packets: 6000,
+    lost: 32,
+    gaps: 2,
+    underruns: 1,
+};
+
 impl Ears for Hears {
     fn signal(&mut self) -> Signal {
         *self.0.lock().unwrap()
+    }
+
+    fn counts(&mut self) -> Option<SoundCounts> {
+        Some(HEARD)
     }
 }
 
@@ -544,6 +555,7 @@ fn what_has_no_file_is_still_wanted_when_vswitcher_starts_again() {
     });
     let minutes = |state: &State| Some(state.recorder.disk?.minutes_left);
     let before = studio.vswitcher.wait("the recorder", minutes);
+    assert_eq!(studio.vswitcher.sound().counts, Some(HEARD));
     studio.vswitcher.record("program", true);
     studio.vswitcher.record("cam2", true);
     // For both of them there is much less time, and that says that the recorder knows what is wanted.

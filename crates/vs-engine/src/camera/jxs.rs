@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, bail};
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 use tracing::{info, warn};
+use vs_api::Resends;
 use vs_gpu::{Picture, Size};
 
 use super::{Arrivals, Arrived, Traffic};
@@ -17,6 +18,8 @@ pub(super) struct Jxs {
     /// Of the camera, for the log.
     name: String,
     receiver: JxsReceiver,
+    /// How long a picture waits for what is missing, in ms.
+    hold: u32,
     /// When the last picture came, or when there was nothing to receive.
     useful: Instant,
 }
@@ -28,6 +31,7 @@ impl Jxs {
         Ok(Self {
             name: name.to_owned(),
             receiver,
+            hold: config.hold_ms,
             useful: Instant::now(),
         })
     }
@@ -68,12 +72,21 @@ impl Arrivals for Jxs {
 
     fn traffic(&mut self) -> Traffic {
         let totals = self.receiver.totals();
+        // It holds nothing when it has no reserve.
+        let held = self.receiver.hold_counts().unwrap_or_default();
         Traffic {
             received: totals.frames,
             damaged: Some(totals.concealed_frames),
             // It knows nothing of the time before it was opened, so they are counted by their times.
             lost: None,
             left_out: totals.dropped_unread,
+            resends: Some(Resends {
+                resend_hold_ms: self.hold,
+                asked: held.asked_datagrams,
+                asked_slices: held.asked_slices,
+                recovered: held.recovered,
+                too_late: held.too_late,
+            }),
         }
     }
 }

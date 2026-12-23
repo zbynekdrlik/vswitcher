@@ -40,7 +40,7 @@ struct Args {
     #[arg(long = "output")]
     outputs: Vec<OutputOf>,
     /// How long a camera's picture waits for datagrams that are sent again, in ms.
-    #[arg(long, default_value_t = 27)]
+    #[arg(long, default_value_t = 27, value_parser = clap::value_parser!(u32).range(..=1000))]
     hold_ms: u32,
     /// How long after the cameras captured it a slot is mixed, in ms. With seven cameras on strih-snv the
     /// last picture was decoded after 72 ms (22.12.2026).
