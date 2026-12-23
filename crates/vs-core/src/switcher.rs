@@ -5,7 +5,6 @@ use vs_api::*;
 
 use crate::cg::Layer;
 use crate::layouts;
-use crate::looks::CG;
 use crate::ndi::Outputs;
 use crate::outcome::{Applied, CommandError, Effect};
 use crate::recordings::{PROGRAM, Recordings};
@@ -46,6 +45,8 @@ pub struct Switcher {
     /// The rates of the recordings.
     program_mbps: u32,
     camera_mbps: u32,
+    /// The cameras that are recorded together with the program.
+    record_with_program: Vec<SourceId>,
     sound_delay_ms: i32,
     /// The sources with a button in a browser.
     buttons: Vec<SourceId>,
@@ -87,7 +88,7 @@ impl Switcher {
             kind: TransitionKind::Cut,
             duration_ms: None,
             fade: None,
-            cg: CgLayer::ALL.map(|l| (l, Layer::off())).into(),
+            cg: CgLayer::ALL.map(|l| (l, Layer::still(false))).into(),
             moderatori: Moderatori {
                 camera: setup.moderatori,
                 over: Some(setup.moderatori_over),
@@ -100,6 +101,7 @@ impl Switcher {
             // As OBS records it (22.12.2026).
             program_mbps: 20,
             camera_mbps: 100,
+            record_with_program: Vec::new(),
             // OBS has 34 ms with the cameras 70 ms after their capture. The program is the slot 66.7 ms after it.
             sound_delay_ms: 31,
             buttons: Vec::new(),
@@ -121,7 +123,7 @@ impl Switcher {
         if let Some(over) = &switcher.moderatori.over {
             switcher.check_over(over)?;
         }
-        for (_, id) in CG {
+        for (_, id) in CgLayer::SOURCES {
             switcher.check_over(&id.into())?;
         }
         switcher.check_grading(&switcher.grading)?;
@@ -155,6 +157,7 @@ impl Switcher {
     /// Does a command in this frame.
     pub fn apply(&mut self, command: Command, frame: u64) -> Result<Applied, CommandError> {
         self.move_to(frame);
+        let before = self.chosen();
         let mut effects = Vec::new();
         let mut on_air = None;
         match command {
@@ -201,8 +204,9 @@ impl Switcher {
                     layer.switch(on, self.frame, frames, ms);
                 }
                 if on {
-                    let source = CG.iter().find(|(layer, _)| *layer == a.layer);
-                    on_air = source.map(|(_, id)| SourceId::from(*id));
+                    let mut sources = CgLayer::SOURCES.into_iter();
+                    let source = sources.find(|(layer, _)| *layer == a.layer);
+                    on_air = source.map(|(_, id)| id.into());
                 }
             }
             Command::Moderatori(a) => {
@@ -233,7 +237,8 @@ impl Switcher {
             Command::Divide(a) => return self.divide(a),
             Command::Settings(settings) => return self.set_settings(*settings),
             Command::Recording(a) => {
-                self.recordings.ask(PROGRAM.into(), a.active, self.frame);
+                let cameras = &self.record_with_program;
+                self.recordings.ask_program(a.active, cameras, self.frame);
             }
             Command::CameraRecording(a) => {
                 self.camera(&a.source)?;
@@ -273,6 +278,9 @@ impl Switcher {
                 page.reloads += 1;
                 effects.push(Effect::ReloadPage(a.source));
             }
+        }
+        if self.chosen() != before {
+            effects.push(Effect::Store);
         }
         Ok(self.applied(on_air, effects))
     }

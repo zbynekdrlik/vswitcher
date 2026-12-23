@@ -94,6 +94,22 @@ pub fn picture(state: &State, id: &SourceId) -> String {
     own.to_owned()
 }
 
+/// What a field can show, with its name: what vswitcher makes, and then the sources.
+pub fn pictures(state: &State) -> Vec<(SourceId, String)> {
+    let own = ["preview", "program", "grading", "cg"].map(SourceId::from);
+    let sources = state.sources.iter().map(|s| s.id.clone());
+    let all = own.into_iter().chain(sources);
+    all.map(|id| (id.clone(), picture(state, &id))).collect()
+}
+
+/// What an output over NDI can show, with its name.
+pub fn outputs(state: &State) -> Vec<(SourceId, String)> {
+    let views = ViewId::ALL.map(|view| SourceId::from(view.as_str()));
+    let mut all = pictures(state);
+    all.extend(views.map(|id| (id.clone(), picture(state, &id))));
+    all
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,6 +153,29 @@ mod tests {
         assert_eq!(view(ViewId::Unknown), "Neznámy obraz");
     }
 
+    fn state() -> State {
+        let setup = vs_desk::strih("test-box", "1.0.0");
+        vs_core::Switcher::new(setup).unwrap().state()
+    }
+
+    #[test]
+    fn a_field_shows_a_source_or_what_vswitcher_makes_and_an_output_also_a_view() {
+        let state = state();
+        let pictures = pictures(&state);
+        let own: Vec<_> = pictures.iter().take(4).map(|it| it.1.as_str()).collect();
+        assert_eq!(own, ["Náhľad", "Program", "Grading", "CG"]);
+        assert_eq!(pictures.len(), 4 + state.sources.len());
+        assert_eq!(pictures[4], ("cam1".into(), "Cam 1".into()));
+        let outputs = outputs(&state);
+        assert_eq!(outputs[..pictures.len()], pictures);
+        let views: Vec<_> = outputs[pictures.len()..]
+            .iter()
+            .map(|it| it.1.as_str())
+            .collect();
+        let expected = ["Multiview", "Obraz pre kameramanov", "Obraz pre shading"];
+        assert_eq!(views, expected);
+    }
+
     #[test]
     fn the_time_of_a_recording_is_read_as_on_a_clock() {
         assert_eq!(clock(0), "00:00:00");
@@ -156,8 +195,7 @@ mod tests {
 
     #[test]
     fn a_field_has_the_name_of_what_it_shows() {
-        let setup = vs_desk::strih("test-box", "1.0.0");
-        let state = vs_core::Switcher::new(setup).unwrap().state();
+        let state = state();
         for (id, name) in [
             ("program", "Program"),
             ("preview", "Náhľad"),

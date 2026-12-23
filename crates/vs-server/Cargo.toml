@@ -9,16 +9,26 @@ license.workspace = true
 # The page for a browser is a part of the program. `scripts/build-ui.sh` makes it first.
 ui = ["dep:rust-embed"]
 
+[[bin]]
+name = "vswitcher-server"
+path = "src/main.rs"
+
 [dependencies]
 aide.workspace = true
+anyhow.workspace = true
 axum.workspace = true
+clap.workspace = true
 rust-embed = { workspace = true, optional = true }
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_path_to_error.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+tracing-subscriber.workspace = true
 vs-api.workspace = true
+vs-link.workspace = true
+vs-words.workspace = true
 
 [dev-dependencies]
 futures-util.workspace = true
@@ -26,7 +36,6 @@ reqwest.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tokio-tungstenite.workspace = true
-tracing-subscriber.workspace = true
 # The tests talk to a real vswitcher. The circle is only in the tests.
 vs-sim.workspace = true
 

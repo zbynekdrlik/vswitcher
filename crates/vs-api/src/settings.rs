@@ -39,6 +39,9 @@ pub struct Settings {
     /// The rate of the recording of a camera, 1 to 120 Mb/s.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub camera_mbps: Option<u32>,
+    /// The cameras whose recordings begin and end with the one of the program. Left out, they stay.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub record_with_program: Option<Vec<SourceId>>,
     /// How much later than it comes the sound belongs to the picture, -500 to 1000 ms.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub sound_delay_ms: Option<i32>,

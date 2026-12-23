@@ -5,13 +5,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::common::{listen, server};
+use futures_util::StreamExt;
 use serde_json::json;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tokio::time::sleep;
 use tracing_subscriber::fmt::MakeWriter;
 use vs_api::{Done, Outcome};
-use vs_server::{Link, Request};
+use vs_link::{Link, Request};
 
 #[derive(Clone, Default)]
 struct Log(Arc<Mutex<Vec<u8>>>);
@@ -102,6 +103,21 @@ async fn every_command_is_there_with_its_client() {
     assert!(line.contains("WARN"), "{line}");
     assert!(line.contains(r"no source 'cam9\nINFO forged'"), "{line}");
     assert!(log.line_with("unreadable").contains(r"\nINFO forged"));
+}
+
+/// Everybody comes back twice a second, and vswitcher may be off for days.
+#[tokio::test]
+async fn those_who_ask_for_a_vswitcher_that_is_off_leave_nothing() {
+    let (log, _guard) = Log::catch();
+    let address = listen(Link::new().0).await;
+    for _ in 0..3 {
+        let url = format!("ws://{address}/api/v1/ws");
+        let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+        while let Some(Ok(message)) = socket.next().await {
+            assert!(message.is_close(), "{message}");
+        }
+    }
+    assert_eq!(log.text(), "");
 }
 
 #[tokio::test]

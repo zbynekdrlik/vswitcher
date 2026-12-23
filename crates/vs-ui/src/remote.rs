@@ -13,6 +13,7 @@ use gloo_net::websocket::{Message, State as SocketState};
 use gloo_timers::future::sleep;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use serde::Deserialize;
 use vs_api::*;
 use web_sys::{AbortSignal, RequestRedirect, ResponseType};
 
@@ -33,6 +34,8 @@ type Wanted = (Command, oneshot::Sender<bool>);
 pub struct Remote {
     /// The last state that came. `None` until the first one.
     pub state: RwSignal<Option<Arc<State>>>,
+    /// The version of the server, which the page came with. The engine can have another one.
+    pub server: RwSignal<Option<String>>,
     /// There is no connection, and the state may not be true any more.
     pub is_away: RwSignal<bool>,
     /// How many milliseconds the clock of this computer is ahead of the one of vswitcher.
@@ -55,6 +58,7 @@ impl Remote {
         let (commands, wanted) = mpsc::unbounded();
         let remote = Self {
             state: RwSignal::new(None),
+            server: RwSignal::new(None),
             is_away: RwSignal::new(false),
             ahead: RwSignal::new(0.0),
             buttons: Made::nothing(),
@@ -205,8 +209,9 @@ impl Remote {
             self.heard.set_value(now());
             match follower.hear(&text) {
                 Ok(Heard::State(state)) => {
+                    // It may have been away because a new one was installed.
                     if self.state.with_untracked(Option::is_none) || self.is_away.get_untracked() {
-                        spawn_local(self.compare_clocks());
+                        spawn_local(self.look_at_server());
                     }
                     self.state.set(Some(state));
                     self.is_away.set(false);
@@ -241,8 +246,12 @@ impl Remote {
         }
     }
 
-    /// The clock of a phone can be minutes away.
-    async fn compare_clocks(self) {
+    /// Which version the server has, and how far the clock is from its own. The clock of a phone can be minutes away.
+    async fn look_at_server(self) {
+        #[derive(Deserialize)]
+        struct Status {
+            version: String,
+        }
         let Some(answer) = get("/api/status").await else {
             return;
         };
@@ -251,6 +260,9 @@ impl Remote {
         if !there.is_nan() {
             // It has only whole seconds.
             self.ahead.set(now() - there - 500.0);
+        }
+        if let Ok(Status { version }) = answer.json().await {
+            self.server.set(Some(version));
         }
     }
 

@@ -1,11 +1,15 @@
+use std::path::PathBuf;
 use std::time::Duration;
 
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::timeout;
-use vs_api::{Change, Command, ErrorCode, Failed, Layout, Outcome, Settings, State, ViewId};
+use vs_api::*;
 
-/// The longest wait for the owner of the switcher. It answers within a frame when it is well.
-const PATIENCE: Duration = Duration::from_secs(2);
+use crate::socket;
+
+/// The longest wait for the owner of the switcher. It answers within a frame when it is well, and dcontroller
+/// and the icon wait only 2 s for the server that says it does not.
+const PATIENCE: Duration = Duration::from_secs(1);
 
 /// What the server asks the owner of the switcher for.
 #[derive(Debug)]
@@ -22,6 +26,15 @@ pub enum Request {
     Settings {
         reply: oneshot::Sender<Settings>,
     },
+    /// Settings in the place of those that were read. It is answered with `None` when they are others now.
+    Replace {
+        read: Box<Settings>,
+        new: Box<Settings>,
+        reply: oneshot::Sender<Option<Outcome>>,
+    },
+    Cameras {
+        reply: oneshot::Sender<Vec<Reception>>,
+    },
     Watch {
         reply: oneshot::Sender<Watch>,
     },
@@ -34,6 +47,8 @@ impl Request {
         match self {
             Self::Command { reply, .. } | Self::SetView { reply, .. } => reply.is_closed(),
             Self::Settings { reply } => reply.is_closed(),
+            Self::Replace { reply, .. } => reply.is_closed(),
+            Self::Cameras { reply } => reply.is_closed(),
             Self::Watch { reply } => reply.is_closed(),
         }
     }
@@ -47,7 +62,7 @@ pub struct Watch {
     pub changes: broadcast::Receiver<Change>,
 }
 
-/// The server's end of the channel to the owner of the switcher.
+/// The server's end of the way to the owner of vswitcher.
 #[derive(Clone, Debug)]
 pub struct Link {
     requests: mpsc::Sender<Request>,
@@ -58,6 +73,14 @@ impl Link {
     pub fn new() -> (Self, mpsc::Receiver<Request>) {
         let (requests, taken) = mpsc::channel(64);
         (Self { requests }, taken)
+    }
+
+    /// The link to an owner in another process, which listens at `path`. It need not be there yet, and it can go
+    /// and come again: whoever asks meanwhile hears that vswitcher does not answer.
+    pub fn to(path: PathBuf) -> Self {
+        let (link, requests) = Self::new();
+        tokio::spawn(socket::carry(path, requests));
+        link
     }
 
     /// Waits until the owner is gone. Nothing works any more then.
@@ -85,6 +108,19 @@ impl Link {
 
     pub async fn settings(&self) -> Result<Settings, Failed> {
         self.ask(|reply| Request::Settings { reply }).await
+    }
+
+    /// Puts new settings in the place of those that were read. `None` when somebody has changed them meanwhile.
+    pub async fn replace_settings(&self, read: Settings, new: Settings) -> Option<Outcome> {
+        let (read, new) = (Box::new(read), Box::new(new));
+        let asked = self.ask(|reply| Request::Replace { read, new, reply });
+        asked
+            .await
+            .unwrap_or_else(|failed| Some(Outcome::Failed(failed)))
+    }
+
+    pub async fn cameras(&self) -> Result<Vec<Reception>, Failed> {
+        self.ask(|reply| Request::Cameras { reply }).await
     }
 
     pub async fn watch(&self) -> Result<Watch, Failed> {

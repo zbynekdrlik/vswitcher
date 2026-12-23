@@ -6,12 +6,13 @@ use anyhow::bail;
 use av_ndi::ndi::RecvColor;
 
 use super::planes::Planes;
-use super::{Arrivals, Arrived};
+use super::{Arrivals, Arrived, Traffic};
 use crate::ndi::{Source, size, stamp};
 
 pub(super) struct Ndi {
     source: Source,
     planes: Planes,
+    received: u64,
 }
 
 impl Ndi {
@@ -20,6 +21,7 @@ impl Ndi {
             // As NDI has them inside, so nothing is counted from one kind to another.
             source: Source::find(name, source, RecvColor::UyvyBgra)?,
             planes: Planes::default(),
+            received: 0,
         })
     }
 }
@@ -33,11 +35,19 @@ impl Arrivals for Ndi {
             b"UYVY" => {}
             other => bail!("pictures of the kind {}", other.escape_ascii()),
         }
+        self.received += 1;
         let (size, stride) = (size(&video), video.stride() as usize);
         Ok(Some(Arrived {
             stamp: stamp(&video)?,
             size,
             picture: self.planes.unpack(size, stride, video.data())?,
         }))
+    }
+
+    fn traffic(&mut self) -> Traffic {
+        Traffic {
+            received: self.received,
+            ..Traffic::default()
+        }
     }
 }

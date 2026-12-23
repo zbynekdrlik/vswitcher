@@ -211,14 +211,20 @@ test('a vswitcher that is only away makes no page load again', async ({ browser,
 test('a page of an older version loads itself again, and only once', async ({ page }) => {
   let loads = 0;
   page.on('load', () => loads++);
+  let restart = () => {};
   await page.routeWebSocket(/\/api\/v1\/ws$/, (socket) => {
     const server = socket.connectToServer();
-    server.onMessage((message) => {
-      const text = message.toString();
-      socket.send(text.replace(/"version":"[^"]*"/, '"version":"99.0.0"'));
-    });
+    restart = () => {
+      void socket.close();
+      void server.close();
+    };
   });
   await page.reload();
+  await expect(page.getByLabel('Program', { exact: true })).toContainText('Cam 1');
+  await expect(page.locator('#version')).not.toBeEmpty();
+  expect(loads).toBe(1);
+  await page.route('**/api/status', (route) => route.fulfill({ json: { version: '99.0.0' } }));
+  restart();
   await expect.poll(() => loads).toBe(2);
   await expect(page.locator('#version')).toHaveText('v99.0.0');
   await page.waitForTimeout(1000);

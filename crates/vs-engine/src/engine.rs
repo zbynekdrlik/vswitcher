@@ -6,12 +6,13 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
 use camera_box_jxs::jxs_send::LinkConfig;
+use sd_notify::NotifyState;
 use tracing::{info, warn};
-use vs_api::{Signal, SourceId, SourceKind, State};
+use vs_api::{Reception, Signal, SourceId, SourceKind, State, Way};
 use vs_desk::Desk;
 use vs_gpu::{Choice, Error, Kept, Picture, Size};
 use vs_grid::{Grid, Slot, Ticks};
-use vs_server::Link;
+use vs_link::Link;
 
 use crate::camera::{Arrived, Camera, Origin, Refused};
 use crate::gallery::{Gallery, Wall};
@@ -19,6 +20,7 @@ use crate::guest::{Feeds, Guest};
 use crate::mixing::{Mixing, Shelf};
 use crate::output::Output;
 use crate::program::{Came, Program, Shown};
+use crate::pulse::Pulse;
 use crate::report::Report;
 use crate::stand::Sharing;
 use crate::takes::{self, Takes};
@@ -118,6 +120,7 @@ impl Engine {
             output,
             gallery,
             takes,
+            pulse: Pulse::new(Instant::now()),
             report: Report::new(config.report, Instant::now()),
         };
         let thread = thread::Builder::new().name("program".into()).spawn({
@@ -179,12 +182,18 @@ fn rooms(guests: usize, delay: u64) -> usize {
 struct Input {
     id: SourceId,
     camera: Camera<Kept>,
+    way: Way,
+    address: String,
     /// The last one told in the log.
     signal: Signal,
 }
 
 impl Input {
     fn start(id: SourceId, origin: Origin, grid: Grid, shelf: Shelf) -> anyhow::Result<Self> {
+        let (way, address) = match &origin {
+            Origin::JpegXs(config) => (Way::JpegXs, config.listen.to_string()),
+            Origin::Ndi(source) => (Way::Ndi, source.clone()),
+        };
         let keep = move |arrived: &Arrived| {
             let kept = shelf.keep(&arrived.picture);
             kept.map_err(|e| refused(&e, arrived.size))
@@ -192,8 +201,27 @@ impl Input {
         Ok(Self {
             camera: Camera::start(id.as_str(), origin, grid, keep)?,
             id,
+            way,
+            address,
             signal: Signal::Off,
         })
+    }
+
+    fn reception(&self) -> Reception {
+        let (counts, traffic) = (self.camera.counts(), self.camera.traffic());
+        Reception {
+            camera: self.id.clone(),
+            way: self.way,
+            address: self.address.clone(),
+            signal: self.signal,
+            received: traffic.received,
+            damaged: traffic.damaged,
+            lost: traffic.lost,
+            shown: counts.new,
+            repeated: counts.repeated,
+            dropped: counts.dropped + traffic.left_out,
+            off_clock: counts.off_clock,
+        }
     }
 
     fn take(&mut self, wanted: Slot) -> Came<Kept> {
@@ -232,6 +260,7 @@ struct Line {
     output: Output,
     gallery: Gallery,
     takes: Takes,
+    pulse: Pulse,
     report: Report,
 }
 
@@ -250,6 +279,13 @@ impl Line {
             let send = |picture: &Picture| output.send(slot, picture);
             let made = self.program.make(tick.missed, &shown, send);
             self.program.set_unheard(self.output.is_lost());
+            // Once a second is enough for people and for the rig test.
+            if self.pulse.is_due(started) {
+                let cameras = self.cameras.iter().map(Input::reception);
+                self.program.set_cameras(cameras.collect());
+                // This is the thread that must not stand still.
+                let _ = sd_notify::notify(&[NotifyState::Watchdog]);
+            }
             self.report.slot(tick.missed, started.elapsed());
             match made {
                 // Only now: these would share the way to the card with the program (#4).

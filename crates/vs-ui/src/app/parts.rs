@@ -52,6 +52,7 @@ pub fn Turn(
 ) -> impl IntoView {
     view! {
         <button
+            type="button"
             class="turn"
             role="switch"
             aria-label=label

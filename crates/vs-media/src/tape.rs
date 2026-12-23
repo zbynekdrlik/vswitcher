@@ -60,6 +60,11 @@ impl Tape {
         tape.end = tape.end.max(at + frames.len() as u64);
     }
 
+    /// Whether everything before this place was written, as far as it came.
+    pub(crate) fn reaches(&self, place: u64) -> bool {
+        held(&self.0).end >= place
+    }
+
     /// The sound of so many places from this one on.
     pub fn read(&self, from: u64, count: usize) -> Vec<Frame> {
         let tape = held(&self.0);
@@ -117,6 +122,7 @@ mod tests {
             [0.0, 1.0, 2.0, 3.0, 0.0, 0.0, 6.0, 7.0, 0.0]
         );
         assert_eq!(tape.read(NOW + 1, 1), [[2.0, -2.0]], "both sides");
+        assert_eq!([7, 8].map(|n| tape.reaches(NOW + n)), [true, false]);
     }
 
     #[test]

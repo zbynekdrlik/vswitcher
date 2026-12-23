@@ -7,7 +7,7 @@ use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 use tracing::{info, warn};
 use vs_gpu::{Picture, Size};
 
-use super::{Arrivals, Arrived};
+use super::{Arrivals, Arrived, Traffic};
 
 /// How long datagrams may come without a picture before the receiver is of no use.
 const NO_USE: Duration = Duration::from_secs(2);
@@ -64,5 +64,16 @@ impl Arrivals for Jxs {
                 v: planes.v(),
             },
         }))
+    }
+
+    fn traffic(&mut self) -> Traffic {
+        let totals = self.receiver.totals();
+        Traffic {
+            received: totals.frames,
+            damaged: Some(totals.concealed_frames),
+            // It knows nothing of the time before it was opened, so they are counted by their times.
+            lost: None,
+            left_out: totals.dropped_unread,
+        }
     }
 }

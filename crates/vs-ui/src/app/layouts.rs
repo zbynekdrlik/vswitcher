@@ -5,7 +5,7 @@ use vs_api::{
 };
 
 use super::parts::{Options, Select};
-use crate::layouts::{Picked, pictures, place};
+use crate::layouts::{Picked, place};
 use crate::remote::Remote;
 
 /// The colours of false colour that can be chosen.
@@ -75,7 +75,7 @@ struct Now {
 #[component]
 fn Sketch(layout: Memo<Option<Layout>>, picked: RwSignal<Option<Picked>>) -> impl IntoView {
     let remote = expect_context::<Remote>();
-    let names = remote.show(pictures);
+    let names = remote.show(vs_words::pictures);
     let name = move |id: &SourceId| {
         let known = |all: &Options| all.iter().find(|it| it.0 == *id).map(|it| it.1.clone());
         names
@@ -122,7 +122,7 @@ fn Sketch(layout: Memo<Option<Layout>>, picked: RwSignal<Option<Picked>>) -> imp
 #[component]
 fn Edit(field: Memo<Option<Now>>) -> impl IntoView {
     let remote = expect_context::<Remote>();
-    let options = remote.show(pictures);
+    let options = remote.show(vs_words::pictures);
     let options = Signal::derive(move || options.get().unwrap_or_default());
     let shown = move || {
         field

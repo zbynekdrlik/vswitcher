@@ -30,7 +30,7 @@ fn a_command_has_a_name_and_args() {
         json!({"name": "recording", "args": {"active": false}}),
         json!({"name": "camera-recording", "args": {"source": "cam2", "active": true}}),
         json!({"name": "recorder", "args": {
-            "wanted": ["cam2"],
+            "wanted": ["cam2"], "withProgram": ["cam2"],
             "recordings": [{"source": "cam2", "since": "2026-12-22T10:00:00+01:00", "file": "a.mkv"}],
             "disk": {"freeGb": 347, "minutesLeft": 380},
             "sound": "ok",

@@ -65,20 +65,3 @@ pub fn place(layout: &Layout, area: &Area) -> [f64; 4] {
         part(area.height, layout.height),
     ]
 }
-
-/// What a field can show, with its name: what vswitcher makes, and then the sources.
-pub fn pictures(state: &State) -> Vec<(SourceId, String)> {
-    let own = ["preview", "program", "grading", "cg"].map(SourceId::from);
-    let sources = state.sources.iter().map(|s| s.id.clone());
-    let all = own.into_iter().chain(sources);
-    all.map(|id| (id.clone(), vs_words::picture(state, &id)))
-        .collect()
-}
-
-/// What an output over NDI can show, with its name.
-pub fn outputs(state: &State) -> Vec<(SourceId, String)> {
-    let views = ViewId::ALL.map(|view| SourceId::from(view.as_str()));
-    let mut all = pictures(state);
-    all.extend(views.map(|id| (id.clone(), vs_words::picture(state, &id))));
-    all
-}

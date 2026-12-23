@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
 use vs_api::{CameraRecordingArgs, Command, Outcome, RecordingArgs, Settings, State};
 use vs_desk::Desk;
-use vs_server::{Identity, Link};
+use vs_link::Link;
+use vs_server::About;
 
 /// More than anything here takes on a busy computer.
 pub const LIMIT: Duration = Duration::from_secs(20);
@@ -48,11 +49,8 @@ impl Vswitcher {
                 }
             }
         });
-        let identity = Identity {
-            version: "0.0.0".into(),
-            box_name: "test".into(),
-        };
-        let router = vs_server::router(identity, link.clone());
+        let about = About::new("0.0.0", "test");
+        let router = vs_server::router(about, link.clone());
         let end = Instant::now() + LIMIT;
         let listener = loop {
             match TcpListener::bind(address) {

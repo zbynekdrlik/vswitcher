@@ -12,7 +12,7 @@ use vs_pages::chromium::{self, Setup};
 
 /// Draws the web pages that vswitcher shows. Which ones, it learns from vswitcher.
 #[derive(Parser)]
-#[command(version)]
+#[command(name = env!("CARGO_BIN_NAME"), version)]
 struct Args {
     /// The address of vswitcher, a host with a port.
     #[arg(long, default_value = "127.0.0.1:8780")]

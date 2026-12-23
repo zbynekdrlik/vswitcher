@@ -29,6 +29,7 @@ sd-notify = { workspace = true, optional = true }
 signal-hook = { workspace = true, optional = true }
 tracing.workspace = true
 tracing-subscriber = { workspace = true, optional = true }
+url.workspace = true
 vs-api.workspace = true
 vs-client = { workspace = true, optional = true }
 vs-feed.workspace = true

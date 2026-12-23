@@ -109,6 +109,10 @@ fn it_follows_what_happens() {
 
     state.moderatori.camera = "cam7".into();
     assert_eq!(words(&bar(&state))[5], "Cam 7 + stránka");
+    state.moderatori.over = Some("moderatori-ndi".into());
+    assert_eq!(words(&bar(&state))[5], "Cam 7 + NDI");
+    state.moderatori.over = None;
+    assert_eq!(words(&bar(&state))[5], "Cam 7");
     let now = now();
     let choosing = Shown {
         is_choosing: true,

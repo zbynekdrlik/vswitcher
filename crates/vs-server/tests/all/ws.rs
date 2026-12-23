@@ -10,7 +10,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::StatusCode;
 use tokio_tungstenite::tungstenite::{Error, Message};
 use vs_api::{Outcome, ViewId};
-use vs_server::{Link, Request};
+use vs_link::{Link, Request};
 
 #[tokio::test]
 async fn the_state_comes_first_then_the_change_then_the_result() {

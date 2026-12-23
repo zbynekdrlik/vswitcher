@@ -62,6 +62,7 @@ fn what_was_set_comes_back() {
     s.moderatori_over = Some("sp-program".into());
     (s.program_mbps, s.camera_mbps, s.sound_delay_ms) = (Some(30), Some(60), Some(-5));
     s.buttons = Some(vec!["moderatori".into(), "cam2".into()]);
+    s.record_with_program = Some(vec!["cam3".into(), "cam1".into()]);
     m.set_settings(s).unwrap();
     let mut crew = m.state().views[&ViewId::Crew].clone();
     crew.areas[3].fields[0] = Field::of("cam4");
@@ -90,8 +91,95 @@ fn what_was_set_comes_back() {
     let buttons = ["moderatori", "cam2"].map(SourceId::from);
     assert_eq!(again.state().buttons, buttons);
     assert_eq!(again.settings().buttons, Some(buttons.into()));
+    let recorded = ["cam3", "cam1"].map(SourceId::from);
+    assert_eq!(again.settings().record_with_program, Some(recorded.into()));
     assert_eq!(again.state().outputs["HDMI-1"].show, Show::Multiview);
     assert!(!dir.file().with_extension("new").exists());
+}
+
+/// A vswitcher that starts again in the middle of a service goes on with what was on air.
+#[test]
+fn what_was_on_air_comes_back() {
+    let mut m = Switcher::new(setup()).unwrap();
+    let start = m.stored().chosen.unwrap();
+    let mut store = |name: &str, args: serde_json::Value| {
+        let command = serde_json::from_value(json!({"name": name, "args": args})).unwrap();
+        let effects = m.apply(command, 10).unwrap().effects;
+        assert!(effects.len() <= 1, "{effects:?}");
+        effects.contains(&Effect::Store)
+    };
+    for (name, args) in [
+        ("preview", json!({"source": "moderatori"})),
+        ("take", json!({"kind": "fade", "durationMs": 1000})),
+        ("cg", json!({"layer": "presenter", "on": true})),
+        ("moderatori", json!({"camera": "cam2"})),
+        ("grading", json!({"source": "cam3"})),
+        ("crew", json!({"cam4": true})),
+    ] {
+        assert!(store(name, args.clone()), "{name} is stored");
+        // The same again is no news for the disk, and a cut in a fade only ends it.
+        let args = if name == "take" {
+            json!({"kind": "cut"})
+        } else {
+            args
+        };
+        assert!(!store(name, args), "{name} again");
+    }
+    let stored = m.stored();
+    let stored: Stored = serde_json::from_value(serde_json::to_value(stored).unwrap()).unwrap();
+
+    let mut again = Switcher::new(setup()).unwrap();
+    assert_eq!(again.restore(stored.clone()), []);
+    let state = again.state();
+    assert_eq!(state.program, "moderatori".into());
+    assert_eq!(state.preview, start.program);
+    let cg = |layer| state.cg[&layer].state;
+    // There is no fade from nothing.
+    assert_eq!(cg(CgLayer::Presenter), CgPhase::On);
+    assert_eq!(cg(CgLayer::SpProgram), CgPhase::Off);
+    assert_eq!(state.moderatori.camera, "cam2".into());
+    assert_eq!(state.grading.source, "cam3".into());
+    assert!(state.crew.cam4);
+    assert_eq!(again.stored(), stored);
+
+    // Each of them that does not fit any more is left out alone.
+    let mut wrong = stored.clone();
+    let chosen = wrong.chosen.as_mut().unwrap();
+    (chosen.program, chosen.moderatori) = ("cam9".into(), "bible".into());
+    let mut third = Switcher::new(setup()).unwrap();
+    assert_eq!(third.restore(wrong).len(), 2);
+    let kept = third.stored().chosen.unwrap();
+    assert_eq!(
+        (kept.program, kept.moderatori),
+        (start.program.clone(), start.moderatori.clone())
+    );
+    assert_eq!(
+        (kept.preview, kept.grading),
+        (start.program.clone(), "cam3".into())
+    );
+    let mut wrong = stored.clone();
+    let chosen = wrong.chosen.as_mut().unwrap();
+    (chosen.preview, chosen.grading) = ("cam9".into(), "bible".into());
+    let mut fourth = Switcher::new(setup()).unwrap();
+    assert_eq!(fourth.restore(wrong).len(), 2);
+    let kept = fourth.stored().chosen.unwrap();
+    assert_eq!(
+        (kept.program, kept.moderatori),
+        ("moderatori".into(), "cam2".into())
+    );
+    assert_eq!(
+        (kept.preview, kept.grading),
+        (start.preview.clone(), start.grading.clone())
+    );
+
+    // A file from before it had none.
+    let old = Stored {
+        chosen: None,
+        ..stored
+    };
+    let mut fifth = Switcher::new(setup()).unwrap();
+    assert_eq!(fifth.restore(old), []);
+    assert_eq!(fifth.stored().chosen, Some(start));
 }
 
 #[test]
@@ -216,17 +304,22 @@ fn a_setting_that_no_longer_fits_is_left_out() {
     assert_eq!(m.settings(), Switcher::new(setup()).unwrap().settings());
 
     let mut stored = m.stored();
-    // The other buttons keep their order.
+    // The others keep their order.
     stored.settings.buttons = Some(["cam2", "cam9", "cam1"].map(SourceId::from).into());
-    assert_eq!(m.restore(stored.clone()).len(), 1);
+    stored.settings.record_with_program =
+        Some(["cam3", "bible", "cam1"].map(SourceId::from).into());
+    assert_eq!(m.restore(stored.clone()).len(), 2);
     assert_eq!(m.state().buttons, ["cam2", "cam1"].map(SourceId::from));
+    let recorded = ["cam3", "cam1"].map(SourceId::from);
+    assert_eq!(m.settings().record_with_program, Some(recorded.into()));
 
     let mut m = Switcher::new(setup()).unwrap();
     stored.settings.buttons = None;
+    stored.settings.record_with_program = Some(vec!["cam1".into(); 2]);
     stored.settings.program_mbps = Some(0);
     stored.settings.camera_mbps = Some(121);
     stored.settings.sound_delay_ms = Some(1001);
-    assert_eq!(m.restore(stored).len(), 3);
+    assert_eq!(m.restore(stored).len(), 4);
     assert_eq!(m.settings(), Switcher::new(setup()).unwrap().settings());
 
     let mut stored = m.stored();

@@ -14,7 +14,7 @@ use vs_media::{
 /// Records the program and single cameras of vswitcher and sends pictures over NDI. What it is to do, it learns from
 /// vswitcher.
 #[derive(Parser)]
-#[command(version)]
+#[command(name = env!("CARGO_BIN_NAME"), version)]
 struct Args {
     /// The folder for the files.
     folder: PathBuf,

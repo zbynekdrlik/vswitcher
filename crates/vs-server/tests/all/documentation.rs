@@ -4,7 +4,7 @@ use crate::common::server;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use vs_api::{ClientMessage, Outcome, ServerMessage, Settings, State};
+use vs_api::{ClientMessage, Outcome, Reception, ServerMessage, Settings, State};
 
 const TEXT: &str = include_str!("../../../../docs/API.md");
 
@@ -29,6 +29,27 @@ async fn the_example_of_the_state_is_whole() {
     let (_, real) = server().await.get("/state").await;
     let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
     assert_eq!(keys(&example), keys(&real));
+}
+
+#[tokio::test]
+async fn the_examples_of_the_cameras_and_the_status_are_whole() {
+    let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    let s = server().await;
+    check::<Vec<Reception>>(block("cameras"));
+
+    let example: Value = serde_json::from_str(block("status")).unwrap();
+    let url = format!("http://{}/api/status", s.address);
+    let real: Value = reqwest::get(url).await.unwrap().json().await.unwrap();
+    assert_eq!(keys(&example), keys(&real));
+    assert_eq!(keys(&example["machine"]), keys(&real["machine"]));
+    assert_eq!(keys(&example["links"][0]), keys(&real["links"][0]));
+    let words = |v: &Value| {
+        v["links"][0]["detail"]
+            .as_str()
+            .unwrap()
+            .replace(char::is_numeric, "")
+    };
+    assert_eq!(words(&example), words(&real));
 }
 
 #[tokio::test]

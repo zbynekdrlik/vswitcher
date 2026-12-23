@@ -26,6 +26,9 @@ const PATIENCE: Duration = Duration::from_millis(100);
 /// The shortest time between two attempts to receive.
 const AGAIN: Duration = Duration::from_secs(1);
 
+/// So many seconds without a picture are no loss: the camera was off, or its clock was set.
+const OFF: u64 = 10;
+
 /// How a camera sends its pictures.
 #[derive(Clone, Debug)]
 pub enum Origin {
@@ -47,6 +50,67 @@ impl Origin {
 trait Arrivals: Send {
     /// Waits for the next one. After an error it is of no use any more.
     fn next(&mut self, within: Duration) -> anyhow::Result<Option<Arrived<'_>>>;
+
+    /// What was counted since it was opened.
+    fn traffic(&mut self) -> Traffic;
+}
+
+/// What came from a camera and what did not.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Traffic {
+    /// Pictures that came and were read, the damaged ones too.
+    pub received: u64,
+    /// Those that came with a part missing. `None` when the way does not say it, as below.
+    pub damaged: Option<u64>,
+    /// Pictures that never came or could not be read.
+    pub lost: Option<u64>,
+    /// Pictures that came and got no place on the grid: nobody read them in time, or they were refused.
+    pub left_out: u64,
+}
+
+impl Traffic {
+    /// Together with what the next receiver has counted. No receiver says what was lost.
+    fn and(self, next: Self) -> Self {
+        let damaged = next.damaged.map(|n| self.damaged.unwrap_or(0) + n);
+        Self {
+            received: self.received + next.received,
+            damaged,
+            lost: None,
+            left_out: self.left_out + next.left_out,
+        }
+    }
+}
+
+/// Counts the pictures that should have been between those that came, whatever happens to the receiver.
+#[derive(Debug, Default)]
+struct Gaps {
+    /// The slot of the last picture.
+    last: Option<Slot>,
+    /// What the receiver had counted then of those that came and nobody read.
+    unread: u64,
+    /// So many of them were in the gaps until now.
+    used: u64,
+    lost: u64,
+}
+
+impl Gaps {
+    /// Another receiver counts from the beginning.
+    fn begin(&mut self) {
+        (self.unread, self.used) = (0, 0);
+    }
+
+    /// A picture of this slot came. So many came until now and nobody read them.
+    fn came(&mut self, slot: Slot, unread: u64, rate: u64) {
+        let last = self.last.replace(slot).unwrap_or(slot);
+        let missing = slot.0.saturating_sub(last.0 + 1);
+        let came = missing.min(unread.saturating_sub(self.used));
+        // They are counted while the picture before them is kept, so they are for this gap or the next one.
+        self.used = (self.used + came).max(self.unread);
+        self.unread = unread;
+        if missing <= OFF * rate {
+            self.lost += missing - came;
+        }
+    }
 }
 
 /// A picture that came.
@@ -80,6 +144,7 @@ pub struct Camera<P> {
 struct Held<P> {
     track: Track<P>,
     ages: Times,
+    traffic: Traffic,
 }
 
 impl<P: Clone + Send + 'static> Camera<P> {
@@ -94,6 +159,7 @@ impl<P: Clone + Send + 'static> Camera<P> {
         let held = Arc::new(Mutex::new(Held {
             track: Track::new(grid.rate()),
             ages: Times::default(),
+            traffic: Traffic::default(),
         }));
         let stop = Arc::new(AtomicBool::new(false));
         // An address in use is a wrong setting, and it is told at once. A source of NDI may come later.
@@ -110,6 +176,8 @@ impl<P: Clone + Send + 'static> Camera<P> {
             keep,
             trouble: String::new(),
             refused: None,
+            before: Traffic::default(),
+            gaps: Gaps::default(),
         };
         let thread = thread::Builder::new()
             .name(name.to_owned())
@@ -132,6 +200,11 @@ impl<P: Clone + Send + 'static> Camera<P> {
 
     pub fn counts(&self) -> Counts {
         lock(&self.held).track.counts()
+    }
+
+    /// Since the start, whatever happened to the receiver.
+    pub fn traffic(&self) -> Traffic {
+        lock(&self.held).traffic
     }
 
     /// How old the pictures were when they were ready, since the last question: from the start of the slot
@@ -167,6 +240,9 @@ struct Reception<P, K> {
     trouble: String,
     /// The same of the last picture that was refused.
     refused: Option<Refused>,
+    /// What the receivers before this one counted, and the pictures that were refused.
+    before: Traffic,
+    gaps: Gaps,
 }
 
 impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
@@ -202,11 +278,26 @@ impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
             Some(open) => open,
             None => self.origin.open(&self.name)?,
         };
+        self.before = lock(&self.held).traffic;
+        self.gaps.begin();
         while !self.is_stopped() {
+            let mut came = None;
             if let Some(arrived) = arrivals.next(PATIENCE)? {
                 self.tell(String::new());
                 self.put(&arrived);
+                came = Some(self.grid.slot_of_stamp(arrived.stamp));
             }
+            let now = arrivals.traffic();
+            if let Some(slot) = came {
+                self.gaps.came(slot, now.left_out, self.grid.rate());
+            }
+            let mut traffic = self.before.and(now);
+            // Not every camera over NDI sends as many pictures as the program has.
+            traffic.lost = match self.origin {
+                Origin::JpegXs(_) => Some(self.gaps.lost),
+                Origin::Ndi(_) => None,
+            };
+            lock(&self.held).traffic = traffic;
         }
         Ok(())
     }
@@ -233,7 +324,10 @@ impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
                 held.track.put(slot, self.grid.slot_at(now), picture);
                 None
             }
-            Err(e) => Some(e),
+            Err(e) => {
+                self.before.left_out += 1;
+                Some(e)
+            }
         };
         if self.refused != refused {
             match &refused {
@@ -242,5 +336,53 @@ impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
             }
             self.refused = refused;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pictures_between_those_that_came_are_lost() {
+        let mut gaps = Gaps::default();
+        let mut lost = |slot, unread| {
+            gaps.came(Slot(slot), unread, 30);
+            gaps.lost
+        };
+        assert_eq!(
+            lost(1_000_000, 0),
+            0,
+            "nobody knows when it was switched on"
+        );
+        assert_eq!([1_000_001, 1_000_003].map(|slot| lost(slot, 0)), [0, 1]);
+        assert_eq!(lost(1_000_006, 1), 2, "one of the two came");
+        assert_eq!(lost(1_000_008, 6), 2);
+        // One slot twice, and a clock that was set back.
+        assert_eq!([1_000_008, 1_000_000].map(|slot| lost(slot, 6)), [2, 2]);
+        assert_eq!(lost(1_000_301, 6), 302, "ten seconds");
+        assert_eq!(lost(1_000_603, 6), 302, "it was off");
+        assert_eq!(lost(9_000_000, 6), 302, "its clock was set");
+        assert_eq!(lost(9_000_002, 6), 303);
+        gaps.begin();
+        gaps.came(Slot(9_000_005), 1, 30);
+        assert_eq!(gaps.lost, 304, "another receiver, and one of the two came");
+    }
+
+    #[test]
+    fn what_came_while_a_picture_was_kept_belongs_to_the_gap_after_it() {
+        let mut gaps = Gaps::default();
+        let mut lost = |slot, unread| {
+            gaps.came(Slot(slot), unread, 30);
+            gaps.lost
+        };
+        assert_eq!([lost(100, 0), lost(101, 5)], [0, 0]);
+        assert_eq!(lost(109, 5), 2, "five of the seven");
+        assert_eq!(lost(111, 5), 3, "they are used up");
+        // Some were for slots that had a picture. They cover no gap that comes later.
+        assert_eq!([lost(112, 9), lost(114, 9)], [3, 3]);
+        assert_eq!(lost(116, 9), 4);
+        // Some of them came before this picture and some after it.
+        assert_eq!([lost(119, 12), lost(121, 12), lost(123, 12)], [4, 4, 5]);
     }
 }

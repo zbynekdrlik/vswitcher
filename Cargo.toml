@@ -1,9 +1,11 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Its GTK 3 holds other crates at old versions. It has a lock file of its own and shares no code with the others.
+exclude = ["crates/vs-tray"]
 
 [workspace.package]
-version = "0.9.0"
+version = "0.10.0"
 edition = "2024"
 publish = false
 license = "LicenseRef-Proprietary"
@@ -16,6 +18,7 @@ vs-desk = { path = "crates/vs-desk" }
 vs-feed = { path = "crates/vs-feed" }
 vs-gpu = { path = "crates/vs-gpu" }
 vs-grid = { path = "crates/vs-grid" }
+vs-link = { path = "crates/vs-link" }
 vs-look = { path = "crates/vs-look" }
 vs-media = { path = "crates/vs-media" }
 vs-pages = { path = "crates/vs-pages" }
@@ -34,8 +37,8 @@ card-share = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.34", f
 cef = { version = "=158.1.1", default-features = false }
 clap = { version = "4.6", features = ["derive"] }
 # The Dante device of our own programs.
-dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.324" }
-dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.324" }
+dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.326" }
+dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.326" }
 console_error_panic_hook = "0.1"
 futures-channel = "0.3"
 futures-util = "0.3"
@@ -65,9 +68,10 @@ sd-notify = "0.5"
 serde = { version = "1", features = ["derive"] }
 signal-hook = "0.4"
 serde_json = "1"
+serde_path_to_error = "0.1"
 tempfile = "3"
 thiserror = "2"
-tokio = { version = "1.55", features = ["fs", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1.55", features = ["fs", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-tungstenite = "0.30"
 tracing = "0.1"
 tracing-appender = "0.2"

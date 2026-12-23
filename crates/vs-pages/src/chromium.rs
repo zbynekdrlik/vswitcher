@@ -27,7 +27,7 @@ use vs_grid::{Grid, Ticks};
 
 use crate::stuck::Stuck;
 use crate::trial::Trial;
-use crate::{Order, Pages, Shot, Tab, Wall};
+use crate::{Order, Pages, Shot, Tab, Wall, server};
 
 /// Pictures per second, as all of vswitcher.
 const RATE: NonZeroU32 = NonZeroU32::new(30).unwrap();
@@ -148,6 +148,10 @@ pub fn run(setup: &Setup, wall: impl Wall) -> anyhow::Result<Infallible> {
     thread::Builder::new()
         .name("clock".into())
         .spawn(move || clock.keep_time())?;
+    let servers = Arc::clone(&shared);
+    thread::Builder::new()
+        .name("servers".into())
+        .spawn(move || servers.try_servers())?;
     let stop = Arc::clone(&shared);
     let signals = Signals::new([SIGINT, SIGTERM])?;
     thread::Builder::new()
@@ -217,6 +221,23 @@ impl Shared {
                     Some(&mut handlers::Step::new(Arc::clone(&self))),
                 );
             }
+        }
+    }
+
+    /// Tries again and again whether the servers of the pages are there. One that takes its time holds up only
+    /// the next round.
+    fn try_servers(&self) {
+        loop {
+            thread::sleep(server::TURN);
+            let shown = held(&self.pages).shown();
+            thread::scope(|scope| {
+                for (source, address) in &shown {
+                    scope.spawn(move || {
+                        let is_there = server::is_there(address);
+                        held(&self.pages).tried(source, address, is_there);
+                    });
+                }
+            });
         }
     }
 

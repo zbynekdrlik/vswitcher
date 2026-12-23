@@ -9,7 +9,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - HTTP `http://<strih>:8780/api/v1/...`, WebSocket `ws://<strih>:8780/api/v1/ws`. JSON everywhere.
 - **WebSocket** is for a module: the whole state at connect, every change at once, commands on the same connection.
 - **HTTP** has the same commands and the same state, for scripts and for Companion's generic HTTP buttons.
-- **Ids, not names.** `cam1` ... `cam7`, `moderatori`, `bible`, `camera-info`, `ableset`, `presenter`, `moderatori-page`, `sp-program`. An id never changes; the name shown to people (`name`) can. A module builds its lists from `sources`.
+- **Ids, not names.** `cam1` ... `cam7`, `moderatori`, `bible`, `camera-info`, `ableset`, `presenter`, `moderatori-page`, `moderatori-ndi`, `sp-program`. An id never changes; the name shown to people (`name`) can. A module builds its lists from `sources`.
 - **Commands say the wanted result** (`"on": true`), so sending one twice does no harm. `"toggle"` exists for simple buttons. The exceptions are `take`, which swaps preview and program each time, and `"next"` for false colour.
 - **v1 only grows.** New fields, commands, messages and new values of the words in the state (a new `kind` of source, a new `code` of an alert) may come; a client passes over what it does not know. A change that would break a client becomes v2.
 - No password inside the strih's network, as with OBS today. Each client says its name (`hello` over WebSocket, the header `x-client` over HTTP), and the log keeps who sent which command. A web page may use the API only from the strih itself; a page from elsewhere asks its own server to do it.
@@ -38,9 +38,9 @@ The exact description is made from the code and served by vswitcher itself: a pa
   "crew": { "cam4": false },
   "recording": { "active": true, "since": "2026-12-22T10:00:00+01:00", "file": "2026-12-22 10-00-00.mkv" },
   "cameraRecordings": {
-    "cam2": { "active": true, "since": "2026-12-22T10:05:00+01:00", "file": "2026-12-22 10-05-00 cam2.mkv" }
+    "cam2": { "active": true, "since": "2026-12-22T10:00:00+01:00", "file": "2026-12-22 10-00-00 cam2.mkv", "withProgram": true }
   },
-  "recorder": { "programMbps": 20, "cameraMbps": 100, "disk": { "freeGb": 347, "minutesLeft": 365 } },
+  "recorder": { "programMbps": 20, "cameraMbps": 100, "withProgram": ["cam5"], "disk": { "freeGb": 347, "minutesLeft": 365 } },
   "sound": { "signal": "ok", "delayMs": 31 },
   "sources": [
     { "id": "cam5", "name": "Cam 5", "kind": "camera", "signal": "ok" },
@@ -77,12 +77,29 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - `signal` is `ok`, `late`, `lost`, or `off` for a source of which nothing has come yet: since the start, and of a page or an NDI source also since it has another address or the graphics card was opened again. A page or an NDI source that has an address and is `off` raises the alert `source_lost` too; a camera does not, because it may be left at home.
 - `views` are the layouts of the pictures put together from fields: `multiview`, `crew` (for the cameramen) and `shading`. A field shows a source, or `program`, `preview`, `grading`, `cg`. The width and the height are even. `falseColor` paints the brightness of a field in colours: `red-video`, `arri` or `spectrum`; `off` leaves it as it is.
 - `crew.cam4` shows camera 4 in the place of `ableset` in the view `crew`. The layout stays as it is.
-- `recording` is the program with everything over it, as it goes on air. `cameraRecordings` has the cameras that are recorded alone, without CG; one that is not there is not recorded. `active` means that it was asked for, and `file` and `since` are there only while it is really being written. When the file is missing for three seconds, the alert `not_recording` comes, with the camera in `source`. When a recording was stopped and its last pictures are still not in the file after three seconds, `recording_cut` comes until they are; when they are lost, for a minute. The program and one camera are recorded without a loss; each further camera may cost those that run some pictures as it begins.
+- `recording` is the program with everything over it, as it goes on air. `cameraRecordings` has the cameras that are recorded alone, without CG; one that is not there is not recorded. `active` means that it was asked for, and `file` and `since` are there only while it is really being written. When the file is missing for three seconds, the alert `not_recording` comes, with the camera in `source`. A camera `withProgram` ends with the recording of the program, as the settings say. When a recording was stopped and its last pictures are still not in the file after three seconds, `recording_cut` comes until they are; when they are lost, for a minute. The program and one camera are recorded without a loss; each further camera may cost those that run some pictures as it begins.
 - `recorder` says with how many Mb/s it is recorded and how much room there is on the `disk`: `minutesLeft` for what is to be recorded now, or for the program when nothing is. The last 2 GB stay free. Without `disk` the part of vswitcher that records does not run. When something is recorded and less than an hour is left, the alert `disk_low` comes.
 - `sound` is the sound of the program, in the recordings and over NDI. Its `signal` is `off` when this vswitcher takes none; `lost` raises the alert `sound_lost`.
 - `outputs` are the screens connected to the strih outside of its desktop, by the names of their connectors. Each shows `program` or `multiview`.
 - `ndi` are the pictures that go out over NDI, by their ids. `name` is the name in the network after the one of the computer, and `show` is `program`, `preview`, `grading`, `cg`, one of the `views` or a source. The program has its sound with it. `receivers` says how many take it. One that is `on` and does not go out is `lost`, and the alert `ndi_lost` comes; a camera that is off goes out black, and that is `ok`.
 - `health.missed` counts the pictures of the program since the start of vswitcher that were not made in their time; the one before stayed for them. It stands still when all is well.
+
+## Cameras
+
+`GET /api/v1/cameras` says how the pictures of each camera come. The numbers change all the time, so they are not in the state and nobody gets them without asking. They are counted anew once a second.
+
+```json cameras
+[
+  { "camera": "cam1", "way": "jpeg-xs", "address": "0.0.0.0:7001", "signal": "ok",
+    "received": 107893, "damaged": 0, "lost": 2, "shown": 107892, "repeated": 3, "dropped": 1, "offClock": 0 },
+  { "camera": "cam6", "way": "ndi", "address": "CAM6", "signal": "off",
+    "received": 0, "shown": 0, "repeated": 0, "dropped": 0, "offClock": 0 }
+]
+```
+
+- `way` and `address` say where vswitcher takes the camera from: the port where it waits for JPEG XS, or the name of the NDI source or a part of it.
+- All numbers count from the start of vswitcher. `received` are the pictures that came and were read, `damaged` those of them with a part missing, and `lost` those that should have been between them, by their times: they never came or could not be read, or the camera left them out itself. After more than ten seconds without a picture none is lost, because the camera was off or its clock was set. NDI does not say what was damaged or lost, so both are left out there.
+- `shown` counts the slots of the program with a new picture, and `repeated` those without one, in which the last picture stayed. `dropped` are pictures that came and were never shown, because they came too late, another one took their place, or vswitcher did not manage to read them; `offClock` are those whose time was far from the clock of the strih.
 
 ## Commands
 
@@ -116,7 +133,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
     { "id": "sp-program", "address": "SP-program" }
   ],
   "moderatoriOver": "moderatori-page",
-  "programMbps": 20, "cameraMbps": 100, "soundDelayMs": 31,
+  "programMbps": 20, "cameraMbps": 100, "recordWithProgram": ["cam2"], "soundDelayMs": 31,
   "ndi": [ { "id": "program", "name": "2ME PGM", "show": "program", "on": true } ],
   "buttons": ["cam5", "cam6", "moderatori", "bible"]
 }
@@ -125,6 +142,8 @@ The exact description is made from the code and served by vswitcher itself: a pa
 `PUT` always needs `fadeMs`, `cgFadeMs` and `names`, which may be empty. What is left out of `names` or `addresses` keeps what it has, and so do `addresses` and `moderatoriOver`, the page or the NDI source that lies over the camera in Moderatori. An address of a page starts with `http://` or `https://` and has no password in it; of an NDI source it is its name or a part of it; an empty one means that the source is not used. `zoom` says how large a page is drawn, 25 to 500 percent, as in a browser; left out, it stays.
 
 `programMbps` and `cameraMbps` are the rates of the recordings, 1 to 120 Mb/s; `soundDelayMs` says how much later than it comes the sound belongs to the picture, -500 to 1000 ms. Left out, each of them stays. A recording that has its file keeps all of this until its end.
+
+`recordWithProgram` are the cameras that are recorded together with the program: their recordings begin and end with its one. Another list holds from the next beginning. A camera that is recorded already goes on when the program ends, and one that was stopped stays stopped until the next beginning. Left out, the list stays.
 
 `ndi` is the whole list of the outputs over NDI, up to 32: one that is not in it is gone, and left out, all of them stay. An `id` has small letters, digits and `-`, and every `name` is there once.
 
@@ -140,6 +159,7 @@ The answer is one of:
 
 - `ok` means vswitcher has done it, not only received it. For a fade it means the fade has started; its end comes as a change of state.
 - HTTP uses 200, 400 (wrong request), 403 (a web page from another machine), 404 (no such source or address), 409 (not possible now), 501 (this vswitcher does not have what the command needs) and 503 (vswitcher does not answer). vswitcher leaves out a command it was too late for, so after 503 it can be sent again.
+- When vswitcher starts again, everything that was chosen is there as it was: program, preview, CG, the camera of Moderatori, Grading, and camera 4 for the cameramen. A recording is made by another part of vswitcher and goes on while this one starts again. After a restart of the whole strih nothing is recorded until somebody begins it.
 - Settings and layouts are in use at once and are stored behind it. When they do not get to the disk, the alert `not_stored` says so until they do; a restart in that time would bring the old ones back.
 - A second fade during a fade is refused with `transition_active`. A cut during a fade ends it at once.
 - A source without a picture can be put on air, also a camera into Moderatori that is on air, and CG can be turned on without one; the answer then carries the warning.
@@ -174,6 +194,31 @@ server: { "type": "alive", "rev": 1844 }
 - After `unavailable`, vswitcher does not answer and the server ends the connection: the commands behind that one would only wait. Connect again.
 - The command `recorder` is only for the part of vswitcher that writes the recordings and sends over NDI: it says every second what it does.
 - All clients see the same changes, whoever caused them: the Stream Deck, the mouse on the multiview, the phone.
+
+## For the Map of dcontroller
+
+These addresses follow the contract of the services on the rig, version 2 (`docs/rig-service-contract.md` in zbynekdrlik/dcontroller). `GET /api/status` says what runs here and how it is:
+
+```json status
+{
+  "app": "vswitcher", "version": "0.10.0", "run_id": "18f3d078c0198ed0",
+  "health": "warn", "problems": ["Cam 1 nemá obraz"],
+  "contract": 2,
+  "machine": { "name": "strih-snv", "addresses": ["10.0.0.22"] },
+  "state": "on", "switchable": true,
+  "links": [
+    { "id": "camera/cam1", "to": "cam1", "kind": "jpeg-xs", "direction": "up", "health": "warn",
+      "problems": ["nemá obraz"],
+      "detail": "0.0.0.0:7001: snímky: prijaté 107892, poškodené 0, stratené 2, nezobrazené 1, zopakované 3" }
+  ],
+  "name": "vswitcher", "box": "strih-snv", "uptimeS": 3600
+}
+```
+
+- A camera that sends nothing is told at its link. It is among the `problems` only while it is in program, because between the services the cameras are off.
+- `version` is the one of the server, and so of the page. The engine makes the pictures in a process of its own and can have another one: that is `version` in the state.
+- `PUT /api/state` with `{"state":"off"}` switches everything but the server off, and it stays off after a restart of the strih; `{"state":"on"}` switches it on. The answer, 202 with the status, comes when it is done. While it is off, API v1 answers 503.
+- `GET` and `PUT /api/config` are the settings above, with maps in the place of the lists, `GET /api/schema` describes them, and `GET /api/sources` has what can be chosen. `PUT` needs `If-Match` with the `ETag` of the settings that were changed, and answers 412 when somebody else has changed them meanwhile.
 
 ## What a Companion module can make of it
 

@@ -7,7 +7,7 @@ use crate::Look;
 pub enum Effect {
     /// For one who only pretends. The real pages see it in the state, as another number of `reloads`.
     ReloadPage(SourceId),
-    /// The settings, a layout or an output changed and belong on disk.
+    /// The settings, a layout, an output or what is chosen changed and belong on disk.
     Store,
 }
 

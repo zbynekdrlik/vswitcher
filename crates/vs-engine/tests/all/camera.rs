@@ -1,6 +1,6 @@
 //! A real sender and a real receiver of vstack over the loopback.
 
-use std::net::SocketAddr;
+use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use camera_box_jxs::jxs_recv::ReceiverConfig;
 use camera_box_jxs::jxs_send::JxsHandoff;
 use vs_api::Signal;
-use vs_engine::{Arrived, Camera, Origin, Refused};
+use vs_engine::{Arrived, Camera, Origin, Refused, Traffic};
 use vs_grid::{Slot, Ticks};
 
 use crate::common::*;
@@ -90,6 +90,106 @@ fn a_picture_that_finds_no_place_is_left_out_until_there_is_one() {
         send(&sender, slot, 128);
     }
     assert_eq!(shown, Some("kept"));
+    let Traffic {
+        received, left_out, ..
+    } = camera.traffic();
+    assert!(
+        (1..received).contains(&left_out),
+        "{left_out} of {received}"
+    );
+}
+
+/// A network between the sender and the camera. It loses parts of the pictures: `is_lost` is asked with the
+/// number of the picture and of its part. Part 0 says what is in the others.
+fn network(to: SocketAddr, is_lost: impl Fn(u32, u8) -> bool + Send + 'static) -> SocketAddr {
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let at = socket.local_addr().unwrap();
+    thread::spawn(move || {
+        let mut buffer = [0; 65536];
+        let (mut picture, mut number) = ([0; 7], 0);
+        while let Ok(length) = socket.recv(&mut buffer) {
+            let datagram = &buffer[..length];
+            // The header of vstack's JPEG XS: from byte 3 the time of the picture, then the number of the part.
+            if datagram[3..10] != picture {
+                picture.copy_from_slice(&datagram[3..10]);
+                number += 1;
+            }
+            if !is_lost(number, datagram[10]) {
+                let _ = socket.send_to(datagram, to);
+            }
+        }
+    });
+    at
+}
+
+#[test]
+fn what_is_lost_or_damaged_on_the_way_is_counted() {
+    let port = free_port();
+    let camera = Camera::start("cam1", jxs(port), grid(), first_byte).unwrap();
+    let way = network(port, |picture, part| match picture {
+        // The first part says what is in the others, and it is as in the picture before.
+        10 | 11 => part == 0,
+        20 | 25 => part == 2,
+        // One or two of them only measure the way.
+        30..38 => true,
+        _ => false,
+    });
+    send_until(&sender(way, 1), |_| camera.traffic().received >= 40);
+    let traffic = camera.traffic();
+    assert!(traffic.damaged >= Some(4), "{traffic:?}");
+    // A busy computer leaves some out.
+    assert!(traffic.lost >= Some(6), "{traffic:?}");
+    assert_eq!(traffic.left_out, 0, "{traffic:?}");
+}
+
+/// They came, so the network is well. The computer was busy.
+#[test]
+fn what_nobody_read_in_time_is_not_lost() {
+    let port = free_port();
+    let mut seen = 0;
+    let keep = move |_: &Arrived| {
+        seen += 1;
+        if seen == 10 {
+            thread::sleep(Duration::from_millis(600));
+        }
+        Ok::<_, Refused>(())
+    };
+    let camera = Camera::start("cam1", jxs(port), grid(), keep).unwrap();
+    send_until(&sender(port, 1), |_| camera.traffic().received >= 30);
+    let traffic = camera.traffic();
+    assert!(traffic.left_out >= 5, "{traffic:?}");
+    assert!(traffic.lost < Some(5), "{traffic:?}");
+}
+
+/// The receiver is made anew when nothing comes for so long.
+#[test]
+fn what_is_lost_in_a_long_gap_is_counted_too() {
+    let port = free_port();
+    let camera = Camera::start("cam1", jxs(port), grid(), first_byte).unwrap();
+    let gap = 10..100;
+    let way = network(port, move |picture, _| gap.contains(&picture));
+    send_until(&sender(way, 1), |_| camera.traffic().received >= 20);
+    let lost = camera.traffic().lost.unwrap();
+    assert!((80..200).contains(&lost), "{lost}");
+}
+
+#[test]
+fn a_picture_that_comes_while_another_one_is_kept_slowly_is_left_out_too() {
+    let port = free_port();
+    let keep = |_: &Arrived| {
+        thread::sleep(Duration::from_millis(100));
+        Err::<(), _>(Refused::Full)
+    };
+    let camera = Camera::start("cam1", jxs(port), grid(), keep).unwrap();
+    let mut sent = 0;
+    send_until(&sender(port, 1), |_| {
+        sent += 1;
+        sent == 75
+    });
+    let traffic = camera.traffic();
+    // A few still wait.
+    let all = sent - 12..=sent;
+    assert!(all.contains(&traffic.left_out), "{traffic:?}");
 }
 
 #[test]
@@ -153,9 +253,17 @@ fn a_picture_that_breaks_the_receiver_costs_only_a_moment() {
         Ok(seen)
     };
     let camera = Camera::start("cam1", jxs(port), grid(), keep).unwrap();
+    let mut shown = 0;
     send_until(&sender(port, 1), |slot| {
-        camera.take(slot.back(DELAY)).is_some_and(|seen| seen > 10)
+        shown = camera.take(slot.back(DELAY)).unwrap_or(0);
+        shown > 10
     });
+    // Both receivers together, without the picture that broke the first one. Some have come since that slot.
+    let received = camera.traffic().received;
+    assert!(
+        (shown - 1..shown + 20).contains(&received),
+        "{received} of {shown}"
+    );
 }
 
 #[test]

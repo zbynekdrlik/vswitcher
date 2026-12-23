@@ -144,6 +144,11 @@ impl Web {
 
     /// Answers on this address until the end of the process.
     fn serve(&self, address: &str) -> String {
+        self.serve_while(address, std::future::pending())
+    }
+
+    /// Answers on this address until something happens. Then all its connections end.
+    fn serve_while(&self, address: &str, end: impl Future<Output = ()> + Send + 'static) -> String {
         let listener = std::net::TcpListener::bind(address).unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
@@ -154,7 +159,10 @@ impl Web {
             let runtime = tokio::runtime::Runtime::new().unwrap();
             runtime.block_on(async {
                 let listener = tokio::net::TcpListener::from_std(listener).unwrap();
-                axum::serve(listener, router).await.unwrap();
+                tokio::select! {
+                    served = async { axum::serve(listener, router).await } => served.unwrap(),
+                    () = end => {}
+                }
             });
         });
         format!("http://{address}")
@@ -178,6 +186,8 @@ async fn answer(State(web): State<Web>, Path(page): Path<String>) -> Response {
             return (old, kind, script).into_response();
         }
         ("half", _) => colour("rgba(255, 0, 0, 0.5)"),
+        ("forgets", 0) => colour("red"),
+        ("forgets", _) => colour("blue"),
         ("moving", _) => script(
             "let n = 0; (function draw() { \
              document.body.style.background = `rgb(0, ${n++ % 256}, 0)`; \
@@ -386,6 +396,24 @@ fn pages_do_what_vswitcher_wants(strih: &Strih, wall: &Kept) {
     web.serve(&later);
     shows("moderatori-page", BLUE);
     assert!(!wall.get("moderatori-page").seen.contains(&WHITE));
+
+    println!("A page whose server was away is loaded again, and the others are not.");
+    set("bible", "half");
+    shows("bible", [0, 0, 128, 128]);
+    let others = web.asked("half").load(Ordering::Relaxed);
+    let (leave, left) = tokio::sync::oneshot::channel::<()>();
+    let away = web.serve_while("127.0.0.1:0", async { drop(left.await) });
+    strih.set_address("presenter", &format!("{away}/forgets"), None);
+    shows("presenter", RED);
+    wall.start_again("presenter");
+    drop(leave);
+    // It is tried every 5 s, and only the second time counts.
+    sleep(Duration::from_secs(12));
+    assert_eq!(wall.get("presenter").seen, [RED], "it stays meanwhile");
+    web.serve(away.strip_prefix("http://").unwrap());
+    shows("presenter", BLUE);
+    assert_eq!(wall.get("presenter").seen, [RED, BLUE]);
+    assert_eq!(web.asked("half").load(Ordering::Relaxed), others);
 
     println!("A page that cannot be loaded again stays.");
     set("moderatori-page", "sturdy");

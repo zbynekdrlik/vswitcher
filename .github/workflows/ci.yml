@@ -149,6 +149,47 @@ jobs:
           path: e2e/playwright-report/
           retention-days: 7
 
+  # The icon in the bar of the strih. GTK keeps it in a workspace of its own.
+  tray:
+    name: The icon in the bar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: crates/vs-tray
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/vs-tray
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.20.2,cargo-mutants,cargo-nextest
+      - name: GTK, a screen without a monitor, and the bus over which the bar gets the icon
+        uses: ./.github/actions/packages
+        with:
+          names: libgtk-3-dev libayatana-appindicator3-dev xvfb dbus
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Tests
+        run: cargo nextest run --locked
+      - name: Advisories, licenses, sources
+        run: cargo deny --locked check
+      - name: Mutants in the diff
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          git diff --relative "origin/${{ github.base_ref }}...HEAD" > "$RUNNER_TEMP/tray.diff"
+          test ! -s "$RUNNER_TEMP/tray.diff" || cargo mutants --in-diff "$RUNNER_TEMP/tray.diff" --baseline=skip \
+            --timeout 60 --test-tool=nextest --jobs 2 -- --all-targets
+
   # The threshold is the first measured value minus 2; it only goes up.
   coverage:
     name: Coverage
@@ -188,6 +229,101 @@ jobs:
           tool: cargo-deny@0.20.2
       - name: Advisories, licenses, sources
         run: cargo deny --locked check
+
+  # What is installed on a strih. Built for every pull request too, so that a release cannot fail for the first time
+  # on main.
+  package:
+    name: The archive for a strih
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CEF_PATH: /home/runner/cef
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            crates/vs-tray
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: trunk@0.22.1
+      - name: Which Chromium
+        id: cef
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^cef = .*"=\([0-9.]*\)".*/\1/p' Cargo.toml)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.CEF_PATH }}
+          key: cef-${{ runner.os }}-${{ steps.cef.outputs.version }}
+      - name: What JPEG XS, the bridge to Chromium and the icon are built with, and what Chromium needs
+        uses: ./.github/actions/packages
+        with:
+          names: >-
+            nasm cmake ninja-build libgtk-3-dev libayatana-appindicator3-dev
+            libasound2t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libcups2t64 libgbm1 libnss3 libpango-1.0-0 libcairo2
+            libxcomposite1 libxdamage1 libxfixes3 libxkbcommon0 libxrandr2
+      # Its build puts the files of Chromium beside the programs. The cache keeps that it was built, but not them.
+      - name: The files of Chromium are put there again
+        run: cargo clean --release -p cef-dll-sys
+      - name: The archive
+        run: scripts/pack.sh "$RUNNER_TEMP/pack"
+      - name: It can be installed
+        run: scripts/check-pack.sh "$RUNNER_TEMP/pack"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archive
+          path: ${{ runner.temp }}/pack/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  # camera-box pins a release by its number and the sum of its bytes, so what is published never changes.
+  release:
+    name: Release
+    if: github.event_name == 'push'
+    needs: [test, pages, page, tray, coverage, deny, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: archive
+          path: pack
+      - name: The archive with this version as its number
+        working-directory: pack
+        run: |
+          set -euo pipefail
+          sha256sum --check --strict SHA256SUMS
+          archive=$(ls vswitcher-v*-linux-amd64.tar.zst)
+          tag=${archive#vswitcher-}
+          tag=${tag%-linux-amd64.tar.zst}
+          # A run that is started again finds its own release. One that broke off left only a draft.
+          if found=$(gh release list --limit 100 --json tagName,isDraft --jq ".[] | select(.tagName == \"$tag\") | .isDraft") \
+              && [ -n "$found" ]; then
+            if [ "$found" = true ]; then
+              gh release delete "$tag" --yes
+            else
+              at=$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)
+              [ "$at" = "$GITHUB_SHA" ] || { echo "$tag is the release of $at: raise the version" >&2; exit 1; }
+              echo "$tag is there already"
+              exit 0
+            fi
+          fi
+          gh release create "$tag" --target "$GITHUB_SHA" --title "vswitcher $tag" \
+            --notes "How it is installed: https://github.com/$GH_REPO/blob/$GITHUB_SHA/docs/INSTALL.md" \
+            "$archive" SHA256SUMS
 
   # Breaks the changed code in many small ways; the tests must notice every one of them.
   mutation-testing:

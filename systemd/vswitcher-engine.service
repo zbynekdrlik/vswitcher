@@ -1,0 +1,23 @@
+# The engine of vswitcher: the cameras in, the program out (vswitcher#3). How it is installed: docs/INSTALL.md.
+# The server finds it at the socket.
+[Unit]
+Description=vswitcher: the engine
+PartOf=vswitcher.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+# OPTIONS=--box strih-snv --camera cam1=0.0.0.0:7001 ... --output HDMI-1=program --program host:port
+EnvironmentFile=%h/.config/vswitcher/engine.env
+RuntimeDirectory=vswitcher
+ExecStart=%h/.local/lib/vswitcher/bin/vswitcher-engine --link %t/vswitcher/engine.sock --store %h/.local/state/vswitcher/vswitcher.json $OPTIONS
+# A program that stands still is worse than one that is black for a second.
+WatchdogSec=10
+# It opens the graphics card and is there within a few seconds.
+TimeoutStartSec=20
+TimeoutStopSec=5
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=vswitcher.target

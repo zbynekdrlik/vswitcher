@@ -1,5 +1,5 @@
 use jiff::{Timestamp, ZonedDateTime};
-use vs_api::{CgLayer, CgPhase, Source, SourceId, State, TransitionKind};
+use vs_api::{CgLayer, CgPhase, Source, SourceId, SourceKind, State, TransitionKind};
 use vs_look::colour::{
     ACCENT, BAR, BUTTON, DARK, LIGHT, MUTED, PANEL, PREVIEW, PROGRAM, WARNING, WHITE,
 };
@@ -217,7 +217,7 @@ impl Bar {
         self.pair(
             &plate,
             Line::small("Moderatori", MUTED),
-            Line::big(format!("{camera} + stránka"), LIGHT),
+            Line::big(camera + over(state), LIGHT),
         );
     }
 
@@ -435,6 +435,17 @@ fn rect(left: f32, top: f32, right: f32, bottom: f32) -> Rect {
 fn name(source: &SourceId, state: &State) -> String {
     let known = state.sources.iter().find(|s| s.id == *source);
     known.map_or_else(|| source.to_string(), |s| s.name.clone())
+}
+
+/// What lies over the camera of Moderatori.
+fn over(state: &State) -> &'static str {
+    let over = state.moderatori.over.as_ref();
+    let known = over.and_then(|id| state.sources.iter().find(|s| s.id == *id));
+    match known.map(|source| source.kind) {
+        Some(SourceKind::Page) => " + stránka",
+        Some(SourceKind::Ndi) => " + NDI",
+        _ => "",
+    }
 }
 
 /// As people here write it: `0,5 s`.

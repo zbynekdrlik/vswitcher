@@ -9,7 +9,7 @@ use vs_out::{Mode, Setup};
 
 /// Shows a picture of vswitcher on a connector of the graphics card, outside of the desktop.
 #[derive(Parser)]
-#[command(version)]
+#[command(name = env!("CARGO_BIN_NAME"), version)]
 struct Args {
     /// The name of the connector, as `xrandr` says it, for example `HDMI-1`.
     connector: String,
