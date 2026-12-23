@@ -14,7 +14,7 @@ use vs_gpu::{Choice, Error, Kept, Picture, Size};
 use vs_grid::{Grid, Slot, Ticks};
 use vs_link::Link;
 
-use crate::camera::{Arrived, Camera, Origin, Refused};
+use crate::camera::{Arrived, Camera, Origin, Refused, Traffic};
 use crate::gallery::{Gallery, Wall};
 use crate::guest::{Feeds, Guest};
 use crate::mixing::{Mixing, Shelf};
@@ -24,6 +24,7 @@ use crate::pulse::Pulse;
 use crate::report::Report;
 use crate::stand::Sharing;
 use crate::takes::{self, Takes};
+use crate::track::Counts;
 
 /// How many slots can be on the card at once. The engine waits for each before the next one, so the
 /// second place is for a slot that the card did not finish in time.
@@ -208,20 +209,20 @@ impl Input {
     }
 
     fn reception(&self) -> Reception {
-        let (counts, traffic) = (self.camera.counts(), self.camera.traffic());
-        Reception {
+        let empty = Reception {
             camera: self.id.clone(),
             way: self.way,
             address: self.address.clone(),
             signal: self.signal,
-            received: traffic.received,
-            damaged: traffic.damaged,
-            lost: traffic.lost,
-            shown: counts.new,
-            repeated: counts.repeated,
-            dropped: counts.dropped + traffic.left_out,
-            off_clock: counts.off_clock,
-        }
+            received: 0,
+            damaged: None,
+            lost: None,
+            shown: 0,
+            repeated: 0,
+            dropped: 0,
+            off_clock: 0,
+        };
+        counted(empty, self.camera.counts(), self.camera.traffic())
     }
 
     fn take(&mut self, wanted: Slot) -> Came<Kept> {
@@ -338,9 +339,63 @@ impl Line {
     }
 }
 
+/// The same with what was counted on the way and on the grid.
+fn counted(reception: Reception, counts: Counts, traffic: Traffic) -> Reception {
+    Reception {
+        received: traffic.received,
+        damaged: traffic.damaged,
+        lost: traffic.lost,
+        shown: counts.new,
+        repeated: counts.repeated,
+        dropped: counts.dropped + traffic.left_out,
+        off_clock: counts.off_clock,
+        ..reception
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_that_was_never_shown_is_dropped_wherever_it_ended() {
+        let reception = Reception {
+            camera: "cam2".into(),
+            way: Way::JpegXs,
+            address: "0.0.0.0:7002".into(),
+            signal: Signal::Ok,
+            received: 0,
+            damaged: None,
+            lost: None,
+            shown: 0,
+            repeated: 0,
+            dropped: 0,
+            off_clock: 0,
+        };
+        let counts = Counts {
+            new: 90,
+            repeated: 4,
+            dropped: 3,
+            off_clock: 1,
+        };
+        let traffic = Traffic {
+            received: 98,
+            damaged: Some(5),
+            lost: Some(6),
+            left_out: 4,
+        };
+        let expected = Reception {
+            received: 98,
+            damaged: Some(5),
+            lost: Some(6),
+            shown: 90,
+            repeated: 4,
+            dropped: 7,
+            off_clock: 1,
+            ..reception.clone()
+        };
+        assert_eq!(counted(reception, counts, traffic), expected);
+    }
 
     #[test]
     fn every_picture_has_a_place() {

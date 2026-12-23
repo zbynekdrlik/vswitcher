@@ -93,8 +93,11 @@ impl Tray {
         let mut last = None;
         glib::timeout_add_local(TICK, move || {
             for seen in news.try_iter() {
+                if last.as_ref() == Some(&seen) {
+                    continue;
+                }
                 // What could not be shown is tried again with the next answer.
-                if last.as_ref() != Some(&seen) && self.show(&seen) {
+                if self.show(&seen) {
                     last = Some(seen);
                 }
             }
