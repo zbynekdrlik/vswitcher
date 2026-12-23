@@ -23,6 +23,8 @@ pub struct Sky {
     pub receivers: u32,
     /// No picture comes.
     pub is_dark: bool,
+    /// The next picture takes so long and then fails, as on a card that hangs.
+    pub hangs: Option<Duration>,
     /// Every picture fails with this.
     pub fails: Option<&'static str>,
     /// Nothing gets into the network for this reason.
@@ -117,6 +119,12 @@ struct PretendFeed {
 
 impl Feed for PretendFeed {
     fn next(&mut self, within: Duration) -> anyhow::Result<Option<Packed<'_>>> {
+        let mut hangs = None;
+        self.air.set(|sky| hangs = sky.hangs.take());
+        if let Some(long) = hangs {
+            sleep(long);
+            bail!("the card hangs");
+        }
         let Sky { is_dark, fails, .. } = self.air.sky();
         if let Some(why) = fails {
             bail!("{why}");

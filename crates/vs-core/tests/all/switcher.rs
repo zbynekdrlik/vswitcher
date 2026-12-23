@@ -700,6 +700,9 @@ fn a_wrong_layout_says_what_is_wrong() {
     };
     check(|l| l.width = 0, "side of the picture");
     check(|l| l.height = 7681, "side of the picture");
+    // NDI and every encoder take two pixels together.
+    check(|l| l.width += 1, "a side of the picture is odd");
+    check(|l| l.height += 1, "a side of the picture is odd");
     check(|l| l.areas[1].x = 1281, "area 1 is empty or reaches out");
     check(|l| l.areas[2].y = 721, "area 2 is empty or reaches out");
     check(|l| l.areas[0].width = 0, "area 0 is empty or reaches out");
