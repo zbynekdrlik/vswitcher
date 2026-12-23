@@ -17,14 +17,15 @@ use crate::tape::{self, Frame, SAMPLES, Tape};
 use crate::track::now_ns;
 use crate::{Ears, held};
 
-/// Of the latency of the device: what the network may take, and the room for this computer. The same as OBS had
-/// on the strih, where both were measured.
+/// Of the latency of the device: what the network may take, and the room for this computer. Together they are the
+/// 15 ms after which OBS heard the sound on the strih, and the usual delay of the sound comes from there.
 const NETWORK: Duration = Duration::from_millis(1);
-const BUFFER: Duration = Duration::from_nanos(12_041_666);
-/// How often the sound is taken from the device. When it is later on a busy computer, nothing is lost.
+const BUFFER: Duration = Duration::from_millis(14);
+/// How often the sound is taken from the device. On a busy computer it is later. Then nothing is lost as long as
+/// the sound comes before the recordings want it, about 40 ms (`track.rs`), and as long as the device takes all
+/// that waits for it at once: 512 packets, which are 85 ms with 16 samples in each (dstack#660).
 const TURN: Duration = Duration::from_millis(5);
-/// How many samples of the network fit between the device and the tape: as many as it gives at once, a third of
-/// a second.
+/// How many samples of the network fit between the device and the tape: as many as it can give at once.
 const ROOM: usize = 32_768;
 /// How many of them are converted at once.
 const PIECE: usize = 64;
@@ -59,17 +60,8 @@ type Taker = Mutex<Option<(RxPull, Stylus)>>;
 
 impl Dante {
     pub fn start(setup: Setup, tape: Arc<Tape>) -> anyhow::Result<Self> {
-        let (ports, process) = slots::slot(setup.slot);
-        let config = Config::new(setup.name, setup.state)
-            .rx(setup.labels)
-            .sample_rate(SAMPLES)
-            .network_rate(setup.network_rate)
-            .network_latency_ns(NETWORK.as_nanos() as u64)
-            .receive_buffer_ns(BUFFER.as_nanos() as u64)
-            .ports(ports)
-            .process_id(process)
-            .product("newlevel", "vswitcher");
-        let place = Place::Iface(setup.interface);
+        let place = Place::Iface(setup.interface.clone());
+        let config = config(setup);
         Self::keep(config, place, Clock::Linked, Arc::default(), tape)
     }
 
@@ -106,6 +98,19 @@ impl Dante {
             watch: Watch::default(),
         })
     }
+}
+
+fn config(setup: Setup) -> Config {
+    let (ports, process) = slots::slot(setup.slot);
+    Config::new(setup.name, setup.state)
+        .rx(setup.labels)
+        .sample_rate(SAMPLES)
+        .network_rate(setup.network_rate)
+        .network_latency_ns(NETWORK.as_nanos() as u64)
+        .receive_buffer_ns(BUFFER.as_nanos() as u64)
+        .ports(ports)
+        .process_id(process)
+        .product("newlevel", "vswitcher")
 }
 
 impl Ears for Dante {
@@ -243,6 +248,7 @@ impl Needle {
 
 #[cfg(test)]
 mod tests {
+    use std::fs::File;
     use std::net::Ipv4Addr;
 
     use super::*;
@@ -321,11 +327,25 @@ mod tests {
         }
     }
 
+    /// Two slots after those of the real devices, and what keeps them for this run: the same test can run beside it.
+    fn free_pair() -> (u16, File) {
+        let take = |pair: u16| {
+            let name = format!("vswitcher-dante-{pair}.lock");
+            let lock = File::create(std::env::temp_dir().join(name)).ok()?;
+            let is_free = |slot| slots::binds(Ipv4Addr::LOCALHOST, &slots::slot(slot).0);
+            let is_ours = lock.try_lock().is_ok() && is_free(pair) && is_free(pair + 1);
+            is_ours.then_some((pair, lock))
+        };
+        let mut pairs = (16..32).step_by(2);
+        pairs.find_map(take).expect("no two slots are free")
+    }
+
     /// Two real devices of this computer hear each other. Whoever takes the sound is held up as on a computer
     /// with too much work.
     #[test]
     fn a_thread_that_comes_late_loses_no_sound() {
         let dir = tempfile::tempdir().unwrap();
+        let (pair, _lock) = free_pair();
         let config = |name: &str, slot| {
             let (ports, process) = slots::slot(slot);
             Config::new(name, dir.path().join(name))
@@ -333,7 +353,12 @@ mod tests {
                 .ports(ports)
                 .process_id(process)
         };
-        let sends = config("vswitcher-sends", 21).tx(["L", "R"]);
+        let sends = format!("vswitcher-sends-{pair}");
+        let hears = config(&format!("vswitcher-hears-{pair}"), pair + 1).rx(["L", "R"]);
+        let hears = hears.sample_rate(SAMPLES);
+        let hears = hears.subscribe(1, "L", &sends);
+        let hears = hears.subscribe(2, "R", &sends);
+        let sends = config(&sends, pair).tx(["L", "R"]);
         let sends = sends.sample_rate(96_000).work_margin_ns(12_000_000);
         let map = Map {
             rx: Vec::new(),
@@ -342,10 +367,6 @@ mod tests {
         let place = Place::Ip(Ipv4Addr::LOCALHOST);
         let sender = Link::start_on(&sends, &place, map, Levels, Clock::System).unwrap();
 
-        let hears = config("vswitcher-hears", 22).rx(["L", "R"]);
-        let hears = hears.sample_rate(SAMPLES);
-        let hears = hears.subscribe(1, "L", "vswitcher-sends");
-        let hears = hears.subscribe(2, "R", "vswitcher-sends");
         let tape = Arc::new(Tape::default());
         let taker = Arc::new(Taker::default());
         let dante = Dante::keep(
@@ -367,9 +388,9 @@ mod tests {
             let start = tape::place(now_ns());
             for _ in 0..4 {
                 let late = held(&taker);
-                thread::sleep(Duration::from_millis(150));
-                drop(late);
                 thread::sleep(Duration::from_millis(100));
+                drop(late);
+                thread::sleep(Duration::from_millis(150));
             }
             thread::sleep(Duration::from_millis(200));
             let heard = tape.read(start, SAMPLES as usize);
@@ -409,21 +430,32 @@ mod tests {
         assert_eq!(watch.look(vec![3, 3], after(8500)), Signal::Ok);
     }
 
-    #[test]
-    fn a_device_waits_for_its_network() {
-        let dir = tempfile::tempdir().unwrap();
-        let setup = |name: &str| Setup {
+    fn setup(name: &str, dir: &tempfile::TempDir) -> Setup {
+        Setup {
             name: name.into(),
             labels: ["L".into(), "R".into()],
             interface: "no-such-net".into(),
             network_rate: 96_000,
             slot: 3,
             state: dir.path().join("state.toml"),
-        };
-        let mut dante = Dante::start(setup("vswitcher-test"), Arc::default()).unwrap();
+        }
+    }
+
+    /// The usual delay between the sound and the picture counts with it.
+    #[test]
+    fn the_sound_is_heard_15_ms_after_it_was_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        let latency = config(setup("vswitcher-test", &dir)).split().unwrap();
+        assert_eq!(latency.latency_ns, 15_000_000);
+    }
+
+    #[test]
+    fn a_device_waits_for_its_network() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut dante = Dante::start(setup("vswitcher-test", &dir), Arc::default()).unwrap();
         assert_eq!(dante.signal(), Signal::Lost);
         assert!(dante.kept.stop().is_none(), "nothing ran");
-        let bad = Dante::start(setup("no name for Dante"), Arc::default());
+        let bad = Dante::start(setup("no name for Dante", &dir), Arc::default());
         assert!(bad.err().unwrap().to_string().contains("name"));
     }
 }

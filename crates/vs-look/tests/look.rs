@@ -619,6 +619,13 @@ fn the_cameramen_have_big_letters_and_pages_without_a_name() {
     let shown = crew(&state, Fill::Missing);
     assert_eq!(shown[2..], [name("Camera info"), name("Ableset")]);
 
+    // One that stands still has its last picture, and says that it does.
+    let ableset = |s: &&mut vs_api::Source| s.id.as_str() == "ableset";
+    let ableset = state.sources.iter_mut().find(ableset).unwrap();
+    ableset.signal = Signal::Lost;
+    let lost = Some(Caption::Lost("Ableset · bez signálu".into()));
+    assert_eq!(crew(&state, Fill::Picture)[2..], [None, lost]);
+
     state.crew.cam4 = true;
     let shown = crew(&state, Fill::Picture);
     assert_eq!(shown[2..], [None, name("Cam 4")]);

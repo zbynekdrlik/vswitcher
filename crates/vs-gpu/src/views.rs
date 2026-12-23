@@ -693,6 +693,24 @@ mod tests {
     }
 
     #[test]
+    fn a_view_takes_memory_for_reading_when_it_is_first_read() {
+        let (inputs, _renderer, mut views) = opened(1);
+        let mut scenes = scene(grey(&inputs).unwrap());
+        let empty = views.kit.count();
+        let mut more = |slot, is_read| {
+            scenes[0].as_mut().unwrap().is_read = is_read;
+            views.draw(slot, &scenes, vec![]).unwrap();
+            views.finish(slot, PATIENCE).unwrap();
+            views.kit.count() - empty
+        };
+        assert_eq!(more(0, false), 0);
+        // A buffer and its memory.
+        assert_eq!(more(1, true), 2);
+        assert_eq!(more(2, true), 2);
+        assert_eq!(more(3, false), 2);
+    }
+
+    #[test]
     fn a_card_that_hangs_keeps_the_pictures_of_the_views() {
         let (inputs, renderer, mut views) = opened(1);
         let gate = Gate::close(&renderer.home, Work::Views);

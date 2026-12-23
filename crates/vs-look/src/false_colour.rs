@@ -112,3 +112,20 @@ fn spectrum(light: u32) -> [u8; 3] {
     };
     [part(5.0), part(3.0), part(1.0)]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_legend_of_the_spectrum_has_the_middle_of_each_tenth() {
+        let scale = scale(FalseColor::Spectrum).unwrap();
+        let legend = legend(FalseColor::Spectrum);
+        assert_eq!(legend.len(), 10);
+        for (tenth, colour) in legend.iter().enumerate() {
+            let middle = scale[16 + (tenth * 219 + 110) / 10];
+            let far = colour.iter().zip(middle).map(|(a, b)| a.abs_diff(b)).max();
+            assert!(far < Some(6), "{tenth}: {colour:?} {middle:?}");
+        }
+    }
+}

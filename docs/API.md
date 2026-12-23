@@ -10,7 +10,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - **WebSocket** is for a module: the whole state at connect, every change at once, commands on the same connection.
 - **HTTP** has the same commands and the same state, for scripts and for Companion's generic HTTP buttons.
 - **Ids, not names.** `cam1` ... `cam7`, `moderatori`, `bible`, `camera-info`, `ableset`, `presenter`, `moderatori-page`, `sp-program`. An id never changes; the name shown to people (`name`) can. A module builds its lists from `sources`.
-- **Commands say the wanted result** (`"on": true`), so sending one twice does no harm. `"toggle"` exists for simple buttons. `take` is the exception: it swaps preview and program each time.
+- **Commands say the wanted result** (`"on": true`), so sending one twice does no harm. `"toggle"` exists for simple buttons. The exceptions are `take`, which swaps preview and program each time, and `"next"` for false colour.
 - **v1 only grows.** New fields, commands, messages and new values of the words in the state (a new `kind` of source, a new `code` of an alert) may come; a client passes over what it does not know. A change that would break a client becomes v2.
 - No password inside the strih's network, as with OBS today. Each client says its name (`hello` over WebSocket, the header `x-client` over HTTP), and the log keeps who sent which command. A web page may use the API only from the strih itself; a page from elsewhere asks its own server to do it.
 
@@ -82,7 +82,6 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - `sound` is the sound of the program, in the recordings and over NDI. Its `signal` is `off` when this vswitcher takes none; `lost` raises the alert `sound_lost`.
 - `outputs` are the screens connected to the strih outside of its desktop, by the names of their connectors. Each shows `program` or `multiview`.
 - `ndi` are the pictures that go out over NDI, by their ids. `name` is the name in the network after the one of the computer, and `show` is `program`, `preview`, `grading`, `cg`, one of the `views` or a source. The program has its sound with it. `receivers` says how many take it. One that is `on` and does not go out is `lost`, and the alert `ndi_lost` comes; a camera that is off goes out black, and that is `ok`.
-
 - `health.missed` counts the pictures of the program since the start of vswitcher that were not made in their time; the one before stayed for them. It stands still when all is well.
 
 ## Commands
@@ -145,7 +144,7 @@ The answer is one of:
 
 ## WebSocket
 
-The commands have the same names as the addresses, with the body in `args`. `cg` takes the layer there too, `output` the connector, and `reload` the source. The recording of a camera is `camera-recording` with the camera in `source`.
+The commands have the same names as the addresses, with the body in `args`. `cg` takes the layer there too, `output` the connector, `reload` the source, and `false-color` the view. The recording of a camera is `camera-recording` with the camera in `source`.
 
 ```json messages
 client: { "type": "hello", "client": "companion-snv" }
@@ -156,6 +155,7 @@ client: { "type": "command", "id": "18", "name": "cg", "args": { "layer": "prese
 client: { "type": "command", "id": "19", "name": "reload", "args": { "source": "bible" } }
 client: { "type": "command", "id": "21", "name": "camera-recording", "args": { "source": "cam2", "active": true } }
 client: { "type": "command", "id": "20", "name": "output", "args": { "output": "HDMI-1", "show": "program" } }
+client: { "type": "command", "id": "22", "name": "false-color", "args": { "view": "shading", "area": 1, "field": 0, "falseColor": "next" } }
 client: { "type": "state" }
 server: { "type": "alive", "rev": 1844 }
 ```

@@ -289,6 +289,23 @@ fn a_camera_that_is_off_is_black_and_no_trouble() {
 }
 
 #[test]
+fn a_missing_picture_is_told_although_the_settings_change_all_the_time() {
+    let studio = Studio::open();
+    studio.air.set(|sky| sky.receivers = 1);
+    studio.turn("program", true);
+    studio.shows("2ME PGM", Some("program"), 5);
+    studio.air.set(|sky| sky.is_dark = true);
+    let is_lost = |delay| {
+        let mut settings = studio.vswitcher.settings();
+        settings.sound_delay_ms = Some(delay);
+        studio.vswitcher.set(settings);
+        sleep(Duration::from_millis(300));
+        studio.vswitcher.state().ndi["program"].signal == Signal::Lost
+    };
+    assert!((0..20).any(is_lost), "nobody was told in 6 s");
+}
+
+#[test]
 fn a_picture_that_fails_is_tried_again_and_those_who_take_it_stay() {
     let studio = Studio::open();
     studio.air.set(|sky| sky.receivers = 1);
