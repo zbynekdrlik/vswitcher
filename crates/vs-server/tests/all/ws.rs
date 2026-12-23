@@ -9,7 +9,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::StatusCode;
 use tokio_tungstenite::tungstenite::{Error, Message};
 use vs_api::{Outcome, ViewId};
-use vs_server::Link;
+use vs_server::{Link, Request};
 
 #[tokio::test]
 async fn the_state_comes_first_then_the_change_then_the_result() {
@@ -169,6 +169,55 @@ async fn a_client_that_is_not_heard_is_given_up() {
         assert_ne!(message["type"], "result", "{message}");
     }
     assert_eq!(s.get("/state").await.1["program"], "cam1");
+}
+
+/// The server and its clients stand still together here, as when the computer has no time for them.
+#[tokio::test]
+async fn what_was_said_before_the_server_stood_still_is_not_done() {
+    let s = server().await;
+    let mut clients = Vec::new();
+    for _ in 0..16 {
+        let mut client = s.connect().await;
+        client.next().await;
+        clients.push(client);
+    }
+    for client in &mut clients {
+        client.command("1", "take", json!({"kind": "cut"})).await;
+    }
+    std::thread::sleep(Duration::from_millis(3200));
+    for mut client in clients {
+        while let Some(message) = client.try_next().await {
+            assert_ne!(message["type"], "result", "{message}");
+        }
+    }
+    assert_eq!(s.get("/state").await.1["program"], "cam1");
+}
+
+#[tokio::test]
+async fn commands_do_not_wait_behind_each_other_for_a_vswitcher_that_stands_still() {
+    let real = server().await;
+    let (link, mut requests) = Link::new();
+    let mut c = Client::connect(listen(link).await).await;
+    let Some(Request::Watch { reply }) = requests.recv().await else {
+        panic!("the state is asked for first")
+    };
+    reply.send(real.link.watch().await.unwrap()).unwrap();
+    c.next().await;
+    for id in ["1", "2", "3"] {
+        c.command(id, "take", json!({"kind": "cut"})).await;
+    }
+    let refused = c.next().await;
+    assert_eq!(refused["id"], "1");
+    assert_eq!(refused["error"]["code"], "unavailable");
+    // The others would come to it later than anybody expects.
+    while let Some(message) = c.try_next().await {
+        assert_eq!(message["type"], "alive", "{message}");
+    }
+    assert!(matches!(
+        requests.recv().await,
+        Some(Request::Command { .. })
+    ));
+    assert!(requests.try_recv().is_err());
 }
 
 /// Connects as a browser does: with the page in `origin` and the name it used in `host`.

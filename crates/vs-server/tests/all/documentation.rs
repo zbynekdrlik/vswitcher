@@ -126,6 +126,9 @@ async fn the_page_to_read_opens_from_the_root() {
     let page = reqwest::get(format!("http://{}/", s.address)).await;
     let page = page.unwrap();
     assert_eq!(page.url().path(), "/api/v1/docs");
+    // It has buttons that send commands, so nobody may lay it under something else.
+    let frames = page.headers()["content-security-policy"].clone();
+    assert_eq!(frames, "frame-ancestors 'self'");
     let text = page.text().await.unwrap();
     assert!(text.contains("vswitcher API"));
     // Without this the page takes its fonts from the internet, and the strih may have none.

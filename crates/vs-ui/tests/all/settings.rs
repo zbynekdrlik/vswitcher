@@ -66,9 +66,9 @@ fn what_cannot_be_set_is_said_and_nothing_is_sent() {
     const MBPS: &str = "Nahrávka má 1 až 120 Mb/s";
     const DELAY: &str = "Oneskorenie zvuku je -500 až 1000 ms";
     const ZOOM: &str = "Veľkosť stránky je 25 až 500 %";
-    const NAME: &str = "Názov zdroja má 1 až 64 písmen";
+    const NAME: &str = "Názov zdroja má 1 až 64 znakov";
     const PAGE: &str = "Adresa stránky začína http:// alebo https://";
-    const NDI: &str = "Výstup cez NDI má meno z 1 až 64 písmen";
+    const NDI: &str = "Výstup cez NDI má meno z 1 až 64 znakov";
     const TWICE: &str = "Dva výstupy cez NDI majú rovnaké meno";
     let cases: [(Write, &str); 18] = [
         (|form| form.fade = "pol".into(), FADE),
@@ -109,6 +109,12 @@ fn what_cannot_be_set_is_said_and_nothing_is_sent() {
     for write in highest {
         assert!(send(write).0.is_ok());
     }
+    // The keyboard of a phone begins with a capital letter.
+    let (_, there) = send(|form| form.addresses[0].address = "Https://bible.example/".into());
+    assert_eq!(
+        there.settings().addresses[0].address,
+        "Https://bible.example/"
+    );
     // An NDI source has a name in the place of an address.
     let (sent, _) = send(|form| {
         let ndi = form.addresses.iter_mut().find(|it| it.zoom.is_none());
@@ -200,6 +206,69 @@ fn the_outputs_of_somebody_else_stay() {
         "output-3 Výstup 1 program false",
     ];
     assert_eq!(all, expected);
+}
+
+#[test]
+fn each_new_output_has_an_id_of_its_own() {
+    let mut switcher = switcher();
+    let before = Form::of(&switcher.settings());
+    // Meanwhile somebody else adds one.
+    let mut others = switcher.settings();
+    others
+        .ndi
+        .get_or_insert_default()
+        .push(new_output(&Form::default(), &before));
+    switcher.set_settings(others).unwrap();
+    let mut now = before.clone();
+    for name in ["Foyer", "Balkón"] {
+        let new = new_output(&now, &before);
+        now.ndi.push(NdiSetting {
+            name: name.into(),
+            ..new
+        });
+    }
+    let new = now.changes(&before, &switcher.state()).unwrap();
+    switcher.set_settings(new).unwrap();
+    let all = switcher.settings().ndi.unwrap().into_iter();
+    let all: Vec<_> = all.map(|it| (it.id, it.name)).collect();
+    let expected = [
+        ("output-1", "Výstup 1"),
+        ("output-2", "Foyer"),
+        ("output-3", "Balkón"),
+    ];
+    let expected = expected.map(|(id, name)| (id.to_string(), name.to_string()));
+    assert!(expected.iter().all(|it| all.contains(it)), "{all:?}");
+}
+
+#[test]
+fn only_what_was_written_about_a_thing_is_sent_and_the_rest_is_as_somebody_else_has_set_it() {
+    let mut switcher = switcher();
+    let before = Form::of(&switcher.settings());
+    let mut others = switcher.settings();
+    others.addresses[0].address = "http://new.example/".into();
+    others.addresses[1].zoom = Some(200);
+    let ndi = others.ndi.as_mut().unwrap();
+    ndi[0].show = "cam3".into();
+    ndi[1].name = "Pódium".into();
+    switcher.set_settings(others).unwrap();
+
+    let mut now = before.clone();
+    now.addresses[0].zoom = Some("150".into());
+    now.addresses[1].address = "http://page.example/".into();
+    now.ndi[0].name = "Kameramani".into();
+    now.ndi[1].show = "cam2".into();
+    let new = now.changes(&before, &switcher.state()).unwrap();
+    switcher.set_settings(new).unwrap();
+    let Settings { addresses, ndi, .. } = switcher.settings();
+    let pages: Vec<_> = addresses.iter().map(|it| (&*it.address, it.zoom)).collect();
+    let expected = [
+        ("http://new.example/", Some(150)),
+        ("http://page.example/", Some(200)),
+    ];
+    assert_eq!(pages[..2], expected);
+    let ndi = ndi.unwrap();
+    let outputs: Vec<_> = ndi.iter().map(|it| (&*it.name, it.show.as_str())).collect();
+    assert_eq!(outputs[..2], [("Kameramani", "cam3"), ("Pódium", "cam2")]);
 }
 
 #[test]

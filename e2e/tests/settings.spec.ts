@@ -1,4 +1,4 @@
-import { expect, test } from '../vswitcher.ts';
+import { expect, pause, slow, test } from '../vswitcher.ts';
 
 test('settings are written, stored and there after the page is opened again', async ({ page, vswitcher, press }) => {
   await press(page.getByRole('link', { name: 'Nastavenia' }));
@@ -125,4 +125,82 @@ test('nothing is written into settings that are being saved', async ({ page, pre
   await expect(page.getByRole('status')).toHaveText('Uložené');
   await press(page.getByText('Názvy zdrojov'));
   await expect(page.getByLabel('cam2', { exact: true })).toBeEnabled();
+});
+
+test('quick changes of a layout on a slow line are all kept', async ({ page, vswitcher, press }) => {
+  await page.goto(`${vswitcher.address}/#rozlozenie`);
+  await slow(page, () => pause(400));
+  await press(page.getByRole('button', { name: 'Obraz pre shading' }));
+  await press(page.locator('.area').nth(2).getByRole('button').nth(1));
+  await page.getByLabel('V poli je').selectOption('Cam 6');
+  await press(page.getByRole('button', { name: 'ARRI' }));
+  await press(page.getByRole('button', { name: 'Stĺpce v tejto časti: viac' }));
+  await expect.poll(async () => (await vswitcher.state()).views.shading.areas[2]).toMatchObject({
+    cols: 3,
+    fields: [{ source: 'cam1' }, { source: 'cam6', falseColor: 'arri' }, {}, { source: 'cam3' }, { source: 'program' }, {}],
+  });
+});
+
+test('after a refused division the same field is picked', async ({ page, vswitcher, press }) => {
+  await page.routeWebSocket(/\/api\/v1\/ws$/, (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((message) => server.send(message.toString().replace('"shading"', '"nothing"')));
+  });
+  await page.route('**/api/v1/views/*', (route) => route.abort());
+  await page.goto(`${vswitcher.address}/#rozlozenie`);
+  await page.reload();
+  await press(page.getByRole('button', { name: 'Obraz pre shading' }));
+  const area = page.locator('.area').nth(2);
+  await press(area.getByRole('button').nth(2));
+  const what = page.getByLabel('V poli je');
+  await expect(what).toHaveValue('cam3');
+  await press(page.getByRole('button', { name: 'Stĺpce v tejto časti: viac' }));
+  await expect(page.getByRole('status')).toHaveText(/nepodaril|neodpovedá/);
+  await expect(area.getByRole('button')).toHaveCount(4);
+  await expect(what).toHaveValue('cam3');
+  await expect(area.getByRole('button').nth(2)).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('a change of one field leaves the others to everybody else', async ({ page, vswitcher, press }) => {
+  let hold = async () => {};
+  await page.goto(`${vswitcher.address}/#rozlozenie`);
+  await slow(page, () => hold());
+  await press(page.getByRole('button', { name: 'Obraz pre shading' }));
+  await press(page.locator('.area').nth(2).getByRole('button').nth(1));
+  // The Stream Deck changes the false colour of another field while this change is on its way.
+  hold = () => vswitcher.command('views/shading/false-color', { area: 1, field: 0, falseColor: 'spectrum' });
+  await page.getByLabel('V poli je').selectOption('Cam 6');
+  const field = async (area: number, field: number) => (await vswitcher.state()).views.shading.areas[area].fields[field];
+  await expect.poll(async () => (await field(2, 1)).source).toBe('cam6');
+  expect((await field(1, 0)).falseColor).toBe('spectrum');
+});
+
+test('what is written after the changes were thrown away is kept', async ({ page, press }) => {
+  await press(page.getByRole('link', { name: 'Nastavenia' }));
+  await press(page.getByText('Názvy zdrojov'));
+  await page.getByLabel('cam1', { exact: true }).fill('Prvá');
+  await page.route('**/api/v1/settings', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    await route.continue();
+  });
+  await press(page.getByRole('button', { name: 'Zahodiť zmeny' }));
+  await press(page.getByText('Názvy zdrojov'));
+  await expect(page.getByLabel('cam1', { exact: true })).toHaveValue('Cam 1');
+  await page.getByLabel('cam2', { exact: true }).fill('Druhá');
+  await page.waitForTimeout(1000);
+  await expect(page.getByLabel('cam2', { exact: true })).toHaveValue('Druhá');
+});
+
+test('the keyboard of a phone changes nothing in an address', async ({ page, vswitcher, press }) => {
+  await press(page.getByRole('link', { name: 'Nastavenia' }));
+  await press(page.getByText('Stránky a NDI zdroje'));
+  const bible = page.getByLabel('Bible', { exact: true });
+  await expect(bible).toHaveAttribute('autocapitalize', 'none');
+  await expect(bible).toHaveAttribute('autocorrect', 'off');
+  // And who begins it with a capital letter is right too.
+  await bible.fill('Http://bible.example/');
+  await press(page.getByRole('button', { name: 'Uložiť' }));
+  await expect(page.getByRole('status')).toHaveText('Uložené');
+  const { addresses } = await vswitcher.settings();
+  expect(addresses).toContainEqual(expect.objectContaining({ id: 'bible', address: 'Http://bible.example/' }));
 });

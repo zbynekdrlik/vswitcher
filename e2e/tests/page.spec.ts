@@ -1,5 +1,3 @@
-import { createServer } from 'node:http';
-import { connect, type AddressInfo } from 'node:net';
 import { expect, test } from '../vswitcher.ts';
 
 test('without a connection the page says so, and it comes back by itself', async ({ page, context, press }) => {
@@ -58,6 +56,37 @@ test('what is pressed while the network stands still is not done later', async (
   await expect(page.getByRole('alert')).toBeEmpty();
   await expect(page.getByLabel('Program', { exact: true })).toContainText('Cam 1');
   expect((await vswitcher.state()).program).toBe('cam1');
+});
+
+test('no layout and no name is changed after the page has given it up', async ({ page, vswitcher, network, press }) => {
+  await page.goto(`${network.address}/#rozlozenie`);
+  await press(page.locator('.area').nth(2).getByRole('button').first());
+  const what = page.getByLabel('V poli je');
+  await expect(what).toHaveValue('cam1');
+  network.hold();
+  await what.selectOption('Cam 7');
+  await expect(page.getByRole('alert')).toContainText('Bez spojenia');
+  await expect(page.getByRole('status')).toHaveText('vswitcher neodpovedá');
+  await expect(what).toHaveValue('cam1');
+  await page.waitForTimeout(1500);
+  network.release();
+  await expect(page.getByRole('alert')).toBeEmpty();
+
+  await press(page.getByRole('link', { name: '← Nastavenia' }));
+  await press(page.getByText('Názvy zdrojov'));
+  await page.getByLabel('cam2', { exact: true }).fill('Neskoro');
+  network.hold();
+  await press(page.getByRole('button', { name: 'Uložiť' }));
+  await expect(page.getByRole('alert')).toContainText('Bez spojenia');
+  await page.waitForTimeout(1500);
+  network.release();
+  await expect(page.getByRole('alert')).toBeEmpty();
+  // What was written is not lost, and it can be sent again.
+  await expect(page.getByRole('button', { name: 'Uložiť' })).toBeEnabled();
+  await page.waitForTimeout(500);
+  const state = await vswitcher.state();
+  expect(state.views.multiview.areas[2].fields[0].source).toBe('cam1');
+  expect(state.sources[1].name).toBe('Cam 2');
 });
 
 test('settings are not changed while there is no connection', async ({ page, vswitcher, network, press }) => {
@@ -142,53 +171,41 @@ test('what vswitcher says about a command is read', async ({ page, vswitcher, pr
   await expect(status).toHaveText('Zdroj v programe nemá obraz');
 });
 
-test('who has to sign in again gets the page for it', async ({ page, vswitcher }) => {
-  let isSignedIn = true;
-  // As Cloudflare Access does it, and whoever comes to its page is signed in.
-  const access = createServer(async (request, response) => {
-    const go = (location: string) => response.writeHead(302, { location }).end();
-    if (request.url === '/sign-in') {
-      isSignedIn = true;
-      go('/');
-    } else if (!isSignedIn) {
-      go('/sign-in');
-    } else {
-      const answer = await fetch(vswitcher.address + request.url);
-      response.writeHead(answer.status, { 'content-type': answer.headers.get('content-type') ?? '' });
-      response.end(Buffer.from(await answer.arrayBuffer()));
-    }
-  });
-  access.on('upgrade', ({ url, rawHeaders }, socket) => {
-    const { hostname, port } = new URL(vswitcher.address);
-    const there = connect(Number(port), hostname);
-    const headers = rawHeaders.map((word, n) => word + (n % 2 ? '\r\n' : ': ')).join('');
-    there.write(`GET ${url} HTTP/1.1\r\n${headers}\r\n`);
-    there.pipe(socket).pipe(there);
-  });
-  await new Promise<void>((resolve) => access.listen(0, '127.0.0.1', resolve));
-  let leave = () => {};
-  await page.routeWebSocket(/\/api\/v1\/ws$/, (socket) => {
-    if (!isSignedIn) {
-      void socket.close();
-      return;
-    }
-    const there = socket.connectToServer();
-    leave = () => {
-      void there.close();
-      void socket.close();
-    };
-  });
-  await page.goto(`http://127.0.0.1:${(access.address() as AddressInfo).port}`);
+test('who has to sign in again gets the page for it', async ({ browser, access }) => {
+  // A page of its own, because the browser writes into the console that its connection was refused.
+  const page = await (await browser.newContext()).newPage();
+  await page.goto(access.address);
   const program = page.getByLabel('Program', { exact: true });
   await expect(program).toContainText('Cam 1');
-  isSignedIn = false;
-  leave();
+  access.isSignedIn = false;
+  access.cut();
   await expect(page.getByRole('alert')).toContainText('Bez spojenia');
-  await expect.poll(() => isSignedIn).toBe(true);
+  await expect.poll(() => access.isSignedIn).toBe(true);
   await expect(program).toContainText('Cam 1');
   await expect(page.getByRole('alert')).toBeEmpty();
+});
+
+test('a sign-in that runs out is noticed also while the connection lives', async ({ browser, access }) => {
+  const page = await (await browser.newContext()).newPage();
+  await page.goto(access.address);
+  await expect(page.getByLabel('Program', { exact: true })).toContainText('Cam 1');
+  access.isSignedIn = false;
+  await page.getByRole('link', { name: 'Nastavenia' }).click();
+  await expect.poll(() => access.isSignedIn).toBe(true);
+  // It is opened where it was.
+  await expect(page.getByText('Názvy zdrojov')).toBeVisible();
+});
+
+test('a vswitcher that is only away makes no page load again', async ({ browser, access }) => {
+  const page = await (await browser.newContext()).newPage();
+  await page.goto(access.address);
+  await expect(page.getByLabel('Program', { exact: true })).toContainText('Cam 1');
+  let loads = 0;
+  page.on('load', () => loads++);
   access.close();
-  access.closeAllConnections();
+  await expect(page.getByRole('alert')).toContainText('Bez spojenia');
+  await page.waitForTimeout(3000);
+  expect(loads).toBe(0);
 });
 
 test('a page of an older version loads itself again, and only once', async ({ page }) => {
