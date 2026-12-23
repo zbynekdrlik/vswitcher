@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ash::vk;
-use card_share::vulkan::{CardWriter, DmaBuf, DmaBufImage, Drawing};
+use card_share::vulkan::{CardDevice, CardWriter, DmaBuf, DmaBufImage, Drawing};
 use card_share::{MIN_SLOTS, PixelFormat, ShareName, ShareSpec};
 
 use crate::card::{Card, Mapped, Purpose, Work, counted};
@@ -88,9 +88,32 @@ impl Easel {
         })
     }
 
+    /// The card on which pictures of other programs are opened.
+    pub fn sharing(&self) -> Result<&CardDevice, Error> {
+        self.card.sharing.as_ref().ok_or(Error::CannotShare)
+    }
+
+    /// Whether nothing works on it any more, so that it has to be opened again.
+    pub fn is_lost(&self) -> bool {
+        self.card.is_done(Work::Program, 0).is_err()
+    }
+
+    /// Whether it does not get on with the packing of pictures.
+    pub fn hangs(&self) -> bool {
+        !self.card.finished(Work::Takes, self.patience)
+    }
+
+    pub(crate) fn card(&self) -> &Arc<Card> {
+        &self.card
+    }
+
+    pub(crate) fn patience(&self) -> Duration {
+        self.patience
+    }
+
     /// Offers pictures of this size under a name, until it is dropped.
     pub fn canvas(&self, name: &ShareName, size: Size) -> Result<Canvas, Error> {
-        let sharing = self.card.sharing.as_ref().ok_or(Error::CannotShare)?;
+        let sharing = self.sharing()?;
         let spec = ShareSpec {
             width: size.width,
             height: size.height,

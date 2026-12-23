@@ -11,7 +11,7 @@ use clap::Parser;
 use nix::unistd::{Gid, Group};
 use tracing_subscriber::EnvFilter;
 use vs_api::{Show, SourceId};
-use vs_engine::{Config, Engine, Sharing};
+use vs_engine::{Config, Engine, Origin, Sharing};
 use vs_gpu::{Choice, Size};
 use vs_server::Identity;
 
@@ -28,7 +28,8 @@ struct Args {
     /// The file for settings and layouts. Without it they are gone after a stop.
     #[arg(long)]
     store: Option<PathBuf>,
-    /// A camera and the address where its JPEG XS comes, as `cam1=0.0.0.0:7001`. Once for each.
+    /// A camera and the address where its JPEG XS comes, as `cam1=0.0.0.0:7001`, or the name of its NDI source
+    /// or a part of it, as `cam1=ndi:CAM1`. Once for each.
     #[arg(long = "camera", required = true)]
     cameras: Vec<CameraAt>,
     /// A connector for a screen and what it shows at the first start, as `HDMI-1=program` or
@@ -70,18 +71,28 @@ struct Args {
 #[derive(Clone, Debug)]
 struct CameraAt {
     id: SourceId,
-    listen: SocketAddr,
+    from: Way,
+}
+
+#[derive(Clone, Debug)]
+enum Way {
+    Port(SocketAddr),
+    Ndi(String),
 }
 
 impl FromStr for CameraAt {
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, String> {
-        let (id, listen) = text.split_once('=').ok_or("there is no `=`")?;
-        let listen = listen.parse().map_err(|e| format!("{listen}: {e}"))?;
+        let (id, from) = text.split_once('=').ok_or("there is no `=`")?;
+        let from = match from.strip_prefix("ndi:") {
+            Some("") => return Err("the NDI source has no name".into()),
+            Some(source) => Way::Ndi(source.into()),
+            None => Way::Port(from.parse().map_err(|e| format!("{from}: {e}"))?),
+        };
         Ok(Self {
             id: id.into(),
-            listen,
+            from,
         })
     }
 }
@@ -127,16 +138,19 @@ impl Args {
             .collect();
         let size = Size::FULL_HD;
         let hold_ms = self.hold_ms;
-        let receiver = |camera: CameraAt| {
-            let config = ReceiverConfig {
-                hold_ms,
-                ..ReceiverConfig::new(camera.listen)
+        let origin = |camera: CameraAt| {
+            let origin = match camera.from {
+                Way::Port(listen) => Origin::JpegXs(ReceiverConfig {
+                    hold_ms,
+                    ..ReceiverConfig::new(listen)
+                }),
+                Way::Ndi(source) => Origin::Ndi(source),
             };
-            (camera.id, config)
+            (camera.id, origin)
         };
         Config {
             setup,
-            cameras: self.cameras.into_iter().map(receiver).collect(),
+            cameras: self.cameras.into_iter().map(origin).collect(),
             size,
             card: match self.card {
                 None => Choice::Best,
@@ -208,6 +222,7 @@ mod tests {
             "--box=test",
             "--camera=cam1=0.0.0.0:7001",
             "--camera=cam5=127.0.0.1:7000",
+            "--camera=cam6=ndi:CAM 6 (camera=1)",
             "--program=stream:7100",
         ];
         Args::parse_from(needed.iter().chain(more)).config()
@@ -217,10 +232,17 @@ mod tests {
     fn a_strih_needs_only_its_cameras_and_the_target() {
         let config = config(&[]);
         let cameras: Vec<_> = config.cameras.iter().map(|(id, _)| id.as_str()).collect();
-        assert_eq!(cameras, ["cam1", "cam5"]);
-        let receiver = &config.cameras[1].1;
+        assert_eq!(cameras, ["cam1", "cam5", "cam6"]);
+        let Origin::JpegXs(receiver) = &config.cameras[1].1 else {
+            panic!("it is no NDI");
+        };
         assert_eq!(receiver.listen, "127.0.0.1:7000".parse().unwrap());
         assert_eq!(receiver.hold_ms, 27);
+        let is_named = |source: &str| source == "CAM 6 (camera=1)";
+        assert!(matches!(&config.cameras[2].1, Origin::Ndi(source) if is_named(source)));
+        for wrong in ["cam1", "cam1=7001", "cam1=ndi:"] {
+            assert!(CameraAt::from_str(wrong).is_err(), "{wrong}");
+        }
         assert!(matches!(config.card, Choice::Best));
         assert!(config.setup.outputs.is_empty());
         assert_eq!(config.patience, Duration::from_millis(10));

@@ -84,6 +84,12 @@ async fn every_command_does_its_own_work() {
             "/outputs/HDMI-1/show",
             json!("multiview"),
         ),
+        (
+            "/ndi/program",
+            json!({"on": true}),
+            "/ndi/program/on",
+            json!(true),
+        ),
     ];
     for (path, body, place, wanted) in cases {
         let (_, before) = s.get("/state").await;

@@ -1,0 +1,69 @@
+//! All that the pictures besides the program are made of, and what a source looks like in them.
+
+use std::sync::Arc;
+
+use vs_api::{SourceId, State};
+use vs_core::Look;
+use vs_gpu::{Error, Inputs, Kept, Plan};
+
+use crate::program::{Came, Shown};
+
+/// A slot whose program is finished.
+#[derive(Clone)]
+pub struct Moment {
+    pub frame: u64,
+    /// When the slot of the program starts, in nanoseconds since the Unix epoch.
+    pub grid_ns: i64,
+    pub state: Arc<State>,
+    pub program: Plan,
+    /// What is shown where there is nothing.
+    pub black: Kept,
+    pub shown: Shown,
+    /// False while the processor makes the program. The other pictures need a card.
+    pub has_card: bool,
+}
+
+impl Moment {
+    /// What a source looks like, or one of the names that a field of a view can have. `None` when it has no
+    /// picture.
+    pub(crate) fn picture(&self, source: &SourceId) -> Option<Plan> {
+        match source.as_str() {
+            "program" => Some(self.program.clone()),
+            "preview" => self.look(&self.state.preview),
+            "grading" if self.state.grading.source.as_str() == "program" => {
+                Some(self.program.clone())
+            }
+            "grading" => self.look(&self.state.grading.source),
+            "cg" => self.cut(&Look::cg()),
+            _ => self.look(source),
+        }
+    }
+
+    fn look(&self, id: &SourceId) -> Option<Plan> {
+        self.cut(&Look::of(id, &self.state)?)
+    }
+
+    fn cut(&self, look: &Look) -> Option<Plan> {
+        self.shown.side(look, &self.black).map(Plan::cut)
+    }
+
+    /// The same with the pictures of `inputs`. A camera that is off keeps its last picture, which can be from a
+    /// card that was open before. Such a picture is taken over to this one. A layer cannot be taken over, but a
+    /// new one comes soon.
+    pub(crate) fn with_own(&self, inputs: &Inputs) -> Result<Self, Error> {
+        let mut shown = self.shown.clone();
+        for Came { picture, .. } in &mut shown.cameras {
+            let own = picture.as_ref().map(|picture| inputs.own(picture));
+            *picture = own.transpose()?;
+        }
+        for Came { picture, .. } in &mut shown.layers {
+            picture.take_if(|layer| !inputs.has_layer(layer));
+        }
+        Ok(Self {
+            program: inputs.with_own(&self.program)?,
+            black: inputs.own(&self.black)?,
+            shown,
+            ..self.clone()
+        })
+    }
+}

@@ -15,7 +15,8 @@
 //! colours and every one of them.
 //!
 //! Other programs on the same computer take a view or a take straight from the card: [`Offer`]. A program that has its
-//! pictures from somebody else, such as a browser, passes them on in the same way with a [`Canvas`].
+//! pictures from somebody else, such as a browser, passes them on in the same way with a [`Canvas`]. One that
+//! sends such a picture as video has a [`Packer`].
 //!
 //! When the card fails, [`cpu::mix`] makes the same bytes from the same plan without it.
 //!
@@ -34,6 +35,7 @@ mod kit;
 mod layer;
 mod mix;
 mod offer;
+mod pack;
 mod pass;
 mod picture;
 mod pixels;
@@ -50,6 +52,7 @@ pub use error::Error;
 pub use kept::{Inputs, Kept};
 pub use layer::{Form, Layer, Layers};
 pub use offer::{Colours, Offer};
+pub use pack::Packer;
 pub use picture::{Picture, PictureMut, Size};
 pub use plan::{Plan, Share, Side};
 pub use renderer::{CardTimes, Program, Renderer};

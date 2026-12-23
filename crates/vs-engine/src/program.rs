@@ -8,8 +8,8 @@ use vs_desk::Desk;
 use vs_gpu::{Error, Kept, Layer, Picture, Plan, Share, Side, Size};
 use vs_server::Request;
 
-use crate::gallery::Moment;
 use crate::mixing::Mixing;
+use crate::moment::Moment;
 
 /// The most requests served in one slot. The others wait for the next one.
 const REQUESTS: usize = 64;

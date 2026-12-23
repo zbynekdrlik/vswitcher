@@ -7,9 +7,12 @@ use clap::Parser;
 use signal_hook::consts::{SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 use tracing_subscriber::EnvFilter;
-use vs_media::{Dante, Deaf, Ears, GraphicsCard, Media, Setup, SoundSetup, Tape};
+use vs_media::{
+    Air, CardFeeds, Dante, Deaf, Ears, GraphicsCard, Media, Ndi, Setup, SoundSetup, Tape,
+};
 
-/// Records the program and single cameras of vswitcher. What is recorded, it learns from vswitcher.
+/// Records the program and single cameras of vswitcher and sends pictures over NDI. What it is to do, it learns from
+/// vswitcher.
 #[derive(Parser)]
 #[command(version)]
 struct Args {
@@ -76,9 +79,13 @@ fn main() -> anyhow::Result<()> {
         folder: args.folder,
         rate: args.rate,
     };
+    let air = Air {
+        feeds: Arc::new(CardFeeds::new(args.card.clone(), args.share.clone())),
+        network: Arc::new(Ndi),
+    };
     let card = Arc::new(GraphicsCard::new(args.card, args.share));
     let mut signals = Signals::new([SIGINT, SIGTERM])?;
-    let media = Media::start(setup, card, tape, ears)?;
+    let media = Media::start(setup, card, air, tape, ears)?;
     signals.forever().next();
     media.stop();
     Ok(())

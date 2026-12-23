@@ -1,6 +1,6 @@
 //! Records the program and single cameras: takes their pictures from the engine over the graphics card, encodes
-//! them there and writes them to files with the sound of the program. What is recorded, it learns from API v1 of
-//! vswitcher, and there it says what it does.
+//! them there and writes them to files with the sound of the program. Also sends pictures over NDI, the program
+//! with its sound. What it is to do, it learns from API v1 of vswitcher, and there it says how it goes.
 //!
 //! `unsafe` is allowed only in `card`, which talks to Vulkan.
 #![deny(clippy::undocumented_unsafe_blocks)]
@@ -13,11 +13,13 @@ mod disk;
 mod files;
 mod film;
 mod h265;
+mod ndi;
 mod recorder;
 mod recording;
 mod slots;
 mod sound;
 mod tape;
+mod track;
 
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -28,16 +30,18 @@ use std::time::{Duration, Instant};
 
 use sd_notify::NotifyState;
 use tracing::info;
-use vs_api::{Command, Signal};
+use vs_api::{Command, Report, Signal};
 use vs_client::{News, Remote};
 
-pub use card::GraphicsCard;
+pub use card::{CardFeeds, GraphicsCard};
 pub use h265::Colour;
+pub use ndi::{Feed, Feeds, Ndi, Network, Packed, Sender as NdiSender, SoundSender};
 pub use recording::{Card, Encoding, Next, Packet, Packets, Quality, Reel, Refused};
 pub use sound::{Dante, Setup as SoundSetup};
 pub use tape::{Frame, SAMPLES, Tape, place};
 
 use disk::Folder;
+use ndi::{Outputs, Studio};
 use recorder::Recorder;
 use recording::Place;
 
@@ -67,6 +71,13 @@ impl<T: Ears + ?Sized> Ears for Box<T> {
     }
 }
 
+/// What the outputs over NDI are made of.
+#[derive(Clone)]
+pub struct Air {
+    pub feeds: Arc<dyn Feeds>,
+    pub network: Arc<dyn Network>,
+}
+
 /// No sound at all.
 pub struct Deaf;
 
@@ -94,6 +105,7 @@ impl Media {
     pub fn start(
         setup: Setup,
         card: Arc<dyn Card>,
+        air: Air,
         tape: Arc<Tape>,
         ears: impl Ears + 'static,
     ) -> std::io::Result<Self> {
@@ -101,6 +113,8 @@ impl Media {
         let news = wakes.clone();
         let news = move |news_of| news.send(Wake::News(news_of)).is_ok();
         let remote = Remote::start("vswitcher-media", setup.vswitcher, news)?;
+        let Air { feeds, network } = air;
+        let outputs = Outputs::new(Studio::new(feeds, network, Arc::clone(&tape), setup.rate));
         let place = Place {
             card,
             folder: Arc::new(Folder::new(&setup.folder)),
@@ -112,7 +126,7 @@ impl Media {
         let recorder = Recorder::new(place, setup.rate, changed);
         let thread = thread::Builder::new()
             .name("recorder".into())
-            .spawn(move || run(recorder, &remote, ears, &waiting))?;
+            .spawn(move || run(recorder, outputs, &remote, ears, &waiting))?;
         Ok(Self { wakes, thread })
     }
 
@@ -124,16 +138,23 @@ impl Media {
     }
 }
 
-fn run(mut recorder: Recorder, remote: &Remote, mut ears: impl Ears, wakes: &Receiver<Wake>) {
+fn run(
+    mut recorder: Recorder,
+    mut outputs: Outputs,
+    remote: &Remote,
+    mut ears: impl Ears,
+    wakes: &Receiver<Wake>,
+) {
     let _ = sd_notify::notify(&[NotifyState::Ready]);
     let mut due = Instant::now();
     loop {
         match wakes.recv_timeout(due.saturating_duration_since(Instant::now())) {
             Ok(Wake::News(News::State(state))) => {
                 recorder.follow(&state);
+                outputs.follow(&state);
                 continue;
             }
-            // What is recorded goes on without vswitcher.
+            // What is recorded and what goes out goes on without vswitcher.
             Ok(Wake::News(_)) => continue,
             Ok(Wake::Changed) => {}
             Ok(Wake::Stop) | Err(RecvTimeoutError::Disconnected) => break,
@@ -143,10 +164,17 @@ fn run(mut recorder: Recorder, remote: &Remote, mut ears: impl Ears, wakes: &Rec
                 let _ = sd_notify::notify(&[NotifyState::Watchdog]);
             }
         }
-        remote.send(Command::Recorder(recorder.report(ears.signal())));
+        let report = Report {
+            ndi: outputs.report(),
+            ..recorder.report(ears.signal())
+        };
+        remote.send(Command::Recorder(report));
     }
     info!("the recordings end");
-    recorder.end(LAST);
+    let until = Instant::now() + LAST;
+    outputs.stop();
+    recorder.end(until);
+    outputs.end(until);
 }
 
 fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

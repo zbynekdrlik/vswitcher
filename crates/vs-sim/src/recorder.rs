@@ -1,9 +1,9 @@
-//! A recorder that writes nothing: it says what the real one would say.
+//! A recorder that writes nothing and sends nothing over NDI: it says what the real one would say.
 
 use std::collections::BTreeMap;
 
 use jiff::ZonedDateTime;
-use vs_api::{Disk, Recorded, Report, Signal, SourceId, State};
+use vs_api::{Disk, NdiTold, Recorded, Report, Signal, SourceId, State};
 
 /// The room on the pretended disk.
 const FREE: u64 = 500_000_000_000;
@@ -11,10 +11,12 @@ const FREE: u64 = 500_000_000_000;
 #[derive(Default)]
 pub(crate) struct Recorder {
     files: BTreeMap<SourceId, Recorded>,
+    /// The outputs over NDI, as they were when it looked last.
+    ndi: BTreeMap<String, NdiTold>,
 }
 
 impl Recorder {
-    /// Begins and ends the files that the state asks for. Gives the report when there is news in it.
+    /// Begins and ends the files and the outputs that the state asks for. Gives the report when there is news in it.
     pub fn follow(&mut self, state: &State, clock: &ZonedDateTime) -> Option<Report> {
         let program = state.recording.active.then(|| SourceId::PROGRAM.into());
         let cameras = state.camera_recordings.keys().cloned();
@@ -28,6 +30,9 @@ impl Recorder {
                 Self::begin(source.clone(), clock)
             });
         }
+        let ndi = outputs(state);
+        news |= self.ndi != ndi;
+        self.ndi = ndi;
         news.then(|| self.report(state))
     }
 
@@ -48,6 +53,7 @@ impl Recorder {
             sound: Signal::Ok,
             troubles: Vec::new(),
             cut: Vec::new(),
+            ndi: outputs(state),
         }
     }
 
@@ -62,5 +68,40 @@ impl Recorder {
             since: clock.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string(),
             file,
         }
+    }
+}
+
+/// Each output that is on goes out to one receiver.
+fn outputs(state: &State) -> BTreeMap<String, NdiTold> {
+    let on = state.ndi.iter().filter(|(_, output)| output.on);
+    let taken = NdiTold {
+        signal: Signal::Ok,
+        receivers: 1,
+    };
+    on.map(|(id, _)| (id.clone(), taken)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use vs_desk::Desk;
+
+    use super::*;
+
+    #[test]
+    fn it_reports_what_began_and_what_ended_and_nothing_else() {
+        let desk = Desk::open(vs_desk::strih("test", "0.0.0"), None).unwrap();
+        let mut state = desk.switcher().state();
+        let mut recorder = Recorder::default();
+        let mut files = |state: &State| {
+            let news = recorder.follow(state, &ZonedDateTime::now());
+            news.map(|report| report.recordings.len())
+        };
+        assert_eq!(files(&state), None);
+        state.recording.active = true;
+        assert_eq!(files(&state), Some(1));
+        assert_eq!(files(&state), None, "it goes on");
+        state.recording.active = false;
+        assert_eq!(files(&state), Some(0));
+        assert_eq!(files(&state), None);
     }
 }

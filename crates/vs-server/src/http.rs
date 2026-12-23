@@ -46,6 +46,11 @@ struct ViewPlace {
     view: ViewId,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct OnBody {
+    on: Switch,
+}
+
 type Op<'a> = TransformOperation<'a>;
 
 fn about(tag: &'static str, summary: &'static str) -> impl FnOnce(Op<'_>) -> Op<'_> {
@@ -126,6 +131,10 @@ pub(crate) fn routes(app: App) -> Router {
                 output,
                 about("Commands", "Chooses what an output to a screen shows"),
             ),
+        )
+        .api_route(
+            "/ndi/{output}",
+            post_with(ndi, about("Commands", "Turns an output over NDI on or off")),
         )
         .api_route(
             "/sources/{id}/reload",
@@ -269,6 +278,16 @@ async fn output(
     Body(Output { show }): Body<Output>,
 ) -> Answer {
     let command = Command::Output(OutputArgs { output, show });
+    Answer(run(&app, &who, command).await)
+}
+
+async fn ndi(
+    Shared(app): Shared<App>,
+    who: Who,
+    Place(OutputPlace { output }): Place<OutputPlace>,
+    Body(OnBody { on }): Body<OnBody>,
+) -> Answer {
+    let command = Command::Ndi(NdiArgs { output, on });
     Answer(run(&app, &who, command).await)
 }
 

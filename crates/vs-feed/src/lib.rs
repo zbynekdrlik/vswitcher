@@ -14,7 +14,7 @@ use card_share::{Event, Picture, PixelFormat, Reconnecting, ShareName};
 use tracing::{info, warn};
 
 pub use ages::Ages;
-pub use page::{page, take};
+pub use page::{page, screen, take, view};
 
 /// The time between two attempts to connect.
 const AGAIN: Duration = Duration::from_millis(100);
@@ -25,6 +25,8 @@ pub const OLD: Duration = Duration::from_secs(1);
 
 /// Follows the picture with one name.
 pub struct Follower {
+    /// How the pixels must be.
+    format: PixelFormat,
     pictures: Option<CardPictures>,
     connection: Reconnecting,
     name: String,
@@ -55,8 +57,19 @@ pub struct Offered<'a> {
 }
 
 impl Follower {
+    /// Follows a picture with the colours of a screen.
     pub fn new(name: ShareName) -> Self {
+        Self::with(name, PixelFormat::Rgba)
+    }
+
+    /// Follows a picture with the colours of the cameras.
+    pub fn of_cameras(name: ShareName) -> Self {
+        Self::with(name, PixelFormat::Yuv422)
+    }
+
+    fn with(name: ShareName, format: PixelFormat) -> Self {
         Self {
+            format,
             pictures: None,
             name: name.as_str().to_owned(),
             connection: Reconnecting::new(name, AGAIN),
@@ -135,12 +148,12 @@ impl Follower {
         // What is there already was drawn for somebody before, nobody knows when.
         self.last = share.offered();
         ensure!(
-            share.spec().format == PixelFormat::Rgba,
-            "it is no picture for a screen"
+            share.spec().format == self.format,
+            "it has other pixels than it should"
         );
         self.pictures = Some(CardPictures::open(card, share)?);
         self.trouble.clear();
-        info!("{} is shown", self.name);
+        info!("{} comes", self.name);
         Ok(())
     }
 
@@ -149,7 +162,7 @@ impl Follower {
         self.connection.connect_again();
         let why = format!("{why:#}");
         if self.trouble != why {
-            warn!("{} is not shown: {why}", self.name);
+            warn!("{} does not come: {why}", self.name);
             self.trouble = why;
         }
     }

@@ -266,6 +266,7 @@ impl Recorder {
             wanted: self.wanted.keys().cloned().collect(),
             troubles: troubles.collect(),
             cut: cut.collect(),
+            ndi: BTreeMap::new(),
             recordings: files.collect(),
             disk: Disk::of(self.room.left(), self.mbps()),
             sound,
@@ -281,11 +282,10 @@ impl Recorder {
         }
     }
 
-    /// Ends everything and waits for the files, at most for `within`.
-    pub fn end(mut self, within: Duration) {
+    /// Ends everything and waits for the files, at most `until` then.
+    pub fn end(mut self, until: Instant) {
         self.wanted.clear();
         self.tend();
-        let until = Instant::now() + within;
         let late = |ending: &&Ending| !ending.recording.has_ended();
         while let Some(late) = self.ending.iter().find(late) {
             if Instant::now() >= until {
@@ -298,7 +298,7 @@ impl Recorder {
     }
 }
 
-fn is_ahead(moment: Instant) -> bool {
+pub(crate) fn is_ahead(moment: Instant) -> bool {
     Instant::now().checked_duration_since(moment).is_none()
 }
 
@@ -451,7 +451,7 @@ mod tests {
         let file = recorder.report(Signal::Off).recordings.remove(0).file;
         recorder.follow(&state(false));
         assert_eq!(recorder.report(Signal::Off).recordings, []);
-        recorder.end(Duration::from_secs(20));
+        recorder.end(Instant::now() + Duration::from_secs(20));
         // Only a complete file knows its length.
         let duration = probe(&dir.path().join(file))["format"]["duration"].clone();
         assert!(duration.is_string(), "{duration}");
@@ -478,7 +478,7 @@ mod tests {
         // There is room on this disk.
         recorder.tend();
         assert_eq!((recorder.running.len(), reasons(&recorder).len()), (1, 0));
-        recorder.end(Duration::from_secs(20));
+        recorder.end(Instant::now() + Duration::from_secs(20));
     }
 
     #[test]
@@ -492,7 +492,7 @@ mod tests {
         wait("the trouble", || !reasons(&recorder).is_empty());
         assert_eq!(reasons(&recorder), [TroubleReason::NoPicture]);
         assert!(start.elapsed() >= Duration::from_secs(2));
-        recorder.end(Duration::from_secs(20));
+        recorder.end(Instant::now() + Duration::from_secs(20));
     }
 
     #[test]
@@ -510,7 +510,7 @@ mod tests {
         drop(stands);
         wait("the file", || !files(&recorder).is_empty());
         assert_eq!(reasons(&recorder), []);
-        recorder.end(Duration::from_secs(20));
+        recorder.end(Instant::now() + Duration::from_secs(20));
     }
 
     #[test]
@@ -527,7 +527,7 @@ mod tests {
             !recorder.report(Signal::Off).recordings.is_empty()
         });
         assert_eq!(reasons(&recorder), []);
-        recorder.end(Duration::from_secs(20));
+        recorder.end(Instant::now() + Duration::from_secs(20));
     }
 
     #[test]
@@ -548,7 +548,7 @@ mod tests {
         wait("the file", || !files(&recorder).is_empty());
         assert_eq!(files(&recorder), file);
         assert_eq!(card.reels.load(Relaxed), 1);
-        recorder.end(Duration::from_secs(20));
+        recorder.end(Instant::now() + Duration::from_secs(20));
     }
 
     #[test]
@@ -661,7 +661,7 @@ mod tests {
         recorder.follow(&with(40));
         assert_eq!(files(&recorder), file, "it goes on");
         assert_eq!(card.reels.load(Relaxed), 2);
-        recorder.end(Duration::from_secs(20));
+        recorder.end(Instant::now() + Duration::from_secs(20));
     }
 
     #[test]

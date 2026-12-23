@@ -32,7 +32,7 @@ fn main() -> anyhow::Result<()> {
         .with_ansi(std::io::stdout().is_terminal())
         .init();
     let args = Args::parse();
-    let own = || format!("vswitcher/{}", args.connector.to_lowercase());
+    let own = || vs_feed::screen(&args.connector);
     let picture = args.picture.clone().unwrap_or_else(own);
     vs_out::run(&Setup {
         picture: ShareName::under(&args.share, &picture).context("the name of the picture")?,

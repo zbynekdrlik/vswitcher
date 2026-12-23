@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use vs_api::{Area, FalseColor, Field, Layout, SourceId, ViewId};
 
 /// What a field can show besides a source.
-const SPECIAL: [&str; 4] = ["preview", "program", "grading", "cg"];
+pub(crate) const SPECIAL: [&str; 4] = ["preview", "program", "grading", "cg"];
 const MAX_SIDE: u32 = 7680;
 const MAX_SPLIT: u32 = 8;
 /// In a whole layout. The layouts are a part of the state that goes to every client.
@@ -103,6 +103,10 @@ pub(crate) fn check(layout: &Layout, known: impl Fn(&SourceId) -> bool) -> Resul
     let side = 1..=MAX_SIDE;
     if !side.contains(&layout.width) || !side.contains(&layout.height) {
         return wrong(format!("a side of the picture is not 1 to {MAX_SIDE}"));
+    }
+    // NDI and every encoder take two pixels together.
+    if !layout.width.is_multiple_of(2) || !layout.height.is_multiple_of(2) {
+        return wrong("a side of the picture is odd".into());
     }
     let fields: usize = layout.areas.iter().map(|a| a.fields.len()).sum();
     if fields.max(layout.areas.len()) > MAX_FIELDS {

@@ -10,33 +10,16 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use tracing::{info, warn};
-use vs_api::{Layout, Show, SourceId, State, ViewId};
-use vs_core::Look;
-use vs_gpu::{
-    Colours, Error, Field, Inputs, Kept, Offering, Overlay, Plan, Scene, Size, Views, ViewsSetup,
-};
+use vs_api::{Layout, Show, State, ViewId};
+use vs_gpu::{Colours, Error, Field, Inputs, Offering, Overlay, Scene, Size, Views, ViewsSetup};
 use vs_look::{Face, Fill, faces, paint, spots};
 
 use crate::mixing::Shelf;
-use crate::program::{Came, Shown};
+use crate::moment::Moment;
 use crate::stand::{Goods, Sharing, Stand};
 
 /// The time after a failure before the views are tried again.
 const AGAIN: Duration = Duration::from_secs(1);
-
-/// All that the views of a slot are made of.
-pub struct Moment {
-    pub frame: u64,
-    /// When the slot of the program starts, in nanoseconds since the Unix epoch.
-    pub grid_ns: i64,
-    pub state: Arc<State>,
-    pub program: Plan,
-    /// What is shown where there is nothing.
-    pub black: Kept,
-    pub shown: Shown,
-    /// False while the processor makes the program. The views need a card.
-    pub has_card: bool,
-}
 
 /// What a picture for people shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -369,12 +352,12 @@ impl Painting {
             _ => self.open.insert(Open::new(inputs, moment, wanted)?),
         };
 
-        let pictures = Pictures::new(moment, inputs)?;
+        let moment = moment.with_own(inputs)?;
         let scenes = open
             .canvases
             .iter_mut()
             .zip(wanted)
-            .map(|(canvas, wanted)| canvas.scene(wanted, moment, &pictures));
+            .map(|(canvas, wanted)| canvas.scene(wanted, &moment));
         let scenes = scenes.collect::<Result<Vec<_>, _>>()?;
         let offers = self.stand.taken().filter_map(|(subject, offer)| {
             Some(Offering {
@@ -431,22 +414,19 @@ impl Open {
 const SPARE: usize = 3;
 
 impl Canvas {
-    fn scene(
-        &mut self,
-        wanted: &Wanted<'_>,
-        moment: &Moment,
-        pictures: &Pictures,
-    ) -> Result<Option<Scene>, Error> {
+    fn scene(&mut self, wanted: &Wanted<'_>, moment: &Moment) -> Result<Option<Scene>, Error> {
         if !wanted.is_drawn() {
             return Ok(None);
         }
         let Some(layout) = wanted.layout else {
-            return Ok(Some(self.program(wanted, pictures)));
+            return Ok(Some(self.program(wanted, moment)));
         };
         let spots = spots(layout);
-        let faces = faces(&spots, &moment.state, |source| match pictures.of(source) {
-            Some(_) => Fill::Picture,
-            None => Fill::Missing,
+        let faces = faces(&spots, &moment.state, |source| {
+            match moment.picture(source) {
+                Some(_) => Fill::Picture,
+                None => Fill::Missing,
+            }
         });
         let fields = faces
             .iter()
@@ -460,7 +440,7 @@ impl Canvas {
                         width: spot.width,
                         height: spot.height,
                     },
-                    plan: pictures.of(spot.source.as_ref()?)?,
+                    plan: moment.picture(spot.source.as_ref()?)?,
                 })
             })
             .collect();
@@ -481,7 +461,7 @@ impl Canvas {
     }
 
     /// Nothing lies over it.
-    fn program(&mut self, wanted: &Wanted<'_>, pictures: &Pictures) -> Scene {
+    fn program(&mut self, wanted: &Wanted<'_>, moment: &Moment) -> Scene {
         let over = match self.over.take() {
             Some((_, over)) => over,
             None => Arc::new(Overlay::clear(self.size)),
@@ -492,7 +472,7 @@ impl Canvas {
                 x: 0,
                 y: 0,
                 size: self.size,
-                plan: pictures.program.clone(),
+                plan: moment.program.clone(),
             }],
             over,
             is_read: wanted.is_read,
@@ -500,66 +480,15 @@ impl Canvas {
     }
 }
 
-/// The pictures of a slot by the ids that a field can have.
-struct Pictures<'a> {
-    state: &'a State,
-    program: Plan,
-    black: Kept,
-    shown: Shown,
-}
-
-impl<'a> Pictures<'a> {
-    /// A camera that is off keeps its last picture, which can be from a card that was open before. Such a
-    /// picture is taken over to this one. A layer cannot be taken over, but a new one comes soon.
-    fn new(moment: &'a Moment, inputs: &Inputs) -> Result<Self, Error> {
-        let mut shown = moment.shown.clone();
-        for Came { picture, .. } in &mut shown.cameras {
-            let own = picture.as_ref().map(|picture| inputs.own(picture));
-            *picture = own.transpose()?;
-        }
-        for Came { picture, .. } in &mut shown.layers {
-            picture.take_if(|layer| !inputs.has_layer(layer));
-        }
-        Ok(Self {
-            state: &moment.state,
-            program: inputs.with_own(&moment.program)?,
-            black: inputs.own(&moment.black)?,
-            shown,
-        })
-    }
-
-    /// `None` when the source has no picture.
-    fn of(&self, source: &SourceId) -> Option<Plan> {
-        match source.as_str() {
-            "program" => Some(self.program.clone()),
-            "preview" => self.look(&self.state.preview),
-            "grading" if self.state.grading.source.as_str() == "program" => {
-                Some(self.program.clone())
-            }
-            "grading" => self.look(&self.state.grading.source),
-            "cg" => self.cut(&Look::cg()),
-            _ => self.look(source),
-        }
-    }
-
-    fn look(&self, id: &SourceId) -> Option<Plan> {
-        self.cut(&Look::of(id, self.state)?)
-    }
-
-    fn cut(&self, look: &Look) -> Option<Plan> {
-        self.shown.side(look, &self.black).map(Plan::cut)
-    }
-}
-
 /// What other programs can take, and under which names.
 fn goods(state: &State, program: Size) -> Vec<Goods<Subject>> {
-    let named = |name: &str, subject| {
+    let named = |name: String, subject| {
         let size = match subject {
             Subject::Program => program,
             Subject::View(view) => size(state.views.get(&view)?),
         };
         Some(Goods {
-            name: format!("vswitcher/{name}"),
+            name,
             what: subject,
             size,
         })
@@ -570,18 +499,12 @@ fn goods(state: &State, program: Size) -> Vec<Goods<Subject>> {
             Show::Multiview => Subject::View(ViewId::Multiview),
             Show::Unknown => return None,
         };
-        named(&connector.to_lowercase(), subject)
+        named(vs_feed::screen(connector), subject)
     });
-    [
-        named("program", Subject::Program),
-        named("multiview", Subject::View(ViewId::Multiview)),
-        named("crew", Subject::View(ViewId::Crew)),
-        named("shading", Subject::View(ViewId::Shading)),
-    ]
-    .into_iter()
-    .flatten()
-    .chain(outputs)
-    .collect()
+    let views = ViewId::ALL.map(|view| named(vs_feed::view(view), Subject::View(view)));
+    let program = named(vs_feed::screen("program"), Subject::Program);
+    let all = [program].into_iter().chain(views).flatten();
+    all.chain(outputs).collect()
 }
 
 pub(crate) fn is_ahead(moment: Instant) -> bool {
@@ -599,10 +522,10 @@ fn size(layout: &Layout) -> Size {
 mod tests {
     use vs_api::Signal;
     use vs_core::Switcher;
-    use vs_gpu::{Choice, Setup};
+    use vs_gpu::{Choice, Plan, Setup};
 
     use super::*;
-    use crate::Mixing;
+    use crate::{Came, Mixing, Shown};
 
     const SIZE: Size = Size {
         width: 16,

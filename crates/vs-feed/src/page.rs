@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use card_share::{ShareError, ShareName};
+use vs_api::ViewId;
 
 /// The name under which `vswitcher-pages` offers the picture of a web page, for the programs that look under
 /// `base`. The address is a part of it: when a page moves elsewhere, nobody can take its old picture for the
@@ -12,10 +13,20 @@ pub fn page(base: &Path, source: &str, address: &str) -> Result<ShareName, Share
     )
 }
 
-/// The name under which the engine offers every picture of a source to the recorder, below the `base` of the
-/// shares: `program`, or a camera without anything over it.
+/// The name under which the engine offers a view to screens and other programs, below the `base` of the shares.
+pub fn view(view: ViewId) -> String {
+    screen(view.as_str())
+}
+
+/// The same for the program, `program`, and for what is chosen for the output with the name of this connector.
+pub fn screen(name: &str) -> String {
+    format!("vswitcher/{}", name.to_lowercase())
+}
+
+/// The name under which the engine offers every picture of a source in the colours of the cameras: a source, or one
+/// of the names that a field of a view can have.
 pub fn take(source: &str) -> String {
-    format!("vswitcher/record-{source}")
+    format!("vswitcher/take-{source}")
 }
 
 /// FNV-1a with 64 bits. The one of the standard library may be another one in the next version of Rust.
@@ -30,8 +41,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_recorder_finds_the_pictures_by_their_source() {
-        assert_eq!(take("cam2"), "vswitcher/record-cam2");
+    fn other_programs_find_the_pictures_by_their_names() {
+        assert_eq!(take("cam2"), "vswitcher/take-cam2");
+        assert_eq!(view(ViewId::Crew), "vswitcher/crew");
+        assert_eq!(screen("HDMI-1"), "vswitcher/hdmi-1");
     }
 
     #[test]

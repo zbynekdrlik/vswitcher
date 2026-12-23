@@ -1,49 +1,32 @@
 //! The pictures of an NDI source.
 
-use std::time::{Duration, Instant};
-
 use anyhow::{Context, bail};
-use av_ndi::ndi::{HeldVideo, NdiReceiver};
-use tracing::info;
-use vs_gpu::{Error, Form, Layer, Layers, Size};
+use av_ndi::ndi::{HeldVideo, RecvColor};
+use vs_gpu::{Error, Form, Layer, Layers};
 
 use super::{Feed, TURN};
+use crate::ndi::{Source, size, stamp};
 
-/// Without a picture for this long the source is looked for again: it can come back under another name.
-const NO_USE: Duration = Duration::from_secs(5);
-
+/// The source with the address it was looked for with.
 #[derive(Default)]
-pub(crate) struct Ndi(Option<Open>);
-
-struct Open {
-    /// The address it was looked for with.
-    address: String,
-    receiver: NdiReceiver,
-    /// When the last picture came.
-    useful: Instant,
-}
+pub(crate) struct Ndi(Option<(String, Source)>);
 
 impl Feed for Ndi {
-    /// The address is the name of the source or a part of it. One second is the shortest search.
+    /// The address is the name of the source or a part of it.
     fn next(&mut self, address: &str, layers: &mut Layers) -> anyhow::Result<Option<(Layer, u64)>> {
-        let is_right = |open: &Open| open.address == address && open.useful.elapsed() < NO_USE;
-        let open = match self.0.take() {
-            Some(open) if is_right(&open) => self.0.insert(open),
-            _ => {
-                let receiver = NdiReceiver::connect(address, 1)?;
-                info!("NDI: {} for {address}", receiver.source_name());
-                self.0.insert(Open {
-                    address: address.to_owned(),
-                    receiver,
-                    useful: Instant::now(),
-                })
-            }
-        };
-        let Some(video) = open.receiver.capture_held_video(TURN.as_millis() as u32)? else {
+        if (self.0.as_ref()).is_none_or(|(sought, _)| sought != address) {
+            // The old one goes first.
+            self.0 = None;
+            let source = Source::find("over the cameras", address, RecvColor::BgrxBgra)?;
+            self.0 = Some((address.to_owned(), source));
+        }
+        let Some((_, source)) = &mut self.0 else {
             return Ok(None);
         };
-        open.useful = Instant::now();
-        let stamp = u64::try_from(video.timecode_100ns()).context("a picture from before 1970")?;
+        let Some(video) = source.next(TURN)? else {
+            return Ok(None);
+        };
+        let stamp = stamp(&video)?;
         Ok(layer(&video, layers)?.map(|layer| (layer, stamp)))
     }
 
@@ -60,10 +43,7 @@ fn layer(video: &HeldVideo, layers: &mut Layers) -> anyhow::Result<Option<Layer>
         b"BGRX" => Form::Bgrx,
         other => bail!("pictures of the kind {}", other.escape_ascii()),
     };
-    let size = Size {
-        width: video.width(),
-        height: video.height(),
-    };
+    let size = size(video);
     match layers.make(size, form, video.stride() as usize, video.data()) {
         Err(Error::Late) => Ok(None),
         made => Ok(Some(made.with_context(|| format!("a picture of {size}"))?)),

@@ -7,6 +7,7 @@ mod address;
 mod cg;
 mod layouts;
 mod looks;
+mod ndi;
 mod outcome;
 mod recordings;
 mod setup;

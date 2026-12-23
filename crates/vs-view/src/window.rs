@@ -30,9 +30,6 @@ const NOTICE: Duration = Duration::from_secs(4);
 /// What is handled this soon after a drawing may have waited for its end.
 const AT_ONCE: Duration = Duration::from_millis(20);
 
-/// The name of the multiview among the pictures that vswitcher offers.
-const MULTIVIEW: &str = "vswitcher/multiview";
-
 pub struct Setup {
     /// The host and port of vswitcher.
     pub server: String,
@@ -152,7 +149,7 @@ impl App {
         let window = Arc::new(events.create_window(window)?);
         let glass = Glass::new(Arc::clone(&window), self.setup.card.as_deref())?;
         let feed = if glass.card().can_share() {
-            let name = ShareName::under(&self.setup.share, MULTIVIEW)?;
+            let name = ShareName::under(&self.setup.share, &vs_feed::view(ViewId::Multiview))?;
             let proxy = self.proxy.clone();
             let news = move || proxy.send_event(Wake::Picture).is_ok();
             Some(Feed::start(glass.card().clone(), name, news)?)
