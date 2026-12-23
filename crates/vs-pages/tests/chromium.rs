@@ -189,18 +189,23 @@ async fn answer(State(web): State<Web>, Path(page): Path<String>) -> Response {
     Html(html).into_response()
 }
 
-/// The processes that draw pages.
+/// The processes that draw pages: the children of the zygote for them. Some computers show the arguments of
+/// the zygote for its children too, so what they say of themselves is no help.
 fn renderers() -> Vec<u32> {
     let own = std::process::id();
     let processes = std::fs::read_dir("/proc").unwrap().flatten();
     let numbers = processes.filter_map(|it| it.file_name().to_str()?.parse::<u32>().ok());
-    let all: HashMap<u32, (u32, bool)> = numbers
+    let all: HashMap<u32, (u32, String)> = numbers
         .filter_map(|id| {
             let read = |file| std::fs::read_to_string(format!("/proc/{id}/{file}")).ok();
             let (line, status) = (read("cmdline")?, read("status")?);
             let parent = status.lines().find_map(|line| line.strip_prefix("PPid:"))?;
-            let draws = line.contains("--type=renderer") && !status.contains("State:\tZ");
-            Some((id, (parent.trim().parse().ok()?, draws)))
+            let line = if status.contains("State:\tZ") {
+                "".into()
+            } else {
+                line
+            };
+            Some((id, (parent.trim().parse().ok()?, line)))
         })
         .collect();
     let is_ours = |mut id: u32| {
@@ -212,7 +217,13 @@ fn renderers() -> Vec<u32> {
         }
         false
     };
-    let drawing = all.iter().filter(|(_, (_, draws))| *draws);
+    let is_for_pages = |id: &u32| {
+        let line = all.get(id).map_or("", |(_, line)| line);
+        line.contains("--type=zygote") && !line.contains("--no-zygote-sandbox")
+    };
+    let drawing = all
+        .iter()
+        .filter(|(_, (parent, line))| !line.is_empty() && is_for_pages(parent));
     drawing
         .map(|(&id, _)| id)
         .filter(|&id| is_ours(id))
@@ -326,7 +337,10 @@ fn pages_do_what_vswitcher_wants(strih: &Strih, wall: &Kept) {
     println!("Pages whose processes are killed come back.");
     wall.start_again("bible");
     wall.start_again("camera-info");
-    for id in renderers() {
+    let drawing = renderers();
+    println!("{} processes draw", drawing.len());
+    assert!(drawing.len() >= 5, "one for each page");
+    for id in drawing {
         let mut kill = std::process::Command::new("kill");
         let killed = kill.args(["-9", &id.to_string()]).status().unwrap();
         assert!(killed.success());
@@ -345,8 +359,8 @@ fn pages_do_what_vswitcher_wants(strih: &Strih, wall: &Kept) {
     for source in ["ableset", "camera-info", "presenter", "moderatori-page"] {
         strih.set_address(source, "", None);
     }
-    wait("one process for one page", || renderers().len() <= 1);
-    assert_eq!(wall.get("presenter").drawn, 0);
+    wait("only the Bible", || wall.get("presenter").drawn == 0);
+    wait("one process for one page", || renderers().len() == 1);
     shows("bible", BLUE);
 }
 
