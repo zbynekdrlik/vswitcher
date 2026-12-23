@@ -1,4 +1,4 @@
-use vs_api::{Area, FalseColor, Layout, SourceId};
+use vs_api::{Area, FalseColor, Layout, SourceId, State, ViewId};
 
 /// A field with its place in the view.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -10,12 +10,26 @@ pub struct Spot {
     /// As in the layout: a source, or one of `preview`, `program`, `grading` and `cg`.
     pub source: Option<SourceId>,
     pub false_color: FalseColor,
+    /// Whether it is the only one of its area. Such a field is big.
+    pub is_alone: bool,
 }
 
 /// The fields of a layout, area by area and row by row. They leave no gap in their area: when it cannot be
 /// divided into equal parts, some fields are a pixel bigger.
 pub fn spots(layout: &Layout) -> Vec<Spot> {
     layout.areas.iter().flat_map(of_area).collect()
+}
+
+/// The fields of a view as they are now: camera 4 can lie over Ableset in the picture for the cameramen.
+pub fn spots_now(view: ViewId, state: &State) -> Vec<Spot> {
+    let mut spots = state.views.get(&view).map(spots).unwrap_or_default();
+    if view == ViewId::Crew && state.crew.cam4 {
+        let sources = spots.iter_mut().filter_map(|spot| spot.source.as_mut());
+        for source in sources.filter(|source| source.as_str() == "ableset") {
+            *source = "cam4".into();
+        }
+    }
+    spots
 }
 
 fn of_area(area: &Area) -> impl Iterator<Item = Spot> {
@@ -30,6 +44,7 @@ fn of_area(area: &Area) -> impl Iterator<Item = Spot> {
             height,
             source: field.source.clone(),
             false_color: field.false_color,
+            is_alone: area.fields.len() == 1,
         }
     })
 }

@@ -62,6 +62,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
   "ndi": {
     "program": { "name": "2ME PGM", "show": "program", "on": true, "signal": "ok", "receivers": 2 }
   },
+  "health": { "missed": 0 },
   "alerts": [ { "code": "source_lost", "source": "cam6", "text": "Cam 6 nemá obraz" } ]
 }
 ```
@@ -73,12 +74,15 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - CG is made of the sources `presenter` and `sp-program`, which have a signal like any other. It lies over the program, but never over `moderatori`, which has a layer of its own: `moderatori.over`, a page or an NDI source.
 - `kind` is `camera`, `composition` (Moderatori), `page` or `ndi`. A page and an NDI source have an `address`; one without it is not used.
 - `signal` is `ok`, `late`, `lost`, or `off` for a source of which nothing has come yet: since the start, and of a page or an NDI source also since it has another address or the graphics card was opened again. A page or an NDI source that has an address and is `off` raises the alert `source_lost` too; a camera does not, because it may be left at home.
-- `views` are the layouts of the pictures put together from fields: `multiview`, `crew` (for the cameramen) and `shading`. A field shows a source, or `program`, `preview`, `grading`, `cg`. The width and the height are even.
+- `views` are the layouts of the pictures put together from fields: `multiview`, `crew` (for the cameramen) and `shading`. A field shows a source, or `program`, `preview`, `grading`, `cg`. The width and the height are even. `falseColor` paints the brightness of a field in colours: `red-video`, `arri` or `spectrum`; `off` leaves it as it is.
+- `crew.cam4` shows camera 4 in the place of `ableset` in the view `crew`. The layout stays as it is.
 - `recording` is the program with everything over it, as it goes on air. `cameraRecordings` has the cameras that are recorded alone, without CG; one that is not there is not recorded. `active` means that it was asked for, and `file` and `since` are there only while it is really being written. When the file is missing for three seconds, the alert `not_recording` comes, with the camera in `source`. When a recording was stopped and its last pictures are still not in the file after three seconds, `recording_cut` comes until they are; when they are lost, for a minute. The program and one camera are recorded without a loss; each further camera may cost those that run some pictures as it begins.
 - `recorder` says with how many Mb/s it is recorded and how much room there is on the `disk`: `minutesLeft` for what is to be recorded now, or for the program when nothing is. The last 2 GB stay free. Without `disk` the part of vswitcher that records does not run. When something is recorded and less than an hour is left, the alert `disk_low` comes.
 - `sound` is the sound of the program, in the recordings and over NDI. Its `signal` is `off` when this vswitcher takes none; `lost` raises the alert `sound_lost`.
 - `outputs` are the screens connected to the strih outside of its desktop, by the names of their connectors. Each shows `program` or `multiview`.
 - `ndi` are the pictures that go out over NDI, by their ids. `name` is the name in the network after the one of the computer, and `show` is `program`, `preview`, `grading`, `cg`, one of the `views` or a source. The program has its sound with it. `receivers` says how many take it. One that is `on` and does not go out is `lost`, and the alert `ndi_lost` comes.
+
+- `health.missed` counts the pictures of the program since the start of vswitcher that were not made in their time; the one before stayed for them. It stands still when all is well.
 
 ## Commands
 
@@ -92,6 +96,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 | `POST /moderatori` | `{"camera":"cam1"}` | the camera in Moderatori |
 | `POST /grading` | `{"source":"cam3"}` or `{"source":"program"}` | the picture for shading |
 | `POST /crew` | `{"cam4":true}` | camera 4 over Ableset in the cameramen's picture |
+| `POST /views/shading/false-color` | `{"area":1,"field":0,"falseColor":"arri"}` or `{"area":1,"field":0,"falseColor":"next"}` | false colour of one field of a view; `area` and `field` count from 0, as in the layout, and `next` is the type after the present one, with `off` among them |
 | `POST /recording` | `{"active":true}` | starts or stops the recording of the program |
 | `POST /recording/cam2` | `{"active":true}` | starts or stops the recording of a camera alone |
 | `POST /outputs/HDMI-1` | `{"show":"multiview"}` or `{"show":"program"}` | what an output to a screen shows |

@@ -219,7 +219,7 @@ impl App {
                     .is_none_or(|(before, _)| *before != faces)
                 {
                     let (width, height) = (layout.width, layout.height);
-                    let pixels = paint(width, height, &faces);
+                    let pixels = paint(ViewId::Multiview, width, height, &faces);
                     open.view = Some((faces, open.glass.sheet(width, height, &pixels)));
                 }
             }

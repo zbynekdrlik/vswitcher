@@ -57,7 +57,7 @@ pub use picture::{Picture, PictureMut, Size};
 pub use plan::{Plan, Share, Side};
 pub use renderer::{CardTimes, Program, Renderer};
 pub use takes::Takes;
-pub use views::{Drawn, Field, Offering, Overlay, Scene, Views, ViewsSetup};
+pub use views::{Drawn, Field, Offering, Overlay, Scale, Scene, Views, ViewsSetup};
 
 /// What to open.
 #[derive(Debug, Clone)]

@@ -76,6 +76,7 @@ fn main() -> anyhow::Result<()> {
         views: vec![MULTIVIEW],
         pictures: args.inputs,
         slots: SLOTS,
+        scales: vec![],
     })?;
     // One slot may wait. When the views are later than that, they leave one out.
     let (to_views, slots_of_views) = sync_channel(1);
@@ -202,6 +203,7 @@ fn draw_views(mut views: Views, slots: &Receiver<Slot>) -> anyhow::Result<Times>
             y,
             size: Size { width, height },
             plan,
+            scale: None,
         };
         let preview = inputs.last().cloned().context("no input")?;
         let mut fields = vec![

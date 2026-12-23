@@ -146,6 +146,13 @@ pub(crate) fn routes(app: App) -> Router {
                 .put_with(set_view, about("Settings", "Changes a view")),
         )
         .api_route(
+            "/views/{view}/false-color",
+            post_with(
+                false_color,
+                about("Commands", "Shows a field in false colour, or as it is"),
+            ),
+        )
+        .api_route(
             "/settings",
             get_with(settings, about("Settings", "Names and lengths of fades"))
                 .put_with(set_settings, about("Settings", "Changes the settings")),
@@ -319,6 +326,26 @@ async fn set_view(
     let said = format!("layout of {view:?}");
     let asked = async move { app.link.set_view(view, layout).await };
     Answer(to_the_end(&who, said, asked).await)
+}
+
+async fn false_color(
+    Shared(app): Shared<App>,
+    who: Who,
+    Place(ViewPlace { view }): Place<ViewPlace>,
+    Body(body): Body<FalseColorBody>,
+) -> Answer {
+    let FalseColorBody {
+        area,
+        field,
+        false_color,
+    } = body;
+    let command = Command::FalseColor(FalseColorArgs {
+        view,
+        area,
+        field,
+        false_color,
+    });
+    Answer(run(&app, &who, command).await)
 }
 
 async fn settings(Shared(app): Shared<App>) -> Read<Settings> {

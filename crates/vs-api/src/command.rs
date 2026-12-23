@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{CgLayer, Disk, Show, Signal, SourceId, TransitionKind};
+use crate::{CgLayer, Disk, FalseColor, Show, Signal, SourceId, TransitionKind, ViewId};
 
 /// The longest fade vswitcher accepts.
 pub const MAX_FADE_MS: u32 = 10_000;
@@ -27,6 +27,8 @@ pub enum Command {
     Grading(GradingArgs),
     /// Sets the picture for the cameramen.
     Crew(CrewArgs),
+    /// Shows a field of a view in false colour, or as it is.
+    FalseColor(FalseColorArgs),
     /// Starts or stops the recording of the program.
     Recording(RecordingArgs),
     /// Starts or stops the recording of a camera alone, without CG.
@@ -125,6 +127,60 @@ pub struct GradingArgs {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CrewArgs {
     pub cam4: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FalseColorArgs {
+    pub view: ViewId,
+    /// The number of the area in the view, from 0.
+    pub area: usize,
+    /// The number of the field in the area, from 0.
+    pub field: usize,
+    pub false_color: FalseColorWish,
+}
+
+/// The body of `POST /views/{view}/false-color`, where the view is in the address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FalseColorBody {
+    /// The number of the area in the view, from 0.
+    pub area: usize,
+    /// The number of the field in the area, from 0.
+    pub field: usize,
+    pub false_color: FalseColorWish,
+}
+
+/// A type of false colour, `off`, or `next` for the one after the present one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum FalseColorWish {
+    // The first, because a type that is not known is read as `Unknown`.
+    Next(NextWord),
+    Set(FalseColor),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum NextWord {
+    Next,
+}
+
+impl FalseColorWish {
+    pub const NEXT: Self = Self::Next(NextWord::Next);
+
+    /// The wanted one, given the present one.
+    pub fn resolve(self, now: FalseColor) -> FalseColor {
+        match self {
+            Self::Set(wanted) => wanted,
+            Self::Next(_) => match now {
+                FalseColor::Off => FalseColor::RedVideo,
+                FalseColor::RedVideo => FalseColor::Arri,
+                FalseColor::Arri => FalseColor::Spectrum,
+                FalseColor::Spectrum | FalseColor::Unknown => FalseColor::Off,
+            },
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

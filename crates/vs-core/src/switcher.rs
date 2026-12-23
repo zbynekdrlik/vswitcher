@@ -56,6 +56,7 @@ pub struct Switcher {
     card_failed: bool,
     /// Nobody takes the program.
     program_unheard: bool,
+    health: Health,
     frame: u64,
     rev: u64,
     /// The state as the clients know it.
@@ -103,6 +104,7 @@ impl Switcher {
             settings_incomplete: false,
             card_failed: false,
             program_unheard: false,
+            health: Health::default(),
             frame: 0,
             rev: 0,
             known: Map::new(),
@@ -209,6 +211,19 @@ impl Switcher {
                 self.grading = a.source;
             }
             Command::Crew(a) => self.crew = Crew { cam4: a.cam4 },
+            Command::FalseColor(a) => {
+                let layout = self.views.get_mut(&a.view);
+                let area = layout.and_then(|layout| layout.areas.get_mut(a.area));
+                let field = area.and_then(|area| area.fields.get_mut(a.field));
+                let field = field.ok_or(CommandError::NotFound("field in this view"))?;
+                let wanted = a.false_color.resolve(field.false_color);
+                if wanted == FalseColor::Unknown {
+                    let text = "an unknown type of false colour";
+                    return Err(CommandError::BadValue(text.into()));
+                }
+                field.false_color = wanted;
+                effects.push(Effect::Store);
+            }
             Command::Recording(a) => {
                 self.recordings.ask(PROGRAM.into(), a.active, self.frame);
             }
@@ -290,6 +305,15 @@ impl Switcher {
             return None;
         }
         self.program_unheard = unheard;
+        self.commit()
+    }
+
+    /// The one who makes the program says how it goes.
+    pub fn set_health(&mut self, health: Health) -> Option<Change> {
+        if self.health == health {
+            return None;
+        }
+        self.health = health;
         self.commit()
     }
 

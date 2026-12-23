@@ -222,3 +222,34 @@ fn a_view_has_the_same_name_as_in_the_json() {
     }
     assert_eq!(ViewId::named("unknown"), None);
 }
+
+#[test]
+fn false_colour_is_a_type_or_the_next_one() {
+    let args = |wish: &str| -> FalseColorArgs {
+        let command = json!({ "name": "false-color", "args":
+            { "view": "shading", "area": 1, "field": 0, "falseColor": wish } });
+        match from_value(command).unwrap() {
+            Command::FalseColor(args) => args,
+            other => panic!("{other:?}"),
+        }
+    };
+    let next = args("next");
+    assert_eq!((next.view, next.area, next.field), (ViewId::Shading, 1, 0));
+    assert_eq!(next.false_color, FalseColorWish::NEXT);
+    let arri = FalseColorWish::Set(FalseColor::Arri);
+    assert_eq!(args("arri").false_color, arri);
+    assert_eq!(arri.resolve(FalseColor::Off), FalseColor::Arri);
+    // Of a newer vswitcher.
+    let unknown = FalseColorWish::Set(FalseColor::Unknown);
+    assert_eq!(args("something").false_color, unknown);
+
+    let mut now = FalseColor::Off;
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        now = FalseColorWish::NEXT.resolve(now);
+        seen.push(to_value(now).unwrap());
+    }
+    assert_eq!(seen, ["red-video", "arri", "spectrum", "off"]);
+    let from_unknown = FalseColorWish::NEXT.resolve(FalseColor::Unknown);
+    assert_eq!(from_unknown, FalseColor::Off);
+}
