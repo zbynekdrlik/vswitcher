@@ -212,3 +212,13 @@ fn an_old_client_reads_the_messages_of_a_newer_vswitcher() {
     };
     assert_eq!(error.code, ErrorCode::Unknown);
 }
+
+#[test]
+fn a_view_has_the_same_name_as_in_the_json() {
+    for view in ViewId::ALL {
+        let name = serde_json::to_value(view).unwrap();
+        assert_eq!(name, view.as_str());
+        assert_eq!(ViewId::named(view.as_str()), Some(view));
+    }
+    assert_eq!(ViewId::named("unknown"), None);
+}
