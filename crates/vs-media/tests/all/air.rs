@@ -29,6 +29,8 @@ pub struct Sky {
     pub fails: Option<&'static str>,
     /// Nothing gets into the network for this reason.
     pub refuses: Option<&'static str>,
+    /// The one with this name does not get into the network.
+    pub is_refused: Option<&'static str>,
     /// The next sound fails with this.
     pub mutes: Option<&'static str>,
     /// The next sender that is asked for something panics.
@@ -157,8 +159,12 @@ impl Drop for PretendFeed {
 impl Network for Pretend {
     fn sender(&self, name: &str, rate: NonZeroU32) -> anyhow::Result<Box<dyn NdiSender>> {
         assert_eq!(rate.get(), 30);
-        if let Some(why) = self.sky().refuses {
+        let sky = self.sky();
+        if let Some(why) = sky.refuses {
             bail!("{why}");
+        }
+        if sky.is_refused == Some(name) {
+            bail!("not this one");
         }
         self.set(|sky| {
             sky.is_mixed_up |= sky.names.iter().any(|other| other == name);

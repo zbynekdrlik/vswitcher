@@ -29,11 +29,19 @@ struct Studio {
 
 impl Studio {
     fn open() -> Self {
-        Self::open_for(Vswitcher::start())
+        Self::open_with(Vswitcher::start(), Pretend::default())
     }
 
-    fn open_for(vswitcher: Vswitcher) -> Self {
-        let air = Pretend::default();
+    /// All outputs are on from the beginning.
+    fn open_full(air: Pretend) -> Self {
+        let vswitcher = Vswitcher::start();
+        for output in ["crew", "grading", "multiview", "preview", "program"] {
+            turn(&vswitcher, output, true);
+        }
+        Self::open_with(vswitcher, air)
+    }
+
+    fn open_with(vswitcher: Vswitcher, air: Pretend) -> Self {
         let (ends, folder) = (Arc::default(), tempdir().unwrap());
         let setup = Setup {
             memory: None,
@@ -182,14 +190,23 @@ fn a_view_is_in_the_network_while_it_is_on_and_taken_while_somebody_wants_it() {
 /// NDI gives out its ports in the order in which they come, and a receiver goes back to the port it remembers.
 #[test]
 fn the_program_is_the_first_one_in_the_network_and_the_others_keep_their_order() {
-    let vswitcher = Vswitcher::start();
-    for output in ["crew", "grading", "multiview", "preview", "program"] {
-        turn(&vswitcher, output, true);
-    }
-    let studio = Studio::open_for(vswitcher);
+    let studio = Studio::open_full(Pretend::default());
     let sky = (studio.air).wait("all of them", |sky| sky.names.len() == 5);
     let order = ["2ME PGM", "interkom", "Grading", "MULTIVIEW", "2ME PVW"];
     assert_eq!(sky.begun, order);
+}
+
+#[test]
+fn an_output_that_cannot_come_into_the_network_does_not_hold_up_the_others() {
+    let air = Pretend::default();
+    air.set(|sky| sky.is_refused = Some("2ME PGM"));
+    let studio = Studio::open_full(air);
+    let sky = (studio.air).wait("the others", |sky| sky.names.len() == 4);
+    let order = ["interkom", "Grading", "MULTIVIEW", "2ME PVW"];
+    assert_eq!(sky.begun, order);
+    studio.told("program", Signal::Lost, 0);
+    studio.air.set(|sky| sky.is_refused = None);
+    studio.told("program", Signal::Ok, 0);
 }
 
 #[test]

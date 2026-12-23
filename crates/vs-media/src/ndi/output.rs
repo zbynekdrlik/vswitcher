@@ -8,7 +8,7 @@ use tracing::{info, warn};
 use vs_api::{NdiTold, Signal, SourceId};
 
 use super::voice::Voice;
-use super::{Feed, Feeds, Packed, Sender, Studio};
+use super::{Feed, Feeds, Packed, Place, Sender, Studio};
 use crate::recorder::is_ahead;
 use crate::track::{Track, now_ns};
 use crate::{Said, held};
@@ -44,6 +44,8 @@ pub(super) struct Output {
     told: Arc<Mutex<NdiTold>>,
     /// Its place in the network.
     open: Option<Open>,
+    /// Its place among those who come into the network with it.
+    place: Option<Place>,
     source: Source,
     /// When the last picture came, or since when one could come.
     seen: Instant,
@@ -117,7 +119,12 @@ impl Drop for Name {
 }
 
 impl Output {
-    pub fn new(studio: Studio, wanted: Wanted, told: Arc<Mutex<NdiTold>>) -> Self {
+    pub fn new(
+        studio: Studio,
+        wanted: Wanted,
+        told: Arc<Mutex<NdiTold>>,
+        place: Option<Place>,
+    ) -> Self {
         Self {
             source: Source {
                 feeds: Arc::clone(&studio.feeds),
@@ -128,6 +135,7 @@ impl Output {
             wanted,
             told,
             open: None,
+            place,
             seen: Instant::now(),
             black: Black::default(),
             trouble: Said::default(),
@@ -151,6 +159,7 @@ impl Output {
                 self.tell(Signal::Lost, 0);
                 self.say(&format!("{why:#}"));
                 self.open = None;
+                self.place = None;
                 self.source.let_go();
                 REST
             });
@@ -185,9 +194,13 @@ impl Output {
     fn turn(&mut self) -> anyhow::Result<Duration> {
         if !self.wanted.on {
             self.tell(Signal::Off, 0);
+            self.place = None;
             return Ok(LONG);
         }
         if self.open.is_none() {
+            if (self.place.as_ref()).is_some_and(|place| !self.studio.is_first(place)) {
+                return Ok(SOON);
+            }
             let Some(name) = Name::take(&self.wanted.name, &self.studio) else {
                 ensure!(!self.is_dark(), "another output still has this name");
                 return Ok(SOON);
@@ -199,6 +212,7 @@ impl Output {
                 sender,
                 name,
             });
+            self.place = None;
         }
         let Some(Open {
             voice,

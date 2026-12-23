@@ -5,10 +5,10 @@ mod library;
 mod output;
 mod voice;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroU32;
 use std::sync::mpsc::{Sender as Wishes, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -70,7 +70,12 @@ pub(crate) struct Studio {
     pub rate: NonZeroU32,
     /// The names that are in the network now. Two of the same name would get other ones there.
     pub names: Arc<Mutex<BTreeSet<String>>>,
+    /// Those who wait to come into the network for the first time.
+    queue: Arc<Mutex<VecDeque<Weak<()>>>>,
 }
+
+/// A place in the queue. Whoever lets go of it waits no more.
+type Place = Arc<()>;
 
 impl Studio {
     pub fn new(
@@ -85,7 +90,22 @@ impl Studio {
             tape,
             rate,
             names: Arc::default(),
+            queue: Arc::default(),
         }
+    }
+
+    /// One comes after another, because NDI gives out its ports in that order, and a receiver goes back to the port
+    /// that it remembers, whatever is there then.
+    fn join_queue(&self) -> Place {
+        let place = Place::default();
+        held(&self.queue).push_back(Arc::downgrade(&place));
+        place
+    }
+
+    fn is_first(&self, place: &Place) -> bool {
+        let mut queue = held(&self.queue);
+        queue.retain(|other| other.strong_count() > 0);
+        (queue.front()).is_some_and(|first| first.as_ptr() == Arc::as_ptr(place))
     }
 
     pub fn grid(&self) -> Grid {
@@ -127,7 +147,10 @@ impl Outputs {
         };
         let gone = self.running.extract_if(.., gone);
         self.ending.extend(gone.map(|(_, running)| running.thread));
-        for (id, output) in &state.ndi {
+        let mut outputs: Vec<_> = state.ndi.iter().collect();
+        // The one with the program has the same port at each start.
+        outputs.sort_by_key(|(_, output)| output.show.as_str() != SourceId::PROGRAM);
+        for (id, output) in outputs {
             let mut sources = state.sources.iter();
             let source = sources.find(|source| source.id == output.show);
             let wanted = Wanted {
@@ -181,7 +204,8 @@ impl Running {
             signal: Signal::Ok,
             receivers: 0,
         }));
-        let output = Output::new(studio.clone(), wanted.clone(), Arc::clone(&told));
+        let place = wanted.on.then(|| studio.join_queue());
+        let output = Output::new(studio.clone(), wanted.clone(), Arc::clone(&told), place);
         let thread = thread::Builder::new()
             .name("ndi-output".into())
             .spawn(move || output.run(&waiting))?;
