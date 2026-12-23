@@ -100,6 +100,11 @@ fn planes(frames: &[Frame]) -> Vec<f32> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use vs_grid::Grid;
+
     use super::*;
 
     #[test]
@@ -113,6 +118,40 @@ mod tests {
         assert_eq!(due(Some(131), 100), 100..101, "the clock was set back");
         assert_eq!(due(Some(70), 100), 70..101);
         assert_eq!(due(Some(69), 100), 100..101, "it was held up");
+    }
+
+    /// The network, slow with every sound.
+    struct Slow(Sender<()>, Arc<AtomicBool>);
+
+    impl SoundSender for Slow {
+        fn sound(&mut self, _: i64, _: &[f32]) -> anyhow::Result<()> {
+            self.0.send(())?;
+            thread::sleep(Duration::from_millis(100));
+            Ok(())
+        }
+    }
+
+    impl Drop for Slow {
+        fn drop(&mut self) {
+            self.1.store(true, Ordering::Relaxed);
+        }
+    }
+
+    #[test]
+    fn its_end_waits_for_the_sound_that_goes_out() {
+        let track = Track {
+            tape: Arc::default(),
+            grid: Grid::new(30.try_into().unwrap()),
+            delay_ms: 0,
+        };
+        let (began, begins) = channel();
+        let is_gone = Arc::new(AtomicBool::new(false));
+        let slow = Slow(began, Arc::clone(&is_gone));
+        let voice = Voice::start("a name", track, Box::new(slow)).unwrap();
+        begins.recv().unwrap();
+        assert!(!voice.has_ended());
+        drop(voice);
+        assert!(is_gone.load(Ordering::Relaxed));
     }
 
     #[test]

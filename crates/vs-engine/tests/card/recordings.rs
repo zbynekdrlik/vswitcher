@@ -109,7 +109,7 @@ impl Network {
         }
         let views = of("MULTIVIEW");
         assert!(views.len() > 60, "{} views", views.len());
-        assert!(views.iter().all(|it| it.1 == (1920, 1080)));
+        assert!(views.iter().all(|it| it.1 == (2560, 1440)));
     }
 }
 

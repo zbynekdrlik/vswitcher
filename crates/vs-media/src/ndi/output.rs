@@ -174,6 +174,10 @@ impl Output {
             self.source.let_go();
             self.source.rest = None;
         }
+        if self.wanted.may_be_dark && !wanted.may_be_dark {
+            // Nobody missed a picture until now.
+            self.seen = Instant::now();
+        }
         self.wanted = wanted;
     }
 
