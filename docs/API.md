@@ -155,7 +155,7 @@ server: { "type": "alive", "rev": 1844 }
 - `change` carries every changed top-level part whole; the client replaces that part. `rev` grows by one with each change. After a gap the client asks for `state` again; a client that is too slow gets it without asking.
 - The change a command made comes before its `result`.
 - `alive` comes every second. Nothing for 3 seconds means the connection is dead: connect again and take the new whole state.
-- The command `recorder` is only for the part of vswitcher that writes the recordings: it says every second what it does.
+- The command `recorder` is only for the part of vswitcher that writes the recordings and sends over NDI: it says every second what it does.
 - All clients see the same changes, whoever caused them: the Stream Deck, the mouse on the multiview, the phone.
 
 ## What a Companion module can make of it

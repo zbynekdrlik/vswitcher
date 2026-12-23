@@ -98,6 +98,11 @@ impl Easel {
         self.card.is_done(Work::Program, 0).is_err()
     }
 
+    /// Whether it does not get on with the packing of pictures.
+    pub fn hangs(&self) -> bool {
+        !self.card.finished(Work::Takes, self.patience)
+    }
+
     pub(crate) fn card(&self) -> &Arc<Card> {
         &self.card
     }

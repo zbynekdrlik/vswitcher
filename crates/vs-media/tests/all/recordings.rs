@@ -9,15 +9,13 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use tempfile::{TempDir, tempdir};
 use vs_api::{Signal, SourceId, State};
-use vs_grid::Ticks;
-use vs_media::{Colour, Ears, Media, Setup, Tape, place};
+use vs_media::{Colour, Ears, Media, Setup, place};
 
+use crate::air::Pretend as Air;
 use crate::files::{decode, probe, unit};
 use crate::pretend::Pretend;
+use crate::sound::{hum, sample};
 use crate::vswitcher::{LIMIT, Vswitcher};
-
-/// The loudest value of a sample.
-const LOUDEST: f32 = 8_388_607.0;
 
 /// A program that records, and what is around it.
 struct Studio {
@@ -35,11 +33,6 @@ impl Ears for Hears {
     fn signal(&mut self) -> Signal {
         *self.0.lock().unwrap()
     }
-}
-
-/// The sample that is at a place of the tape. It says which one it is.
-fn sample(place: u64) -> i32 {
-    (place % 1_000_000) as i32
 }
 
 impl Studio {
@@ -60,23 +53,6 @@ impl Studio {
     }
 
     fn start(&mut self) {
-        let tape = Arc::new(Tape::default());
-        thread::spawn({
-            let (tape, ends) = (Arc::clone(&tape), Arc::clone(&self.ends));
-            move || {
-                let now = || place((Ticks::now() * 100) as i64);
-                // It was there for a second already.
-                let mut at = now() - 48_000;
-                while !ends.load(Ordering::Relaxed) {
-                    let to = now();
-                    let value = |at| sample(at) as f32 / LOUDEST;
-                    let sound: Vec<_> = (at..to).map(|at| [value(at), -value(at)]).collect();
-                    tape.write(at, &sound);
-                    at = to;
-                    thread::sleep(Duration::from_millis(2));
-                }
-            }
-        });
         let setup = Setup {
             vswitcher: self.vswitcher.address.to_string(),
             folder: self.folder.path().join("rec"),
@@ -84,7 +60,8 @@ impl Studio {
         };
         let ears = Hears(Arc::clone(&self.signal));
         let _ = fs::create_dir(&setup.folder);
-        let media = Media::start(setup, Arc::new(self.card.clone()), tape, ears);
+        let card = Arc::new(self.card.clone());
+        let media = Media::start(setup, card, Air::default().air(), hum(&self.ends), ears);
         self.media = Some(media.unwrap());
         self.vswitcher
             .wait("the recorder", |state| state.recorder.disk);

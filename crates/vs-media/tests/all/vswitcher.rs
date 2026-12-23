@@ -4,7 +4,7 @@ use std::net::{SocketAddr, TcpListener};
 use std::time::{Duration, Instant};
 
 use tokio::runtime::Runtime;
-use vs_api::{CameraRecordingArgs, Command, Outcome, RecordingArgs, State};
+use vs_api::{CameraRecordingArgs, Command, Outcome, RecordingArgs, Settings, State};
 use vs_desk::Desk;
 use vs_server::{Identity, Link};
 
@@ -78,7 +78,16 @@ impl Vswitcher {
         self.runtime.block_on(self.link.watch()).unwrap().state
     }
 
-    fn command(&self, command: Command) {
+    pub fn settings(&self) -> Settings {
+        self.runtime.block_on(self.link.settings()).unwrap()
+    }
+
+    pub fn set(&self, settings: Settings) {
+        let outcome = self.runtime.block_on(self.link.set_settings(settings));
+        assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
+    }
+
+    pub fn command(&self, command: Command) {
         let outcome = self.runtime.block_on(self.link.command(command));
         assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
     }

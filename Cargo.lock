@@ -4011,6 +4011,8 @@ version = "0.6.0"
 dependencies = [
  "anyhow",
  "ash",
+ "av-capture",
+ "av-ndi",
  "axum",
  "card-encode",
  "card-share",
@@ -4029,11 +4031,13 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "v4l",
  "vs-api",
  "vs-client",
  "vs-core",
  "vs-desk",
  "vs-feed",
+ "vs-gpu",
  "vs-grid",
  "vs-server",
 ]

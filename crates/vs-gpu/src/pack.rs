@@ -34,6 +34,8 @@ pub struct Packer {
     patience: Duration,
     /// The last one handed to the card.
     submission: u64,
+    /// Whether the last picture is finished.
+    is_whole: bool,
 }
 
 impl Easel {
@@ -80,6 +82,7 @@ impl Packer {
             bytes,
             patience,
             submission: 0,
+            is_whole: false,
         })
     }
 
@@ -91,12 +94,18 @@ impl Packer {
         self.colours
     }
 
+    /// The picture that was packed last. `None` when that failed.
+    pub fn packed(&self) -> Option<&[u8]> {
+        // SAFETY: the card is done with the last picture, and it gets another one only through `&mut self`.
+        self.is_whole.then(|| unsafe { self.bytes.bytes() })
+    }
+
     /// Packs a picture and waits for the card. Only with [`Error::Late`] it may still read there.
     pub fn take(
         &mut self,
         pictures: &CardPictures,
         picture: &card_share::Picture,
-    ) -> Result<&[u8], Error> {
+    ) -> Result<(), Error> {
         let Size { width, height } = self.size;
         let half = Size {
             width: width / 2,
@@ -135,7 +144,8 @@ impl Packer {
     fn pack(
         &mut self,
         fill: impl FnOnce(&Card, vk::CommandBuffer, vk::Buffer),
-    ) -> Result<&[u8], Error> {
+    ) -> Result<(), Error> {
+        self.is_whole = false;
         let card = &self.kit.card;
         if !card.is_done(Work::Takes, self.submission)? {
             return Err(Error::Late);
@@ -167,8 +177,8 @@ impl Packer {
             card.submit(Work::Takes, commands, &[], &[])?
         };
         card.wait_for(Work::Takes, self.submission, self.patience)?;
-        // SAFETY: the card is open and done with the picture.
-        Ok(unsafe { self.bytes.bytes() })
+        self.is_whole = true;
+        Ok(())
     }
 }
 
@@ -234,10 +244,10 @@ mod tests {
         unsafe { mapped.bytes_mut() }.copy_from_slice(bytes);
         let all = vk::BufferCopy::default().size(bytes.len() as u64);
         // SAFETY: both buffers have room for the whole picture.
-        let packed = packer.pack(|card, commands, to| unsafe {
+        packer.pack(|card, commands, to| unsafe {
             card.device.cmd_copy_buffer(commands, from, to, &[all]);
-        });
-        packed.map(<[u8]>::to_vec)
+        })?;
+        Ok(packer.packed().unwrap().to_vec())
     }
 
     #[test]
@@ -301,9 +311,11 @@ mod tests {
         let short = Duration::from_millis(30);
         let mut packer = Packer::new(&home.card, SIZE, Colours::Cameras, short).unwrap();
         let bytes = noise(SIZE.bytes());
+        assert!(packer.packed().is_none(), "nothing came yet");
         let gate = Gate::close(&home, Work::Takes);
         assert!(matches!(packed_late(&mut packer), Err(Error::Late)));
         assert!(matches!(packed_late(&mut packer), Err(Error::Late)));
+        assert!(packer.packed().is_none(), "the card still writes there");
         let another = Packer::new(&home.card, SIZE, Colours::Cameras, short).map(|_| ());
         assert!(matches!(another, Err(Error::Hanging)));
         drop(gate);
@@ -313,7 +325,7 @@ mod tests {
 
     /// Without a buffer that would have to outlive the late card.
     fn packed_late(packer: &mut Packer) -> Result<(), Error> {
-        packer.pack(|_, _, _| {}).map(|_| ())
+        packer.pack(|_, _, _| {})
     }
 
     #[test]

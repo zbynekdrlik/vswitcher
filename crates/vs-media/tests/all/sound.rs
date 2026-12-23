@@ -1,0 +1,43 @@
+//! A sound that says of each sample which one it is.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
+
+use vs_grid::Ticks;
+use vs_media::{Tape, place};
+
+/// The loudest value of a sample.
+const LOUDEST: f32 = 8_388_607.0;
+
+/// The sample that is at a place of the tape, as whole steps of 24 bits.
+pub fn sample(place: u64) -> i32 {
+    (place % 1_000_000) as i32
+}
+
+/// The same as it is on the tape.
+pub fn value(place: u64) -> f32 {
+    sample(place) as f32 / LOUDEST
+}
+
+/// Writes it to the tape while time goes on, until it `ends`.
+pub fn hum(ends: &Arc<AtomicBool>) -> Arc<Tape> {
+    let tape = Arc::new(Tape::default());
+    thread::spawn({
+        let (tape, ends) = (Arc::clone(&tape), Arc::clone(ends));
+        move || {
+            let now = || place((Ticks::now() * 100) as i64);
+            // It was there for a second already.
+            let mut at = now() - 48_000;
+            while !ends.load(Ordering::Relaxed) {
+                let to = now();
+                let sound: Vec<_> = (at..to).map(|at| [value(at), -value(at)]).collect();
+                tape.write(at, &sound);
+                at = to;
+                thread::sleep(Duration::from_millis(2));
+            }
+        }
+    });
+    tape
+}

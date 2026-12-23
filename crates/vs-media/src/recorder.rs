@@ -299,7 +299,7 @@ impl Recorder {
     }
 }
 
-fn is_ahead(moment: Instant) -> bool {
+pub(crate) fn is_ahead(moment: Instant) -> bool {
     Instant::now().checked_duration_since(moment).is_none()
 }
 
