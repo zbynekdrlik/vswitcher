@@ -61,8 +61,8 @@ pub(crate) struct Page {
     failures: u32,
     /// Before this time no new tab is opened.
     not_before: Option<Instant>,
-    /// The server did not answer the last time, so nothing new of it is stored.
-    unanswered: bool,
+    /// The last time nothing came from any server, so nothing new is stored.
+    nothing_came: bool,
     /// So many tabs in a row drew nothing after a while.
     silent: u32,
 }
@@ -79,6 +79,10 @@ struct Next {
     of: Wanted,
     /// Until when the next step has to come.
     until: Instant,
+    /// A server has sent the browser on to another one.
+    sent_on: bool,
+    /// It has begun to load a page.
+    started: bool,
     /// The server has begun a good answer.
     answered: bool,
     loaded: Option<Instant>,
@@ -93,7 +97,7 @@ impl Page {
             next: None,
             failures: 0,
             not_before: None,
-            unanswered: false,
+            nothing_came: false,
             silent: 0,
         }
     }
@@ -112,7 +116,7 @@ impl Page {
         self.next = None;
         self.failures = 0;
         self.not_before = None;
-        self.unanswered = false;
+        self.nothing_came = false;
     }
 
     pub(crate) fn is_wanted(&self) -> bool {
@@ -151,9 +155,11 @@ impl Page {
         }
     }
 
-    /// The page sends the browser to another one, whose server has not answered yet.
-    pub(crate) fn leaves(&mut self, tab: Tab) {
+    /// The browser goes to the page, or from there to another one. Its server has not answered yet.
+    pub(crate) fn goes(&mut self, tab: Tab) {
         if let Some(next) = self.next.as_mut().filter(|it| it.tab == tab) {
+            next.sent_on = next.started;
+            next.started = true;
             next.loaded = None;
         }
     }
@@ -174,10 +180,20 @@ impl Page {
         Some(&shown.of.address)
     }
 
+    /// There is no connection to the server where the browser went last.
+    pub(crate) fn unreachable(&mut self, tab: Tab, why: &str, now: Instant) {
+        let next = self.next.as_ref().filter(|it| it.tab == tab);
+        let nothing_came = next.is_some_and(|it| !it.answered && !it.sent_on);
+        self.failed(tab, why, now);
+        if nothing_came {
+            self.nothing_came = true;
+        }
+    }
+
     /// The tab cannot be used, or not any more.
     pub(crate) fn failed(&mut self, tab: Tab, why: &str, now: Instant) {
-        if let Some(next) = self.next.take_if(|it| it.tab == tab) {
-            self.unanswered = !next.answered;
+        if self.next.take_if(|it| it.tab == tab).is_some() {
+            self.nothing_came = false;
             self.try_later(why, now);
         } else if let Some(shown) = self.shown.take_if(|it| it.tab == tab) {
             if now - shown.since < WORKS {
@@ -227,6 +243,8 @@ impl Page {
             tab,
             of: wanted.clone(),
             until: now + ANSWER,
+            sent_on: false,
+            started: false,
             answered: false,
             loaded: None,
         });
@@ -234,7 +252,7 @@ impl Page {
             tab,
             address: wanted.address.clone(),
             zoom: wanted.zoom,
-            anew: !self.unanswered,
+            anew: !self.nothing_came,
         })
     }
 
@@ -248,14 +266,14 @@ impl Page {
         };
         if now >= next.until {
             if !next.answered {
-                self.failed(next.tab, "there is no answer", now);
+                self.unreachable(next.tab, "there is no answer", now);
                 return None;
             }
         } else if next.loaded.is_none_or(|loaded| now - loaded < settled) {
             return None;
         }
         let Next { tab, of, .. } = self.next.take()?;
-        self.unanswered = false;
+        self.nothing_came = false;
         info!("{} is shown from tab {}", self.name, tab.0);
         self.shown = Some(Shown {
             tab,
@@ -489,18 +507,47 @@ mod tests {
         assert!(opens_anew(&mut t));
         // It is off. All other pages would have to load again what they have, every few seconds.
         for (tab, wait) in [(1, SOON), (2, LATER)] {
-            t.page.failed(Tab(tab), "no way there", t.now);
+            t.page.goes(Tab(tab));
+            t.page.unreachable(Tab(tab), "no way there", t.now);
+            // Nothing about this one.
+            t.page.unreachable(Tab(99), "no way there", t.now);
             t.wait(wait);
             assert!(!opens_anew(&mut t));
         }
         t.page.answered(Tab(3), 200, t.now);
-        t.page.failed(Tab(3), "it crashed", t.now);
+        t.page.unreachable(Tab(3), "it ended in the middle", t.now);
         t.wait(LATER);
         assert!(opens_anew(&mut t));
-        t.page.failed(Tab(4), "no way there", t.now);
+        // It does not say no either.
+        t.wait(ANSWER);
+        assert_eq!(t.step(), None);
+        t.wait(LATER);
+        assert!(!opens_anew(&mut t));
         // Somebody wants it as it is now.
         t.want("http://a/", 1);
         assert!(opens_anew(&mut t));
+    }
+
+    /// Both can be stored for a long time, and then nobody asks the server again.
+    #[test]
+    fn an_error_and_a_way_elsewhere_are_answers_too() {
+        let mut t = Test::new();
+        let opens_anew = |t: &mut Test| match t.step() {
+            Some(Order::Open { tab, anew, .. }) => (tab.0, anew),
+            other => panic!("{other:?}"),
+        };
+        t.want("http://a/", 0);
+        assert_eq!(opens_anew(&mut t), (1, true));
+        t.page.goes(Tab(1));
+        t.page.answered(Tab(1), 502, t.now);
+        t.wait(SOON);
+        assert_eq!(opens_anew(&mut t), (2, true));
+        // The server sends the browser to another one, and that one is off.
+        t.page.goes(Tab(2));
+        t.page.goes(Tab(2));
+        t.page.unreachable(Tab(2), "no way there", t.now);
+        t.wait(LATER);
+        assert_eq!(opens_anew(&mut t), (3, true));
     }
 
     #[test]
@@ -533,11 +580,11 @@ mod tests {
         t.want("http://a/", 1);
         t.opens();
         // Nothing of the page that is shown.
-        t.page.leaves(Tab(1));
-        t.page.leaves(Tab(2));
+        t.page.goes(Tab(1));
+        t.page.goes(Tab(2));
         t.loads(Tab(2));
         t.wait(Duration::from_millis(400));
-        t.page.leaves(Tab(2));
+        t.page.goes(Tab(2));
         // Its server takes its time.
         t.wait(Duration::from_millis(1500));
         assert_eq!(t.step(), None);

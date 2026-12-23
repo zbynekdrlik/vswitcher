@@ -190,6 +190,12 @@ fn described(info: &AcceleratedPaintInfo) -> Option<Described<'_>> {
     })
 }
 
+/// Whether an error of Chromium's `net_error_list.h` came before any answer. All of them are there from -100 to
+/// -199.
+fn is_of_the_connection(code: Errorcode) -> bool {
+    (-199..=-100).contains(&code.get_raw())
+}
+
 wrap_load_handler! {
     struct Loading {
         shared: Arc<Shared>,
@@ -238,7 +244,12 @@ wrap_load_handler! {
                 return;
             }
             let why = text.map(ToString::to_string).unwrap_or_default();
-            self.shared.failed(self.tab, &format!("it cannot be loaded, {why}"));
+            let why = format!("it cannot be loaded, {why}");
+            if is_of_the_connection(code) {
+                held(&self.shared.pages).unreachable(self.tab, &why, Instant::now());
+            } else {
+                self.shared.failed(self.tab, &why);
+            }
         }
     }
 }
@@ -259,7 +270,7 @@ wrap_request_handler! {
             _is_redirect: i32,
         ) -> i32 {
             if frame.is_some_and(|frame| frame.is_main() == 1) {
-                held(&self.shared.pages).leaves(self.tab);
+                held(&self.shared.pages).goes(self.tab);
             }
             0
         }

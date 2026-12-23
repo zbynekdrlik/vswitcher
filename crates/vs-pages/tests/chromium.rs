@@ -209,7 +209,9 @@ async fn answer(State(web): State<Web>, Path(page): Path<String>) -> Response {
             .into(),
         ("broken", 0..2) => {
             let page = Html(colour("white"));
-            return (StatusCode::BAD_GATEWAY, page).into_response();
+            // It may be stored for longer than the server is broken.
+            let stored = [(header::CACHE_CONTROL, "max-age=600")];
+            return (StatusCode::BAD_GATEWAY, stored, page).into_response();
         }
         ("sturdy", 1..) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         ("broken", _) => colour("lime"),
