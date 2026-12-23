@@ -1,6 +1,7 @@
 //! A real sender and a real receiver of vstack over the loopback.
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -155,4 +156,25 @@ fn a_picture_that_breaks_the_receiver_costs_only_a_moment() {
     send_until(&sender(port, 1), |slot| {
         camera.take(slot.back(DELAY)).is_some_and(|seen| seen > 10)
     });
+}
+
+#[test]
+fn a_receiver_that_always_breaks_is_opened_once_a_second() {
+    let port = free_port();
+    let broken = Arc::new(AtomicU32::new(0));
+    let keep = {
+        let broken = Arc::clone(&broken);
+        move |_: &Arrived| -> Result<(), Refused> {
+            broken.fetch_add(1, Ordering::Relaxed);
+            panic!("every one breaks it")
+        }
+    };
+    let camera = Camera::start("cam1", jxs(port), grid(), keep).unwrap();
+    let start = Instant::now();
+    send_until(&sender(port, 1), |_| broken.load(Ordering::Relaxed) == 4);
+    // The first of them came at once.
+    assert!(start.elapsed() > Duration::from_secs(3));
+    let start = Instant::now();
+    drop(camera);
+    assert!(start.elapsed() < Duration::from_millis(500), "it rested");
 }

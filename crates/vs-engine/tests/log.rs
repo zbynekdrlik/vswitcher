@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use anyhow::ensure;
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 use tracing_subscriber::fmt::MakeWriter;
-use vs_engine::{Engine, Feed};
+use vs_engine::{Engine, Feed, Origin};
 use vs_gpu::{Choice, Form, Layer, Layers, Size};
 use vs_grid::Ticks;
 
@@ -84,6 +84,9 @@ fn the_log_says_how_the_cameras_the_guests_and_the_program_do() {
         "bible" => Some(Box::new(Late(0))),
         _ => None,
     });
+    // Not in this network, and in CI there is not even the library of NDI.
+    let away = Origin::Ndi("nobody has this name".into());
+    config.cameras.push(("cam3".into(), away));
     let engine = Engine::start(config).unwrap();
     let senders = [sender(ports[0], 1), sender(ports[1], 2)];
     let mut ticks = Ticks::new(grid());
@@ -111,7 +114,10 @@ fn the_log_says_how_the_cameras_the_guests_and_the_program_do() {
     assert_eq!(log.lines_with("cam1: Ok, was Off").len(), 1);
     assert!(log.lines_with("cam2: Off, was").is_empty());
     assert!(log.lines_with("cam1: no free place").is_empty());
-    assert!(log.lines_with("it is tried again").is_empty());
+    assert!(log.lines_with("cam1: its pictures").is_empty());
+    let tried = log.lines_with("it is tried again");
+    assert_eq!(tried.len(), 1, "{tried:#?}");
+    assert!(tried[0].contains("cam3: "), "{tried:#?}");
     assert_eq!(log.lines_with("bible: nobody is there").len(), 1);
     assert_eq!(log.lines_with("bible: its pictures come again").len(), 1);
     let program = log.lines_with("program: ").pop().unwrap();

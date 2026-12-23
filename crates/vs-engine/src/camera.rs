@@ -182,8 +182,12 @@ impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
             if let Err(why) = done {
                 self.tell(format!("{why:#}"));
             }
-            while begun.elapsed() < AGAIN && !self.is_stopped() {
-                thread::sleep(PATIENCE);
+            loop {
+                let left = AGAIN.saturating_sub(begun.elapsed());
+                if left.is_zero() || self.is_stopped() {
+                    break;
+                }
+                thread::sleep(left.min(PATIENCE));
             }
         }
     }
