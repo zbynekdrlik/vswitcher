@@ -29,6 +29,7 @@ mod job;
 mod kept;
 mod kit;
 mod layer;
+mod mix;
 mod offer;
 mod pass;
 mod picture;
