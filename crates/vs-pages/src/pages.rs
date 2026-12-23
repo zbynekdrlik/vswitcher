@@ -62,12 +62,18 @@ impl Pages {
         self.each(|page| page.answered(tab, status, now));
     }
 
-    pub fn leaves(&mut self, tab: Tab) {
-        self.each(|page| page.leaves(tab));
+    /// The browser goes to the page, or from there to another one. Its server has not answered yet.
+    pub fn goes(&mut self, tab: Tab) {
+        self.each(|page| page.goes(tab));
     }
 
     pub fn loaded(&mut self, tab: Tab, now: Instant) {
         self.each(|page| page.loaded(tab, now));
+    }
+
+    /// There is no connection to the server where the browser went last.
+    pub fn unreachable(&mut self, tab: Tab, why: &str, now: Instant) {
+        self.each(|page| page.unreachable(tab, why, now));
     }
 
     /// The tab cannot be used, or not any more.
@@ -154,7 +160,7 @@ mod tests {
         }
         pages.loaded(Tab(1), now);
         pages.loaded(Tab(2), now);
-        pages.leaves(Tab(1));
+        pages.goes(Tab(1));
         assert_eq!(pages.step(now), [Order::DrawAgain(Tab(2))]);
         assert_eq!(pages.drawn(Tab(1), now), None);
         let bible = ("bible".into(), "http://bible/".into());
@@ -167,7 +173,7 @@ mod tests {
         let again = opened(pages.step(now));
         assert_eq!(again, [(3, "http://ableset/".into(), 100)]);
         assert!(pages.has(Tab(3)));
-        pages.failed(Tab(3), "no way there", now);
+        pages.unreachable(Tab(3), "no way there", now);
         assert!(!pages.has(Tab(3)) && pages.is_wanted(&"ableset".into()));
     }
 
