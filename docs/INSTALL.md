@@ -39,9 +39,9 @@ An empty vswitcher knows the sources but not where they come from. All of this i
 - the addresses of the pages with their zoom, and the names of the NDI sources as they are on the network, `COMPUTER (NAME)`;
 - which of the two lies over Moderatori, `moderatori-page` or `moderatori-ndi`;
 - the five outputs over NDI are off, because OBS sends the same names until it is stopped. Then they are switched on;
-- the names of the cameras, the layouts, the quality of the recordings, and which cameras are recorded together with the program.
+- the names of the cameras, how large each of them is made when it sends bars at its edges, the layouts, the quality of the recordings, and which cameras are recorded together with the program.
 
-It keeps them, and also what is on air: after another start everything goes on as it was. Only a recording that ran has to be begun again when all of vswitcher or the box was started again.
+It keeps them, and also what is on air: after another start everything goes on as it was. A recording that ran goes on by itself in a new file when vswitcher is back within 15 minutes; after a longer time it has to be begun again.
 
 What vswitcher keeps itself is in `~/.local/state/vswitcher` (names, layouts, settings, what is on air) and `~/.local/state/vswitcher-pages`. A new version leaves both.
 
