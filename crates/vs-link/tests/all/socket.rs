@@ -133,7 +133,8 @@ async fn everything_that_is_asked_gets_there_and_back() {
         (45, Some(4), None)
     );
     assert_eq!((cam2.latency_ms, cam2.resends), (Some(80), Some(RESENDS)));
-    assert_eq!(link.sound().await.unwrap(), SoundCounts::default());
+    let heard = link.sound().await.unwrap();
+    assert_eq!((heard.sound.delay_ms, heard.counts), (31, None));
     let settings = Settings {
         fade_ms: 1200,
         ..link.settings().await.unwrap()

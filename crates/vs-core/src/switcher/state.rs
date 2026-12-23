@@ -18,6 +18,17 @@ impl Switcher {
         }
     }
 
+    /// The sound of the program, as the recorder said it last.
+    pub fn heard(&self) -> CountedSound {
+        CountedSound {
+            sound: Sound {
+                signal: self.recordings.sound(self.frame),
+                delay_ms: self.sound_delay_ms,
+            },
+            counts: self.recordings.sound_counts(self.frame),
+        }
+    }
+
     pub fn state(&self) -> State {
         State {
             api: API_VERSION,
@@ -61,10 +72,7 @@ impl Switcher {
                 with_program: self.record_with_program.clone(),
                 disk: self.recordings.disk(self.frame),
             },
-            sound: Sound {
-                signal: self.recordings.sound(self.frame),
-                delay_ms: self.sound_delay_ms,
-            },
+            sound: self.heard().sound,
             sources: self
                 .sources
                 .iter()

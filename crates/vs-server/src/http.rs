@@ -210,7 +210,7 @@ async fn cameras(Shared(app): Shared<App>) -> Read<Vec<Reception>> {
     Read(app.link.cameras().await)
 }
 
-async fn sound(Shared(app): Shared<App>) -> Read<SoundCounts> {
+async fn sound(Shared(app): Shared<App>) -> Read<CountedSound> {
     Read(app.link.sound().await)
 }
 

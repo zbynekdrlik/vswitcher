@@ -4,7 +4,7 @@ use crate::common::server;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use vs_api::{ClientMessage, Outcome, Reception, ServerMessage, Settings, SoundCounts, State};
+use vs_api::{ClientMessage, CountedSound, Outcome, Reception, ServerMessage, Settings, State};
 
 const TEXT: &str = include_str!("../../../../docs/API.md");
 
@@ -37,7 +37,7 @@ async fn the_examples_of_the_cameras_the_sound_and_the_status_are_whole() {
     let s = server().await;
     check::<Vec<Reception>>(block("cameras"));
 
-    check::<SoundCounts>(block("sound"));
+    check::<CountedSound>(block("sound"));
     let example: Value = serde_json::from_str(block("sound")).unwrap();
     let (_, real) = s.get("/sound").await;
     assert_eq!(keys(&example), keys(&real));

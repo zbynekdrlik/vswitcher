@@ -280,7 +280,7 @@ pub struct Report {
     pub sound: Signal,
     /// What came of it. It is not in the state, because it changes all the time.
     #[serde(default)]
-    pub sound_counts: SoundCounts,
+    pub sound_counts: Option<SoundCounts>,
     /// Why something that was asked for is not being written.
     #[serde(default)]
     pub troubles: Vec<Trouble>,

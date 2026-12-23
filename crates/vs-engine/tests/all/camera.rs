@@ -182,15 +182,13 @@ fn what_is_missing_is_asked_for_again() {
     let sender = JxsSender::start_link(link).unwrap();
     let mut resends = None;
     send_until(&sender, |_| {
+        // A busy computer loses some more, also before the first of these.
         resends = camera.traffic().resends;
-        resends.is_some_and(|resends| resends.too_late > 0)
+        resends.is_some_and(|all| {
+            all.asked >= 1 && all.asked_slices >= 2 && all.recovered >= 1 && all.too_late >= 1
+        })
     });
-    let resends = resends.unwrap();
-    assert_eq!(resends.resend_hold_ms, 27);
-    // A busy computer loses some more.
-    assert!(resends.asked >= 1, "{resends:?}");
-    assert!(resends.asked_slices >= 2, "{resends:?}");
-    assert!(resends.recovered >= 1, "{resends:?}");
+    assert_eq!(resends.unwrap().resend_hold_ms, 27);
 }
 
 /// What comes from a camera while the computer is so busy that nobody reads its pictures for a while.

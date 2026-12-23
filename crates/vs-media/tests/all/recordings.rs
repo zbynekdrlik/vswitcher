@@ -43,8 +43,8 @@ impl Ears for Hears {
         *self.0.lock().unwrap()
     }
 
-    fn counts(&mut self) -> SoundCounts {
-        HEARD
+    fn counts(&mut self) -> Option<SoundCounts> {
+        Some(HEARD)
     }
 }
 
@@ -555,7 +555,7 @@ fn what_has_no_file_is_still_wanted_when_vswitcher_starts_again() {
     });
     let minutes = |state: &State| Some(state.recorder.disk?.minutes_left);
     let before = studio.vswitcher.wait("the recorder", minutes);
-    assert_eq!(studio.vswitcher.sound(), HEARD);
+    assert_eq!(studio.vswitcher.sound().counts, Some(HEARD));
     studio.vswitcher.record("program", true);
     studio.vswitcher.record("cam2", true);
     // For both of them there is much less time, and that says that the recorder knows what is wanted.

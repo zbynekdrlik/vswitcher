@@ -70,8 +70,8 @@ pub trait Ears: Send {
     /// Whether it comes.
     fn signal(&mut self) -> Signal;
 
-    /// What came and what did not, since the start.
-    fn counts(&mut self) -> SoundCounts;
+    /// What came and what did not, since the start. Nothing when there is no sound to take.
+    fn counts(&mut self) -> Option<SoundCounts>;
 }
 
 impl<T: Ears + ?Sized> Ears for Box<T> {
@@ -79,7 +79,7 @@ impl<T: Ears + ?Sized> Ears for Box<T> {
         (**self).signal()
     }
 
-    fn counts(&mut self) -> SoundCounts {
+    fn counts(&mut self) -> Option<SoundCounts> {
         (**self).counts()
     }
 }
@@ -99,8 +99,8 @@ impl Ears for Deaf {
         Signal::Off
     }
 
-    fn counts(&mut self) -> SoundCounts {
-        SoundCounts::default()
+    fn counts(&mut self) -> Option<SoundCounts> {
+        None
     }
 }
 

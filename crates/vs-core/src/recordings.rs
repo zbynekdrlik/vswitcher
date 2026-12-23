@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
 use crate::ndi::Told;
-use vs_api::{Alert, AlertCode, Disk, Recording, Report, Signal, SourceId, TroubleReason};
+use vs_api::{
+    Alert, AlertCode, Disk, Recording, Report, Signal, SoundCounts, SourceId, TroubleReason,
+};
 
 pub(crate) const PROGRAM: &str = SourceId::PROGRAM;
 
@@ -214,6 +216,11 @@ impl Recordings {
             .map_or(Signal::Off, |report| report.sound)
     }
 
+    /// Nothing without a recorder, so that its last numbers do not look as if all were well.
+    pub fn sound_counts(&self, frame: u64) -> Option<SoundCounts> {
+        self.report(frame)?.sound_counts
+    }
+
     /// `name` gives the name of a camera.
     pub fn alerts(&self, frame: u64, name: impl Fn(&SourceId) -> String) -> Vec<Alert> {
         let report = self.report(frame);
@@ -311,7 +318,7 @@ mod tests {
             recordings: Vec::new(),
             disk: Disk::default(),
             sound: Signal::Ok,
-            sound_counts: vs_api::SoundCounts::default(),
+            sound_counts: None,
             troubles: Vec::new(),
             cut: Vec::new(),
             ndi: Told::new(),

@@ -53,7 +53,7 @@ impl Recorder {
             recordings: self.files.values().cloned().collect(),
             disk: Disk::of(FREE, mbps),
             sound: Signal::Ok,
-            sound_counts: vs_api::SoundCounts::default(),
+            sound_counts: Some(vs_api::SoundCounts::default()),
             troubles: Vec::new(),
             cut: Vec::new(),
             ndi: outputs(state),

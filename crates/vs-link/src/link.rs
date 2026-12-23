@@ -35,9 +35,9 @@ pub enum Request {
     Cameras {
         reply: oneshot::Sender<Vec<Reception>>,
     },
-    /// What came of the sound of the program.
+    /// The sound of the program and what came of it.
     Sound {
-        reply: oneshot::Sender<SoundCounts>,
+        reply: oneshot::Sender<CountedSound>,
     },
     Watch {
         reply: oneshot::Sender<Watch>,
@@ -134,7 +134,7 @@ impl Link {
         self.ask(|reply| Request::Cameras { reply }).await
     }
 
-    pub async fn sound(&self) -> Result<SoundCounts, Failed> {
+    pub async fn sound(&self) -> Result<CountedSound, Failed> {
         self.ask(|reply| Request::Sound { reply }).await
     }
 

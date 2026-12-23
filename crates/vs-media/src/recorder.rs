@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tracing::warn;
-use vs_api::{Disk, Report, Signal, SoundCounts, SourceId, State, Trouble, TroubleReason};
+use vs_api::{Disk, Report, Signal, SourceId, State, Trouble, TroubleReason};
 
 use crate::Said;
 use crate::disk::Room;
@@ -303,7 +303,7 @@ impl Recorder {
             recordings: files.collect(),
             disk: Disk::of(self.room.left(), self.mbps()),
             sound,
-            sound_counts: SoundCounts::default(),
+            sound_counts: None,
         }
     }
 

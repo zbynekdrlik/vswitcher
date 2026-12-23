@@ -554,20 +554,22 @@ fn who_asks_for_the_cameras_hears_how_their_pictures_come() {
 }
 
 #[test]
-fn who_asks_for_the_sound_hears_what_the_recorder_said_last() {
+fn who_asks_for_the_sound_hears_what_the_recorder_counts_while_it_runs() {
     let mut desk = Desk::open(strih("test-box", "9.8.7"), None).unwrap();
-    let ask = |desk: &mut Desk| {
+    let ask = |desk: &mut Desk, frame| {
         let (reply, answer) = oneshot::channel();
-        desk.serve(Request::Sound { reply }, 0, nothing);
-        answer.blocking_recv().unwrap()
+        desk.serve(Request::Sound { reply }, frame, nothing);
+        let heard = answer.blocking_recv().unwrap();
+        (heard.sound.signal, heard.counts)
     };
-    assert_eq!(ask(&mut desk), SoundCounts::default());
-    let sound_counts = SoundCounts {
+    let nobody = (Signal::Off, None);
+    assert_eq!(ask(&mut desk, 0), nobody);
+    let sound_counts = Some(SoundCounts {
         packets: 6000,
         lost: 32,
         gaps: 2,
         underruns: 1,
-    };
+    });
     let report = Report {
         wanted: Vec::new(),
         with_program: Vec::new(),
@@ -581,7 +583,8 @@ fn who_asks_for_the_sound_hears_what_the_recorder_said_last() {
     };
     let (request, _answer) = command(Command::Recorder(report));
     desk.serve(request, 0, nothing);
-    assert_eq!(ask(&mut desk), sound_counts);
+    assert_eq!(ask(&mut desk, 1), (Signal::Ok, sound_counts));
+    assert_eq!(ask(&mut desk, 1000), nobody, "the recorder has ended");
 }
 
 /// Starts with a stored file that somebody has changed, and stores something. Whether the changed one is kept.

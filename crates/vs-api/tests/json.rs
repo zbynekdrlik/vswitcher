@@ -67,7 +67,7 @@ fn what_an_older_vswitcher_does_not_count_is_not_there() {
     assert_eq!(to_value(read).unwrap(), older);
     let older = json!({"wanted": [], "recordings": [], "disk": {"freeGb": 1, "minutesLeft": 2}, "sound": "ok"});
     let read: Report = from_value(older).unwrap();
-    assert_eq!(read.sound_counts, SoundCounts::default());
+    assert_eq!(read.sound_counts, None);
 }
 
 #[test]

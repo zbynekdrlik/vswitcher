@@ -35,6 +35,8 @@ const NEAR: u64 = SAMPLES as u64 / 500;
 const FLOWS: usize = 32;
 /// A channel that brings nothing for so long is lost.
 const SILENCE: Duration = Duration::from_secs(2);
+/// When nothing at all happens in the device for so long, no sound comes, and the device does not count that.
+const STILL: Duration = Duration::from_secs(1);
 
 pub struct Setup {
     /// The name of the device in the Dante network. It belongs to dcontroller, and so do the labels.
@@ -56,6 +58,9 @@ pub struct Dante {
     kept: Kept,
     watch: Watch,
     counted: Sum,
+    still: Still,
+    /// The rate of the Dante network.
+    rate: u32,
     /// How often the sound did not go on where it ended.
     jumps: Arc<AtomicU64>,
 }
@@ -105,6 +110,8 @@ impl Dante {
             kept: kept.context("the Dante device")?,
             watch: Watch::default(),
             counted: Sum::default(),
+            still: Still::default(),
+            rate,
             jumps,
         })
     }
@@ -132,28 +139,69 @@ impl Ears for Dante {
         self.watch.look(written.unwrap_or_default(), Instant::now())
     }
 
-    fn counts(&mut self) -> SoundCounts {
-        if let Some(now) = self.kept.with(counts) {
+    fn counts(&mut self) -> Option<SoundCounts> {
+        let now = self.kept.with(counts);
+        let still = (self.still).look(now.map_or(0, |(_, passed)| passed), Instant::now());
+        if let Some((now, _)) = now {
             self.counted.add(now);
         }
-        SoundCounts {
+        let all = self.counted.all();
+        let samples = u64::from(SAMPLES);
+        Some(SoundCounts {
+            lost: (all.lost * samples).div_ceil(u64::from(self.rate))
+                + still.as_millis() as u64 * samples / 1000,
             underruns: self.jumps.load(Ordering::Relaxed),
-            ..self.counted.all()
-        }
+            ..all
+        })
     }
 }
 
-/// What a device counted since it started.
-fn counts(link: &Link) -> SoundCounts {
+/// What a device counted since it started, in samples of the network, and how many samples passed on the side that
+/// has the fewest, with sound or without.
+fn counts(link: &Link) -> (SoundCounts, u64) {
     let rx = &link.media().rx;
     let flows: Vec<_> = (0..FLOWS).map(|flow| rx.lane(flow)).collect();
-    let lost = rx.rings().iter().map(|channel| channel.counters().holes);
-    SoundCounts {
+    let sides: Vec<_> = rx.rings().iter().map(|side| side.counters()).collect();
+    let lost = sides.iter().map(|side| side.holes).max();
+    let passed = sides.iter().map(|side| side.written + side.holes).min();
+    let counts = SoundCounts {
         packets: flows.iter().map(|flow| flow.packets).sum(),
         // Both sides come in the same packets.
-        lost: lost.max().unwrap_or(0),
+        lost: lost.unwrap_or(0),
         gaps: flows.iter().map(|flow| flow.gaps).sum(),
         underruns: 0,
+    };
+    (counts, passed.unwrap_or(0))
+}
+
+/// The time in which nothing at all came, since the first sound. The device counts what is missing only between
+/// what comes, and for two seconds after it: then it asks for the sound anew. While it starts again it is not there.
+#[derive(Default)]
+struct Still {
+    /// How much had passed, and when that was so first.
+    last: Option<(u64, Instant)>,
+    /// The time of all that is over, and of the one that goes on.
+    over: Duration,
+    lasts: Duration,
+}
+
+impl Still {
+    /// `passed` is 0 without a device.
+    fn look(&mut self, passed: u64, now: Instant) -> Duration {
+        let since = |then: Instant| now.duration_since(then);
+        match self.last {
+            Some((before, then)) if passed == 0 || passed == before => {
+                if since(then) >= STILL {
+                    self.lasts = since(then);
+                }
+            }
+            None if passed == 0 => {}
+            _ => {
+                self.over += std::mem::take(&mut self.lasts);
+                self.last = Some((passed, now));
+            }
+        }
+        self.over + self.lasts
     }
 }
 
@@ -168,6 +216,7 @@ impl Sum {
     fn add(&mut self, now: SoundCounts) {
         if now.packets < self.now.packets {
             self.before = self.all();
+            self.before.gaps += 1;
         }
         self.now = now;
     }
@@ -469,21 +518,56 @@ mod tests {
             }
             assert!(Instant::now() < end, "{holes} samples are missing");
         }
-        let before = dante.counts();
+        let before = dante.counts().unwrap();
         assert!(before.packets > 1000, "{before:?}");
 
         // The device keeps 0.34 s.
-        let end = Instant::now() + Duration::from_secs(5);
         let late = held(&taker);
         thread::sleep(Duration::from_millis(600));
         drop(late);
-        sender.stop();
-        let is_told = |now: SoundCounts| now.underruns > before.underruns && now.lost > before.lost;
-        while !is_told(dante.counts()) {
-            let now = dante.counts();
-            assert!(Instant::now() < end, "{now:?} after {before:?}");
+        let end = Instant::now() + Duration::from_secs(5);
+        while dante.counts().unwrap().underruns == before.underruns {
+            assert!(Instant::now() < end, "it is not told that it was late");
             thread::sleep(Duration::from_millis(20));
         }
+
+        // Two seconds later the device does not count what is missing any more.
+        let lost = dante.counts().unwrap().lost;
+        let stopped = Instant::now();
+        sender.stop();
+        loop {
+            let now = dante.counts().unwrap().lost - lost;
+            let passed = stopped.elapsed();
+            // Both sides are in the same time, and not twice.
+            assert!(now <= (passed.as_secs() + 2) * u64::from(SAMPLES), "{now}");
+            if now > 4 * u64::from(SAMPLES) {
+                break;
+            }
+            assert!(passed.as_secs() < 10, "{now} samples after {passed:?}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn the_time_without_any_sound_is_lost_too() {
+        let start = Instant::now();
+        let mut still = Still::default();
+        let mut look = |passed, ms| {
+            let time = still.look(passed, start + Duration::from_millis(ms));
+            time.as_millis()
+        };
+        assert_eq!([look(0, 0), look(0, 5000)], [0, 0], "nothing came yet");
+        assert_eq!([look(50, 6000), look(90, 7500), look(90, 8499)], [0; 3]);
+        assert_eq!([look(90, 8500), look(90, 9500)], [1000, 2000]);
+        // There is no device, and then a new one, which counts from 0.
+        assert_eq!([look(0, 9700), look(0, 10_000)], [2200, 2500]);
+        assert_eq!([look(40, 10_500), look(40, 11_499)], [2500, 2500]);
+        assert_eq!([look(40, 11_600), look(41, 12_000)], [3600, 3600]);
+        assert_eq!(
+            [look(0, 12_500), look(5, 12_900)],
+            [3600, 3600],
+            "too short"
+        );
     }
 
     #[test]
@@ -502,9 +586,9 @@ mod tests {
         assert_eq!(sum.all(), counts(20, 7, 3));
         sum.add(counts(4, 1, 2));
         sum.add(counts(9, 2, 2));
-        assert_eq!(sum.all(), counts(29, 9, 5));
+        assert_eq!(sum.all(), counts(29, 9, 6));
         sum.add(counts(1, 1, 1));
-        assert_eq!(sum.all(), counts(30, 10, 6));
+        assert_eq!(sum.all(), counts(30, 10, 8));
     }
 
     #[test]

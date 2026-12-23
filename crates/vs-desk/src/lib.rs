@@ -11,9 +11,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use tokio::sync::broadcast;
 use tracing::{error, info, warn};
-use vs_api::{
-    Change, Command, Done, Failed, Health, Outcome, Reception, Signal, SoundCounts, SourceId,
-};
+use vs_api::{Change, Done, Failed, Health, Outcome, Reception, Signal, SourceId};
 use vs_core::{Applied, CommandError, Effect, Setup, StoreError, Stored, Switcher};
 use vs_link::{Request, Watch};
 
@@ -27,8 +25,6 @@ pub struct Desk {
     /// None when the settings are not kept.
     saves: Option<Saves>,
     cameras: Vec<Reception>,
-    /// What came of the sound of the program, as the recorder said it last.
-    sound: SoundCounts,
 }
 
 impl Desk {
@@ -40,7 +36,6 @@ impl Desk {
             changes: broadcast::channel(256).0,
             saves: None,
             cameras: Vec::new(),
-            sound: SoundCounts::default(),
         };
         if let Some(path) = store {
             let is_unread = desk.restore(&path);
@@ -124,9 +119,6 @@ impl Desk {
         // An answer nobody waits for any more is no failure, so the results of `send` are left.
         match request {
             Request::Command { command, reply } => {
-                if let Command::Recorder(report) = &command {
-                    self.sound = report.sound_counts;
-                }
                 // What ended by this frame is told also when the command is refused.
                 self.step(frame);
                 let applied = self.switcher.apply(command, frame);
@@ -155,7 +147,8 @@ impl Desk {
                 let _ = reply.send(self.cameras.clone());
             }
             Request::Sound { reply } => {
-                let _ = reply.send(self.sound);
+                self.step(frame);
+                let _ = reply.send(self.switcher.heard());
             }
             Request::Watch { reply } => {
                 let _ = reply.send(Watch {

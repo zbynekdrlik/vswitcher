@@ -429,18 +429,29 @@ pub struct Resends {
     pub too_late: u64,
 }
 
-/// What came of the sound of the program and what did not, since the recorder started, whatever happens to its
-/// Dante device.
+/// The sound of the program with what is counted of it. That is not in the state, because it changes all the time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CountedSound {
+    #[serde(flatten)]
+    pub sound: Sound,
+    /// Left out when nobody counts: the recorder does not run, or it takes no sound.
+    #[serde(flatten)]
+    pub counts: Option<SoundCounts>,
+}
+
+/// What came of the sound of the program and what did not, since the recorder started.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SoundCounts {
     /// The packets that came.
     pub packets: u64,
-    /// The samples that were not there when they had to be heard: they never came, or too late.
+    /// The samples, 48,000 for a second, that were not there when they had to be heard: they never came, or too
+    /// late. From the first sound on also all the time in which nothing comes.
     pub lost: u64,
-    /// The breaks between the packets.
+    /// The breaks between the packets, and how often the Dante device of the recorder began anew.
     pub gaps: u64,
-    /// How often vswitcher itself took the sound from the device so late that a piece is missing.
+    /// How often the sound did not go on where it ended: vswitcher took it from the device too late, or a clock was
+    /// set.
     pub underruns: u64,
 }
 
