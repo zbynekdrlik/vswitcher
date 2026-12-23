@@ -162,6 +162,12 @@ pub enum CgLayer {
 
 impl CgLayer {
     pub const ALL: [CgLayer; 2] = [CgLayer::Presenter, CgLayer::SpProgram];
+
+    /// The layers from below, and the sources that are in them.
+    pub const SOURCES: [(CgLayer, &'static str); 2] = [
+        (CgLayer::SpProgram, "sp-program"),
+        (CgLayer::Presenter, "presenter"),
+    ];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -265,13 +271,16 @@ pub struct Recording {
 }
 
 /// The part of vswitcher that writes the recordings.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Recorder {
     /// The rate of the program's recording in Mb/s. A part of the settings.
     pub program_mbps: u32,
     /// The rate of the recording of a camera in Mb/s. A part of the settings.
     pub camera_mbps: u32,
+    /// The cameras that are recorded together with the program. A part of the settings.
+    #[serde(default)]
+    pub with_program: Vec<SourceId>,
     /// Not here while the recorder does not run.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub disk: Option<Disk>,
@@ -356,6 +365,13 @@ pub enum SourceKind {
     #[serde(other)]
     #[schemars(skip)]
     Unknown,
+}
+
+impl SourceKind {
+    /// Whether CG is shown over it. A composition has a layer of its own.
+    pub fn has_cg(self) -> bool {
+        self != Self::Composition
+    }
 }
 
 /// How the pictures of a camera come. It is asked for apart from the state, because it changes all the time.

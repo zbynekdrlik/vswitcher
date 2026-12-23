@@ -25,8 +25,17 @@ pub(crate) struct Recordings {
     with_program: BTreeSet<SourceId>,
     /// The last report and its frame.
     told: Option<(Report, u64)>,
-    /// What somebody asked for or stopped before the first report. None after it.
-    early: Option<BTreeSet<SourceId>>,
+    /// None after the first report.
+    early: Option<Early>,
+}
+
+/// What came before the first report. Until then nobody knows what is recorded already.
+#[derive(Default)]
+struct Early {
+    /// What somebody asked for or stopped.
+    asked: BTreeSet<SourceId>,
+    /// The cameras that begin with the program, when it was not recorded yet.
+    cameras: Vec<SourceId>,
 }
 
 impl Recordings {
@@ -36,13 +45,13 @@ impl Recordings {
             wanted: BTreeMap::new(),
             with_program: BTreeSet::new(),
             told: None,
-            early: Some(BTreeSet::new()),
+            early: Some(Early::default()),
         }
     }
 
     pub fn ask(&mut self, source: SourceId, active: bool, frame: u64) {
         if let Some(early) = &mut self.early {
-            early.insert(source.clone());
+            early.asked.insert(source.clone());
         }
         if active {
             self.wanted.entry(source).or_insert(frame);
@@ -58,14 +67,21 @@ impl Recordings {
         let begins = active && !self.is_wanted(PROGRAM);
         self.ask(PROGRAM.into(), active, frame);
         if begins {
-            for camera in cameras {
-                if !self.wanted.contains_key(camera) {
-                    self.ask(camera.clone(), true, frame);
-                    self.with_program.insert(camera.clone());
-                }
+            match &mut self.early {
+                Some(early) => early.cameras = cameras.into(),
+                None => self.begin_with_program(cameras, frame),
             }
         }
         self.end_with_program(frame);
+    }
+
+    fn begin_with_program(&mut self, cameras: &[SourceId], frame: u64) {
+        for camera in cameras {
+            if !self.wanted.contains_key(camera) {
+                self.ask(camera.clone(), true, frame);
+                self.with_program.insert(camera.clone());
+            }
+        }
     }
 
     /// Those that end with the program do not go on without it.
@@ -84,14 +100,19 @@ impl Recordings {
     /// The recorder goes on while vswitcher is away. So what it does when vswitcher comes back is what was
     /// asked for, as far as the sources are `known`.
     pub fn tell(&mut self, report: Report, frame: u64, known: impl Fn(&SourceId) -> bool) {
-        if let Some(early) = self.early.take() {
+        if let Some(Early { asked, mut cameras }) = self.early.take() {
+            let begins = self.is_wanted(PROGRAM) && !report.wanted.contains(&PROGRAM.into());
             let wanted = report.wanted.iter();
-            let kept = wanted.filter(|source| !early.contains(*source) && known(source));
+            let kept = wanted.filter(|source| !asked.contains(*source) && known(source));
             let kept: Vec<_> = kept.cloned().collect();
             let ends = report.with_program.iter().filter(|id| kept.contains(id));
             self.with_program.extend(ends.cloned());
             self.wanted
                 .extend(kept.into_iter().map(|source| (source, frame)));
+            if begins {
+                cameras.retain(|camera| !asked.contains(camera));
+                self.begin_with_program(&cameras, frame);
+            }
             // Somebody may have stopped it meanwhile.
             self.end_with_program(frame);
         }

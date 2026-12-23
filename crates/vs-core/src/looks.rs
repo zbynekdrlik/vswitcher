@@ -30,12 +30,6 @@ impl Over {
     }
 }
 
-/// The layers of CG from below, and the sources that are in them.
-pub(crate) const CG: [(CgLayer, &str); 2] = [
-    (CgLayer::SpProgram, "sp-program"),
-    (CgLayer::Presenter, "presenter"),
-];
-
 impl Look {
     /// A camera with nothing over it.
     pub fn camera(id: SourceId) -> Self {
@@ -49,7 +43,7 @@ impl Look {
     pub fn cg() -> Self {
         Self {
             camera: None,
-            over: CG.map(|(_, id)| Over::full(id.into())).into(),
+            over: CgLayer::SOURCES.map(|(_, id)| Over::full(id.into())).into(),
         }
     }
 

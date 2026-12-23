@@ -69,13 +69,13 @@ pub struct Traffic {
 }
 
 impl Traffic {
-    /// Together with what the next receiver has counted.
+    /// Together with what the next receiver has counted. No receiver says what was lost.
     fn and(self, next: Self) -> Self {
-        let sum = |a: Option<u64>, b: Option<u64>| Some(a.unwrap_or(0) + b?);
+        let damaged = next.damaged.map(|n| self.damaged.unwrap_or(0) + n);
         Self {
             received: self.received + next.received,
-            damaged: sum(self.damaged, next.damaged),
-            lost: sum(self.lost, next.lost),
+            damaged,
+            lost: None,
             left_out: self.left_out + next.left_out,
         }
     }
@@ -86,25 +86,29 @@ impl Traffic {
 struct Gaps {
     /// The slot of the last picture.
     last: Option<Slot>,
-    /// What the receiver has counted of those that nobody read.
+    /// What the receiver had counted then of those that came and nobody read.
     unread: u64,
+    /// So many of them were in the gaps until now.
+    used: u64,
     lost: u64,
 }
 
 impl Gaps {
     /// Another receiver counts from the beginning.
     fn begin(&mut self) {
-        self.unread = 0;
+        (self.unread, self.used) = (0, 0);
     }
 
     /// A picture of this slot came. So many came until now and nobody read them.
     fn came(&mut self, slot: Slot, unread: u64, rate: u64) {
         let last = self.last.replace(slot).unwrap_or(slot);
         let missing = slot.0.saturating_sub(last.0 + 1);
-        let came = unread.saturating_sub(self.unread);
+        let came = missing.min(unread.saturating_sub(self.used));
+        // They are counted while the picture before them is kept, so they are for this gap or the next one.
+        self.used = (self.used + came).max(self.unread);
         self.unread = unread;
         if missing <= OFF * rate {
-            self.lost += missing.saturating_sub(came);
+            self.lost += missing - came;
         }
     }
 }

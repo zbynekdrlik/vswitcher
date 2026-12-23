@@ -48,7 +48,7 @@ struct OnDisk {
 }
 
 impl Saves {
-    /// `is_unread`: there are settings which could not be read. They are kept.
+    /// `is_unread`: there are settings which could not be read, or not all of them could be used. They are kept.
     pub(crate) fn start(path: PathBuf, is_unread: bool) -> std::io::Result<Self> {
         let (to, jobs) = channel();
         let disk = Arc::<OnDisk>::default();

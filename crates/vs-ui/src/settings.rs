@@ -139,7 +139,7 @@ impl Form {
                 &RECORDING_MBPS,
                 MBPS,
             )?,
-            record_with_program: (self.recorded != before.recorded).then(|| self.recorded.clone()),
+            record_with_program: self.cameras(before, state),
             sound_delay_ms: number(
                 &before.sound_delay_ms,
                 &self.sound_delay_ms,
@@ -149,6 +149,24 @@ impl Form {
             ndi: self.outputs(before, state)?,
             buttons: None,
         })
+    }
+
+    /// The cameras that are recorded with the program, when they were changed here. They are sent all together, so
+    /// they are those that vswitcher has now, with the changes made here.
+    fn cameras(&self, before: &Self, state: &State) -> Option<Vec<SourceId>> {
+        if self.recorded == before.recorded {
+            return None;
+        }
+        let is_taken_out =
+            |id: &SourceId| before.recorded.contains(id) && !self.recorded.contains(id);
+        let mut all = state.recorder.with_program.clone();
+        all.retain(|id| !is_taken_out(id));
+        for id in &self.recorded {
+            if !before.recorded.contains(id) && !all.contains(id) {
+                all.push(id.clone());
+            }
+        }
+        Some(all)
     }
 
     /// The outputs over NDI, when they were changed here. They are sent all together, so they are those that

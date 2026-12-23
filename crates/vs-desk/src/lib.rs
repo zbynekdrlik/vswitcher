@@ -44,14 +44,16 @@ impl Desk {
         Ok(desk)
     }
 
-    /// Says whether there is something that could not be read.
+    /// Says whether there is something that could not be read or used.
     fn restore(&mut self, path: &Path) -> bool {
         match Stored::load(path) {
             Ok(None) => info!("no stored settings yet"),
             Ok(Some(stored)) => {
-                for e in self.switcher.restore(stored) {
+                let left_out = self.switcher.restore(stored);
+                for e in &left_out {
                     warn!("left out of the stored settings: {e}");
                 }
+                return !left_out.is_empty();
             }
             Err(e) => {
                 error!("starts with the default settings: {e}");

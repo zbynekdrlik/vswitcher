@@ -5,7 +5,6 @@ use vs_api::*;
 
 use crate::cg::Layer;
 use crate::layouts;
-use crate::looks::CG;
 use crate::ndi::Outputs;
 use crate::outcome::{Applied, CommandError, Effect};
 use crate::recordings::{PROGRAM, Recordings};
@@ -124,7 +123,7 @@ impl Switcher {
         if let Some(over) = &switcher.moderatori.over {
             switcher.check_over(over)?;
         }
-        for (_, id) in CG {
+        for (_, id) in CgLayer::SOURCES {
             switcher.check_over(&id.into())?;
         }
         switcher.check_grading(&switcher.grading)?;
@@ -205,8 +204,9 @@ impl Switcher {
                     layer.switch(on, self.frame, frames, ms);
                 }
                 if on {
-                    let source = CG.iter().find(|(layer, _)| *layer == a.layer);
-                    on_air = source.map(|(_, id)| SourceId::from(*id));
+                    let mut sources = CgLayer::SOURCES.into_iter();
+                    let source = sources.find(|(layer, _)| *layer == a.layer);
+                    on_air = source.map(|(_, id)| id.into());
                 }
             }
             Command::Moderatori(a) => {

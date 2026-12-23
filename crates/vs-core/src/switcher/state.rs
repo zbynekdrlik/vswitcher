@@ -3,7 +3,6 @@
 use vs_api::*;
 
 use super::{Entry, Switcher};
-use crate::looks::CG;
 use crate::{Fading, Look, OnAir, Over};
 
 impl Switcher {
@@ -59,6 +58,7 @@ impl Switcher {
             recorder: Recorder {
                 program_mbps: self.program_mbps,
                 camera_mbps: self.camera_mbps,
+                with_program: self.record_with_program.clone(),
                 disk: self.recordings.disk(self.frame),
             },
             sound: Sound {
@@ -100,13 +100,10 @@ impl Switcher {
     /// has a layer of its own.
     fn with_cg(&self, id: &SourceId) -> Look {
         let mut look = self.look(id);
-        if self
-            .find(id)
-            .is_ok_and(|s| s.def.kind == SourceKind::Composition)
-        {
+        if self.find(id).is_ok_and(|s| !s.def.kind.has_cg()) {
             return look;
         }
-        for (layer, source) in CG {
+        for (layer, source) in CgLayer::SOURCES {
             let level = self.cg.get(&layer).map_or(0, |l| l.share(self.frame));
             if level > 0 {
                 look.over.push(Over {

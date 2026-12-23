@@ -108,16 +108,16 @@ impl Link {
 
 /// Whether a source is in the program, alone or over something.
 fn is_seen(source: &SourceId, state: &State) -> bool {
-    let is_moderatori = state.program.as_str() == "moderatori";
+    let program = state.sources.iter().find(|s| s.id == state.program);
+    let has_cg = program.is_none_or(|program| program.kind.has_cg());
     let is_on = |layer| state.cg.get(&layer).is_some_and(|cg| cg.state.is_on());
-    let is_over = match source.as_str() {
-        // CG is not shown over Moderatori, which has a layer of its own.
-        "presenter" => !is_moderatori && is_on(CgLayer::Presenter),
-        "sp-program" => !is_moderatori && is_on(CgLayer::SpProgram),
-        _ => false,
+    let is_over = match has_cg {
+        true => {
+            (CgLayer::SOURCES.iter()).any(|(layer, id)| source.as_str() == *id && is_on(*layer))
+        }
+        false => state.moderatori.over.as_ref() == Some(source),
     };
-    let is_own = is_moderatori && state.moderatori.over.as_ref() == Some(source);
-    *source == state.program || state.tally.program.contains(source) || is_over || is_own
+    *source == state.program || state.tally.program.contains(source) || is_over
 }
 
 /// How vswitcher is, and why. That a source has no picture is told here only when it is seen: between the services
