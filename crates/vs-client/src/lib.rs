@@ -181,14 +181,16 @@ async fn talk(
                     news(News::Refused(failed.error.code))
                 }
             },
-            Heard::Error(error) if levels == Levels::NotSent => bail!("{}", error.message),
-            Heard::Error(error) => {
-                if levels == Levels::Sent {
+            Heard::Error(error) => match levels {
+                Levels::NotSent => bail!("{}", error.message),
+                Levels::Sent => {
                     warn!("vswitcher takes no level of the sound: {}", error.message);
+                    levels = Levels::Refused;
+                    continue;
                 }
-                levels = Levels::Refused;
-                continue;
-            }
+                // Those that were on their way.
+                Levels::Refused => continue,
+            },
             Heard::Nothing => continue,
         };
         if !is_wanted {
