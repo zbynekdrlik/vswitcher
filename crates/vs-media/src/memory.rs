@@ -191,6 +191,39 @@ mod tests {
         assert_eq!(Memory::open(path).unwrap().1, None, "nothing was recorded");
     }
 
+    /// Otherwise the old one would be valid again at the next start.
+    #[test]
+    fn that_nothing_is_recorded_is_written_after_every_start() {
+        let folder = tempdir().unwrap();
+        let path = folder.path().join("recorded.json");
+        let at = now();
+        let recorded = program();
+        store(&path, &Entry { at, recorded }).unwrap();
+        let (mut memory, _) = Memory::open(path.clone()).unwrap();
+        memory.keep(Recorded::default());
+        memory.end(soon());
+        assert_eq!(load(&path).unwrap().unwrap().recorded, Recorded::default());
+    }
+
+    #[test]
+    fn what_the_disk_did_not_take_is_written_when_it_does() {
+        let folder = tempdir().unwrap();
+        let path = folder.path().join("state/recorded.json");
+        // A file stands in the place of the folder.
+        fs::write(folder.path().join("state"), "").unwrap();
+        let (mut memory, _) = Memory::open(path.clone()).unwrap();
+        memory.keep(program());
+        thread::sleep(Duration::from_millis(300));
+        fs::remove_file(folder.path().join("state")).unwrap();
+        let end = soon();
+        while load(&path).unwrap().is_none() {
+            assert!(Instant::now() < end, "it is not written");
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(load(&path).unwrap().unwrap().recorded, program());
+        memory.end(soon());
+    }
+
     #[test]
     fn an_old_one_is_not_valid_and_a_damaged_one_is_left() {
         let folder = tempdir().unwrap();

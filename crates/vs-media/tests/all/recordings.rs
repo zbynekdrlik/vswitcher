@@ -388,6 +388,28 @@ fn what_somebody_stopped_meanwhile_does_not_go_on() {
 }
 
 #[test]
+fn what_was_stopped_while_the_recorder_was_away_does_not_begin_at_the_next_start() {
+    let mut studio = Studio::open();
+    studio.vswitcher.record("program", true);
+    studio.vswitcher.file();
+    studio.stop();
+    studio.vswitcher.record("program", false);
+    studio.start();
+    let end = Instant::now() + Duration::from_secs(20);
+    let path = studio.folder.path().join("recorded.json");
+    while !fs::read_to_string(&path)
+        .unwrap()
+        .contains(r#""wanted":[]"#)
+    {
+        assert!(
+            Instant::now() < end,
+            "it still says that the program is recorded"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
 fn a_recorder_that_starts_again_begins_a_new_file() {
     let mut studio = Studio::open();
     studio.vswitcher.record("program", true);

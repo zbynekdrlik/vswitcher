@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
+use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc::Receiver;
 use tokio::task::JoinHandle;
@@ -285,6 +285,38 @@ async fn the_level_of_the_sound_is_answered_when_it_was_taken() {
     assert!(!telling.is_finished());
     reply.send(()).unwrap();
     assert!(telling.await.unwrap().is_ok());
+}
+
+/// While a strih gets a new version, the server can be newer than the engine.
+#[tokio::test]
+async fn a_vswitcher_that_does_not_know_the_level_has_answered() {
+    let (log, _guard) = Log::catch();
+    let owner = nobody();
+    let socket = UnixListener::bind(owner.path()).unwrap();
+    let older = tokio::spawn(async move {
+        loop {
+            let (connection, _) = socket.accept().await.unwrap();
+            let (reader, mut writer) = connection.into_split();
+            let mut ask = String::new();
+            BufReader::new(reader).read_line(&mut ask).await.unwrap();
+            let text = "this vswitcher does not know it";
+            let answer = Outcome::Failed(Failed::new(ErrorCode::NotSupported, text));
+            let answer = serde_json::to_string(&answer).unwrap() + "\n";
+            writer.write_all(answer.as_bytes()).await.unwrap();
+        }
+    });
+    let link = Link::to(owner.path());
+    let channel = ChannelLevel {
+        peak_db: -9.0,
+        held_db: -9.0,
+    };
+    let level = Level {
+        channels: [channel; 2],
+        lufs: None,
+    };
+    let _ = link.level(level).await;
+    assert!(!log.text().contains("does not answer"), "{}", log.text());
+    older.abort();
 }
 
 #[tokio::test]

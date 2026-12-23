@@ -700,7 +700,16 @@ fn the_meter_says_when_no_sound_comes() {
     };
     let level = Some(&LEVEL);
     assert_eq!(meter(Signal::Ok, true, level), Some(Meter::Level(LEVEL)));
-    assert_eq!(meter(Signal::Ok, true, None), Some(Meter::Lost));
+    // It comes, only how loud it is did not get here: the server is started anew.
+    let silent = ChannelLevel {
+        peak_db: -60.0,
+        held_db: -60.0,
+    };
+    let empty = Level {
+        channels: [silent; 2],
+        lufs: None,
+    };
+    assert_eq!(meter(Signal::Ok, true, None), Some(Meter::Level(empty)));
     assert_eq!(meter(Signal::Lost, true, level), Some(Meter::Lost));
     // It is set to take none.
     assert_eq!(meter(Signal::Off, true, level), None);
@@ -711,6 +720,33 @@ fn the_meter_says_when_no_sound_comes() {
 /// The meter in a field of a view where a hundredth of the width is 20 pixels.
 fn plate(meter: Meter) -> Plate {
     meter.paint(2000, &spot(1000, 0, 1000, 562, None)).unwrap()
+}
+
+/// Both are at the right edge.
+#[test]
+fn the_meter_does_not_cover_the_legend_of_false_colour() {
+    let legend = |view, source: &str| {
+        let mut spot = spot(1000, 0, 1000, 562, None);
+        spot.source = Some(source.into());
+        spot.false_color = FalseColor::RedVideo;
+        let meter = Meter::Level(LEVEL).paint(2000, &spot).unwrap();
+        let face = Face {
+            spot,
+            fill: Fill::Picture,
+            mark: None,
+            caption: Some(Caption::Tag("PROGRAM".into())),
+        };
+        let pixels = paint(view, 2000, 1125, &[face]);
+        let red = [0xe8, 0x26, 0x1c, 255];
+        let is_red = |x: &u32| pixels[((530 * 2000 + x) * 4) as usize..][..4] == red;
+        ((1000..2000).rfind(is_red).unwrap(), meter.x)
+    };
+    let (last, meter) = legend(ViewId::Multiview, "program");
+    assert_eq!(last, 2000 - 68 - 20 - 1);
+    assert!(last < meter);
+    // There is no meter over another source, nor in the other views.
+    assert_eq!(legend(ViewId::Multiview, "cam1").0, 1979);
+    assert_eq!(legend(ViewId::Shading, "program").0, 1979);
 }
 
 /// The smallest rectangle with all pixels of this colour inside the rows, relative to the plate.

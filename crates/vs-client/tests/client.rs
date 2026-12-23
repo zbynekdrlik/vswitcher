@@ -213,6 +213,44 @@ fn the_level_of_the_sound_goes_as_a_message_of_its_own() {
     assert_eq!(hears.recv_timeout(LONG).unwrap(), level);
 }
 
+/// While a strih gets a new version, the recorder can be newer than the server.
+#[test]
+fn a_server_that_does_not_know_the_level_gets_no_more_of_them() {
+    let (heard, hears) = channel();
+    let address = pretend(move |mut server| {
+        let heard = heard.clone();
+        async move {
+            hear(&mut server).await;
+            say(&mut server, state(1, "cam1")).await;
+            for _ in 0..2 {
+                heard.send(hear(&mut server).await).unwrap();
+                let error = json!({"code": "bad_request", "message": "?"});
+                say(&mut server, json!({"type": "error", "error": error})).await;
+            }
+            say(&mut server, state(2, "cam2")).await;
+            heard.send(hear(&mut server).await).unwrap();
+        }
+    });
+    let client = Client::of(&address);
+    client.state();
+    let channel = ChannelLevel {
+        peak_db: -20.5,
+        held_db: -9.0,
+    };
+    let level = Level {
+        channels: [channel; 2],
+        lufs: None,
+    };
+    // Two are on their way before the first answer.
+    client.remote.send_level(level);
+    client.remote.send_level(level);
+    assert_eq!(client.state().program.as_str(), "cam2", "it is still there");
+    client.remote.send_level(level);
+    client.send(json!({"name": "take", "args": {"kind": "cut"}}));
+    let kinds = [(); 3].map(|()| hears.recv_timeout(LONG).unwrap()["type"].clone());
+    assert_eq!(kinds, ["level", "level", "command"]);
+}
+
 /// The operator tries it harder and harder when nothing happens.
 #[test]
 fn commands_do_not_hide_that_nothing_comes() {

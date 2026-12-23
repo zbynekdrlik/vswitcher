@@ -669,6 +669,21 @@ fn the_sound_is_seen_in_the_field_of_the_program() {
     let lost = drawn(None);
     assert_eq!(pixel(&lost, 90, 57), [0xf5, 0xa6, 0x23]);
 
+    // The first field with the program is too small for it.
+    let mut small_first = State::clone(&state);
+    let mut layout = row(&["cam1", "cam1", "program"]);
+    let mut small = layout.areas[0].clone();
+    (small.width, small.height, small.cols) = (30, 20, 1);
+    small.fields = vec![Field::of("program")];
+    layout.areas.insert(0, small);
+    small_first.views.insert(ViewId::Multiview, layout);
+    let small_first = Arc::new(small_first);
+    let drawing = until_drawn(&mut gallery, &mut multiview, |frame| Moment {
+        level: level(0.0),
+        ..moment(&mixing, frame, &small_first)
+    });
+    assert_eq!(row_of_meter(&drawing, 2, 30), GREEN);
+
     let for_crew = until_drawn(&mut gallery, &mut crew, |frame| Moment {
         level: level(0.0),
         ..moment(&mixing, frame, &state)

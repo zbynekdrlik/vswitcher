@@ -398,3 +398,58 @@ fn a_camera_given_twice_is_refused() {
     let error = Engine::start(config).err().unwrap().to_string();
     assert_eq!(error, "camera cam1 is given twice");
 }
+
+/// The camera sends all the time, and the engine is started anew with the zoom that it has stored.
+#[test]
+fn the_first_pictures_after_a_start_have_their_zoom() {
+    let folder = tempfile::tempdir().unwrap();
+    let store = folder.path().join("vswitcher.json");
+    let (port, target) = (free_port(), free_port());
+    let mut viewer = JxsReceiver::bind(ReceiverConfig::new(target)).unwrap();
+    let open = || {
+        let mut config = config(&[port], target, Choice::Software);
+        config.store = Some(store.clone());
+        Engine::start(config).unwrap()
+    };
+    let engine = open();
+    let mut settings = block_on(engine.link.settings()).unwrap();
+    settings
+        .cameras
+        .retain(|camera| camera.id.as_str() == "cam1");
+    settings.cameras[0].zoom = 120;
+    let outcome = block_on(engine.link.set_settings(settings));
+    assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
+    drop(engine);
+    let is_over = AtomicBool::new(false);
+    thread::scope(|threads| {
+        threads.spawn(|| {
+            let camera = sender(port, 1);
+            let row = |y| {
+                [if (4..HEIGHT - 4).contains(&y) {
+                    200
+                } else {
+                    20
+                }; WIDTH as usize]
+            };
+            let light: Vec<u8> = (0..HEIGHT).flat_map(row).collect();
+            let colour = vec![128; light.len() / 2];
+            let mut ticks = Ticks::new(grid());
+            while !is_over.load(Ordering::Relaxed) {
+                let planes = [&light[..], &colour, &colour];
+                send_planes(&camera, ticks.wait().slot, WIDTH, HEIGHT, planes);
+            }
+        });
+        thread::sleep(Duration::from_millis(300));
+        let engine = open();
+        let mut seen = Vec::new();
+        for _ in 0..40 {
+            let frame = viewer.poll(LONG).unwrap().expect("no program");
+            seen.push([0, HEIGHT / 2].map(|y| frame.planes.y()[(y * WIDTH) as usize]));
+        }
+        is_over.store(true, Ordering::Relaxed);
+        drop(engine);
+        let has_bars = |seen: &[u8; 2]| near(seen[0], 20) && near(seen[1], 200);
+        assert!(!seen.iter().any(has_bars), "{seen:?}");
+        assert!(seen.iter().any(|seen| near(seen[0], 200)), "{seen:?}");
+    });
+}
