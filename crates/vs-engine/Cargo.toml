@@ -10,6 +10,12 @@ license.workspace = true
 name = "vswitcher-engine"
 path = "src/main.rs"
 
+# Needs a real card and fails without one: no Vulkan on the processor shares its pictures. CI has no card,
+# so it runs only where somebody names it (CLAUDE.md).
+[[test]]
+name = "card"
+test = false
+
 [dependencies]
 anyhow.workspace = true
 av-ndi.workspace = true
@@ -34,6 +40,7 @@ vs-server.workspace = true
 futures-util.workspace = true
 quinn-udp.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

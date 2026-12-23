@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use ash::vk;
 
-use crate::card::{Card, Mapped, Work, groups};
+use crate::card::{Card, Mapped, Purpose, Work, groups};
 use crate::in_use::InUse;
 use crate::job::{Job, STAMPS, Stamps};
 use crate::kept::Home;
@@ -82,7 +82,7 @@ pub(crate) fn open(setup: &Setup) -> Result<(Inputs, Renderer), Error> {
     if setup.pictures == 0 || setup.slots == 0 {
         return Err(Error::NothingToOpen);
     }
-    let card = Arc::new(Card::open(&setup.choice)?);
+    let card = Arc::new(Card::open(&setup.choice, Purpose::Mixing)?);
     card.check(setup.size)?;
 
     let mut kit = Kit::new(&card);

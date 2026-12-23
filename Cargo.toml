@@ -25,6 +25,8 @@ ash = "0.38"
 av-ndi = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.29" }
 axum = { version = "0.8.9", features = ["ws"] }
 card-share = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.29", features = ["vulkan"] }
+# The number is that of Chromium, too. The program and the files of Chromium beside it are of one version.
+cef = { version = "=158.1.1", default-features = false }
 clap = { version = "4.6", features = ["derive"] }
 futures-util = "0.3"
 jiff = "1.1"

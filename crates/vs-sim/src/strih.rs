@@ -2,7 +2,7 @@
 
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
-use vs_api::{Command, Outcome, Signal, State};
+use vs_api::{Command, Outcome, Signal, SourceAddress, State};
 use vs_server::Identity;
 
 use crate::{Control, Simulator};
@@ -45,6 +45,19 @@ impl Strih {
     pub fn command(&self, command: Command) -> Outcome {
         let done = self.simulator.link.command(command);
         self.runtime.block_on(done)
+    }
+
+    /// Gives a page or an NDI source its address, and a page how large it is drawn.
+    pub fn set_address(&self, source: &str, address: &str, zoom: Option<u32>) {
+        let link = &self.simulator.link;
+        let mut settings = self.runtime.block_on(link.settings()).unwrap();
+        settings.addresses = vec![SourceAddress {
+            id: source.into(),
+            address: address.into(),
+            zoom,
+        }];
+        let outcome = self.runtime.block_on(link.set_settings(settings));
+        assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
     }
 
     pub fn set_signal(&self, source: &str, signal: Signal) {

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use ash::vk;
-use card_share::vulkan::{CardDevice, REQUIRED_EXTENSIONS};
+use card_share::vulkan::{CardDevice, DMA_BUF_EXTENSIONS, REQUIRED_EXTENSIONS};
 
 use crate::{Error, Size};
 
@@ -41,6 +41,15 @@ impl Choice {
     }
 }
 
+/// What a card is opened for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Purpose {
+    /// To mix pictures and to share them, if it can.
+    Mixing,
+    /// To pass on pictures of another program, also those that lie on the card already.
+    Passing,
+}
+
 /// Work items of one group, as written in the shaders.
 const GROUP: u32 = 64;
 
@@ -67,6 +76,8 @@ pub(crate) struct Card {
     views: Lane,
     /// For pictures that other programs see. `None` when the card cannot share them.
     pub(crate) sharing: Option<CardDevice>,
+    /// Whether it opens pictures that another program has on the card (DMA-BUF).
+    pub(crate) opens: bool,
     // Outlives the device.
     instance: ManuallyDrop<Instance>,
 }
@@ -128,7 +139,7 @@ impl Instance {
     }
 
     /// The best card for the choice, and the queue family to use on it.
-    fn find(&self, choice: &Choice) -> Result<Found, Error> {
+    fn find(&self, choice: &Choice, purpose: Purpose) -> Result<Found, Error> {
         // SAFETY: the instance is alive.
         let cards = unsafe { self.handle.enumerate_physical_devices()? };
         let mut names = Vec::new();
@@ -149,7 +160,7 @@ impl Instance {
                     .unwrap_or_default();
                 names.push(name.clone());
                 let rank = choice.rank(&name, properties.device_type)?;
-                let family = compute_family(properties.api_version, &families)?;
+                let family = family_for(purpose, properties.api_version, &families)?;
                 let clock = Clock::new(
                     families[family].timestamp_valid_bits,
                     properties.limits.timestamp_period,
@@ -177,15 +188,15 @@ impl Instance {
 }
 
 impl Instance {
-    /// Whether the card has what sharing needs. Its driver can still refuse an offer.
-    fn can_share(&self, card: vk::PhysicalDevice) -> Result<bool, Error> {
+    /// Whether the card has these extensions. Its driver can still refuse what they are for.
+    fn has(&self, card: vk::PhysicalDevice, extensions: &[&CStr]) -> Result<bool, Error> {
         // SAFETY: the card comes from this instance.
         let all = unsafe { self.handle.enumerate_device_extension_properties(card)? };
         let has = |name: &CStr| {
             all.iter()
                 .any(|extension| extension.extension_name_as_c_str() == Ok(name))
         };
-        Ok(REQUIRED_EXTENSIONS.into_iter().all(has))
+        Ok(extensions.iter().all(|name| has(name)))
     }
 }
 
@@ -206,9 +217,9 @@ struct Found {
 }
 
 impl Card {
-    pub(crate) fn open(choice: &Choice) -> Result<Self, Error> {
+    pub(crate) fn open(choice: &Choice, purpose: Purpose) -> Result<Self, Error> {
         let instance = Instance::load()?;
-        let found = instance.find(choice)?;
+        let found = instance.find(choice, purpose)?;
 
         // The program first, the views when there is time.
         let priorities = [1.0, 0.5, 0.0];
@@ -219,14 +230,24 @@ impl Card {
         // Every card with Vulkan 1.3 has these two.
         let mut features12 = vk::PhysicalDeviceVulkan12Features::default().timeline_semaphore(true);
         let mut features13 = vk::PhysicalDeviceVulkan13Features::default().synchronization2(true);
-        let shares = instance.can_share(found.card).unwrap_or_else(|e| {
-            tracing::warn!("{} does not say what it can do: {e}", found.name);
-            false
-        });
-        let extensions = REQUIRED_EXTENSIONS.map(CStr::as_ptr);
+        let has = |extensions: &[&CStr]| {
+            instance.has(found.card, extensions).unwrap_or_else(|e| {
+                tracing::warn!("{} does not say what it can do: {e}", found.name);
+                false
+            })
+        };
+        let shares = has(&REQUIRED_EXTENSIONS);
+        let opens = shares && purpose == Purpose::Passing && has(&DMA_BUF_EXTENSIONS);
+        let mut extensions = Vec::new();
+        if shares {
+            extensions.extend(REQUIRED_EXTENSIONS.map(CStr::as_ptr));
+        }
+        if opens {
+            extensions.extend(DMA_BUF_EXTENSIONS.map(CStr::as_ptr));
+        }
         let info = vk::DeviceCreateInfo::default()
             .queue_create_infos(&queues)
-            .enabled_extension_names(if shares { &extensions } else { &[] })
+            .enabled_extension_names(&extensions)
             .push_next(&mut features12)
             .push_next(&mut features13);
         // SAFETY: the card and the family come from this instance, and `info` lives through the call.
@@ -255,6 +276,7 @@ impl Card {
             card = found.name,
             queues = count,
             shares,
+            opens,
             "the card is open"
         );
         Ok(Self {
@@ -268,6 +290,7 @@ impl Card {
             layers,
             views,
             sharing,
+            opens,
             instance: ManuallyDrop::new(instance),
         })
     }
@@ -531,9 +554,14 @@ fn view_usable(size: Size, group: u32, limits: &vk::PhysicalDeviceLimits) -> boo
         && size.height.div_ceil(group) <= most[1]
 }
 
-/// The queue family for a card, `None` when the card cannot do what is needed. A family that only computes
-/// comes first: it does not share its time with drawing.
-fn compute_family(version: u32, families: &[vk::QueueFamilyProperties]) -> Option<usize> {
+/// The queue family for a card, `None` when the card cannot do what is needed. For mixing one that only
+/// computes comes first: it does not share its time with drawing. Only one that draws can change the order of
+/// the colours while it copies.
+fn family_for(
+    purpose: Purpose,
+    version: u32,
+    families: &[vk::QueueFamilyProperties],
+) -> Option<usize> {
     if version < vk::API_VERSION_1_3 {
         return None;
     }
@@ -542,8 +570,11 @@ fn compute_family(version: u32, families: &[vk::QueueFamilyProperties]) -> Optio
             family.queue_flags.contains(wanted) && !family.queue_flags.intersects(unwanted)
         })
     };
-    with(vk::QueueFlags::COMPUTE, vk::QueueFlags::GRAPHICS)
-        .or_else(|| with(vk::QueueFlags::COMPUTE, vk::QueueFlags::empty()))
+    match purpose {
+        Purpose::Mixing => with(vk::QueueFlags::COMPUTE, vk::QueueFlags::GRAPHICS)
+            .or_else(|| with(vk::QueueFlags::COMPUTE, vk::QueueFlags::empty())),
+        Purpose::Passing => with(vk::QueueFlags::GRAPHICS, vk::QueueFlags::empty()),
+    }
 }
 
 pub(crate) fn memory_type(types: &[vk::MemoryType], allowed: u32, place: Place) -> Option<u32> {
@@ -589,7 +620,7 @@ mod tests {
     }
 
     #[test]
-    fn a_family_that_only_computes_comes_first() {
+    fn a_family_that_only_computes_comes_first_for_mixing() {
         let family = |flags| vk::QueueFamilyProperties::default().queue_flags(flags);
         let (graphics, compute) = (vk::QueueFlags::GRAPHICS, vk::QueueFlags::COMPUTE);
         let transfer = vk::QueueFlags::TRANSFER;
@@ -600,14 +631,17 @@ mod tests {
             family(compute),
         ];
         let version = vk::API_VERSION_1_3;
-        assert_eq!(compute_family(version, &all), Some(2));
-        assert_eq!(compute_family(version, &all[..2]), Some(0));
-        assert_eq!(compute_family(version, &all[1..2]), None);
-        assert_eq!(
-            compute_family(vk::make_api_version(0, 1, 4, 0), &all),
-            Some(2)
-        );
-        assert_eq!(compute_family(vk::API_VERSION_1_2, &all), None);
+        let mixing = |version, families| family_for(Purpose::Mixing, version, families);
+        assert_eq!(mixing(version, &all), Some(2));
+        assert_eq!(mixing(version, &all[..2]), Some(0));
+        assert_eq!(mixing(version, &all[1..2]), None);
+        assert_eq!(mixing(vk::make_api_version(0, 1, 4, 0), &all), Some(2));
+        assert_eq!(mixing(vk::API_VERSION_1_2, &all), None);
+
+        let passing = |families| family_for(Purpose::Passing, version, families);
+        assert_eq!(passing(&all[1..]), None);
+        assert_eq!(passing(&all[..]), Some(0));
+        assert_eq!(passing(&[all[2], all[0]]), Some(1));
     }
 
     #[test]

@@ -60,12 +60,23 @@ pub fn send(sender: &JxsHandoff, slot: Slot, colour: u8) -> Offered {
 pub fn send_sized(sender: &JxsHandoff, slot: Slot, colour: u8, width: u32, height: u32) -> Offered {
     let y = vec![grey(slot); (width * height) as usize];
     let c = vec![colour; y.len() / 2];
+    send_planes(sender, slot, width, height, [&y, &c, &c])
+}
+
+/// The brightness and the two colours, without gaps between the rows.
+pub fn send_planes(
+    sender: &JxsHandoff,
+    slot: Slot,
+    width: u32,
+    height: u32,
+    planes: [&[u8]; 3],
+) -> Offered {
     let stride = width as usize;
     sender.offer_raw(&RawFrame {
         layout: RawLayout::I422,
         width,
         height,
-        planes: [&y, &c, &c],
+        planes,
         strides: [stride, stride / 2, stride / 2],
         timecode_100ns: grid().start_of(slot) as i64,
         emit_fps: 30,

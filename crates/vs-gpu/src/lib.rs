@@ -11,12 +11,14 @@
 //! [`Views`] puts the same pictures together into the pictures for people: the operator's multiview and the
 //! like. It has a thread of its own, and the card does the program first.
 //!
-//! Other programs on the same computer take a view straight from the card: [`Offer`].
+//! Other programs on the same computer take a view straight from the card: [`Offer`]. A program that has its
+//! pictures from somebody else, such as a browser, passes them on in the same way with a [`Canvas`].
 //!
 //! When the card fails, [`cpu::mix`] makes the same bytes from the same plan without it.
 //!
 //! Vulkan makes `unsafe` necessary here.
 
+mod canvas;
 mod card;
 pub mod cpu;
 mod error;
@@ -30,10 +32,12 @@ mod layer;
 mod offer;
 mod pass;
 mod picture;
+mod pixels;
 mod plan;
 mod renderer;
 mod views;
 
+pub use canvas::{Canvas, Described, Easel, Foreign};
 pub use card::Choice;
 /// The name of an [`Offer`].
 pub use card_share::ShareName;

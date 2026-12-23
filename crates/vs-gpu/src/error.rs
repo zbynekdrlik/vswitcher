@@ -35,6 +35,8 @@ pub enum Error {
     TooManyLayers,
     #[error("the card cannot share pictures with other programs")]
     CannotShare,
+    #[error("the card cannot open pictures of other programs")]
+    CannotOpen,
     #[error("{0}")]
     Sharing(Box<CardError>),
     #[error("slot {slot} was not rendered, or a later one took its place")]
