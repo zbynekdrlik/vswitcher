@@ -122,7 +122,7 @@ impl Layers {
 }
 
 /// All pixels of an image, one row after another in the buffer.
-fn whole(Size { width, height }: Size) -> vk::BufferImageCopy {
+pub(crate) fn whole(Size { width, height }: Size) -> vk::BufferImageCopy {
     vk::BufferImageCopy::default()
         .image_subresource(vk::ImageSubresourceLayers {
             aspect_mask: vk::ImageAspectFlags::COLOR,
