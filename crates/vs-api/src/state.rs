@@ -80,6 +80,9 @@ pub struct State {
     /// The outputs to screens, by the names of their connectors, for example `HDMI-1`. They came in 0.4.0.
     #[serde(default)]
     pub outputs: BTreeMap<String, Output>,
+    /// The pictures that go out over NDI, by their ids. A part of the settings. They came in 0.7.0.
+    #[serde(default)]
+    pub ndi: BTreeMap<String, NdiOutput>,
     pub alerts: Vec<Alert>,
 }
 
@@ -208,6 +211,20 @@ pub enum Show {
     #[serde(other)]
     #[schemars(skip)]
     Unknown,
+}
+
+/// A picture that goes out over NDI.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct NdiOutput {
+    /// Its name in the network, without the name of the computer.
+    pub name: String,
+    /// One of `program`, `preview`, `grading`, `cg`, `multiview`, `crew` and `shading`, or the id of a source.
+    pub show: SourceId,
+    pub on: bool,
+    /// `lost` when it is on and does not go out. `off` also while nothing is known of it.
+    pub signal: Signal,
+    /// How many take it now.
+    pub receivers: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -363,6 +380,8 @@ pub enum AlertCode {
     DiskLow,
     /// The sound of the program does not come.
     SoundLost,
+    /// An NDI output is on and does not go out.
+    NdiLost,
     /// Something a newer vswitcher knows and this version of the types does not.
     #[serde(other)]
     #[schemars(skip)]

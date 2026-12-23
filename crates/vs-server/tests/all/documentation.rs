@@ -82,7 +82,7 @@ async fn the_requests_in_the_table_work() {
             sent += 1;
         }
     }
-    assert_eq!(sent, 16);
+    assert_eq!(sent, 18);
 }
 
 #[tokio::test]

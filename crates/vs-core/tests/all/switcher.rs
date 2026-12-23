@@ -35,6 +35,12 @@ fn setup() -> Setup {
         moderatori_over: "moderatori-page".into(),
         grading: "cam3".into(),
         outputs: [("HDMI-1".to_string(), Show::Program)].into(),
+        ndi: vec![NdiSetting {
+            id: "program".into(),
+            name: "2ME PGM".into(),
+            show: "program".into(),
+            on: false,
+        }],
     }
 }
 

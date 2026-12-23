@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use vs_api::{Show, SourceId, SourceKind};
+use vs_api::{NdiSetting, Show, SourceId, SourceKind};
 
 /// A source vswitcher knows from its start.
 #[derive(Clone, Debug)]
@@ -52,4 +52,6 @@ pub struct Setup {
     pub grading: SourceId,
     /// The outputs to screens by their connectors, and what they show at the first start.
     pub outputs: BTreeMap<String, Show>,
+    /// The outputs over NDI at the first start.
+    pub ndi: Vec<NdiSetting>,
 }

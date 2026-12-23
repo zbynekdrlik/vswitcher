@@ -26,6 +26,7 @@ fn setup() -> Setup {
         moderatori_over: "page".into(),
         grading: "program".into(),
         outputs: [("HDMI-1".to_string(), Show::Program)].into(),
+        ndi: Vec::new(),
     }
 }
 

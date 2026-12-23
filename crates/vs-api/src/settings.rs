@@ -28,6 +28,21 @@ pub struct Settings {
     /// How much later than it comes the sound belongs to the picture, -500 to 1000 ms.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub sound_delay_ms: Option<i32>,
+    /// All outputs over NDI: one that is not in the list is gone. Left out, they stay as they are.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub ndi: Option<Vec<NdiSetting>>,
+}
+
+/// An output over NDI.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct NdiSetting {
+    /// Of small letters, digits and `-`. It never changes; the name can.
+    pub id: String,
+    /// Its name in the network, without the name of the computer, for example `2ME PGM`.
+    pub name: String,
+    /// One of `program`, `preview`, `grading`, `cg`, `multiview`, `crew` and `shading`, or the id of a source.
+    pub show: SourceId,
+    pub on: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

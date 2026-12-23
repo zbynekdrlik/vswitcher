@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use vs_api::{Area, FalseColor, Field, Layout, SourceId, ViewId};
 
 /// What a field can show besides a source.
-const SPECIAL: [&str; 4] = ["preview", "program", "grading", "cg"];
+pub(crate) const SPECIAL: [&str; 4] = ["preview", "program", "grading", "cg"];
 const MAX_SIDE: u32 = 7680;
 const MAX_SPLIT: u32 = 8;
 /// In a whole layout. The layouts are a part of the state that goes to every client.

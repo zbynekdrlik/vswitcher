@@ -1,9 +1,10 @@
 //! What stays the same between two starts.
 
-use vs_api::{Layout, Settings, Show, SourceAddress, SourceName, ViewId};
+use vs_api::{Layout, NdiSetting, Settings, Show, SourceAddress, SourceName, ViewId};
 
 use super::{Switcher, check_delay, check_fade, check_mbps};
 use crate::layouts::{self, LayoutError};
+use crate::ndi::Outputs;
 use crate::{Applied, CommandError, Effect, Stored};
 
 impl Switcher {
@@ -20,6 +21,7 @@ impl Switcher {
             program_mbps,
             camera_mbps,
             sound_delay_ms,
+            ndi,
         } = stored.settings;
         match check_fade(fade_ms) {
             Ok(()) => self.fade_ms = fade_ms,
@@ -60,6 +62,12 @@ impl Switcher {
         if let Some(ms) = sound_delay_ms {
             match check_delay(ms) {
                 Ok(()) => self.sound_delay_ms = ms,
+                Err(e) => left_out.push(e),
+            }
+        }
+        if let Some(ndi) = ndi {
+            match self.check_ndi(&ndi) {
+                Ok(()) => self.ndi.set(ndi),
                 Err(e) => left_out.push(e),
             }
         }
@@ -125,6 +133,7 @@ impl Switcher {
             program_mbps: Some(self.program_mbps),
             camera_mbps: Some(self.camera_mbps),
             sound_delay_ms: Some(self.sound_delay_ms),
+            ndi: Some(self.ndi.settings()),
         }
     }
 
@@ -145,6 +154,9 @@ impl Switcher {
             .flatten()
             .try_for_each(check_mbps)?;
         settings.sound_delay_ms.map_or(Ok(()), check_delay)?;
+        if let Some(ndi) = &settings.ndi {
+            self.check_ndi(ndi)?;
+        }
         self.fade_ms = settings.fade_ms;
         self.cg_fade_ms = settings.cg_fade_ms;
         for name in settings.names {
@@ -159,6 +171,9 @@ impl Switcher {
         self.program_mbps = settings.program_mbps.unwrap_or(self.program_mbps);
         self.camera_mbps = settings.camera_mbps.unwrap_or(self.camera_mbps);
         self.sound_delay_ms = settings.sound_delay_ms.unwrap_or(self.sound_delay_ms);
+        if let Some(ndi) = settings.ndi {
+            self.ndi.set(ndi);
+        }
         self.settings_incomplete = false;
         Ok(self.applied(None, vec![Effect::Store]))
     }
@@ -168,6 +183,10 @@ impl Switcher {
         self.views.insert(view, layout);
         self.settings_incomplete = false;
         Ok(self.applied(None, vec![Effect::Store]))
+    }
+
+    pub(super) fn check_ndi(&self, all: &[NdiSetting]) -> Result<(), CommandError> {
+        Outputs::check(all, |id| self.find(id).is_ok())
     }
 
     pub(super) fn check_layout(&self, layout: &Layout) -> Result<(), CommandError> {

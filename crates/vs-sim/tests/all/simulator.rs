@@ -102,3 +102,18 @@ async fn it_records_what_it_is_asked_for() {
     assert_eq!(nothing.camera_recordings, Default::default());
     assert_eq!(nothing.alerts, []);
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_output_over_ndi_that_is_on_goes_out() {
+    let simulator = start(strih("test"), None).await.unwrap();
+    let turned = async |on| {
+        let output = "multiview".into();
+        let command = Command::Ndi(NdiArgs { output, on });
+        done(simulator.link.command(command).await);
+        let state = simulator.link.watch().await.unwrap().state;
+        let output = &state.ndi["multiview"];
+        (output.signal, output.receivers, state.alerts)
+    };
+    assert_eq!(turned(Switch::Set(true)).await, (Signal::Ok, 1, vec![]));
+    assert_eq!(turned(Switch::Set(false)).await, (Signal::Off, 0, vec![]));
+}

@@ -249,6 +249,7 @@ impl Recorder {
             wanted: self.wanted.keys().cloned().collect(),
             troubles: troubles.collect(),
             cut: cut.collect(),
+            ndi: BTreeMap::new(),
             recordings: files.collect(),
             disk: Disk::of(self.room.left(), self.mbps()),
             sound,
