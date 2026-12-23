@@ -15,7 +15,7 @@ use vs_api::{
 use vs_engine::{Engine, Sharing};
 use vs_gpu::Choice;
 use vs_grid::Ticks;
-use vs_media::{Air, CardFeeds, Deaf, GraphicsCard, Media, NdiSender, Packed, Setup};
+use vs_media::{Air, CardFeeds, Deaf, GraphicsCard, Media, NdiSender, Packed, Setup, SoundSender};
 use vs_server::Identity;
 
 use crate::common::*;
@@ -78,6 +78,14 @@ impl NdiSender for Sends {
         Ok(())
     }
 
+    fn voice(&self) -> Box<dyn SoundSender> {
+        Box::new(Mute)
+    }
+}
+
+struct Mute;
+
+impl SoundSender for Mute {
     fn sound(&mut self, _: i64, _: &[f32]) -> anyhow::Result<()> {
         Ok(())
     }

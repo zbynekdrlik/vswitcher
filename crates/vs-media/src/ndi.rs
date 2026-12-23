@@ -3,6 +3,7 @@
 
 mod library;
 mod output;
+mod voice;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
@@ -51,6 +52,11 @@ pub trait Sender: Send {
     /// How many take it now. To be asked again and again: a sender also looks here whether the network changed.
     fn receivers(&mut self) -> anyhow::Result<u32>;
     fn picture(&mut self, picture: &Packed) -> anyhow::Result<()>;
+    /// What sends the sound. It goes before the sender does.
+    fn voice(&self) -> Box<dyn SoundSender>;
+}
+
+pub trait SoundSender: Send {
     /// Sound at [`SAMPLES`](crate::SAMPLES) a second: first all of the left side, then as much of the right one.
     fn sound(&mut self, grid_ns: i64, planes: &[f32]) -> anyhow::Result<()>;
 }
@@ -122,10 +128,13 @@ impl Outputs {
         let gone = self.running.extract_if(.., gone);
         self.ending.extend(gone.map(|(_, running)| running.thread));
         for (id, output) in &state.ndi {
+            let mut sources = state.sources.iter();
+            let source = sources.find(|source| source.id == output.show);
             let wanted = Wanted {
                 name: output.name.clone(),
                 show: output.show.clone(),
                 on: output.on,
+                may_be_dark: source.is_some_and(|source| source.signal == Signal::Off),
                 delay_ms: state.sound.delay_ms,
             };
             match self.running.get_mut(id) {
@@ -145,11 +154,15 @@ impl Outputs {
             .collect()
     }
 
-    /// Ends all of them, so that they are gone from the network. Waits at most for `within`.
-    pub fn end(mut self, within: Duration) {
+    /// Begins to end all of them.
+    pub fn stop(&mut self) {
         let running = std::mem::take(&mut self.running).into_values();
         self.ending.extend(running.map(|running| running.thread));
-        let until = Instant::now() + within;
+    }
+
+    /// Waits until all of them are gone from the network, at most `until` then.
+    pub fn end(mut self, until: Instant) {
+        self.stop();
         while !self.ending.iter().all(JoinHandle::is_finished) {
             if Instant::now() >= until {
                 warn!("an NDI output does not come to its end");

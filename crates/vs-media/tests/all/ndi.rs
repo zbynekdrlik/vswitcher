@@ -397,3 +397,18 @@ fn the_log_says_every_change_once() {
         assert!(told.ends_with(expected), "{told}");
     }
 }
+
+#[test]
+fn a_sound_that_fails_begins_anew() {
+    let studio = Studio::open();
+    studio.air.set(|sky| sky.receivers = 1);
+    studio.turn("program", true);
+    studio.shows("2ME PGM", Some("program"), 5);
+    studio.air.set(|sky| sky.mutes = Some("no room for it"));
+    studio.vswitcher.alert("NDI výstup 2ME PGM nejde");
+    let sounds = studio.air.sky().sent["2ME PGM"].sounds.len();
+    studio.air.wait("more sound", |sky| {
+        sky.sent["2ME PGM"].sounds.len() > sounds + 5
+    });
+    studio.vswitcher.wait("the end of the alert", no_alert);
+}

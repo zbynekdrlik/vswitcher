@@ -127,7 +127,7 @@ jobs:
         # of NDI, and a picture that comes from Chromium over the card, are seen only on a strih.
         run: >-
           cargo llvm-cov nextest --locked --workspace
-          --ignore-filename-regex 'vs-gpu/src/(canvas|offer)\.rs|vs-pages/src/card\.rs|vs-engine/src/(camera/ndi|guest/(ndi|page))\.rs|vs-view/src/feed\.rs|vs-feed/src/lib\.rs|vs-media/src/(card(/.*)?|ndi/library)\.rs|vs-out/src/screen\.rs'
+          --ignore-filename-regex 'vs-gpu/src/(canvas|offer)\.rs|vs-pages/src/card\.rs|vs-engine/src/((camera/|guest/)?ndi|guest/page)\.rs|vs-view/src/feed\.rs|vs-feed/src/lib\.rs|vs-media/src/(card(/.*)?|ndi/library)\.rs|vs-out/src/screen\.rs'
           --fail-under-lines ${{ vars.COVERAGE_THRESHOLD || '95' }}
 
   deny:

@@ -35,7 +35,7 @@ use vs_client::{News, Remote};
 
 pub use card::{CardFeeds, GraphicsCard};
 pub use h265::Colour;
-pub use ndi::{Feed, Feeds, Ndi, Network, Packed, Sender as NdiSender};
+pub use ndi::{Feed, Feeds, Ndi, Network, Packed, Sender as NdiSender, SoundSender};
 pub use recording::{Card, Encoding, Next, Packet, Packets, Quality, Reel, Refused};
 pub use sound::{Dante, Setup as SoundSetup};
 pub use tape::{Frame, SAMPLES, Tape, place};
@@ -171,8 +171,10 @@ fn run(
         remote.send(Command::Recorder(report));
     }
     info!("the recordings end");
-    recorder.end(LAST);
-    outputs.end(LAST);
+    let until = Instant::now() + LAST;
+    outputs.stop();
+    recorder.end(until);
+    outputs.end(until);
 }
 
 fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

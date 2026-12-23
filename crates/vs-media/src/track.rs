@@ -37,16 +37,17 @@ impl Track {
         self.tape.read(from.unwrap_or(0), count as usize)
     }
 
-    /// How long to wait until it is on the tape.
+    /// How long to wait until the sound of the slot is on the tape and the slot has begun.
     pub fn wait(&self, slot: Slot, now_ns: i64) -> Duration {
-        until_heard(self.grid.start_ns(slot.next()), self.delay(), now_ns)
+        let heard = until_heard(self.grid.start_ns(slot.next()), self.delay(), now_ns);
+        heard.max(until(self.grid.start_ns(slot), now_ns))
     }
 
-    /// The last slot whose sound is on the tape.
+    /// The last slot that has begun and whose sound is on the tape.
     pub fn newest(&self, now_ns: i64) -> Slot {
-        let heard = now_ns - SETTLED + self.delay();
-        let heard = u64::try_from(heard / 100).unwrap_or(0);
-        self.grid.slot_at(heard).back(1)
+        let at = |ns: i64| self.grid.slot_at(u64::try_from(ns / 100).unwrap_or(0));
+        let heard = at(now_ns - SETTLED + self.delay()).back(1);
+        heard.min(at(now_ns))
     }
 
     fn delay(&self) -> i64 {
@@ -56,7 +57,11 @@ impl Track {
 
 /// How long to wait until the sound that belongs to the pictures up to the time `end` is on the tape.
 fn until_heard(end: i64, delay: i64, now: i64) -> Duration {
-    let wait = (end - delay + SETTLED).saturating_sub(now);
+    until(end - delay + SETTLED, now)
+}
+
+fn until(time: i64, now: i64) -> Duration {
+    let wait = time.saturating_sub(now);
     match wait {
         0..=LONGEST => Duration::from_nanos(wait.unsigned_abs()),
         _ => Duration::ZERO,
@@ -112,13 +117,14 @@ mod tests {
     }
 
     #[test]
-    fn the_newest_slot_is_the_last_one_whose_sound_is_there() {
+    fn the_newest_slot_is_the_last_one_that_is_due() {
         for delay in [0, 31, -100, 600] {
             let track = track(delay);
             for passed in [0, 7, 33, 34, 500, 999] {
                 let now = 100 * SECOND + passed * 1_000_000;
                 let newest = track.newest(now);
                 let wait = |slot| track.wait(slot, now);
+                assert!(track.grid.start_ns(newest) <= now, "{delay} {passed}");
                 assert_eq!(wait(newest), Duration::ZERO, "{delay} {passed}");
                 assert!(!wait(newest.next()).is_zero(), "{delay} {passed}");
             }

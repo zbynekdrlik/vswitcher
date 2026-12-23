@@ -104,6 +104,10 @@ pub(crate) fn check(layout: &Layout, known: impl Fn(&SourceId) -> bool) -> Resul
     if !side.contains(&layout.width) || !side.contains(&layout.height) {
         return wrong(format!("a side of the picture is not 1 to {MAX_SIDE}"));
     }
+    // NDI and every encoder take two pixels together.
+    if !layout.width.is_multiple_of(2) || !layout.height.is_multiple_of(2) {
+        return wrong("a side of the picture is odd".into());
+    }
     let fields: usize = layout.areas.iter().map(|a| a.fields.len()).sum();
     if fields.max(layout.areas.len()) > MAX_FIELDS {
         return wrong(format!("{fields} fields are more than {MAX_FIELDS}"));

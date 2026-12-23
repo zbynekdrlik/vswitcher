@@ -44,7 +44,7 @@ impl Origin {
 }
 
 /// The pictures of a camera, one after another.
-trait Arrivals {
+trait Arrivals: Send {
     /// Waits for the next one. After an error it is of no use any more.
     fn next(&mut self, within: Duration) -> anyhow::Result<Option<Arrived<'_>>>;
 }
@@ -98,9 +98,7 @@ impl<P: Clone + Send + 'static> Camera<P> {
         let stop = Arc::new(AtomicBool::new(false));
         // An address in use is a wrong setting, and it is told at once. A source of NDI may come later.
         let first = match origin {
-            Origin::JpegXs(config) => {
-                Some(Jxs::open(name, config).with_context(|| name.to_owned())?)
-            }
+            Origin::JpegXs(_) => Some(origin.open(name).with_context(|| name.to_owned())?),
             Origin::Ndi(_) => None,
         };
         let reception = Reception {
@@ -115,7 +113,7 @@ impl<P: Clone + Send + 'static> Camera<P> {
         };
         let thread = thread::Builder::new()
             .name(name.to_owned())
-            .spawn(move || reception.run(first.map(|it| Box::new(it) as _)))?;
+            .spawn(move || reception.run(first))?;
         Ok(Self {
             held,
             stop,

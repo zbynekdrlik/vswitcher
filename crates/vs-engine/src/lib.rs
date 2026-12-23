@@ -7,6 +7,7 @@ mod gallery;
 mod guest;
 mod mixing;
 mod moment;
+mod ndi;
 mod output;
 mod program;
 mod report;

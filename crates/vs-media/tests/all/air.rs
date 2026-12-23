@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use anyhow::bail;
 use vs_api::SourceId;
 use vs_grid::{Grid, Ticks};
-use vs_media::{Air, Feed, Feeds, NdiSender, Network, Packed};
+use vs_media::{Air, Feed, Feeds, NdiSender, Network, Packed, SoundSender};
 
 use crate::vswitcher::LIMIT;
 
@@ -29,6 +29,8 @@ pub struct Sky {
     pub fails: Option<&'static str>,
     /// Nothing gets into the network for this reason.
     pub refuses: Option<&'static str>,
+    /// The next sound fails with this.
+    pub mutes: Option<&'static str>,
     /// The next sender that is asked for something panics.
     pub panics: bool,
     /// The one with this name takes long to leave.
@@ -175,13 +177,7 @@ struct PretendSender {
     name: String,
 }
 
-impl PretendSender {
-    fn sent(&self, change: impl FnOnce(&mut Sent)) {
-        let name = self.name.clone();
-        self.air
-            .set(|sky| change(sky.sent.entry(name).or_default()));
-    }
-}
+struct Voice(Pretend, String);
 
 impl NdiSender for PretendSender {
     fn receivers(&mut self) -> anyhow::Result<u32> {
@@ -198,13 +194,15 @@ impl NdiSender for PretendSender {
         );
         let is_black = picture.pixels.chunks(4).all(|two| two == BLACK);
         let shows = (!is_black).then(|| picture.pixels[0]);
-        self.sent(|sent| sent.pictures.push((picture.grid_ns, shows)));
+        self.air.set(|sky| {
+            let sent = sky.sent.entry(self.name.clone()).or_default();
+            sent.pictures.push((picture.grid_ns, shows));
+        });
         Ok(())
     }
 
-    fn sound(&mut self, grid_ns: i64, planes: &[f32]) -> anyhow::Result<()> {
-        self.sent(|sent| sent.sounds.push((grid_ns, planes.to_vec())));
-        Ok(())
+    fn voice(&self) -> Box<dyn SoundSender> {
+        Box::new(Voice(self.air.clone(), self.name.clone()))
     }
 }
 
@@ -217,5 +215,21 @@ impl Drop for PretendSender {
             let at = sky.names.iter().position(|name| *name == self.name);
             sky.names.remove(at.unwrap());
         });
+    }
+}
+
+impl SoundSender for Voice {
+    fn sound(&mut self, grid_ns: i64, planes: &[f32]) -> anyhow::Result<()> {
+        let mut fails = None;
+        self.0.set(|sky| {
+            fails = sky.mutes.take();
+            assert!(sky.names.contains(&self.1), "it is sound of nobody");
+            let sent = sky.sent.entry(self.1.clone()).or_default();
+            sent.sounds.push((grid_ns, planes.to_vec()));
+        });
+        match fails {
+            Some(why) => bail!("{why}"),
+            None => Ok(()),
+        }
     }
 }

@@ -1,4 +1,3 @@
-use std::ops::RangeInclusive;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread::sleep;
@@ -7,11 +6,10 @@ use std::time::{Duration, Instant};
 use anyhow::ensure;
 use tracing::{info, warn};
 use vs_api::{NdiTold, Signal, SourceId};
-use vs_grid::Slot;
 
+use super::voice::Voice;
 use super::{Feed, Feeds, Packed, Sender, Studio};
 use crate::recorder::is_ahead;
-use crate::tape::Frame;
 use crate::track::{Track, now_ns};
 use crate::{Said, held};
 
@@ -21,6 +19,8 @@ const TURN: Duration = Duration::from_millis(100);
 const PATIENCE: Duration = Duration::from_secs(1);
 /// The time after a failure before it is tried again.
 const REST: Duration = Duration::from_secs(2);
+/// How often it is looked whether another output has let go of the name.
+const SOON: Duration = Duration::from_millis(10);
 /// An output that is off waits for the next wish. This is only how often it wakes up.
 const LONG: Duration = Duration::from_secs(3600);
 /// What is shown before anything came.
@@ -32,6 +32,8 @@ pub(super) struct Wanted {
     pub name: String,
     pub show: SourceId,
     pub on: bool,
+    /// Nothing came from the source yet, and that is no trouble: a camera may be left at home.
+    pub may_be_dark: bool,
     /// How much later than it comes the sound belongs to the picture.
     pub delay_ms: i32,
 }
@@ -43,16 +45,15 @@ pub(super) struct Output {
     /// Its place in the network.
     open: Option<Open>,
     source: Source,
-    /// When the last picture came, or when somebody began to take it.
+    /// When the last picture came, or since when one could come.
     seen: Instant,
     black: Black,
-    /// The slot whose sound is the next one.
-    sound: Option<Slot>,
     trouble: Said,
 }
 
 struct Open {
-    // It has to go before its name is free.
+    // They go in this order: the sound before the sender, and both before the name is free.
+    voice: Option<Voice>,
     sender: Box<dyn Sender>,
     name: Name,
 }
@@ -99,10 +100,10 @@ struct Name {
 }
 
 impl Name {
-    fn take(name: &str, studio: &Studio) -> anyhow::Result<Self> {
+    /// `None` while another output has it.
+    fn take(name: &str, studio: &Studio) -> Option<Self> {
         let is_free = held(&studio.names).insert(name.to_owned());
-        ensure!(is_free, "another output still has the name {name}");
-        Ok(Self {
+        is_free.then(|| Self {
             name: name.to_owned(),
             studio: studio.clone(),
         })
@@ -129,7 +130,6 @@ impl Output {
             open: None,
             seen: Instant::now(),
             black: Black::default(),
-            sound: None,
             trouble: Said::default(),
         }
     }
@@ -162,6 +162,14 @@ impl Output {
         if wanted.name != self.wanted.name || !wanted.on {
             self.open = None;
         }
+        match &self.open {
+            None => self.seen = Instant::now(),
+            Some(Open { voice, .. }) => {
+                if let Some(voice) = voice {
+                    voice.delay(wanted.delay_ms);
+                }
+            }
+        }
         if wanted.show != self.wanted.show || !wanted.on {
             self.source.let_go();
             self.source.rest = None;
@@ -176,12 +184,24 @@ impl Output {
             return Ok(LONG);
         }
         if self.open.is_none() {
-            let name = Name::take(&self.wanted.name, &self.studio)?;
-            let sender = (self.studio.network).sender(&self.wanted.name, self.studio.rate)?;
-            info!("{} is in the network over NDI", self.wanted.name);
-            self.open = Some(Open { sender, name });
+            let Some(name) = Name::take(&self.wanted.name, &self.studio) else {
+                ensure!(!self.is_dark(), "another output still has this name");
+                return Ok(SOON);
+            };
+            let sender = (self.studio.network).sender(&name.name, self.studio.rate)?;
+            info!("{} is in the network over NDI", name.name);
+            self.open = Some(Open {
+                voice: None,
+                sender,
+                name,
+            });
         }
-        let Some(Open { sender, name }) = &mut self.open else {
+        let Some(Open {
+            voice,
+            sender,
+            name,
+        }) = &mut self.open
+        else {
             return Ok(TURN);
         };
         let receivers = sender.receivers()?;
@@ -191,14 +211,25 @@ impl Output {
         }
         if receivers == 0 {
             self.source.let_go();
-            self.sound = None;
+            *voice = None;
             self.seen = Instant::now();
             self.tell(Signal::Ok, 0);
             return Ok(TURN);
         }
+        if self.wanted.show.as_str() != SourceId::PROGRAM {
+            *voice = None;
+        } else if let Some(voice) = voice {
+            ensure!(!voice.has_ended(), "its sound broke");
+        } else {
+            let track = Track {
+                tape: Arc::clone(&self.studio.tape),
+                grid: self.studio.grid(),
+                delay_ms: self.wanted.delay_ms,
+            };
+            *voice = Some(Voice::start(&name.name, track, sender.voice())?);
+        }
         self.picture()?;
-        self.sound()?;
-        let signal = match self.is_dark() {
+        let signal = match self.is_dark() && !self.wanted.may_be_dark {
             true => Signal::Lost,
             false => Signal::Ok,
         };
@@ -231,10 +262,8 @@ impl Output {
                 let now = grid.slot_at(u64::try_from(now_ns() / 100)?);
                 sender.picture(&self.black.at(grid.start_ns(now)))?;
                 // Why the source rests was said already.
-                self.source
-                    .rest
-                    .is_none()
-                    .then(|| "no picture comes".into())
+                let is_new = self.source.rest.is_none() && !self.wanted.may_be_dark;
+                is_new.then(|| "no picture comes".into())
             }
             Ok(None) => None,
             Err(why) => Some(format!("{why:#}")),
@@ -242,29 +271,6 @@ impl Output {
         if let Some(trouble) = trouble {
             self.say(&trouble);
         }
-        Ok(())
-    }
-
-    /// Sends the sound of the program that is there by now, slot after slot.
-    fn sound(&mut self) -> anyhow::Result<()> {
-        if self.wanted.show.as_str() != SourceId::PROGRAM {
-            self.sound = None;
-            return Ok(());
-        }
-        let Some(Open { sender, .. }) = &mut self.open else {
-            return Ok(());
-        };
-        let track = Track {
-            tape: Arc::clone(&self.studio.tape),
-            grid: self.studio.grid(),
-            delay_ms: self.wanted.delay_ms,
-        };
-        let newest = track.newest(now_ns());
-        for slot in due(self.sound, newest, track.grid.rate()) {
-            let planes = planes(&track.of(Slot(slot)));
-            sender.sound(track.grid.start_ns(Slot(slot)), &planes)?;
-        }
-        self.sound = Some(newest.next());
         Ok(())
     }
 
@@ -281,19 +287,6 @@ impl Output {
             }
         }
     }
-}
-
-/// The slots whose sound is to be sent, from the `next` one to the `newest`. When these are too far from each
-/// other, somebody began to take it, the output was held up or the clock was set. Then only the newest is sent.
-fn due(next: Option<Slot>, newest: Slot, most: u64) -> RangeInclusive<u64> {
-    let follows = |next: &Slot| *next <= newest.next() && newest.back(most) < *next;
-    next.filter(follows).unwrap_or(newest).0..=newest.0
-}
-
-/// All of the left side, and then all of the right one.
-fn planes(frames: &[Frame]) -> Vec<f32> {
-    let side = |n: usize| frames.iter().map(move |frame| frame[n]);
-    side(0).chain(side(1)).collect()
 }
 
 /// What goes out when there is nothing to show.
@@ -334,24 +327,6 @@ impl Black {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn sound_goes_slot_after_slot_and_never_from_long_ago() {
-        let due =
-            |next: Option<u64>, newest| due(next.map(Slot), Slot(newest), 30).collect::<Vec<_>>();
-        assert_eq!(due(None, 100), [100]);
-        assert_eq!(due(Some(100), 100), [100]);
-        assert_eq!(due(Some(98), 100), [98, 99, 100]);
-        assert!(due(Some(101), 100).is_empty(), "not twice");
-        assert_eq!(due(Some(71), 100).len(), 30);
-        assert_eq!(due(Some(70), 100), [100], "it was held up");
-        assert_eq!(due(Some(102), 100), [100], "the clock was set back");
-    }
-
-    #[test]
-    fn the_sides_of_the_sound_follow_each_other() {
-        assert_eq!(planes(&[[1.0, -1.0], [2.0, -2.0]]), [1.0, 2.0, -1.0, -2.0]);
-    }
 
     #[test]
     fn black_has_the_size_of_the_last_picture() {

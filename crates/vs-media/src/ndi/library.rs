@@ -6,7 +6,7 @@ use av_capture::capture::FrameRate;
 use av_ndi::ndi::{NdiSendHandle, NdiSender, SentSound};
 use v4l::FourCC;
 
-use super::{Network, Packed, Sender};
+use super::{Network, Packed, Sender, SoundSender};
 use crate::SAMPLES;
 
 /// The real NDI.
@@ -46,6 +46,14 @@ impl Sender for Source {
         )
     }
 
+    fn voice(&self) -> Box<dyn SoundSender> {
+        Box::new(Voice(self.sender.handle()))
+    }
+}
+
+struct Voice(NdiSendHandle);
+
+impl SoundSender for Voice {
     fn sound(&mut self, grid_ns: i64, planes: &[f32]) -> anyhow::Result<()> {
         let sound = SentSound {
             sample_rate: SAMPLES,
@@ -54,7 +62,7 @@ impl Sender for Source {
             timecode_100ns: grid_ns / 100,
         };
         // While it announces itself anew there is nobody to hear it.
-        self.handle.send_sound(&sound)?;
+        self.0.send_sound(&sound)?;
         Ok(())
     }
 }
