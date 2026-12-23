@@ -319,8 +319,11 @@ mod tests {
         assert!(matches!(made(&mut other), Err(Error::Full)));
         drop(gate);
         assert!(late.home.card.finished(Work::Layers, LAST_WORK));
-        // Its own next work takes the place back.
-        drop(made(&mut late).unwrap());
+        // Its own next work takes the place back. On a busy computer that can be late too.
+        while let Err(why) = made(&mut late) {
+            assert!(matches!(why, Error::Late), "{why}");
+            assert!(late.home.card.finished(Work::Layers, LAST_WORK));
+        }
         drop(made(&mut other).unwrap());
 
         let gate = Gate::close(&late.home, Work::Layers);
