@@ -31,7 +31,8 @@ const BLACK: u32 = 0xFF00_0000;
 type FieldSettings = [u32; OWN + size_of::<Over>() / 4 + 1];
 /// Those before the layers.
 const OWN: usize = 10;
-type OverSettings = [u32; 2];
+/// The place of what lies over a view, its size, and the width of the view.
+type OverSettings = [u32; 5];
 
 /// What the views need room for.
 #[derive(Debug, Clone)]
@@ -56,6 +57,8 @@ pub struct Scene {
     /// A later one lies over an earlier one. Where there is none, the view is black.
     pub fields: Vec<Field>,
     pub over: Arc<Overlay>,
+    /// It lies over all the rest.
+    pub patch: Option<Patch>,
     /// Whether the processor reads it, with [`Drawn::view`].
     pub is_read: bool,
 }
@@ -87,6 +90,15 @@ pub struct Field {
 pub struct Overlay {
     size: Size,
     pixels: Box<[u8]>,
+}
+
+/// A small picture somewhere in a view that can be another one in every slot: an [`Overlay`] of the whole view is
+/// too much for that.
+#[derive(Debug, Clone)]
+pub struct Patch {
+    pub x: u32,
+    pub y: u32,
+    pub over: Arc<Overlay>,
 }
 
 /// Draws the views. It belongs to one thread, and the card lets the program go first.
@@ -135,6 +147,9 @@ struct Canvas {
     over_bytes: Mapped,
     over_system: vk::Buffer,
     over_card: vk::Buffer,
+    /// The card reads the small one from the memory of the computer.
+    patch_bytes: Mapped,
+    patch: vk::Buffer,
     view: vk::Buffer,
     /// For the processor. Made when it wants the view for the first time.
     result: Option<(vk::Buffer, Mapped)>,
@@ -215,12 +230,15 @@ impl Views {
             .collect::<Result<Vec<_>, _>>()?;
         let mut of_fields = Vec::new();
         let mut of_overs = Vec::new();
+        let mut of_patches = Vec::new();
         for place in &places {
             for canvas in &place.canvases {
                 of_fields.push([place.pictures, home.layers, canvas.view, place.scales]);
                 of_overs.push([canvas.over_card, canvas.view]);
+                of_patches.push([canvas.patch, canvas.view]);
             }
         }
+        of_overs.append(&mut of_patches);
         let settings = size_of::<FieldSettings>() as u32;
         let field = Pass::new(&mut kit, FIELD, settings, &of_fields)?;
         let settings = size_of::<OverSettings>() as u32;
@@ -269,6 +287,7 @@ impl Views {
         let turns: Vec<_> = turns.collect();
         let signals: Vec<_> = turns.iter().map(|(_, turn)| turn.signal()).collect();
 
+        let sets_of_all = self.places.len() * self.sizes.len();
         let place = &mut self.places[index];
         place.slot = None;
         for (canvas, scene) in place.shown(scenes) {
@@ -302,6 +321,9 @@ impl Views {
             }
             for (canvas, scene) in place.shown(scenes) {
                 canvas.lay(&scene.over);
+                if let Some(patch) = &scene.patch {
+                    canvas.lay_small(patch);
+                }
                 if canvas.over.is_none() {
                     let whole = [canvas.whole()];
                     device.cmd_copy_buffer(commands, canvas.over_system, canvas.over_card, &whole);
@@ -322,14 +344,27 @@ impl Views {
                     .record(card, commands, set, settings, groups(field.size));
             }
             job.barrier(DRAWN, DRAWING);
+            let over = |set, [x, y]: [u32; 2], size: Size, view: Size| {
+                let settings: OverSettings = [x, y, size.width, size.height, view.width];
+                let settings = settings.map(u32::to_ne_bytes);
+                let settings = settings.as_flattened();
+                self.over
+                    .record(card, commands, set, settings, groups(size));
+            };
+            let first = index * self.sizes.len();
             for (view, size) in self.sizes.iter().enumerate() {
                 if scenes[view].is_some() {
-                    let set = index * self.sizes.len() + view;
-                    let settings: OverSettings = [size.width, size.height];
-                    let settings = settings.map(u32::to_ne_bytes);
-                    let settings = settings.as_flattened();
-                    self.over
-                        .record(card, commands, set, settings, groups(*size));
+                    over(first + view, [0, 0], *size, *size);
+                }
+            }
+            job.barrier(DRAWN, DRAWING);
+            // Their sets come after all the others.
+            let first = first + sets_of_all;
+            for (view, size) in self.sizes.iter().enumerate() {
+                if let Some(Patch { x, y, over: small }) =
+                    scenes[view].as_ref().and_then(|scene| scene.patch.as_ref())
+                {
+                    over(first + view, [*x, *y], small.size, *size);
                 }
             }
             job.stamp(2);
@@ -403,7 +438,8 @@ impl Views {
             let Some(scene) = scene else { continue };
             let scales = self.scales.len() / SCALE;
             let fits = |f: &Field| f.is_inside(*size) && f.scale.is_none_or(|scale| scale < scales);
-            if scene.over.size != *size || !scene.fields.iter().all(fits) {
+            let patch_fits = scene.patch.as_ref().is_none_or(|patch| patch.fits(*size));
+            if scene.over.size != *size || !patch_fits || !scene.fields.iter().all(fits) {
                 return Err(Error::WrongScene);
             }
             for (n, field) in scene.fields.iter().enumerate() {
@@ -490,12 +526,27 @@ impl Recipe {
     }
 }
 
+/// Whether something at this place is there and whole inside a view.
+fn is_inside([x, y]: [u32; 2], size: Size, view: Size) -> bool {
+    let fits = |start: u32, length: u32, whole: u32| {
+        length > 0 && start.checked_add(length).is_some_and(|end| end <= whole)
+    };
+    fits(x, size.width, view.width) && fits(y, size.height, view.height)
+}
+
+impl Patch {
+    /// The most bytes of its pixels. The card has so much room for the one of each view.
+    pub const MOST_BYTES: usize = 5 << 19;
+
+    fn fits(&self, view: Size) -> bool {
+        is_inside([self.x, self.y], self.over.size, view)
+            && self.over.pixels.len() <= Self::MOST_BYTES
+    }
+}
+
 impl Field {
     fn is_inside(&self, view: Size) -> bool {
-        let fits = |start: u32, length: u32, whole: u32| {
-            length > 0 && start.checked_add(length).is_some_and(|end| end <= whole)
-        };
-        fits(self.x, self.size.width, view.width) && fits(self.y, self.size.height, view.height)
+        is_inside([self.x, self.y], self.size, view)
     }
 
     /// Whether the two have a pixel in common. Both are inside a view.
@@ -568,11 +619,14 @@ impl Canvas {
         use vk::BufferUsageFlags as Usage;
         let input = Usage::STORAGE_BUFFER | Usage::TRANSFER_DST;
         let (over_system, over_bytes) = kit.system_buffer(bytes, Usage::TRANSFER_SRC)?;
+        let (patch, patch_bytes) = kit.system_buffer(Patch::MOST_BYTES, Usage::STORAGE_BUFFER)?;
         Ok(Self {
             over: None,
             over_bytes,
             over_system,
             over_card: kit.card_buffer(bytes, input)?,
+            patch_bytes,
+            patch,
             view: kit.card_buffer(bytes, input | Usage::TRANSFER_SRC)?,
             result: None,
             is_read: false,
@@ -597,6 +651,18 @@ impl Canvas {
         // SAFETY: the caller answers for it.
         let bytes = unsafe { self.over_bytes.bytes_mut() };
         bytes.copy_from_slice(&over.pixels);
+    }
+
+    /// Writes the small picture for the card, which fits.
+    ///
+    /// # Safety
+    ///
+    /// The card is open and does not use this canvas.
+    unsafe fn lay_small(&mut self, patch: &Patch) {
+        let pixels = &patch.over.pixels;
+        // SAFETY: the caller answers for it.
+        let bytes = unsafe { self.patch_bytes.bytes_mut() };
+        bytes[..pixels.len()].copy_from_slice(pixels);
     }
 
     /// The pixels, once the card is done with the slot.
@@ -663,6 +729,7 @@ mod tests {
         [Some(Scene {
             fields: vec![whole],
             over: Arc::new(Overlay::new(SIZE, vec![0; pixels(SIZE)]).unwrap()),
+            patch: None,
             is_read: true,
         })]
     }

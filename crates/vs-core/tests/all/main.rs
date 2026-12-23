@@ -2,6 +2,7 @@
 
 mod false_colour;
 mod layouts;
+mod level;
 mod ndi;
 mod recordings;
 mod store;

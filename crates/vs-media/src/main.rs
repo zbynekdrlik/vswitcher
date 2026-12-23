@@ -24,6 +24,10 @@ struct Args {
     /// The directory in which the engine offers its pictures.
     #[arg(long, default_value = "/run/vstack/share")]
     share: PathBuf,
+    /// The file in which it is kept what is recorded. When the whole strih starts again within 15 minutes, that goes
+    /// on in new files.
+    #[arg(long, env = "VSWITCHER_MEMORY")]
+    memory: Option<PathBuf>,
     /// A part of the graphics card's name, the same as for the engine. Without it the fastest that encodes.
     #[arg(long)]
     card: Option<String>,
@@ -77,6 +81,7 @@ fn main() -> anyhow::Result<()> {
     let setup = Setup {
         vswitcher: args.vswitcher,
         folder: args.folder,
+        memory: args.memory,
         rate: args.rate,
     };
     let air = Air {

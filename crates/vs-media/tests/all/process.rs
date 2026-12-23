@@ -15,6 +15,8 @@ fn the_program_says_what_it_cannot_do_and_ends_when_it_is_asked() {
         .arg(folder.path())
         .args(["--vswitcher", &vswitcher.address.to_string()])
         .args(["--card", "no such card"])
+        // As its unit does it.
+        .env("VSWITCHER_MEMORY", folder.path().join("recorded.json"))
         .stdout(Stdio::null())
         .spawn()
         .unwrap();
@@ -34,6 +36,8 @@ fn the_program_says_what_it_cannot_do_and_ends_when_it_is_asked() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     };
     assert!(ended.success(), "{ended}");
+    let kept = std::fs::read_to_string(folder.path().join("recorded.json")).unwrap();
+    assert!(kept.contains("\"at\":"), "{kept}");
 }
 
 #[test]

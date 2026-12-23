@@ -65,6 +65,20 @@ impl Tape {
         held(&self.0).end >= place
     }
 
+    /// All that came from this place on, and the place after it. When the place is of another time, nothing did.
+    pub(crate) fn since(&self, place: u64) -> (Vec<Frame>, u64) {
+        let tape = held(&self.0);
+        let from = match tape.end.abs_diff(place) < LENGTH {
+            true => place,
+            false => tape.end,
+        };
+        let places = from..tape.end;
+        (
+            places.map(|place| tape.frames[index(place)]).collect(),
+            tape.end,
+        )
+    }
+
     /// The sound of so many places from this one on.
     pub fn read(&self, from: u64, count: usize) -> Vec<Frame> {
         let tape = held(&self.0);
@@ -143,6 +157,23 @@ mod tests {
         // The gap goes over the end of the loop and must not bring anything old back.
         tape.write(NOW + LENGTH + 100, &count(21, 22));
         assert_eq!(left(&tape, NOW + LENGTH + 2, 2), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn whoever_listens_gets_every_sample_once() {
+        let tape = Tape::default();
+        assert_eq!(tape.since(0), (vec![], 0));
+        tape.write(NOW, &count(1, 4));
+        assert_eq!(tape.since(0), (vec![], NOW + 3), "it begins now");
+        assert_eq!(tape.since(NOW + 1), (count(2, 4), NOW + 3));
+        assert_eq!(tape.since(NOW + 3), (vec![], NOW + 3));
+        // It was ahead of a clock that was set back a little.
+        assert_eq!(tape.since(NOW + 9), (vec![], NOW + 3));
+        tape.write(NOW + LENGTH, &count(7, 8));
+        assert_eq!(tape.since(NOW + 1), (vec![], NOW + LENGTH + 1));
+        let (kept, _) = tape.since(NOW + 2);
+        assert_eq!(kept.len() as u64, LENGTH - 1);
+        assert_eq!([kept[0][0], kept[kept.len() - 1][0]], [3.0, 7.0]);
     }
 
     #[test]

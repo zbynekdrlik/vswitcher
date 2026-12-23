@@ -1,9 +1,12 @@
 //! What the operator sees in and around the fields.
 
-use vs_api::{Area, FalseColor, Field, Layout, Signal, SourceId, State, ViewId};
+use vs_api::{
+    Area, ChannelLevel, FalseColor, Field, Layout, Level, Signal, SourceId, State, ViewId,
+};
 use vs_core::Switcher;
 use vs_look::{
-    Caption, FALSE_COLOURS, Face, Fill, Mark, Spot, faces, paint, scale, spots, spots_now,
+    Caption, FALSE_COLOURS, Face, Fill, Mark, Meter, Plate, Spot, faces, paint, scale, spots,
+    spots_now,
 };
 
 const RED: [u8; 4] = [0xff, 0x3b, 0x30, 255];
@@ -359,7 +362,7 @@ fn letters_of_slovak_are_in_the_fonts() {
     for caption in [Caption::Tag, Caption::Name] {
         let painted = |c: char| painted(Fill::Free, None, Some(caption(c.into()))).0;
         let missing = painted('\u{10FFFF}');
-        for c in "áäčďéíĺľňóôŕšťúýžÁÄČĎÉÍĹĽŇÓÔŔŠŤÚÝŽ·…".chars()
+        for c in "áäčďéíĺľňóôŕšťúýžÁÄČĎÉÍĹĽŇÓÔŔŠŤÚÝŽ·…−–".chars()
         {
             assert!(painted(c) != missing, "{c}");
         }
@@ -661,4 +664,251 @@ fn every_type_of_false_colour_has_a_scale() {
         let scale = scale(of).unwrap();
         assert_ne!(scale[16], scale[126], "{of:?}");
     }
+}
+
+fn channel(peak_db: f64) -> ChannelLevel {
+    ChannelLevel {
+        peak_db,
+        held_db: peak_db,
+    }
+}
+
+const LEVEL: Level = Level {
+    channels: [
+        ChannelLevel {
+            peak_db: -30.0,
+            held_db: -30.0,
+        },
+        ChannelLevel {
+            peak_db: -45.0,
+            held_db: -45.0,
+        },
+    ],
+    lufs: Some(-23.0),
+};
+
+#[test]
+fn the_meter_says_when_no_sound_comes() {
+    let mut state = state();
+    let mut meter = |signal, with_recorder: bool, level| {
+        state.sound.signal = signal;
+        state.recorder.disk = with_recorder.then_some(vs_api::Disk {
+            free_gb: 1,
+            minutes_left: 1,
+        });
+        Meter::of(&state, level)
+    };
+    let level = Some(&LEVEL);
+    assert_eq!(meter(Signal::Ok, true, level), Some(Meter::Level(LEVEL)));
+    // It comes, only how loud it is did not get here: the server is started anew.
+    let silent = ChannelLevel {
+        peak_db: -60.0,
+        held_db: -60.0,
+    };
+    let empty = Level {
+        channels: [silent; 2],
+        lufs: None,
+    };
+    assert_eq!(meter(Signal::Ok, true, None), Some(Meter::Level(empty)));
+    assert_eq!(meter(Signal::Lost, true, level), Some(Meter::Lost));
+    // It is set to take none.
+    assert_eq!(meter(Signal::Off, true, level), None);
+    // Nobody takes it.
+    assert_eq!(meter(Signal::Off, false, None), Some(Meter::Lost));
+}
+
+/// The meter in a field of a view where a hundredth of the width is 20 pixels.
+fn plate(meter: Meter) -> Plate {
+    meter.paint(2000, &spot(1000, 0, 1000, 562, None)).unwrap()
+}
+
+/// Both are at the right edge.
+#[test]
+fn the_meter_does_not_cover_the_legend_of_false_colour() {
+    let legend = |view, source: &str| {
+        let mut spot = spot(1000, 0, 1000, 562, None);
+        spot.source = Some(source.into());
+        spot.false_color = FalseColor::RedVideo;
+        let meter = Meter::Level(LEVEL).paint(2000, &spot).unwrap();
+        let face = Face {
+            spot,
+            fill: Fill::Picture,
+            mark: None,
+            caption: Some(Caption::Tag("PROGRAM".into())),
+        };
+        let pixels = paint(view, 2000, 1125, &[face]);
+        let red = [0xe8, 0x26, 0x1c, 255];
+        let is_red = |x: &u32| pixels[((530 * 2000 + x) * 4) as usize..][..4] == red;
+        ((1000..2000).rfind(is_red).unwrap(), meter.x)
+    };
+    let (last, meter) = legend(ViewId::Multiview, "program");
+    assert_eq!(last, 2000 - 68 - 20 - 1);
+    assert!(last < meter);
+    // There is no meter over another source, nor in the other views.
+    assert_eq!(legend(ViewId::Multiview, "cam1").0, 1979);
+    assert_eq!(legend(ViewId::Shading, "program").0, 1979);
+}
+
+/// The smallest rectangle with all pixels of this colour inside the rows, relative to the plate.
+fn ink(plate: &Plate, rows: std::ops::Range<u32>, is: impl Fn([u8; 4]) -> bool) -> [u32; 4] {
+    let all = rows.flat_map(|y| (0..plate.width).map(move |x| (x, y)));
+    let found = all.filter(|(x, y)| {
+        let at = ((y * plate.width + x) * 4) as usize;
+        is(plate.pixels[at..at + 4].try_into().unwrap())
+    });
+    found.fold([u32::MAX, u32::MAX, 0, 0], |[l, t, r, b], (x, y)| {
+        [l.min(x), t.min(y), r.max(x), b.max(y)]
+    })
+}
+
+#[test]
+fn the_meter_stands_at_the_right_edge_inside_the_frame() {
+    let field = |x, y, width, height, is_alone| Spot {
+        is_alone,
+        ..spot(x, y, width, height, None)
+    };
+    let place = |field: Spot| {
+        let plate = Meter::Lost.paint(2000, &field)?;
+        assert_eq!(plate.pixels.len() as u32, plate.width * plate.height * 4);
+        assert!(plate.pixels.chunks(4).all(|p| p[3] >= 0xcc));
+        Some([plate.x, plate.y, plate.width, plate.height])
+    };
+    // The frame is 6 thick, and 4 with a tag.
+    let plain = place(field(100, 50, 400, 300, false));
+    assert_eq!(plain, Some([500 - 6 - 68, 56, 68, 288]));
+    let tagged = place(field(100, 50, 400, 300, true));
+    assert_eq!(tagged, Some([500 - 4 - 68, 54, 68, 292]));
+    // In a high field it is at the bottom.
+    let high = place(field(0, 100, 1000, 900, true));
+    assert_eq!(high, Some([1000 - 4 - 68, 1000 - 4 - 600, 68, 600]));
+    // It would cover a small one.
+    assert!(place(field(0, 0, 272, 200, true)).is_some());
+    assert_eq!(place(field(0, 0, 271, 200, true)), None);
+    assert_eq!(place(field(0, 0, 272, 199, true)), None);
+    let in_view = |width| Meter::Lost.paint(width, &field(0, 0, 41, 30, true));
+    assert!(in_view(300).is_some());
+    assert_eq!(in_view(299), None, "nobody could read it");
+}
+
+#[test]
+fn the_bars_stand_beside_their_scale() {
+    let plate = plate(Meter::Level(LEVEL));
+    let is_green = |[r, g, b, _]: [u8; 4]| [r, g, b] == GREEN[..3];
+    let [left, top, right, bottom] = ink(&plate, 0..plate.height, is_green);
+    // Two bars 15 wide, 4 apart, 6 from the edge.
+    assert_eq!([left, right], [plate.width - 6 - 34, plate.width - 7]);
+    // From -30 to -60 is a half of the bar, and from -45 a quarter.
+    let half = bottom + 1 - top;
+    let full = Meter::Level(Level {
+        channels: [channel(-60.0), channel(0.0)],
+        ..LEVEL
+    });
+    let is_red = |[r, g, b, _]: [u8; 4]| [r, g, b] == RED[..3];
+    let full = self::plate(full);
+    let [_, start, _, _] = ink(&full, 0..full.height, is_red);
+    assert!((bottom + 1 - start).abs_diff(2 * half) <= 1);
+    let is_second = |plate: &Plate, y: u32| {
+        let at = ((y * plate.width + plate.width - 8) * 4) as usize;
+        plate.pixels[at..at + 3] == GREEN[..3]
+    };
+    let second = (0..plate.height).filter(|y| is_second(&plate, *y)).count() as u32;
+    assert!(half.abs_diff(2 * second) <= 1, "{half} {second}");
+
+    // The numbers of the scale are to the left of the bars, 0 at their top and 60 at their bottom.
+    let is_letter = |[r, g, b, _]: [u8; 4]| r > 120 && g > 120 && b > 120;
+    let long = bottom + 1 - start;
+    for db in [0, 10, 20, 30, 40, 50, 60] {
+        let row = start + long * db / 60;
+        let [l, t, r, b] = ink(&plate, row.saturating_sub(12)..row + 12, is_letter);
+        assert!(r < left && r > left - 8 && l >= 2, "{db}: {l} to {r}");
+        assert!((t + b).abs_diff(2 * row) <= 4, "{db}: {t} to {b} at {row}");
+    }
+}
+
+/// Rows and columns of the letters and the lines at a hundredth of 20 pixels.
+#[test]
+fn the_meter_can_be_read() {
+    let with = plate(Meter::Level(LEVEL));
+    let is_light = |[r, g, b, _]: [u8; 4]| [r, g, b] == [0xea, 0xea, 0xf0];
+    let is_muted = |[r, g, b, _]: [u8; 4]| [r, g, b] == [0xa6, 0xa6, 0xbf];
+    let is_dark = |p: [u8; 4]| p == [0x07, 0x07, 0x0c, 255];
+    let foot = with.height - 6 - 23 - 35;
+    let high = |[_, top, _, bottom]: [u32; 4]| bottom + 1 - top;
+    let number = high(ink(&with, foot..foot + 35, is_light));
+    let unit = high(ink(&with, foot + 35..with.height, is_muted));
+    let scale = high(ink(&with, 0..26, is_muted));
+    let lost = high(ink(&plate(Meter::Lost), foot..foot + 32, is_dark));
+    assert_eq!([number, unit, scale, lost], [22, 13, 12, 16]);
+    // The highest value of the last moments is a line of two rows. The bars are under half of a number.
+    let silent = ChannelLevel {
+        peak_db: -60.0,
+        held_db: 0.0,
+    };
+    let held = plate(Meter::Level(Level {
+        channels: [silent; 2],
+        ..LEVEL
+    }));
+    let is_lit = |[r, g, b, _]: [u8; 4]| [r, g, b] == RED[..3] || [r, g, b] == GREEN[..3];
+    let [_, top, _, bottom] = ink(&held, 0..foot, is_lit);
+    assert_eq!([top, bottom], [16, 17]);
+    // At the lowest value there is none.
+    let lowest = plate(Meter::Level(Level {
+        channels: [channel(-60.0); 2],
+        ..LEVEL
+    }));
+    assert_eq!(ink(&lowest, 0..foot, is_lit)[0], u32::MAX);
+}
+
+#[test]
+fn the_loudness_stands_under_the_bars() {
+    let with = |lufs| plate(Meter::Level(Level { lufs, ..LEVEL }));
+    let is_light = |[r, g, b, _]: [u8; 4]| [r, g, b] == [0xea, 0xea, 0xf0];
+    let is_muted = |[r, g, b, _]: [u8; 4]| [r, g, b] == [0xa6, 0xa6, 0xbf];
+    let plate = with(Some(-23.0));
+    let foot = plate.height - 6 - 23 - 35;
+    let [left, top, right, bottom] = ink(&plate, 0..plate.height, is_light);
+    assert!(top >= foot && bottom < foot + 35, "{top} to {bottom}");
+    assert!(
+        (left + right).abs_diff(plate.width) <= 4,
+        "{left} to {right}"
+    );
+    let [left, top, right, bottom] = ink(&plate, foot..plate.height, is_muted);
+    assert!(
+        top >= foot + 35 && bottom < plate.height - 6,
+        "{top} to {bottom}"
+    );
+    assert!(
+        (left + right).abs_diff(plate.width) <= 4,
+        "{left} to {right}"
+    );
+    // It is another number, and in silence there is none.
+    assert_ne!(with(Some(-24.0)), plate);
+    let [left, _, right, _] = ink(&with(None), 0..plate.height, is_light);
+    assert!(right - left < 16);
+}
+
+#[test]
+fn lost_sound_is_told_in_words() {
+    let plate = plate(Meter::Lost);
+    let foot = plate.height - 6 - 23 - 35;
+    let is_warning = |p: [u8; 4]| p == ORANGE;
+    let whole = [0, foot, plate.width - 1, plate.height - 1];
+    assert_eq!(ink(&plate, 0..plate.height, is_warning), whole);
+    let is_dark = |p: [u8; 4]| p == [0x07, 0x07, 0x0c, 255];
+    let half = foot + 32;
+    let [left, top, right, bottom] = ink(&plate, foot..half, is_dark);
+    assert!(
+        (left + right).abs_diff(plate.width) <= 4,
+        "{left} to {right}"
+    );
+    assert!(
+        (top + bottom).abs_diff(foot + half) <= 6,
+        "{top} to {bottom}"
+    );
+    let [left, top, right, bottom] = ink(&plate, half..plate.height, is_dark);
+    assert!(left >= 3 && right <= plate.width - 4, "{left} to {right}");
+    assert!((top + bottom).abs_diff(half + plate.height) <= 6);
+    // The bars are dark.
+    let is_lit = |[r, g, b, _]: [u8; 4]| [r, g, b] == GREEN[..3] || [r, g, b] == RED[..3];
+    assert_eq!(ink(&plate, 0..plate.height, is_lit)[0], u32::MAX);
 }

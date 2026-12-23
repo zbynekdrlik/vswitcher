@@ -59,6 +59,7 @@ fn what_was_set_comes_back() {
     s.names[0].name = "Ľavá".into();
     s.addresses[0].address = "http://bible.example/".into();
     s.addresses[0].zoom = Some(150);
+    s.cameras[1].zoom = 105;
     s.moderatori_over = Some("sp-program".into());
     (s.program_mbps, s.camera_mbps, s.sound_delay_ms) = (Some(30), Some(60), Some(-5));
     s.buttons = Some(vec!["moderatori".into(), "cam2".into()]);
@@ -83,6 +84,7 @@ fn what_was_set_comes_back() {
     let bible = again.settings().addresses[0].clone();
     assert_eq!(bible.address, "http://bible.example/");
     assert_eq!(bible.zoom, Some(150));
+    assert_eq!(again.settings().cameras[1].zoom, 105);
     assert_eq!(again.settings().moderatori_over, Some("sp-program".into()));
     assert_eq!(again.state().sources[0].name, "Ľavá");
     let recorder = again.state().recorder;
@@ -312,7 +314,9 @@ fn a_setting_that_no_longer_fits_is_left_out() {
     stored.settings.addresses[0].address = "bible".into();
     stored.settings.moderatori_over = Some("cam1".into());
     stored.settings.buttons = Some(vec!["cam9".into()]);
-    assert_eq!(m.restore(stored).len(), 3);
+    stored.settings.cameras[0].zoom = 99;
+    stored.settings.cameras[1].id = "cam9".into();
+    assert_eq!(m.restore(stored).len(), 5);
     assert_eq!(m.state().buttons, []);
     assert_eq!(m.settings(), Switcher::new(setup()).unwrap().settings());
 

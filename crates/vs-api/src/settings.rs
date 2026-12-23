@@ -14,6 +14,9 @@ pub const SOUND_DELAY_MS: RangeInclusive<i32> = -500..=1000;
 /// How large Chromium can draw a page, in percent.
 pub const PAGE_ZOOM: RangeInclusive<u32> = 25..=500;
 
+/// How large a camera can be made, in percent.
+pub const CAMERA_ZOOM: RangeInclusive<u32> = 100..=200;
+
 /// How many letters a name of a source or of an output over NDI can have.
 pub const LONGEST_NAME: usize = 64;
 
@@ -30,6 +33,9 @@ pub struct Settings {
     /// Where the pages and the NDI sources come from. A source left out keeps the address it has.
     #[serde(default)]
     pub addresses: Vec<SourceAddress>,
+    /// How the pictures of the cameras are taken. A camera left out keeps what it has.
+    #[serde(default)]
+    pub cameras: Vec<CameraSetting>,
     /// The page or the NDI source that lies over the camera in Moderatori. Left out, it stays.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub moderatori_over: Option<SourceId>,
@@ -81,4 +87,12 @@ pub struct SourceAddress {
     /// Of a page: how large it is drawn, in percent, as a browser does it. Left out, it stays.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub zoom: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CameraSetting {
+    pub id: SourceId,
+    /// How large its picture is made, 100 to 200 percent. It grows from the middle and its edges are cut off, such
+    /// as the bars that some cameras send.
+    pub zoom: u32,
 }

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
+use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc::Receiver;
 use tokio::task::JoinHandle;
@@ -258,6 +258,73 @@ async fn a_client_that_has_gone_leaves_no_connection() {
     timeout(SOON, changes.closed())
         .await
         .expect("it is still passed on");
+}
+
+#[tokio::test]
+async fn the_level_of_the_sound_is_answered_when_it_was_taken() {
+    let mut owner = nobody();
+    let (link, mut requests) = Link::new();
+    owner
+        .work
+        .push(tokio::spawn(serve(bind(&owner.path()).unwrap(), link)));
+    let channel = ChannelLevel {
+        peak_db: -18.4,
+        held_db: -12.0,
+    };
+    let level = Level {
+        channels: [channel; 2],
+        lufs: Some(-23.1),
+    };
+    let far = Link::to(owner.path());
+    let telling = tokio::spawn(async move { far.level(level).await });
+    let request = requests.recv().await;
+    let Some(Request::Level { level: came, reply }) = request else {
+        panic!("{request:?}");
+    };
+    assert_eq!(came, level);
+    assert!(!telling.is_finished());
+    let taken = Outcome::Done(Done {
+        ok: true,
+        rev: 7,
+        warning: None,
+    });
+    reply.send(taken.clone()).unwrap();
+    assert_eq!(telling.await.unwrap(), taken);
+}
+
+/// While a strih gets a new version, the server can be newer than the engine.
+#[tokio::test]
+async fn a_vswitcher_that_does_not_know_the_level_has_answered() {
+    let (log, _guard) = Log::catch();
+    let owner = nobody();
+    let socket = UnixListener::bind(owner.path()).unwrap();
+    let older = tokio::spawn(async move {
+        loop {
+            let (connection, _) = socket.accept().await.unwrap();
+            let (reader, mut writer) = connection.into_split();
+            let mut ask = String::new();
+            BufReader::new(reader).read_line(&mut ask).await.unwrap();
+            let text = "this vswitcher does not know it";
+            let answer = Outcome::Failed(Failed::new(ErrorCode::NotSupported, text));
+            let answer = serde_json::to_string(&answer).unwrap() + "\n";
+            writer.write_all(answer.as_bytes()).await.unwrap();
+        }
+    });
+    let link = Link::to(owner.path());
+    let channel = ChannelLevel {
+        peak_db: -9.0,
+        held_db: -9.0,
+    };
+    let level = Level {
+        channels: [channel; 2],
+        lufs: None,
+    };
+    let Outcome::Failed(failed) = link.level(level).await else {
+        panic!("it was not taken")
+    };
+    assert_eq!(failed.error.code, ErrorCode::NotSupported);
+    assert!(!log.text().contains("does not answer"), "{}", log.text());
+    older.abort();
 }
 
 #[tokio::test]

@@ -8,7 +8,7 @@ use ash::vk;
 use crate::card::{Card, Mapped, held};
 use crate::kit::Kit;
 use crate::layer;
-use crate::{Error, Picture, Size};
+use crate::{Enlarger, Error, Picture, PictureMut, Size};
 
 /// The way in for the decoded pictures. Clones lead to the same places, one for every thread that has
 /// pictures.
@@ -146,22 +146,52 @@ impl Inputs {
 
     /// Copies a picture into a free place.
     pub fn keep(&self, picture: &Picture) -> Result<Kept, Error> {
+        self.fill(picture, |into| {
+            into.copy_from(picture);
+            Ok(())
+        })
+    }
+
+    /// The same with a picture that is made so many percent large. Its edges are cut off.
+    pub fn keep_enlarged(
+        &self,
+        picture: &Picture,
+        percent: u32,
+        enlarger: &mut Enlarger,
+    ) -> Result<Kept, Error> {
+        if percent <= 100 {
+            return self.keep(picture);
+        }
+        let size = self.places.size;
+        self.fill(picture, |into| {
+            enlarger.enlarge(size, percent, picture, into)
+        })
+    }
+
+    /// Lets something write into a free place for this picture.
+    fn fill(
+        &self,
+        picture: &Picture,
+        write: impl FnOnce(&mut PictureMut) -> Result<(), Error>,
+    ) -> Result<Kept, Error> {
         let places = &self.places;
         if !places.size.fits(picture) {
             return Err(Error::WrongPlanes(places.size));
         }
-        let mut place = places.free().pop().ok_or(Error::Full)?;
+        // From now on the lease gives the place back, also when it is not written.
+        let mut lease = Lease {
+            place: Some(places.free().pop().ok_or(Error::Full)?),
+            places: Arc::clone(places),
+        };
+        let place = lease.place.as_mut().expect("it was put there just now");
         let bytes = match &mut place.bytes {
             Bytes::Own(bytes) => bytes,
             // SAFETY: the card is open as long as the places are. It reads only leased places, and holds
             // their leases until it is done, so it does not read a free one.
             Bytes::Card(mapped) => unsafe { mapped.bytes_mut() },
         };
-        places.size.split_mut(bytes)?.copy_from(picture);
-        Ok(Kept(Arc::new(Lease {
-            place: Some(place),
-            places: Arc::clone(places),
-        })))
+        write(&mut places.size.split_mut(bytes)?)?;
+        Ok(Kept(Arc::new(lease)))
     }
 }
 

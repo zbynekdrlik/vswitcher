@@ -6,10 +6,11 @@ use std::time::{Duration, Instant};
 use crate::common::{Client, listen, listen_narrow, server, server_with};
 use futures_util::SinkExt;
 use serde_json::{Value, json};
+use tokio::sync::oneshot;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::StatusCode;
 use tokio_tungstenite::tungstenite::{Error, Message};
-use vs_api::{Outcome, ViewId};
+use vs_api::{Done, ErrorCode, Failed, Outcome, ViewId};
 use vs_link::{Link, Request};
 
 #[tokio::test]
@@ -219,6 +220,87 @@ async fn commands_do_not_wait_behind_each_other_for_a_vswitcher_that_stands_stil
         Some(Request::Command { .. })
     ));
     assert!(requests.try_recv().is_err());
+}
+
+fn taken() -> Outcome {
+    Outcome::Done(Done {
+        ok: true,
+        rev: 0,
+        warning: None,
+    })
+}
+
+/// While a strih gets a new version, the server can be newer than the engine.
+#[tokio::test]
+async fn a_vswitcher_that_does_not_know_the_level_is_asked_once() {
+    let real = server().await;
+    let (link, mut requests) = Link::new();
+    let mut c = Client::connect(listen(link).await).await;
+    let Some(Request::Watch { reply }) = requests.recv().await else {
+        panic!("the state is asked for first")
+    };
+    reply.send(real.link.watch().await.unwrap()).unwrap();
+    c.next().await;
+    let bar = json!({"peakDb": -20.0, "heldDb": -9.5});
+    let level = json!({"type": "level", "channels": [bar, bar]});
+    // One that is only slow or starts anew is asked again.
+    for code in [ErrorCode::Unavailable, ErrorCode::NotSupported] {
+        c.say(level.clone()).await;
+        let Some(Request::Level { reply, .. }) = requests.recv().await else {
+            panic!("the level was not passed on")
+        };
+        let failed = Outcome::Failed(Failed::new(code, "?"));
+        reply.send(failed).unwrap();
+    }
+    c.say(level).await;
+    c.command("1", "take", json!({"kind": "cut"})).await;
+    let request = requests.recv().await;
+    assert!(matches!(request, Some(Request::Command { .. })));
+}
+
+/// vswitcher takes one thing in a frame. With an answer for each, the level would be later and later.
+#[tokio::test]
+async fn only_the_newest_level_of_the_sound_waits_and_nothing_waits_behind_it() {
+    let real = server().await;
+    let (link, mut requests) = Link::new();
+    let mut c = Client::connect(listen(link).await).await;
+    let Some(Request::Watch { reply }) = requests.recv().await else {
+        panic!("the state is asked for first")
+    };
+    reply.send(real.link.watch().await.unwrap()).unwrap();
+    c.next().await;
+    let channel = json!({"peakDb": -20.0, "heldDb": -9.5});
+    for lufs in [-30, -29, -28, -16] {
+        let channels = [&channel, &channel];
+        c.say(json!({"type": "level", "channels": channels, "lufs": lufs}))
+            .await;
+    }
+    c.command("1", "take", json!({"kind": "cut"})).await;
+
+    let mut levels = Vec::new();
+    let mut waits = None;
+    while waits.is_none() || levels.last() != Some(&Some(-16.0)) {
+        match requests.recv().await.unwrap() {
+            Request::Level { level, reply } => {
+                assert_eq!(level.channels[1].peak_db, -20.0);
+                levels.push(level.lufs);
+                // The first one is not taken before all of them and the command are here.
+                match waits {
+                    None => waits = Some(reply),
+                    Some(_) => reply.send(taken()).unwrap(),
+                }
+            }
+            Request::Command { reply, .. } => {
+                reply.send(taken()).unwrap();
+                let first = waits.replace(oneshot::channel().0).unwrap();
+                first.send(taken()).unwrap();
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(levels.len() <= 2, "{levels:?}");
+    // Only the command has an answer.
+    assert_eq!(c.next().await["type"], "result");
 }
 
 #[tokio::test]

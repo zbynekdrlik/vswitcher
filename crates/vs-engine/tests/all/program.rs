@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_util::FutureExt;
-use vs_api::{AlertCode, Command, Outcome, ProgramArgs, Signal, TransitionKind};
+use vs_api::{
+    AlertCode, ChannelLevel, Command, Level, Outcome, ProgramArgs, Signal, TransitionKind,
+};
 use vs_desk::Desk;
 use vs_engine::{Came, Mixing, Program, Shown};
 use vs_gpu::{Choice, Form, Kept, Layer, Setup, Size};
@@ -235,8 +237,22 @@ async fn the_views_get_what_the_program_was_made_of() {
     let mut asked = pin!(link.command(serde_json::from_str(preview).unwrap()));
     assert!(asked.as_mut().now_or_never().is_none());
     program.make(0, &shown, |_| ()).unwrap();
-    let third = program.moment(700, shown).unwrap();
+    let third = program.moment(700, shown.clone()).unwrap();
     assert_eq!(third.state.preview.as_str(), "cam5");
+
+    let channel = ChannelLevel {
+        peak_db: -9.0,
+        held_db: -3.0,
+    };
+    let level = Level {
+        channels: [channel; 2],
+        lufs: Some(-18.0),
+    };
+    assert_eq!(third.level, None);
+    let mut told = pin!(link.level(level));
+    assert!(told.as_mut().now_or_never().is_none());
+    program.make(0, &shown, |_| ()).unwrap();
+    assert_eq!(program.moment(700, shown).unwrap().level, Some(level));
 }
 
 #[test]

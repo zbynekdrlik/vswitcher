@@ -32,6 +32,7 @@ impl Studio {
         let (vswitcher, air) = (Vswitcher::start(), Pretend::default());
         let (ends, folder) = (Arc::default(), tempdir().unwrap());
         let setup = Setup {
+            memory: None,
             vswitcher: vswitcher.address.to_string(),
             folder: folder.path().into(),
             rate: 30.try_into().unwrap(),

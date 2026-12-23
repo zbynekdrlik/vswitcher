@@ -67,6 +67,7 @@ impl Engine {
     fn show(&mut self, state: &State) {
         self.frame += 1;
         self.gallery.show(Moment {
+            level: None,
             frame: self.frame,
             grid_ns: self.frame as i64,
             state: Arc::new(state.clone()),

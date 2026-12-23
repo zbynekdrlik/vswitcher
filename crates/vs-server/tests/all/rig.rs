@@ -719,5 +719,24 @@ async fn the_schema_describes_every_setting() {
         Some(1),
         "an NDI source has no zoom: {pages}"
     );
+    let cameras = schema["properties"]["cameras"]["properties"].as_object();
+    assert_eq!(cameras.unwrap().len(), 7);
+    assert_eq!(cameras.unwrap()["cam3"]["title"], "Cam 3");
     assert_eq!(sources["errors"], json!([]));
+}
+
+/// dcontroller keeps settings from an older vswitcher, which knew nothing of the zooms of cameras.
+#[tokio::test]
+async fn settings_without_cameras_leave_their_zooms() {
+    let service = Service::new().await;
+    let (mut config, tag) = service.config().await;
+    config["cameras"]["cam1"]["zoom"] = 130.into();
+    let (code, answer) = service.set_config(&config, &tag).await;
+    assert_eq!(code, StatusCode::OK, "{answer}");
+    let (mut config, tag) = service.config().await;
+    config.as_object_mut().unwrap().remove("cameras").unwrap();
+    let (code, answer) = service.set_config(&config, &tag).await;
+    assert_eq!(code, StatusCode::OK, "{answer}");
+    let (after, _) = service.config().await;
+    assert_eq!(after["cameras"]["cam1"], json!({"zoom": 130}));
 }

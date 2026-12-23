@@ -154,6 +154,7 @@ impl Program {
             frame: self.frame,
             grid_ns,
             state: self.state(),
+            level: self.desk.switcher().level().copied(),
             program: self.plan.clone()?,
             black: self.black.clone()?,
             shown,

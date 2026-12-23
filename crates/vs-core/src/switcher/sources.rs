@@ -1,6 +1,9 @@
 //! The sources: finding one, and whether it fits where it is wanted.
 
-use vs_api::{LONGEST_NAME, Signal, SourceAddress, SourceId, SourceKind, SourceName};
+use vs_api::{
+    CAMERA_ZOOM, CameraSetting, LONGEST_NAME, Signal, SourceAddress, SourceId, SourceKind,
+    SourceName,
+};
 
 use super::Switcher;
 use crate::recordings::PROGRAM;
@@ -80,6 +83,19 @@ impl Switcher {
             .map_err(|why| CommandError::BadValue(format!("'{id}' {why}")))
     }
 
+    pub(super) fn check_camera(
+        &self,
+        CameraSetting { id, zoom }: &CameraSetting,
+    ) -> Result<(), CommandError> {
+        self.camera(id)?;
+        if !CAMERA_ZOOM.contains(zoom) {
+            let (least, most) = CAMERA_ZOOM.into_inner();
+            let text = format!("'{id}' has a zoom that is not between {least} and {most}");
+            return Err(CommandError::BadValue(text));
+        }
+        Ok(())
+    }
+
     pub(super) fn check_name(
         &self,
         SourceName { id, name }: &SourceName,
@@ -98,6 +114,12 @@ impl Switcher {
     pub(super) fn rename(&mut self, SourceName { id, name }: SourceName) {
         if let Some(s) = self.sources.iter_mut().find(|s| s.def.id == id) {
             s.def.name = name;
+        }
+    }
+
+    pub(super) fn enlarge(&mut self, CameraSetting { id, zoom }: CameraSetting) {
+        if let Some(s) = self.sources.iter_mut().find(|s| s.def.id == id) {
+            s.def.zoom = zoom;
         }
     }
 

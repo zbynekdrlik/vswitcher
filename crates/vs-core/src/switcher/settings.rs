@@ -18,6 +18,7 @@ impl Switcher {
             cg_fade_ms,
             names,
             addresses,
+            cameras,
             moderatori_over,
             program_mbps,
             camera_mbps,
@@ -43,6 +44,12 @@ impl Switcher {
         for address in addresses {
             match self.check_address(&address) {
                 Ok(()) => self.move_source(address),
+                Err(e) => left_out.push(e),
+            }
+        }
+        for camera in cameras {
+            match self.check_camera(&camera) {
+                Ok(()) => self.enlarge(camera),
                 Err(e) => left_out.push(e),
             }
         }
@@ -145,6 +152,7 @@ impl Switcher {
             *layer = Layer::still(chosen.cg.contains(id));
         }
         self.crew.cam4 = chosen.crew_cam4;
+        self.recordings.restore(chosen.recorded);
         checks.into_iter().filter_map(Result::err).collect()
     }
 
@@ -158,6 +166,7 @@ impl Switcher {
             moderatori: self.moderatori.camera.clone(),
             grading: self.grading.clone(),
             crew_cam4: self.crew.cam4,
+            recorded: self.recordings.stored(),
         }
     }
 
@@ -198,6 +207,13 @@ impl Switcher {
                     zoom: s.def.is_page().then_some(s.def.zoom),
                 })
                 .collect(),
+            cameras: (self.sources.iter())
+                .filter(|s| s.def.is_camera())
+                .map(|s| CameraSetting {
+                    id: s.def.id.clone(),
+                    zoom: s.def.zoom,
+                })
+                .collect(),
             moderatori_over: self.moderatori.over.clone(),
             program_mbps: Some(self.program_mbps),
             camera_mbps: Some(self.camera_mbps),
@@ -216,6 +232,9 @@ impl Switcher {
         }
         for address in &settings.addresses {
             self.check_address(address)?;
+        }
+        for camera in &settings.cameras {
+            self.check_camera(camera)?;
         }
         if let Some(over) = &settings.moderatori_over {
             self.check_over(over)?;
@@ -241,6 +260,9 @@ impl Switcher {
         }
         for address in settings.addresses {
             self.move_source(address);
+        }
+        for camera in settings.cameras {
+            self.enlarge(camera);
         }
         if settings.moderatori_over.is_some() {
             self.moderatori.over = settings.moderatori_over;

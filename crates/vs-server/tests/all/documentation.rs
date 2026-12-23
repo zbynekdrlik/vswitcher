@@ -78,7 +78,7 @@ fn the_messages_can_be_read() {
         }
         seen += 1;
     }
-    assert_eq!(seen, 14);
+    assert_eq!(seen, 15);
     block("answers").lines().for_each(check::<Outcome>);
 }
 

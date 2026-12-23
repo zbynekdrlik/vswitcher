@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use vs_api::{SourceId, State};
+use vs_api::{Level, SourceId, State};
 use vs_core::Look;
 use vs_gpu::{Error, Inputs, Kept, Plan};
 
@@ -15,6 +15,8 @@ pub struct Moment {
     /// When the slot of the program starts, in nanoseconds since the Unix epoch.
     pub grid_ns: i64,
     pub state: Arc<State>,
+    /// How loud the program is, when somebody has just said it.
+    pub level: Option<Level>,
     pub program: Plan,
     /// What is shown where there is nothing.
     pub black: Kept,

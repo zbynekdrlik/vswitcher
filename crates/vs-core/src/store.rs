@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -33,6 +33,9 @@ pub struct Chosen {
     pub grading: SourceId,
     /// The cameramen see camera 4.
     pub crew_cam4: bool,
+    /// What was to be recorded. A file from before it does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recorded: Option<BTreeSet<SourceId>>,
 }
 
 #[derive(Debug, thiserror::Error)]
