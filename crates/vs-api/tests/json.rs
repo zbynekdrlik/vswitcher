@@ -48,6 +48,7 @@ fn a_command_has_a_name_and_args() {
         json!({"name": "output", "args": {"output": "HDMI-1", "show": "multiview"}}),
         json!({"name": "ndi", "args": {"output": "program", "on": true}}),
         json!({"name": "reload", "args": {"source": "bible"}}),
+        json!({"name": "measurement-code", "args": {"active": true}}),
     ];
     for case in cases {
         let command: Command = from_value(case.clone()).unwrap();

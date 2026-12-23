@@ -64,6 +64,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
   },
   "health": { "missed": 0 },
   "buttons": ["cam5", "cam6", "moderatori", "bible"],
+  "measurementCode": false,
   "alerts": [ { "code": "source_lost", "source": "cam6", "text": "Cam 6 nemá obraz" } ]
 }
 ```
@@ -82,6 +83,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - `sound` is the sound of the program, in the recordings and over NDI. Its `signal` is `off` when this vswitcher takes none; `lost` raises the alert `sound_lost`.
 - `outputs` are the screens connected to the strih outside of its desktop, by the names of their connectors. Each shows `program` or `multiview`.
 - `ndi` are the pictures that go out over NDI, by their ids. `name` is the name in the network after the one of the computer, and `show` is `program`, `preview`, `grading`, `cg`, one of the `views` or a source. The program has its sound with it. `receivers` says how many take it. One that is `on` and does not go out is `lost`, and the alert `ndi_lost` comes; a camera that is off goes out black, and that is `ok`.
+- `measurementCode` says that a code for measuring lies over the program: in the lower left corner, in the recording of the program, in what goes to the stream and in the program over NDI, but not in the views. The release test of the strih reads it: a number for each picture and the time of its slot. It is off after every start, and while it is on, the alert `measurement_code` says so.
 - `health.missed` counts the pictures of the program since the start of vswitcher that were not made in their time; the one before stayed for them. It stands still when all is well.
 
 ## Cameras
@@ -120,6 +122,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 | `POST /recording/cam2` | `{"active":true}` | starts or stops the recording of a camera alone |
 | `POST /outputs/HDMI-1` | `{"show":"multiview"}` or `{"show":"program"}` | what an output to a screen shows |
 | `POST /ndi/program` | `{"on":true}` or `{"on":"toggle"}` | turns an output over NDI on or off |
+| `POST /measurement-code` | `{"active":true}` | puts a code for measuring over the program, or takes it off; only for tests |
 | `POST /sources/bible/reload` | | loads a web page again; `reloads` counts it |
 
 `GET` and `PUT /views/{multiview,crew,shading}` read and change a layout, `GET` and `PUT /settings` the settings. A layout is replaced as a whole: what is left out of a field is then not there, so a field without `falseColor` is shown as it is. Whoever changes one thing of a layout asks for that with the commands above, and what somebody else changes at the same time stays.
@@ -184,6 +187,7 @@ client: { "type": "command", "id": "20", "name": "output", "args": { "output": "
 client: { "type": "command", "id": "22", "name": "false-color", "args": { "view": "shading", "area": 1, "field": 0, "falseColor": "next" } }
 client: { "type": "command", "id": "23", "name": "field", "args": { "view": "shading", "area": 2, "field": 1, "source": "cam6" } }
 client: { "type": "command", "id": "24", "name": "divide", "args": { "view": "shading", "area": 2, "cols": 3, "rows": 2 } }
+client: { "type": "command", "id": "26", "name": "measurement-code", "args": { "active": false } }
 client: { "type": "command", "id": "25", "name": "settings", "args": { "fadeMs": 800, "cgFadeMs": 500, "names": [], "addresses": [], "cameras": [] } }
 client: { "type": "level", "channels": [ { "peakDb": -14.2, "heldDb": -9.8 }, { "peakDb": -15.0, "heldDb": -10.1 } ], "lufs": -18.4 }
 client: { "type": "state" }

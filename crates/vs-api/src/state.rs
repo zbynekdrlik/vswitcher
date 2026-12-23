@@ -90,6 +90,9 @@ pub struct State {
     /// the compositions have one. A part of the settings. It came in 0.9.0.
     #[serde(default)]
     pub buttons: Vec<SourceId>,
+    /// Whether a code for measuring lies over the program. It is off after every start. It came in 0.12.0.
+    #[serde(default)]
+    pub measurement_code: bool,
     pub alerts: Vec<Alert>,
 }
 
@@ -468,6 +471,8 @@ pub enum AlertCode {
     SoundLost,
     /// An NDI output is on and does not go out.
     NdiLost,
+    /// A code for measuring lies over the program.
+    MeasurementCode,
     /// Something a newer vswitcher knows and this version of the types does not.
     #[serde(other)]
     #[schemars(skip)]

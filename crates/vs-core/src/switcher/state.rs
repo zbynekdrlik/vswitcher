@@ -87,6 +87,7 @@ impl Switcher {
             ndi: self.ndi.state(self.recordings.ndi(self.frame)),
             health: self.health,
             buttons: self.buttons.clone(),
+            measurement_code: self.measurement_code,
             alerts: self.alerts(),
         }
     }
@@ -157,6 +158,11 @@ impl Switcher {
             source: None,
             text: "Grafická karta nefunguje, obraz robí procesor".into(),
         });
+        let measured = self.measurement_code.then(|| Alert {
+            code: AlertCode::MeasurementCode,
+            source: None,
+            text: "V programe je meracia značka".into(),
+        });
         let unheard = self.program_unheard.then(|| Alert {
             code: AlertCode::ProgramUnheard,
             source: None,
@@ -177,7 +183,9 @@ impl Switcher {
             })
         });
         let name = |id: &SourceId| self.find(id).map_or(id.to_string(), |s| s.def.name.clone());
-        let ours = [unheard, card, settings, stored].into_iter().flatten();
+        let ours = [unheard, card, measured, settings, stored]
+            .into_iter()
+            .flatten();
         let told = self.recordings.ndi(self.frame);
         let ndi = self.ndi.alerts(told, self.recordings.is_silent(self.frame));
         ours.chain(self.recordings.alerts(self.frame, name))

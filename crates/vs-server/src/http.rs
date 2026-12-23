@@ -107,6 +107,16 @@ pub(crate) fn routes(app: App) -> Router {
             ),
         )
         .api_route(
+            "/measurement-code",
+            post_with(
+                measurement_code,
+                about(
+                    "Commands",
+                    "Puts a code for measuring over the program, for tests",
+                ),
+            ),
+        )
+        .api_route(
             "/recording",
             post_with(
                 recording,
@@ -269,6 +279,14 @@ async fn grading(Shared(app): Shared<App>, who: Who, Body(a): Body<GradingArgs>)
 
 async fn crew(Shared(app): Shared<App>, who: Who, Body(a): Body<CrewArgs>) -> Answer {
     Answer(run(&app, &who, Command::Crew(a)).await)
+}
+
+async fn measurement_code(
+    Shared(app): Shared<App>,
+    who: Who,
+    Body(a): Body<MeasurementCodeArgs>,
+) -> Answer {
+    Answer(run(&app, &who, Command::MeasurementCode(a)).await)
 }
 
 async fn recording(Shared(app): Shared<App>, who: Who, Body(a): Body<RecordingArgs>) -> Answer {

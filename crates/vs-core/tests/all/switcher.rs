@@ -385,6 +385,33 @@ fn crew_and_grading_change() {
     assert_eq!(m.state().grading.source, "cam6".into());
 }
 
+/// A test that ends badly must not leave it in the next service unseen.
+#[test]
+fn a_measurement_code_is_told_and_does_not_outlive_a_start() {
+    let mut m = switcher();
+    let told = |m: &Switcher| {
+        let alerts = m.state().alerts;
+        let own = alerts
+            .iter()
+            .filter(|a| a.code == AlertCode::MeasurementCode);
+        own.map(|a| a.text.clone()).collect::<Vec<_>>()
+    };
+    assert!(!m.state().measurement_code && !m.has_measurement_code());
+    assert_eq!(told(&m), [""; 0]);
+    let applied = send(&mut m, 1, "measurement-code", json!({"active": true}));
+    assert_eq!(applied.effects, []);
+    assert!(m.state().measurement_code && m.has_measurement_code());
+    assert_eq!(told(&m), ["V programe je meracia značka"]);
+
+    let mut again = switcher();
+    assert_eq!(again.restore(m.stored()), []);
+    assert!(!again.has_measurement_code());
+
+    send(&mut m, 2, "measurement-code", json!({"active": false}));
+    assert!(!m.state().measurement_code);
+    assert_eq!(told(&m), [""; 0]);
+}
+
 #[test]
 fn an_output_shows_the_program_or_the_multiview() {
     let mut m = switcher();

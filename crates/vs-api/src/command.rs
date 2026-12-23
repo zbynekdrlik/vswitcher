@@ -46,6 +46,8 @@ pub enum Command {
     Ndi(NdiArgs),
     /// Loads a web page again.
     Reload(ReloadArgs),
+    /// Puts a code for measuring over the program, or takes it off. It is for tests, never for a service.
+    MeasurementCode(MeasurementCodeArgs),
     /// What the recorder of vswitcher does. Only it sends this, every second.
     Recorder(Report),
 }
@@ -245,6 +247,11 @@ impl FalseColorWish {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RecordingArgs {
+    pub active: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MeasurementCodeArgs {
     pub active: bool,
 }
 
