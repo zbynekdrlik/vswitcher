@@ -60,12 +60,15 @@ pub fn faces(spots: &[Spot], state: &State, fill: impl Fn(&SourceId) -> Fill) ->
             _ => mark(source, state),
         };
         let fill = fill(source);
-        let says_itself = spot.is_alone && fill == Fill::Picture && is_page(source, state);
+        let caption = caption(spot, source, state);
+        // A page that stands still has a picture too, the last one, and its caption says so.
+        let is_well = fill == Fill::Picture && !matches!(caption, Caption::Lost(_));
+        let says_itself = spot.is_alone && is_well && is_page(source, state);
         Face {
             spot: spot.clone(),
             fill,
             mark,
-            caption: (!says_itself).then(|| caption(spot, source, state)),
+            caption: (!says_itself).then_some(caption),
         }
     };
     spots.iter().map(face).collect()
