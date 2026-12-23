@@ -986,7 +986,50 @@ fn a_page_can_be_drawn_larger() {
         assert_eq!(answer.unwrap_err().to_string(), format!("'{id}' {why}"));
         assert_eq!((set, shown), (Some(360), Some(360)));
     }
-    assert_eq!(source(&m, "cam1").zoom, None);
+    assert_eq!(source(&m, "sp-program").zoom, None);
+}
+
+#[test]
+fn a_camera_can_be_made_larger() {
+    let mut m = switcher();
+    let before = m.settings().cameras;
+    assert_eq!(before.len(), 7);
+    assert!(before.iter().all(|camera| camera.zoom == 100));
+    let mut zoom = |cameras: &[(&str, u32)]| {
+        let mut settings = m.settings();
+        let one = |(id, zoom): &(&str, u32)| CameraSetting {
+            id: (*id).into(),
+            zoom: *zoom,
+        };
+        settings.cameras = cameras.iter().map(one).collect();
+        let answer = m.set_settings(settings).map(|_| ());
+        let set = m.settings().cameras.into_iter().map(|it| it.zoom);
+        let set: Vec<_> = set.collect();
+        let shown = m.state().sources.into_iter();
+        let shown = shown.filter(|source| source.kind == SourceKind::Camera);
+        let shown: Vec<_> = shown.filter_map(|source| source.zoom).collect();
+        assert_eq!(set, shown);
+        (answer.map_err(|e| e.to_string()), set)
+    };
+    let (answer, set) = zoom(&[("cam3", 105), ("cam7", 200)]);
+    assert_eq!(
+        (answer, set),
+        (Ok(()), vec![100, 100, 105, 100, 100, 100, 200])
+    );
+    // The others keep what they have.
+    let (answer, set) = zoom(&[("cam7", 100), ("cam1", 110)]);
+    let there = vec![110, 100, 105, 100, 100, 100, 100];
+    assert_eq!((answer, set), (Ok(()), there.clone()));
+    let wrong = "has a zoom that is not between 100 and 200";
+    for (id, percent, why) in [
+        ("cam2", 99, wrong),
+        ("cam2", 201, wrong),
+        ("bible", 110, "is not a camera"),
+    ] {
+        let (answer, set) = zoom(&[("cam4", 150), (id, percent)]);
+        assert_eq!(answer.unwrap_err(), format!("'{id}' {why}"));
+        assert_eq!(set, there, "nothing of it is set");
+    }
 }
 
 #[test]

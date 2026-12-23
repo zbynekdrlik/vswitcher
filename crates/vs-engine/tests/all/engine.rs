@@ -227,6 +227,58 @@ fn a_source_without_a_camera_is_black() {
     assert!(near(frame.planes.y()[0], 16), "{}", frame.planes.y()[0]);
 }
 
+/// Some cameras send bars above and below.
+#[test]
+fn a_camera_is_made_larger_while_it_is_on_air() {
+    let (port, target) = (free_port(), free_port());
+    let mut viewer = JxsReceiver::bind(ReceiverConfig::new(target)).unwrap();
+    let engine = Engine::start(config(&[port], target, Choice::Software)).unwrap();
+    let is_over = AtomicBool::new(false);
+    thread::scope(|threads| {
+        threads.spawn(|| {
+            let camera = sender(port, 1);
+            let row = |y| {
+                [if (4..HEIGHT - 4).contains(&y) {
+                    200
+                } else {
+                    20
+                }; WIDTH as usize]
+            };
+            let light: Vec<u8> = (0..HEIGHT).flat_map(row).collect();
+            let colour = vec![128; light.len() / 2];
+            let mut ticks = Ticks::new(grid());
+            while !is_over.load(Ordering::Relaxed) {
+                let planes = [&light[..], &colour, &colour];
+                send_planes(&camera, ticks.wait().slot, WIDTH, HEIGHT, planes);
+            }
+        });
+        // The upper row and the middle of the program.
+        let mut until = |wanted: [u8; 2]| {
+            let end = Instant::now() + LONG;
+            loop {
+                let frame = viewer.poll(LONG).unwrap().expect("no program");
+                let seen = [0, HEIGHT / 2].map(|y| frame.planes.y()[(y * WIDTH) as usize]);
+                if near(seen[0], wanted[0]) && near(seen[1], wanted[1]) {
+                    return;
+                }
+                assert!(Instant::now() < end, "the last was {seen:?}");
+            }
+        };
+        until([20, 200]);
+        for (zoom, upper) in [(120, 200), (100, 20)] {
+            let mut settings = block_on(engine.link.settings()).unwrap();
+            settings
+                .cameras
+                .retain(|camera| camera.id.as_str() == "cam1");
+            settings.cameras[0].zoom = zoom;
+            let outcome = block_on(engine.link.set_settings(settings));
+            assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
+            until([upper, 200]);
+        }
+        is_over.store(true, Ordering::Relaxed);
+    });
+}
+
 #[test]
 fn a_lost_camera_keeps_its_last_picture_and_is_told() {
     let (engine, cameras, mut viewer) = start(Choice::Software);

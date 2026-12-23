@@ -10,7 +10,7 @@ pub struct SourceDef {
     pub kind: SourceKind,
     /// Of a page or an NDI source. Empty, it is not used.
     pub address: String,
-    /// How large a page is drawn, in percent.
+    /// How large a page is drawn or the picture of a camera is made, in percent.
     pub zoom: u32,
 }
 
@@ -27,6 +27,10 @@ impl SourceDef {
 
     pub(crate) fn is_page(&self) -> bool {
         self.kind == SourceKind::Page
+    }
+
+    pub(crate) fn is_camera(&self) -> bool {
+        self.kind == SourceKind::Camera
     }
 
     /// Whether it comes from an address that can be set.

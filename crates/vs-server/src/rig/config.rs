@@ -29,6 +29,9 @@ struct Config {
     version: u32,
     names: BTreeMap<SourceId, String>,
     addresses: BTreeMap<SourceId, Address>,
+    /// What dcontroller has kept from an older vswitcher does not have it.
+    #[serde(default)]
+    cameras: BTreeMap<SourceId, Camera>,
     moderatori_over: Option<SourceId>,
     fade_ms: u32,
     cg_fade_ms: u32,
@@ -48,6 +51,12 @@ struct Address {
     zoom: Option<u32>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Camera {
+    zoom: u32,
+}
+
 /// An output over NDI.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -63,6 +72,7 @@ impl From<Settings> for Config {
             let SourceAddress { id, address, zoom } = it;
             (id, Address { address, zoom })
         };
+        let camera = |CameraSetting { id, zoom }| (id, Camera { zoom });
         let output = |it: NdiSetting| {
             let NdiSetting { id, name, show, on } = it;
             (id, Output { name, show, on })
@@ -75,6 +85,7 @@ impl From<Settings> for Config {
                 .map(|it| (it.id, it.name))
                 .collect(),
             addresses: settings.addresses.into_iter().map(address).collect(),
+            cameras: settings.cameras.into_iter().map(camera).collect(),
             moderatori_over: settings.moderatori_over,
             fade_ms: settings.fade_ms,
             cg_fade_ms: settings.cg_fade_ms,
@@ -92,10 +103,12 @@ impl From<Config> for Settings {
     fn from(config: Config) -> Self {
         let name = |(id, name)| SourceName { id, name };
         let address = |(id, Address { address, zoom })| SourceAddress { id, address, zoom };
+        let camera = |(id, Camera { zoom })| CameraSetting { id, zoom };
         let output = |(id, Output { name, show, on })| NdiSetting { id, name, show, on };
         Self {
             names: config.names.into_iter().map(name).collect(),
             addresses: config.addresses.into_iter().map(address).collect(),
+            cameras: config.cameras.into_iter().map(camera).collect(),
             moderatori_over: config.moderatori_over,
             fade_ms: config.fade_ms,
             cg_fade_ms: config.cg_fade_ms,
@@ -252,6 +265,12 @@ pub(crate) async fn schema(Shared(app): Shared<App>) -> Result<Json<Value>, Refu
         (it.id.to_string(), fields)
     });
     let addresses: Map<_, _> = addresses.collect();
+    let cameras = settings.cameras.iter().map(|it| {
+        let parts = json!({"zoom": number("Zväčšenie", "%", CAMERA_ZOOM)});
+        let fields = json!({"type": "object", "title": name(&it.id), "properties": parts});
+        (it.id.to_string(), fields)
+    });
+    let cameras: Map<_, _> = cameras.collect();
     Ok(Json(json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "vswitcher",
@@ -260,6 +279,7 @@ pub(crate) async fn schema(Shared(app): Shared<App>) -> Result<Json<Value>, Refu
             "version": {"type": "integer", "const": SHAPE, "readOnly": true},
             "names": {"type": "object", "title": "Názvy zdrojov", "properties": names},
             "addresses": {"type": "object", "title": "Stránky a NDI zdroje", "properties": addresses},
+            "cameras": {"type": "object", "title": "Kamery", "properties": cameras},
             "moderatoriOver": choice("Cez kameru v Moderatori", "over"),
             "fadeMs": number("Prelínačka zdrojov", "ms", 0..=MAX_FADE_MS),
             "cgFadeMs": number("Prelínačka CG", "ms", 0..=MAX_FADE_MS),

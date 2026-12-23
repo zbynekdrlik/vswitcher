@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 ash.workspace = true
 card-share.workspace = true
+fast_image_resize.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

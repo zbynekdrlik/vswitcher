@@ -11,3 +11,6 @@ One line for each ticket: when it was live, the ticket, the pull request, the ve
 - 23.12.2026 #7 the page for a browser (control, status, settings, layouts, installable): PR 18, 0.9.0; the ticket goes on
 - 23.12.2026 #19 chosen cameras are recorded together with the program: PR 23, 0.10.0
 - 23.12.2026 #20 what the comparison with the agreement had found missing: PR 23, 0.10.0
+- 23.12.2026 #21 the level of the sound and LUFS in the multiview: 0.11.0
+- 23.12.2026 #22 a recording goes on after a start of the whole strih: 0.11.0
+- 23.12.2026 #24 a camera can be made larger: 0.11.0

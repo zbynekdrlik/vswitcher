@@ -43,8 +43,8 @@ The exact description is made from the code and served by vswitcher itself: a pa
   "recorder": { "programMbps": 20, "cameraMbps": 100, "withProgram": ["cam5"], "disk": { "freeGb": 347, "minutesLeft": 365 } },
   "sound": { "signal": "ok", "delayMs": 31 },
   "sources": [
-    { "id": "cam5", "name": "Cam 5", "kind": "camera", "signal": "ok" },
-    { "id": "cam6", "name": "Cam 6", "kind": "camera", "signal": "lost" },
+    { "id": "cam5", "name": "Cam 5", "kind": "camera", "signal": "ok", "zoom": 100 },
+    { "id": "cam6", "name": "Cam 6", "kind": "camera", "signal": "lost", "zoom": 105 },
     { "id": "moderatori", "name": "Moderatori", "kind": "composition", "signal": "ok" },
     { "id": "bible", "name": "Bible", "kind": "page", "signal": "ok", "address": "http://bible.example/", "zoom": 100, "reloads": 0 },
     { "id": "sp-program", "name": "SP-program", "kind": "ndi", "signal": "ok", "address": "SP-program" }
@@ -132,6 +132,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
     { "id": "bible", "address": "http://bible.example/", "zoom": 150 },
     { "id": "sp-program", "address": "SP-program" }
   ],
+  "cameras": [ { "id": "cam3", "zoom": 105 } ],
   "moderatoriOver": "moderatori-page",
   "programMbps": 20, "cameraMbps": 100, "recordWithProgram": ["cam2"], "soundDelayMs": 31,
   "ndi": [ { "id": "program", "name": "2ME PGM", "show": "program", "on": true } ],
@@ -139,7 +140,9 @@ The exact description is made from the code and served by vswitcher itself: a pa
 }
 ```
 
-`PUT` always needs `fadeMs`, `cgFadeMs` and `names`, which may be empty. What is left out of `names` or `addresses` keeps what it has, and so do `addresses` and `moderatoriOver`, the page or the NDI source that lies over the camera in Moderatori. An address of a page starts with `http://` or `https://` and has no password in it; of an NDI source it is its name or a part of it; an empty one means that the source is not used. `zoom` says how large a page is drawn, 25 to 500 percent, as in a browser; left out, it stays.
+`PUT` always needs `fadeMs`, `cgFadeMs` and `names`, which may be empty. What is left out of `names`, `addresses` or `cameras` keeps what it has, and so do `addresses`, `cameras` and `moderatoriOver`, the page or the NDI source that lies over the camera in Moderatori. An address of a page starts with `http://` or `https://` and has no password in it; of an NDI source it is its name or a part of it; an empty one means that the source is not used. `zoom` says how large a page is drawn, 25 to 500 percent, as in a browser; left out, it stays.
+
+`zoom` of a camera says how large its picture is made, 100 to 200 percent. It grows from the middle and its edges are cut off, such as the bars that some cameras send. That is done when the picture comes, so the camera looks the same everywhere, also in its own recording. A change is seen at once.
 
 `programMbps` and `cameraMbps` are the rates of the recordings, 1 to 120 Mb/s; `soundDelayMs` says how much later than it comes the sound belongs to the picture, -500 to 1000 ms. Left out, each of them stays. A recording that has its file keeps all of this until its end.
 
@@ -181,7 +184,7 @@ client: { "type": "command", "id": "20", "name": "output", "args": { "output": "
 client: { "type": "command", "id": "22", "name": "false-color", "args": { "view": "shading", "area": 1, "field": 0, "falseColor": "next" } }
 client: { "type": "command", "id": "23", "name": "field", "args": { "view": "shading", "area": 2, "field": 1, "source": "cam6" } }
 client: { "type": "command", "id": "24", "name": "divide", "args": { "view": "shading", "area": 2, "cols": 3, "rows": 2 } }
-client: { "type": "command", "id": "25", "name": "settings", "args": { "fadeMs": 800, "cgFadeMs": 500, "names": [], "addresses": [] } }
+client: { "type": "command", "id": "25", "name": "settings", "args": { "fadeMs": 800, "cgFadeMs": 500, "names": [], "addresses": [], "cameras": [] } }
 client: { "type": "level", "channels": [ { "peakDb": -14.2, "heldDb": -9.8 }, { "peakDb": -15.0, "heldDb": -10.1 } ], "lufs": -18.4 }
 client: { "type": "state" }
 server: { "type": "alive", "rev": 1844 }

@@ -25,6 +25,7 @@
 mod canvas;
 mod card;
 pub mod cpu;
+mod enlarge;
 mod error;
 #[cfg(test)]
 mod gate;
@@ -48,6 +49,7 @@ pub use canvas::{Canvas, Described, Easel, Foreign};
 pub use card::Choice;
 /// The name of an [`Offer`].
 pub use card_share::ShareName;
+pub use enlarge::Enlarger;
 pub use error::Error;
 pub use kept::{Inputs, Kept};
 pub use layer::{Form, Layer, Layers};

@@ -719,5 +719,8 @@ async fn the_schema_describes_every_setting() {
         Some(1),
         "an NDI source has no zoom: {pages}"
     );
+    let cameras = schema["properties"]["cameras"]["properties"].as_object();
+    assert_eq!(cameras.unwrap().len(), 7);
+    assert_eq!(cameras.unwrap()["cam3"]["title"], "Cam 3");
     assert_eq!(sources["errors"], json!([]));
 }

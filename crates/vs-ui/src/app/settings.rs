@@ -95,6 +95,7 @@ fn Fields(
             <fieldset disabled=move || is_saving.get()>
                 <Names paper/>
                 <Addresses paper/>
+                <Zooms paper/>
                 <Times paper/>
                 <Recorded paper/>
                 <Senders paper/>
@@ -154,6 +155,25 @@ fn Names(paper: Paper) -> impl IntoView {
         <details>
             <summary>"Názvy zdrojov"</summary>
             {names.into_iter().enumerate().map(row).collect_view()}
+        </details>
+    }
+}
+
+/// How large each camera is made.
+#[component]
+fn Zooms(paper: Paper) -> impl IntoView {
+    let remote = expect_context::<Remote>();
+    let zooms = paper.now.with_untracked(|form| form.zooms.clone());
+    let row = |(n, (id, zoom)): (usize, (SourceId, String))| {
+        let state = remote.state.get_untracked();
+        let name = state.map_or_else(String::new, |state| vs_words::picture(&state, &id));
+        let write = move |text| paper.now.update(|form| form.zooms[n].1 = text);
+        view! { <Write label=name text=zoom write/> }
+    };
+    view! {
+        <details>
+            <summary>"Zväčšenie kamier v %"</summary>
+            {zooms.into_iter().enumerate().map(row).collect_view()}
         </details>
     }
 }
