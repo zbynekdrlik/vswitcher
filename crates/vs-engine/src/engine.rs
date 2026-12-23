@@ -153,6 +153,10 @@ impl Drop for Engine {
 /// The places of the mix itself: the two pictures of each of the [`SLOTS`] on the card, and black.
 const MIXED: usize = 5;
 
+/// How long a camera waits for the card to make its picture larger, before the processor does it. The card
+/// needs less than two milliseconds for each, and all cameras may come at once.
+const LARGER: Duration = Duration::from_millis(30);
+
 /// How long the card may take for one picture of a page or of NDI. It does the program first.
 const GUESTS_PATIENCE: Duration = Duration::from_millis(100);
 
@@ -212,7 +216,7 @@ impl Input {
             Origin::JpegXs(config) => (Way::JpegXs, config.listen.to_string()),
             Origin::Ndi(source) => (Way::Ndi, source.clone()),
         };
-        let (percent, mut enlarger) = (Arc::clone(&zoom), Enlarger::default());
+        let (percent, mut enlarger) = (Arc::clone(&zoom), Enlarger::new(LARGER));
         let keep = move |arrived: &Arrived| {
             let percent = percent.load(Ordering::Relaxed);
             let kept = shelf.keep_enlarged(&arrived.picture, percent, &mut enlarger);

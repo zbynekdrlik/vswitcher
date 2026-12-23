@@ -79,7 +79,7 @@ impl Inputs {
         let bytes = size.bytes();
         let layers = layers.min(fitting(card.can_bind(), size));
         let for_layers = layer::bytes(size) * layers.max(1);
-        let usage = vk::BufferUsageFlags::TRANSFER_SRC;
+        let usage = vk::BufferUsageFlags::TRANSFER_SRC | vk::BufferUsageFlags::TRANSFER_DST;
         let mut kit = Kit::new(&card);
         let (buffer, mapped) = kit.system_buffer(bytes * pictures, usage)?;
         // SAFETY: the card is open and has no work yet.
@@ -152,7 +152,8 @@ impl Inputs {
         })
     }
 
-    /// The same with a picture that is made so many percent large. Its edges are cut off.
+    /// The same with a picture that is made so many percent large. Its edges are cut off. The card does it, and
+    /// this waits for it a little. When the card does not get on, the processor does it.
     pub fn keep_enlarged(
         &self,
         picture: &Picture,
@@ -160,9 +161,17 @@ impl Inputs {
         enlarger: &mut Enlarger,
     ) -> Result<Kept, Error> {
         if percent <= 100 {
+            enlarger.rest();
             return self.keep(picture);
         }
-        let size = self.places.size;
+        let patience = enlarger.patience;
+        if let Some(home) = self.home()
+            && let Some(grower) = enlarger.on_card(home, self.size())
+            && let Some(kept) = grower.keep(self, picture, percent, patience)?
+        {
+            return Ok(kept);
+        }
+        let size = self.size();
         self.fill(picture, |into| {
             enlarger.enlarge(size, percent, picture, into)
         })
@@ -186,8 +195,8 @@ impl Inputs {
         let place = lease.place.as_mut().expect("it was put there just now");
         let bytes = match &mut place.bytes {
             Bytes::Own(bytes) => bytes,
-            // SAFETY: the card is open as long as the places are. It reads only leased places, and holds
-            // their leases until it is done, so it does not read a free one.
+            // SAFETY: the card is open as long as the places are. It uses only leased places, and holds
+            // their leases until it is done, so it does not use a free one.
             Bytes::Card(mapped) => unsafe { mapped.bytes_mut() },
         };
         write(&mut places.size.split_mut(bytes)?)?;
@@ -219,7 +228,8 @@ impl Kept {
     pub fn picture(&self) -> Picture<'_> {
         let bytes = match &self.place().bytes {
             Bytes::Own(bytes) => bytes,
-            // SAFETY: the card is open as long as the places are, and it only reads here.
+            // SAFETY: the card is open as long as the places are, and it only reads here: a picture that it
+            // makes larger is given out when that is done.
             Bytes::Card(mapped) => unsafe { mapped.bytes() },
         };
         self.size().split(bytes).expect("a place fits a picture")

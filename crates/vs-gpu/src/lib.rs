@@ -30,6 +30,7 @@ mod enlarge;
 mod error;
 #[cfg(test)]
 mod gate;
+mod grow;
 mod in_use;
 mod job;
 mod kept;

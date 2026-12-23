@@ -1,15 +1,52 @@
+use std::ptr;
+use std::sync::{Arc, Weak};
+use std::time::Duration;
+
 use fast_image_resize::images::{Image, ImageRef};
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
 
+use crate::grow::Grower;
+use crate::kept::Home;
 use crate::{Error, Picture, PictureMut, Size};
 
 /// Makes pictures larger, so that their edges are cut off: some cameras send bars there. It holds what one
 /// picture needs, so every camera has one of its own.
-#[derive(Debug, Default)]
-pub struct Enlarger(Resizer);
+pub struct Enlarger {
+    processor: Resizer,
+    /// How long a picture waits for the card.
+    pub(crate) patience: Duration,
+    /// For which card there is something, and what. Nothing when the card did not give it.
+    card: Option<(Weak<Home>, Option<Grower>)>,
+}
 
 impl Enlarger {
-    /// Writes the picture so many percent large, at least 100. It grows from its middle.
+    /// So long a picture waits for the card, before the processor makes it larger.
+    pub fn new(patience: Duration) -> Self {
+        Self {
+            processor: Resizer::default(),
+            patience,
+            card: None,
+        }
+    }
+
+    /// What does it on this card. It is made with the first picture for the card.
+    pub(crate) fn on_card(&mut self, home: &Arc<Home>, size: Size) -> Option<&mut Grower> {
+        let is_of = |(of, _): &(Weak<Home>, _)| ptr::eq(of.as_ptr(), Arc::as_ptr(home));
+        if !self.card.as_ref().is_some_and(is_of) {
+            let grower = Grower::new(home, size).inspect_err(|e| {
+                tracing::error!("the processor makes the pictures of a camera larger: {e}");
+            });
+            self.card = Some((Arc::downgrade(home), grower.ok()));
+        }
+        self.card.as_mut().and_then(|(_, grower)| grower.as_mut())
+    }
+
+    /// Gives back what it has on the card.
+    pub(crate) fn rest(&mut self) {
+        self.card = None;
+    }
+
+    /// Writes the picture so many percent large, at least 100, on the processor. It grows from its middle.
     pub(crate) fn enlarge(
         &mut self,
         size: Size,
@@ -30,7 +67,7 @@ impl Enlarger {
             let into = Image::from_slice_u8(width, height, into, PixelType::U8);
             let options = seen(width, height, percent);
             let done = self
-                .0
+                .processor
                 .resize(&from, &mut into.map_err(|_| wrong())?, &options);
             done.map_err(|_| wrong())?;
         }
