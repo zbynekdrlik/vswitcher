@@ -86,8 +86,10 @@ impl Traffic {
 struct Gaps {
     /// The slot of the last picture.
     last: Option<Slot>,
-    /// What the receiver had counted then of those that came and nobody read.
+    /// How many had come until then and nobody read them.
     unread: u64,
+    /// So many of them were counted by the receivers before this one.
+    before: u64,
     /// So many of them were in the gaps until now.
     used: u64,
     lost: u64,
@@ -96,11 +98,12 @@ struct Gaps {
 impl Gaps {
     /// Another receiver counts from the beginning.
     fn begin(&mut self) {
-        (self.unread, self.used) = (0, 0);
+        self.before = self.unread;
     }
 
-    /// A picture of this slot came. So many came until now and nobody read them.
+    /// A picture of this slot came. So many came to this receiver until now and nobody read them.
     fn came(&mut self, slot: Slot, unread: u64, rate: u64) {
+        let unread = self.before + unread;
         let last = self.last.replace(slot).unwrap_or(slot);
         let missing = slot.0.saturating_sub(last.0 + 1);
         let came = missing.min(unread.saturating_sub(self.used));
