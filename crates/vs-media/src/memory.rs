@@ -250,6 +250,9 @@ mod tests {
         assert_eq!(Memory::open(path.clone()).unwrap().1, None);
         fs::write(&path, "{").unwrap();
         assert_eq!(Memory::open(path).unwrap().1, None);
+        // One that is not there is no trouble, one that cannot be read is.
+        assert_eq!(load(&folder.path().join("no")).unwrap(), None);
+        assert!(load(folder.path()).is_err());
     }
 
     #[test]

@@ -109,11 +109,9 @@ impl Bar {
     fn rise(&mut self, peak: f64, samples: usize) {
         let fallen = self.peak - FALL * samples as f64;
         self.peak = peak.max(fallen).max(ChannelLevel::BOTTOM_DB);
-        self.since += samples;
-        if self.peak > self.held {
-            self.since = 0;
-        }
-        if self.peak > self.held || self.since >= HOLD {
+        let is_highest = self.peak >= self.held;
+        self.since = if is_highest { 0 } else { self.since + samples };
+        if is_highest || self.since >= HOLD {
             self.held = self.peak;
         }
     }
@@ -202,6 +200,11 @@ mod tests {
         assert_eq!(after(-20.0, second / 10), [-20.0, -20.0]);
         assert_eq!(after(-80.0, second / 10), [-21.2, -20.0]);
         assert_eq!(after(f64::NEG_INFINITY, 9 * second), [-60.0, -60.0]);
+        // The same peak again stays as long as the first one.
+        assert_eq!(after(-10.0, 1), [-10.0, -10.0]);
+        assert_eq!(after(-80.0, second)[1], -10.0);
+        assert_eq!(after(-10.0, 1), [-10.0, -10.0]);
+        assert_eq!(after(-80.0, second)[1], -10.0);
     }
 
     #[test]
