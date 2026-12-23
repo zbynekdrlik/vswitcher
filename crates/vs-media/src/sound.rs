@@ -146,14 +146,20 @@ impl Ears for Dante {
             self.counted.add(now);
         }
         let all = self.counted.all();
-        let samples = u64::from(SAMPLES);
         Some(SoundCounts {
-            lost: (all.lost * samples).div_ceil(u64::from(self.rate))
-                + still.as_millis() as u64 * samples / 1000,
+            lost: lost(all.lost, self.rate, still),
             underruns: self.jumps.load(Ordering::Relaxed),
             ..all
         })
     }
+}
+
+/// The samples of ours that were not there: those that the device counted at the `rate` of the network, and all of
+/// the time in which it was `still`.
+fn lost(counted: u64, rate: u32, still: Duration) -> u64 {
+    let samples = u64::from(SAMPLES);
+    let still = still.as_millis() as u64 * samples / 1000;
+    (counted * samples).div_ceil(u64::from(rate)) + still
 }
 
 /// What a device counted since it started, in samples of the network, and how many samples passed on the side that
@@ -161,17 +167,23 @@ impl Ears for Dante {
 fn counts(link: &Link) -> (SoundCounts, u64) {
     let rx = &link.media().rx;
     let flows: Vec<_> = (0..FLOWS).map(|flow| rx.lane(flow)).collect();
-    let sides: Vec<_> = rx.rings().iter().map(|side| side.counters()).collect();
-    let lost = sides.iter().map(|side| side.holes).max();
-    let passed = sides.iter().map(|side| side.written + side.holes).min();
+    let sides = rx.rings().iter().map(|side| side.counters());
+    let (lost, passed) = of_sides(sides.map(|side| (side.written, side.holes)));
     let counts = SoundCounts {
         packets: flows.iter().map(|flow| flow.packets).sum(),
-        // Both sides come in the same packets.
-        lost: lost.unwrap_or(0),
+        lost,
         gaps: flows.iter().map(|flow| flow.gaps).sum(),
         underruns: 0,
     };
-    (counts, passed.unwrap_or(0))
+    (counts, passed)
+}
+
+/// How many samples are missing, and how many passed on the side that has the fewest, from the written and the
+/// missing ones of each side. Both sides come in the same packets, so what is missing is not counted twice.
+fn of_sides(sides: impl Iterator<Item = (u64, u64)>) -> (u64, u64) {
+    let each = sides.map(|(written, holes)| (holes, written + holes));
+    let both = each.reduce(|one, other| (one.0.max(other.0), one.1.min(other.1)));
+    both.unwrap_or_default()
 }
 
 /// The time in which nothing at all came, since the first sound. The device counts what is missing only between
@@ -568,6 +580,28 @@ mod tests {
             [3600, 3600],
             "too short"
         );
+    }
+
+    #[test]
+    fn what_is_lost_is_told_in_our_samples() {
+        let still = Duration::from_millis;
+        assert_eq!(lost(0, 48_000, still(0)), 0);
+        assert_eq!(lost(480, 48_000, still(0)), 480);
+        assert_eq!(lost(100, 96_000, still(0)), 50);
+        // A single one is not nothing.
+        assert_eq!(lost(1, 96_000, still(0)), 1);
+        assert_eq!(lost(480, 48_000, still(1500)), 72_480);
+    }
+
+    #[test]
+    fn a_packet_without_both_sides_is_missing_once() {
+        let sides = |both: &[(u64, u64)]| of_sides(both.iter().copied());
+        assert_eq!(sides(&[]), (0, 0), "there is no device");
+        assert_eq!(sides(&[(960, 0), (960, 0)]), (0, 960));
+        assert_eq!(sides(&[(912, 48), (912, 48)]), (48, 960));
+        // The one that stands still says that nothing comes.
+        assert_eq!(sides(&[(960, 0), (400, 48)]), (48, 448));
+        assert_eq!(sides(&[(400, 48), (960, 0)]), (48, 448));
     }
 
     #[test]

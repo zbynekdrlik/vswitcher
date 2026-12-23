@@ -341,6 +341,29 @@ fn a_silent_recorder_is_gone_after_three_seconds() {
     assert_eq!(m.step(101), None);
 }
 
+#[test]
+fn the_counts_of_the_sound_are_there_while_somebody_counts() {
+    let mut m = switcher();
+    assert_eq!(m.heard().counts, None);
+    let mut heard = report(&[]);
+    heard["soundCounts"] = json!({"packets": 900, "lost": 48, "gaps": 2, "underruns": 1});
+    send(&mut m, 10, "recorder", heard);
+    let counts = SoundCounts {
+        packets: 900,
+        lost: 48,
+        gaps: 2,
+        underruns: 1,
+    };
+    assert_eq!(m.heard().counts, Some(counts));
+    assert_eq!(m.heard().sound, m.state().sound);
+    // The recorder is gone, and its last numbers with it.
+    m.step(100);
+    assert_eq!(m.heard().counts, None);
+    // This one takes no sound.
+    send(&mut m, 101, "recorder", report(&[]));
+    assert_eq!(m.heard().counts, None);
+}
+
 /// The recorder goes on while vswitcher starts again.
 #[test]
 fn what_is_being_recorded_at_the_start_goes_on() {
