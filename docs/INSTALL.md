@@ -28,7 +28,7 @@ As the user of the desktop, without root:
 - **`view.env`, `tray.env`, `output-CONNECTOR.env`** in the same folder, when they need an option: the screen of the operator, the address of the page for a phone, another mode of a screen.
 - **`/run/vstack/share`**, the folder in which programs pass pictures to each other on the graphics card. It has to be there after each boot and belong to the user of vswitcher, so it is made by `tmpfiles.d`. Programs of another user read them when `--share-group` of the engine names a group that they share.
 - **`/etc/mediabox/machine.json`** says which machine it is. Without it the status says so.
-- **The cores.** Nothing here chooses any. A box that keeps some for others says so in a drop-in (`CPUAffinity=`). Only the pages have a lower priority (`Nice=15`), so that the start of Chromium does not make the cameras late. A `CPUWeight=` on any service of the user would undo that: systemd then divides the processor between services, and each gets the same.
+- **The cores.** Nothing here chooses any. A box that keeps some for others says so in a drop-in (`CPUAffinity=`). Only the pages have a lower priority (`Nice=15`, and `LimitNICE=0` so that Chromium cannot raise it), so that its start does not make the cameras late. A `CPUWeight=` on any service of the user would undo that: systemd then divides the processor between services, and each gets the same.
 - **`dleg.slice`.** `vswitcher-media` runs in it, because the network of Dante takes nothing from outside of it. Which programs may be in it on which box is dstack's to say.
 - The sound card, NDI (`libndi`, found as OBS finds it) and the driver of the card are used as they are there.
 
