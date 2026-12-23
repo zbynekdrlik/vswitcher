@@ -9,7 +9,7 @@ use vs_api::{
     AlertCode, ChannelLevel, Command, Level, Outcome, ProgramArgs, Signal, TransitionKind,
 };
 use vs_desk::Desk;
-use vs_engine::{Came, Mixing, Program, Shown};
+use vs_engine::{Came, Due, Mixing, Program, Shown};
 use vs_gpu::{Choice, Form, Kept, Layer, Setup, Size};
 use vs_link::Link;
 
@@ -95,13 +95,22 @@ async fn play(choice: Choice) -> Vec<Vec<u8>> {
         // Sends the command, which waits for the slot to be made.
         let early = asked.as_mut().now_or_never();
         let keep = |p: &vs_gpu::Picture| made.push([p.y, p.u, p.v].concat());
-        program.make(0, &shown, keep).unwrap();
+        program.make(due(0), &shown, keep).unwrap();
         if early.is_none() {
             let outcome = asked.await.unwrap();
             assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
         }
     }
     made
+}
+
+/// The next slot, after so many without a program.
+fn due(missed: u64) -> Due {
+    Due {
+        missed,
+        slot: 0,
+        grid_ns: 700,
+    }
 }
 
 #[tokio::test]
@@ -146,13 +155,13 @@ async fn missed_slots_do_not_make_a_fade_longer() {
     });
     let mut asked = pin!(link.command(fade));
     assert!(asked.as_mut().now_or_never().is_none());
-    program.make(0, &Shown::default(), |_| {}).unwrap();
+    program.make(due(0), &Shown::default(), |_| {}).unwrap();
     asked.await;
-    program.make(28, &Shown::default(), |_| {}).unwrap();
+    program.make(due(28), &Shown::default(), |_| {}).unwrap();
     let state = async |program: &mut Program| {
         let mut asked = pin!(link.watch());
         assert!(asked.as_mut().now_or_never().is_none());
-        program.make(0, &Shown::default(), |_| {}).unwrap();
+        program.make(due(0), &Shown::default(), |_| {}).unwrap();
         asked.await.unwrap().state
     };
     // The requests of a slot are served before its step, so the state is that of slot 29.
@@ -171,10 +180,10 @@ async fn signals_and_the_card_are_in_the_state() {
             signal: Signal::Ok,
         }],
     };
-    program.make(0, &lost, |_| {}).unwrap();
+    program.make(due(0), &lost, |_| {}).unwrap();
     let mut asked = pin!(link.watch());
     assert!(asked.as_mut().now_or_never().is_none());
-    program.make(0, &Shown::default(), |_| {}).unwrap();
+    program.make(due(0), &Shown::default(), |_| {}).unwrap();
     let state = asked.await.unwrap().state;
     let alerts: Vec<_> = state.alerts.iter().map(|alert| alert.code).collect();
     assert_eq!(alerts, [AlertCode::CardFailed, AlertCode::SourceLost]);
@@ -190,7 +199,7 @@ async fn commands_are_done_with_the_next_slot() {
         let command = serde_json::from_str(command).unwrap();
         let mut asked = pin!(link.command(command));
         assert!(asked.as_mut().now_or_never().is_none());
-        program.make(0, &Shown::default(), |_| ()).unwrap();
+        program.make(due(0), &Shown::default(), |_| ()).unwrap();
         asked.await
     };
     for command in [
@@ -208,7 +217,7 @@ async fn commands_are_done_with_the_next_slot() {
 async fn the_views_get_what_the_program_was_made_of() {
     let (mut program, link) = program(Choice::Software);
     assert!(
-        program.moment(700, Shown::default()).is_none(),
+        program.moment(Shown::default()).is_none(),
         "nothing was made yet"
     );
     let bytes = captured(1, 0);
@@ -217,27 +226,28 @@ async fn the_views_get_what_the_program_was_made_of() {
         cameras: vec![camera("cam1", Some(picture.unwrap()), Signal::Ok)],
         layers: Vec::new(),
     };
-    program.make(0, &shown, |_| ()).unwrap();
-    let first = program.moment(700, shown.clone()).unwrap();
+    program.make(due(0), &shown, |_| ()).unwrap();
+    let first = program.moment(shown.clone()).unwrap();
+    assert_eq!(first.grid_ns, 700);
     assert!(first.has_card && first.program.fade.is_none());
     let picture = first.program.first.picture.picture();
     assert_eq!(picture, SIZE.split(&bytes).unwrap());
     assert_eq!(first.shown.cameras.len(), 1);
     assert_eq!(first.state.sources[0].signal, Signal::Ok);
 
-    program.make(3, &shown, |_| ()).unwrap();
-    let second = program.moment(700, shown.clone()).unwrap();
+    program.make(due(3), &shown, |_| ()).unwrap();
+    let second = program.moment(shown.clone()).unwrap();
     assert_eq!(second.frame, first.frame + 4);
     assert_eq!(second.state.health.missed, 3);
-    program.make(0, &shown, |_| ()).unwrap();
-    let next = program.moment(700, shown.clone()).unwrap();
+    program.make(due(0), &shown, |_| ()).unwrap();
+    let next = program.moment(shown.clone()).unwrap();
     assert!(Arc::ptr_eq(&second.state, &next.state), "nothing changed");
 
     let preview = r#"{"name":"preview","args":{"source":"cam5"}}"#;
     let mut asked = pin!(link.command(serde_json::from_str(preview).unwrap()));
     assert!(asked.as_mut().now_or_never().is_none());
-    program.make(0, &shown, |_| ()).unwrap();
-    let third = program.moment(700, shown.clone()).unwrap();
+    program.make(due(0), &shown, |_| ()).unwrap();
+    let third = program.moment(shown.clone()).unwrap();
     assert_eq!(third.state.preview.as_str(), "cam5");
 
     let channel = ChannelLevel {
@@ -251,18 +261,18 @@ async fn the_views_get_what_the_program_was_made_of() {
     assert_eq!(third.level, None);
     let mut told = pin!(link.level(level));
     assert!(told.as_mut().now_or_never().is_none());
-    program.make(0, &shown, |_| ()).unwrap();
-    assert_eq!(program.moment(700, shown).unwrap().level, Some(level));
+    program.make(due(0), &shown, |_| ()).unwrap();
+    assert_eq!(program.moment(shown).unwrap().level, Some(level));
 }
 
 #[test]
 fn every_slot_without_a_program_is_counted() {
     let (mut good, _link) = program(Choice::Software);
     let missed = |program: &mut Program| program.state().health.missed;
-    good.make(0, &Shown::default(), |_| ()).unwrap();
+    good.make(due(0), &Shown::default(), |_| ()).unwrap();
     assert_eq!(missed(&mut good), 0);
-    good.make(2, &Shown::default(), |_| ()).unwrap();
-    good.make(1, &Shown::default(), |_| ()).unwrap();
+    good.make(due(2), &Shown::default(), |_| ()).unwrap();
+    good.make(due(1), &Shown::default(), |_| ()).unwrap();
     assert_eq!(missed(&mut good), 3);
 
     // Black in this size has no place in the mix, so there is never a program.
@@ -277,7 +287,7 @@ fn every_slot_without_a_program_is_counted() {
     let mixing = Mixing::start(setup, long, long).unwrap();
     let (mut bad, _link) = of(mixing, Size::FULL_HD);
     for (before, wanted) in [(0, 1), (4, 6)] {
-        assert!(bad.make(before, &Shown::default(), |_| ()).is_err());
+        assert!(bad.make(due(before), &Shown::default(), |_| ()).is_err());
         assert_eq!(missed(&mut bad), wanted);
     }
 }
@@ -300,11 +310,11 @@ fn black_has_one_place_on_each_card() {
     for has_card in [false, true] {
         while program.mixing().has_card() != has_card {
             assert!(Instant::now() < end, "never: {has_card}");
-            program.make(0, &Shown::default(), |_| {}).unwrap();
+            program.make(due(0), &Shown::default(), |_| {}).unwrap();
         }
     }
-    program.make(0, &Shown::default(), |_| {}).unwrap();
-    let black = program.moment(0, Shown::default()).unwrap().black;
+    program.make(due(0), &Shown::default(), |_| {}).unwrap();
+    let black = program.moment(Shown::default()).unwrap().black;
     assert!(program.mixing().shelf().now().has(&black));
 }
 
@@ -329,7 +339,7 @@ fn light(program: &mut Program, shown: &Shown) -> u8 {
         seen = p.y[0];
         assert!(p.y.iter().all(|y| *y == seen), "it is not even");
     };
-    program.make(0, shown, look).unwrap();
+    program.make(due(0), shown, look).unwrap();
     seen
 }
 

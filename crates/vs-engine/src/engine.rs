@@ -19,7 +19,7 @@ use crate::gallery::{Gallery, Wall};
 use crate::guest::{Feeds, Guest};
 use crate::mixing::{Mixing, Shelf};
 use crate::output::Output;
-use crate::program::{Came, Program, Shown};
+use crate::program::{Came, Due, Program, Shown};
 use crate::pulse::Pulse;
 use crate::report::Report;
 use crate::stand::Sharing;
@@ -296,9 +296,14 @@ impl Line {
                 layers: self.guests.iter_mut().map(|g| g.take(tick.slot)).collect(),
             };
             let slot = tick.slot.later(self.delay);
+            let due = Due {
+                missed: tick.missed,
+                slot: slot.0,
+                grid_ns: self.grid.start_ns(slot),
+            };
             let output = &mut self.output;
             let send = |picture: &Picture| output.send(slot, picture);
-            let made = self.program.make(tick.missed, &shown, send);
+            let made = self.program.make(due, &shown, send);
             self.program.set_unheard(self.output.is_lost());
             // Once a second is enough for people and for the rig test.
             if self.pulse.is_due(started) {
@@ -311,8 +316,7 @@ impl Line {
             match made {
                 // Only now: these would share the way to the card with the program (#4).
                 Ok(()) => {
-                    let grid_ns = self.grid.start_ns(slot);
-                    if let Some(moment) = self.program.moment(grid_ns, shown) {
+                    if let Some(moment) = self.program.moment(shown) {
                         self.takes.add(&moment);
                         self.gallery.show(moment);
                     }

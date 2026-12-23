@@ -23,7 +23,7 @@ pub use guest::{Feed, Feeds, Guest, feeds};
 pub use mixing::{Mixing, Shelf};
 pub use moment::Moment;
 pub use output::{Output, Sent};
-pub use program::{Came, Program, Shown};
+pub use program::{Came, Due, Program, Shown};
 pub use report::Times;
 pub use stand::Sharing;
 pub use track::{Counts, Track};
