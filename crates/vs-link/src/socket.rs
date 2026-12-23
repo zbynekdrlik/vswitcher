@@ -131,10 +131,7 @@ async fn reply(line: &str, link: Link, to: &mut OwnedWriteHalf) -> io::Result<()
             Ok(watch) => return tell(to, watch).await,
             Err(failed) => Outcome::Failed(failed),
         },
-        Ok(Ask::Level(level)) => match link.level(level).await {
-            Ok(()) => return say(to, &()).await,
-            Err(failed) => Outcome::Failed(failed),
-        },
+        Ok(Ask::Level(level)) => link.level(level).await,
         // The server can be newer.
         Err(e) => {
             warn!("the server asks for something else: {e}");

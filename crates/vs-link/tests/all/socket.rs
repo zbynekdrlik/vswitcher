@@ -283,8 +283,13 @@ async fn the_level_of_the_sound_is_answered_when_it_was_taken() {
     };
     assert_eq!(came, level);
     assert!(!telling.is_finished());
-    reply.send(()).unwrap();
-    assert!(telling.await.unwrap().is_ok());
+    let taken = Outcome::Done(Done {
+        ok: true,
+        rev: 7,
+        warning: None,
+    });
+    reply.send(taken.clone()).unwrap();
+    assert_eq!(telling.await.unwrap(), taken);
 }
 
 /// While a strih gets a new version, the server can be newer than the engine.
@@ -314,7 +319,10 @@ async fn a_vswitcher_that_does_not_know_the_level_has_answered() {
         channels: [channel; 2],
         lufs: None,
     };
-    let _ = link.level(level).await;
+    let Outcome::Failed(failed) = link.level(level).await else {
+        panic!("it was not taken")
+    };
+    assert_eq!(failed.error.code, ErrorCode::NotSupported);
     assert!(!log.text().contains("does not answer"), "{}", log.text());
     older.abort();
 }

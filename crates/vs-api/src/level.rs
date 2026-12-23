@@ -12,6 +12,21 @@ pub struct Level {
     pub lufs: Option<f64>,
 }
 
+impl Level {
+    /// The same without numbers that no sound has. Everybody on the network can send one.
+    pub fn in_limits(self) -> Self {
+        const MOST: f64 = 99.0;
+        let bar = |db: f64| db.clamp(ChannelLevel::BOTTOM_DB, MOST);
+        Self {
+            channels: self.channels.map(|channel| ChannelLevel {
+                peak_db: bar(channel.peak_db),
+                held_db: bar(channel.held_db),
+            }),
+            lufs: self.lufs.map(|lufs| lufs.clamp(-MOST, MOST)),
+        }
+    }
+}
+
 /// How high the bar of a channel is, in dB under the loudest value (dBTP).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

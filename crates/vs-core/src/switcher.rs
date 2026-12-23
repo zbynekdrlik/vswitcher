@@ -159,7 +159,7 @@ impl Switcher {
     }
 
     pub fn set_level(&mut self, level: Level) {
-        self.level = Some((level, self.frame));
+        self.level = Some((level.in_limits(), self.frame));
     }
 
     /// How loud the program is. `None` when nobody has said it for a second.

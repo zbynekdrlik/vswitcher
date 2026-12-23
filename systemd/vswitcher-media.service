@@ -12,7 +12,9 @@ Slice=dleg.slice
 # FOLDER=/srv/recordings, and for the sound for example OPTIONS=--dante NAME --dante-interface IFACE --dante-slot 2
 # --dante-state FILE. The names of the Dante device and of its channels are dcontroller's, the slot is dstack's.
 EnvironmentFile=%h/.config/vswitcher/media.env
-ExecStart=%h/.local/lib/vswitcher/bin/vswitcher-media --memory %h/.local/state/vswitcher/recorded.json $OPTIONS ${FOLDER}
+# Not an option: a version from before it would not start with one that it does not know.
+Environment=VSWITCHER_MEMORY=%h/.local/state/vswitcher/recorded.json
+ExecStart=%h/.local/lib/vswitcher/bin/vswitcher-media $OPTIONS ${FOLDER}
 WatchdogSec=10
 # What was taken already still gets into the files.
 TimeoutStopSec=15

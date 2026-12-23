@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -19,6 +19,8 @@ use crate::Said;
 const VALID: u64 = 15 * 60;
 /// How often the time is written while something is recorded.
 const EVERY: Duration = Duration::from_secs(60);
+/// After this time it is written again when the disk did not take it.
+const AGAIN: Duration = Duration::from_secs(2);
 
 /// What is recorded.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,7 +54,8 @@ pub(crate) struct Memory {
     to: Sender<Recorded>,
     /// Says nothing, only ends with the thread.
     ended: Receiver<()>,
-    last: Recorded,
+    /// What was given last. After a start it is nothing, because the file can say something that is not so any more.
+    last: Option<Recorded>,
     since: Instant,
 }
 
@@ -78,7 +81,7 @@ impl Memory {
         let memory = Self {
             to,
             ended,
-            last: Recorded::default(),
+            last: None,
             since: Instant::now(),
         };
         Ok((memory, before))
@@ -87,8 +90,8 @@ impl Memory {
     /// To be called again and again with what is recorded now.
     pub fn keep(&mut self, recorded: Recorded) {
         let is_old = !recorded.wanted.is_empty() && self.since.elapsed() >= EVERY;
-        if recorded != self.last || is_old {
-            self.last = recorded.clone();
+        if self.last.as_ref() != Some(&recorded) || is_old {
+            self.last = Some(recorded.clone());
             self.since = Instant::now();
             // The thread ends only with this value.
             let _ = self.to.send(recorded);
@@ -104,7 +107,19 @@ impl Memory {
 
 fn write(path: &Path, jobs: &Receiver<Recorded>) {
     let mut said = Said::default();
-    while let Ok(mut recorded) = jobs.recv() {
+    let mut not_written = None;
+    loop {
+        let next = match &not_written {
+            None => jobs.recv().ok(),
+            Some(_) => match jobs.recv_timeout(AGAIN) {
+                Ok(newer) => Some(newer),
+                Err(RecvTimeoutError::Timeout) => not_written.take(),
+                Err(RecvTimeoutError::Disconnected) => None,
+            },
+        };
+        let Some(mut recorded) = next else {
+            return;
+        };
         while let Ok(newer) = jobs.try_recv() {
             recorded = newer;
         }
@@ -114,6 +129,7 @@ fn write(path: &Path, jobs: &Receiver<Recorded>) {
         };
         let trouble = store(path, &entry).err().map(|why| why.to_string());
         let trouble = trouble.unwrap_or_default();
+        not_written = (!trouble.is_empty()).then_some(entry.recorded);
         if said.is_new(&trouble) {
             warn!("what is recorded cannot be kept for the next start: {trouble}");
         }
@@ -243,7 +259,7 @@ mod tests {
         let mut memory = Memory {
             to,
             ended,
-            last: Recorded::default(),
+            last: None,
             since: Instant::now(),
         };
         let mut writes = |recorded: Recorded, is_old: bool| {
@@ -253,6 +269,8 @@ mod tests {
             memory.keep(recorded);
             jobs.try_iter().count()
         };
+        // The first one after a start always.
+        assert_eq!(writes(Recorded::default(), false), 1);
         assert_eq!(writes(Recorded::default(), true), 0);
         assert_eq!(writes(program(), false), 1);
         assert_eq!(writes(program(), false), 0);

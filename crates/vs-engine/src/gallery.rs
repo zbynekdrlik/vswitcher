@@ -483,15 +483,13 @@ impl Canvas {
     }
 }
 
-/// The meter of the sound, in the first field with the program.
+/// The meter of the sound, in the first field with the program that has room for it.
 fn meter(view: Size, moment: &Moment, faces: &[Face]) -> Result<Option<Patch>, Error> {
     let spots = faces.iter().map(|face| &face.spot);
     let shows_program = |source: &SourceId| source.as_str() == SourceId::PROGRAM;
     let mut programs = spots.filter(|spot| spot.source.as_ref().is_some_and(shows_program));
-    let plate = programs.next().and_then(|spot| {
-        let meter = Meter::of(&moment.state, moment.level.as_ref())?;
-        meter.paint(view.width, spot)
-    });
+    let meter = Meter::of(&moment.state, moment.level.as_ref());
+    let plate = meter.and_then(|meter| programs.find_map(|spot| meter.paint(view.width, spot)));
     let patch = |plate: Plate| {
         let size = Size {
             width: plate.width,

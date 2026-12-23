@@ -35,7 +35,7 @@ card-encode = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.34", 
 card-share = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.34", features = ["vulkan"] }
 # The number is that of Chromium, too. The program and the files of Chromium beside it are of one version.
 cef = { version = "=158.1.1", default-features = false }
-clap = { version = "4.6", features = ["derive"] }
+clap = { version = "4.6", features = ["derive", "env"] }
 # The Dante device of our own programs.
 dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.326" }
 dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.326" }

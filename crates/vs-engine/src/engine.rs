@@ -8,7 +8,7 @@ use anyhow::{Context, bail, ensure};
 use camera_box_jxs::jxs_send::LinkConfig;
 use sd_notify::NotifyState;
 use tracing::{info, warn};
-use vs_api::{Reception, Signal, SourceId, SourceKind, State, Way};
+use vs_api::{Reception, Signal, Source, SourceId, SourceKind, State, Way};
 use vs_desk::Desk;
 use vs_gpu::{Choice, Enlarger, Error, Kept, Picture, Size};
 use vs_grid::{Grid, Slot, Ticks};
@@ -99,7 +99,10 @@ impl Engine {
         let cameras = config
             .cameras
             .into_iter()
-            .map(|(id, origin)| Input::start(id, origin, grid, mixing.shelf()))
+            .map(|(id, origin)| {
+                let zoom = Arc::new(AtomicU32::new(zoom(&sources, &id)));
+                Input::start(id, origin, grid, mixing.shelf(), zoom)
+            })
             .collect::<anyhow::Result<Vec<_>>>()?;
         let guests = guests
             .into_iter()
@@ -179,6 +182,12 @@ fn rooms(guests: usize, delay: u64) -> usize {
     guests * of_each
 }
 
+/// How large the pictures of a camera are made, in percent.
+fn zoom(sources: &[Source], camera: &SourceId) -> u32 {
+    let source = sources.iter().find(|source| source.id == *camera);
+    source.and_then(|source| source.zoom).unwrap_or(100)
+}
+
 /// A camera as the program uses it.
 struct Input {
     id: SourceId,
@@ -192,12 +201,17 @@ struct Input {
 }
 
 impl Input {
-    fn start(id: SourceId, origin: Origin, grid: Grid, shelf: Shelf) -> anyhow::Result<Self> {
+    fn start(
+        id: SourceId,
+        origin: Origin,
+        grid: Grid,
+        shelf: Shelf,
+        zoom: Arc<AtomicU32>,
+    ) -> anyhow::Result<Self> {
         let (way, address) = match &origin {
             Origin::JpegXs(config) => (Way::JpegXs, config.listen.to_string()),
             Origin::Ndi(source) => (Way::Ndi, source.clone()),
         };
-        let zoom = Arc::new(AtomicU32::new(100));
         let (percent, mut enlarger) = (Arc::clone(&zoom), Enlarger::default());
         let keep = move |arrived: &Arrived| {
             let percent = percent.load(Ordering::Relaxed);
@@ -324,9 +338,7 @@ impl Line {
             guest.follow(address.unwrap_or_default());
         }
         for camera in &self.cameras {
-            let source = state.sources.iter().find(|s| s.id == camera.id);
-            let zoom = source.and_then(|s| s.zoom).unwrap_or(100);
-            camera.zoom.store(zoom, Ordering::Relaxed);
+            (camera.zoom).store(zoom(&state.sources, &camera.id), Ordering::Relaxed);
         }
         self.known = Some(state);
     }

@@ -14,10 +14,10 @@ Every version on `main` is a release on GitHub with two files: `vswitcher-vX.Y.Z
 As the user of the desktop, without root:
 
 1. Unpack it in `~/.local/lib`. It makes `~/.local/lib/vswitcher-vX.Y.Z`.
-2. `ln -sfn vswitcher-vX.Y.Z ~/.local/lib/vswitcher`. The units name their programs behind this link, so all of them change at once and back again in the same way.
+2. `ln -sfn vswitcher-vX.Y.Z ~/.local/lib/vswitcher`. The units name their programs behind this link, so all of them change at once.
 3. Copy `systemd/*` to `~/.config/systemd/user/`, then `systemctl --user daemon-reload`.
 4. The first time: `systemctl --user enable` each unit that this box needs, `vswitcher-output@CONNECTOR` for each connector, and then `systemctl --user enable --now vswitcher-server vswitcher-tray vswitcher.target`.
-5. Later: `systemctl --user restart vswitcher-server vswitcher-tray vswitcher.target`. The picture is gone for as long as the engine starts.
+5. Later the same with the new version: 1 to 3, because the units belong to the version, and then `systemctl --user restart vswitcher-server vswitcher-tray vswitcher.target`. The picture is gone for as long as the engine starts. The way back to an older version is the same, from step 2 on.
 
 `vswitcher.target` holds the parts that make the picture and use it. It is what `PUT /api/state` turns off and on. The server and the icon are not in it and always run.
 
@@ -43,7 +43,7 @@ An empty vswitcher knows the sources but not where they come from. All of this i
 
 It keeps them, and also what is on air: after another start everything goes on as it was. A recording that ran goes on by itself in a new file when vswitcher is back within 15 minutes; after a longer time it has to be begun again.
 
-What vswitcher keeps itself is in `~/.local/state/vswitcher` (names, layouts, settings, what is on air) and `~/.local/state/vswitcher-pages`. A new version leaves both.
+What vswitcher keeps itself is in `~/.local/state/vswitcher` (names, layouts, settings, what is on air, what is recorded) and `~/.local/state/vswitcher-pages`. A new version leaves both.
 
 The ports: 8780 for the API and the page, on every address of the box, and the ports of the cameras from `engine.env`. OBS uses the same ones for the cameras, so only one of the two can run.
 

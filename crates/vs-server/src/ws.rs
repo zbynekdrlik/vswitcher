@@ -222,7 +222,12 @@ impl Session {
 async fn carry(link: Link, mut levels: watch::Receiver<Level>) {
     while levels.changed().await.is_ok() {
         let level = *levels.borrow_and_update();
-        // A vswitcher that does not answer is told by everything else.
-        let _ = link.level(level).await;
+        // One that does not answer is told by everything else, but an older one will never take it.
+        if let Outcome::Failed(failed) = link.level(level).await
+            && failed.error.code == ErrorCode::NotSupported
+        {
+            info!("vswitcher does not take the level of the sound");
+            return;
+        }
     }
 }

@@ -58,7 +58,10 @@ fn the_level_of_the_sound_is_taken_and_answered() {
     let (reply, answer) = oneshot::channel();
     let request = Request::Level { level, reply };
     desk.serve(request, 0, nothing);
-    assert_eq!(answer.blocking_recv(), Ok(()));
+    let Ok(Outcome::Done(done)) = answer.blocking_recv() else {
+        panic!("it was not taken")
+    };
+    assert_eq!((done.ok, done.rev), (true, desk.switcher().rev()));
     assert_eq!(desk.switcher().level(), Some(&level));
 
     // Nobody waits for this one any more.

@@ -5,7 +5,7 @@ use crate::painter::{THICK, THIN, pixels};
 use crate::{Canvas, Colour, Pen, Rect, Spot};
 
 /// Lengths in hundredths of the width of the view, like those of the names and the frames.
-const WIDTH: f32 = 3.4;
+pub(crate) const WIDTH: f32 = 3.4;
 const MOST_HEIGHT: f32 = 30.0;
 /// In pixels. In a smaller view nobody could read it.
 const LEAST_UNIT: f32 = 3.0;
@@ -37,6 +37,15 @@ pub enum Meter {
     Lost,
 }
 
+/// Empty bars and no number.
+const UNKNOWN: Level = Level {
+    channels: [ChannelLevel {
+        peak_db: ChannelLevel::BOTTOM_DB,
+        held_db: ChannelLevel::BOTTOM_DB,
+    }; 2],
+    lufs: None,
+};
+
 /// A small picture somewhere in a view. Its colours are multiplied by how much they cover.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plate {
@@ -51,7 +60,8 @@ impl Meter {
     /// `level` is the newest one, when it is not old. There is no meter when this vswitcher is set to take no sound.
     pub fn of(state: &State, level: Option<&Level>) -> Option<Self> {
         match (state.sound.signal, level) {
-            (Signal::Ok, Some(level)) => Some(Self::Level(*level)),
+            // The sound can come without its level: while the server starts anew, or from an older recorder.
+            (Signal::Ok, level) => Some(Self::Level(level.copied().unwrap_or(UNKNOWN))),
             // The part that takes the sound is there and says so. Without it the sound is lost too.
             (Signal::Off, _) if state.recorder.disk.is_some() => None,
             _ => Some(Self::Lost),

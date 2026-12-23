@@ -666,7 +666,12 @@ fn the_sound_is_seen_in_the_field_of_the_program() {
     // It follows the sound.
     let quiet = drawn(level(-50.0));
     assert_eq!(row_of_meter(&quiet, 0, 30), GREEN.map(|part| part / 5));
-    let lost = drawn(None);
+    let mut silent = State::clone(&state);
+    silent.sound.signal = Signal::Lost;
+    let silent = Arc::new(silent);
+    let lost = until_drawn(&mut gallery, &mut multiview, |frame| {
+        moment(&mixing, frame, &silent)
+    });
     assert_eq!(pixel(&lost, 90, 57), [0xf5, 0xa6, 0x23]);
 
     // The first field with the program is too small for it.

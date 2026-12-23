@@ -104,6 +104,15 @@ async fn keep(
     }
 }
 
+/// What is known of the levels of the sound in a connection. They have no answer, and an older server, which does not
+/// know them, answers each with an error.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Levels {
+    NotSent,
+    Sent,
+    Refused,
+}
+
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// One connection. It ends well only when nobody wants the news.
@@ -124,6 +133,7 @@ async fn talk(
     let mut follower = Follower::default();
     let mut number: u64 = 0;
     let mut heard = Instant::now();
+    let mut levels = Levels::NotSent;
     loop {
         let message = tokio::select! {
             message = timeout_at(heard + SILENCE, socket.next()) => {
@@ -133,7 +143,10 @@ async fn talk(
                 let command = match word {
                     Some(Word::Command(command)) => command,
                     Some(Word::Level(level)) => {
-                        say(&mut socket, &ClientMessage::Level(level)).await?;
+                        if levels != Levels::Refused {
+                            say(&mut socket, &ClientMessage::Level(level)).await?;
+                            levels = Levels::Sent;
+                        }
                         continue;
                     }
                     // The program does not want it any more.
@@ -168,7 +181,14 @@ async fn talk(
                     news(News::Refused(failed.error.code))
                 }
             },
-            Heard::Error(error) => bail!("{}", error.message),
+            Heard::Error(error) if levels == Levels::NotSent => bail!("{}", error.message),
+            Heard::Error(error) => {
+                if levels == Levels::Sent {
+                    warn!("vswitcher takes no level of the sound: {}", error.message);
+                }
+                levels = Levels::Refused;
+                continue;
+            }
             Heard::Nothing => continue,
         };
         if !is_wanted {

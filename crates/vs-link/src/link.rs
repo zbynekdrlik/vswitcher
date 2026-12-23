@@ -41,7 +41,7 @@ pub enum Request {
     /// How loud the program is. It is answered so that the next one comes only when this one was taken.
     Level {
         level: Level,
-        reply: oneshot::Sender<()>,
+        reply: oneshot::Sender<Outcome>,
     },
 }
 
@@ -134,8 +134,8 @@ impl Link {
     }
 
     /// Says how loud the program is, and waits until it was taken.
-    pub async fn level(&self, level: Level) -> Result<(), Failed> {
-        self.ask(|reply| Request::Level { level, reply }).await
+    pub async fn level(&self, level: Level) -> Outcome {
+        self.change(|reply| Request::Level { level, reply }).await
     }
 
     async fn change(&self, request: impl FnOnce(oneshot::Sender<Outcome>) -> Request) -> Outcome {
