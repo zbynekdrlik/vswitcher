@@ -21,7 +21,7 @@ use crate::h265::Colour;
 use crate::held;
 use crate::slots::{Due, Slots};
 use crate::tape::{Frame, Tape};
-use crate::track::{Track, now_ns};
+use crate::track::Track;
 
 /// How long one wait for a picture or a packet is.
 const TURN: Duration = Duration::from_millis(100);
@@ -465,7 +465,7 @@ impl Binding {
     /// The sound that belongs to the picture of this time.
     fn sound(&self, grid_ns: i64) -> Vec<Frame> {
         let slot = slot_of(&self.track.grid, grid_ns);
-        thread::sleep(self.track.wait(slot, now_ns()));
+        self.track.settle(slot);
         self.track.of(slot)
     }
 }

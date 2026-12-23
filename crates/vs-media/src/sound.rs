@@ -21,9 +21,9 @@ use crate::{Ears, held};
 /// 15 ms after which OBS heard the sound on the strih, and the usual delay of the sound comes from there.
 const NETWORK: Duration = Duration::from_millis(1);
 const BUFFER: Duration = Duration::from_millis(14);
-/// How often the sound is taken from the device. On a busy computer it is later. Then nothing is lost as long as
-/// the sound comes before the recordings want it, about 40 ms (`track.rs`), and as long as the device takes all
-/// that waits for it at once: 512 packets, which are 85 ms with 16 samples in each (dstack#660).
+/// How often the sound is taken from the device. On a busy computer it is later. Then the outputs over NDI lose
+/// nothing for about 40 ms, and the recordings nothing for half a second more (`track.rs`), as long as the device
+/// takes all that waits for it at once: 512 packets, which are 85 ms with 16 samples in each (dstack#660).
 const TURN: Duration = Duration::from_millis(5);
 /// How many samples of the network fit between the device and the tape: as many as it can give at once.
 const ROOM: usize = 32_768;
