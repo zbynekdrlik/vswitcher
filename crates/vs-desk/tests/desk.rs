@@ -313,7 +313,7 @@ fn what_is_lost_at_the_end_is_written_down() {
     tracing_subscriber::fmt().with_writer(to_log).init();
     drop(desk);
     let log = fs::read_to_string(&log).unwrap();
-    assert!(log.contains("the last changes"), "{log}");
+    assert!(log.contains("settings are lost"), "{log}");
 }
 
 #[test]

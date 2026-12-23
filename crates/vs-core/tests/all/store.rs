@@ -127,6 +127,21 @@ fn a_place_that_cannot_be_written_or_read_is_named() {
     ));
 }
 
+#[test]
+fn what_cannot_be_read_is_put_aside_if_it_is_there() {
+    let dir = Dir::new("aside");
+    Stored::put_aside(&dir.file()).unwrap();
+    fs::create_dir_all(dir.file()).unwrap();
+    Stored::put_aside(&dir.file()).unwrap();
+    assert!(!dir.file().exists());
+    assert!(dir.file().with_extension("unread").exists());
+    // The folder of the settings is a file.
+    fs::write(dir.file(), "").unwrap();
+    let inside = dir.file().join("vswitcher.json");
+    let e = Stored::put_aside(&inside).unwrap_err();
+    assert!(e.to_string().contains("vswitcher.json"), "{e}");
+}
+
 /// A vswitcher that does not start is worse than one with a part of the settings.
 #[test]
 fn what_no_longer_fits_is_left_out_and_the_operator_is_told() {
