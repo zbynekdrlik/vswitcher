@@ -1,6 +1,6 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command as Process;
 use std::sync::Arc;
 use std::thread;
@@ -316,24 +316,53 @@ fn what_is_lost_at_the_end_is_written_down() {
     assert!(log.contains("settings are lost"), "{log}");
 }
 
-#[test]
-fn settings_that_could_not_be_read_are_kept() {
-    let folder = Folder::new("kept");
-    let mut first = desk(Some(folder.store()));
-    rename(&mut first, "Old");
-    drop(first);
-    // It is there, but not for us.
+/// Stores a name, and then the file is there, but not for us.
+fn unread(folder: &Folder, name: &str) {
+    let mut desk = desk(Some(folder.store()));
+    rename(&mut desk, name);
+    drop(desk);
     let nobody = fs::Permissions::from_mode(0o000);
     fs::set_permissions(folder.store(), nobody).unwrap();
+}
 
-    let mut second = desk(Some(folder.store()));
-    rename(&mut second, "New");
-    drop(second);
-    assert_eq!(stored_name(&folder), "New");
-    let old = folder.store().with_extension("unread");
-    fs::set_permissions(&old, fs::Permissions::from_mode(0o600)).unwrap();
-    let old = Stored::load(&old).unwrap().unwrap();
-    assert_eq!(old.settings.names[0].name, "Old");
+fn name_in(path: &Path) -> String {
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    let stored = Stored::load(path).unwrap().unwrap();
+    stored.settings.names[0].name.clone()
+}
+
+#[test]
+fn settings_that_could_not_be_read_are_kept_every_time() {
+    let folder = Folder::new("kept");
+    let log = folder.0.join("log");
+    let to_log = Arc::new(fs::File::create(&log).unwrap());
+    tracing_subscriber::fmt().with_writer(to_log).init();
+    unread(&folder, "Years of work");
+    unread(&folder, "One more");
+    let mut desk = desk(Some(folder.store()));
+    rename(&mut desk, "New");
+    rename(&mut desk, "Newer");
+    drop(desk);
+    assert_eq!(stored_name(&folder), "Newer");
+    for (ending, name) in [("unread-1", "Years of work"), ("unread-2", "One more")] {
+        let kept = folder.store().with_extension(ending);
+        assert_eq!(name_in(&kept), name);
+        let log = fs::read_to_string(&log).unwrap();
+        let line = format!("could not be read are kept as {}", kept.display());
+        assert!(log.contains(&line), "{log}");
+    }
+    assert!(!folder.store().with_extension("unread-3").exists());
+}
+
+#[test]
+fn settings_that_could_not_be_read_stay_until_the_new_ones_are_there() {
+    let folder = Folder::new("stay");
+    unread(&folder, "Years of work");
+    let _pipe = hang(&folder);
+    let mut desk = desk(Some(folder.store()));
+    rename(&mut desk, "New");
+    drop(desk);
+    assert_eq!(name_in(&folder.store()), "Years of work");
 }
 
 #[test]
