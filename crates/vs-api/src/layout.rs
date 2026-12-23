@@ -21,6 +21,26 @@ pub enum ViewId {
     Unknown,
 }
 
+impl ViewId {
+    /// Those that this version knows.
+    pub const ALL: [Self; 3] = [Self::Multiview, Self::Crew, Self::Shading];
+
+    /// Its name, as in the JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Multiview => "multiview",
+            Self::Crew => "crew",
+            Self::Shading => "shading",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    /// The one with this name.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|view| view.as_str() == name)
+    }
+}
+
 /// How a view is put together.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Layout {

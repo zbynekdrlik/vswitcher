@@ -2,15 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use vs_api::{Alert, AlertCode, NdiOutput, NdiSetting, NdiTold, Signal, SourceId};
+use vs_api::{Alert, AlertCode, NdiOutput, NdiSetting, NdiTold, Signal, SourceId, ViewId};
 
 use crate::{CommandError, layouts};
 
 const MAX_TEXT: usize = 64;
 /// They are a part of the state that goes to every client.
 const MAX_OUTPUTS: usize = 32;
-/// What can go out besides a source and what a field of a view can show.
-const VIEWS: [&str; 3] = ["multiview", "crew", "shading"];
 
 pub(crate) type Told = BTreeMap<String, NdiTold>;
 
@@ -43,7 +41,7 @@ impl Outputs {
             {
                 return wrong(format!("two outputs over NDI are '{id}' or '{name}'"));
             }
-            let is_view = VIEWS.contains(&show.as_str());
+            let is_view = ViewId::named(show.as_str()).is_some();
             if !is_view && !layouts::SPECIAL.contains(&show.as_str()) && !known(show) {
                 return Err(CommandError::UnknownSource(show.clone()));
             }
