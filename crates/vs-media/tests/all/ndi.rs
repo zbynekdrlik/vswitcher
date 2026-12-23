@@ -1,5 +1,6 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use tempfile::{TempDir, tempdir};
@@ -258,6 +259,7 @@ fn black_goes_out_when_no_picture_comes_and_the_sound_goes_on() {
 
 #[test]
 fn a_camera_that_is_off_is_black_and_no_trouble() {
+    let log = Log::start();
     let studio = Studio::open();
     studio
         .air
@@ -273,6 +275,17 @@ fn a_camera_that_is_off_is_black_and_no_trouble() {
     studio.shows("2ME PGM", None, 45);
     studio.told("program", Signal::Ok, 1);
     assert_eq!(no_alert(&studio.vswitcher.state()), Some(()));
+
+    // What comes after it has as much time for its first picture as any other.
+    studio.change(|all| {
+        all.iter_mut().find(|it| it.id == "program").unwrap().show = "program".into()
+    });
+    studio.air.wait("another feed", |sky| sky.asked == 2);
+    sleep(Duration::from_millis(150));
+    studio.air.set(|sky| sky.is_dark = false);
+    studio.shows("2ME PGM", Some("program"), 1);
+    let told = log.lines_with("does not go out");
+    assert!(told.is_empty(), "{told:#?}");
 }
 
 #[test]
@@ -411,7 +424,10 @@ fn recordings_and_outputs_that_hang_have_one_time_to_end() {
     studio.media.take().unwrap().stop();
     let long = start.elapsed();
     // The recording needs two of them.
-    assert!(long < Duration::from_millis(9500), "8 s are for all: {long:?}");
+    assert!(
+        long < Duration::from_millis(9500),
+        "8 s are for all: {long:?}"
+    );
     assert_eq!(studio.air.sky().names, ["2ME PGM"]);
 }
 
