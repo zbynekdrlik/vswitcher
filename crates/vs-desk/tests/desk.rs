@@ -185,6 +185,57 @@ fn settings_and_layouts_are_there_after_a_start() {
     assert_eq!(state.alerts, []);
 }
 
+/// The engine can end in the middle of a service.
+#[test]
+fn what_is_on_air_is_there_after_a_start() {
+    let folder = Folder::new("on-air");
+    let mut first = desk(Some(folder.store()));
+    for command in [
+        Command::Program(ProgramArgs {
+            source: "cam5".into(),
+            kind: TransitionKind::Cut,
+            duration_ms: None,
+        }),
+        Command::Cg(CgArgs {
+            layer: CgLayer::Presenter,
+            on: Switch::Set(true),
+            fade_ms: None,
+        }),
+    ] {
+        let (request, answer) = self::command(command);
+        first.serve(request, 0, |effect| panic!("nobody else does {effect:?}"));
+        done(answer);
+    }
+    drop(first);
+    let state = desk(Some(folder.store())).switcher().state();
+    assert_eq!(state.program, "cam5".into());
+    assert_eq!(state.cg[&CgLayer::Presenter].state, CgPhase::On);
+}
+
+#[test]
+fn settings_are_replaced_only_when_they_are_those_that_were_read() {
+    let mut desk = desk(None);
+    let read = settings(&mut desk);
+    let mut new = read.clone();
+    new.fade_ms = 700;
+    let mut replace = |read: &Settings, new: &Settings| {
+        let (reply, mut answer) = oneshot::channel();
+        let (read, new) = (Box::new(read.clone()), Box::new(new.clone()));
+        let request = Request::Replace { read, new, reply };
+        desk.serve(request, 0, |effect| panic!("nobody else does {effect:?}"));
+        (answer.try_recv().unwrap(), settings(&mut desk).fade_ms)
+    };
+    let (done, fade_ms) = replace(&read, &new);
+    assert!(matches!(done, Some(Outcome::Done(_))), "{done:?}");
+    assert_eq!(fade_ms, 700);
+    assert_eq!(replace(&read, &read), (None, 700));
+    let mut wrong = new.clone();
+    wrong.fade_ms = 99_999;
+    let (refused, fade_ms) = replace(&new, &wrong);
+    assert!(matches!(refused, Some(Outcome::Failed(_))), "{refused:?}");
+    assert_eq!(fade_ms, 700);
+}
+
 #[test]
 fn a_store_that_cannot_be_read_is_told() {
     let folder = Folder::new("unreadable");

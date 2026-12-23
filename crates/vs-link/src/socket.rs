@@ -19,7 +19,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::sleep;
 use tracing::{debug, info, warn};
-use vs_api::{Command, ErrorCode, Failed, Layout, Outcome, ViewId};
+use vs_api::{Command, ErrorCode, Failed, Layout, Outcome, Settings, ViewId};
 
 use crate::{Link, Request, Watch};
 
@@ -28,8 +28,15 @@ use crate::{Link, Request, Watch};
 #[serde(rename_all = "camelCase")]
 enum Ask {
     Command(Command),
-    SetView { view: ViewId, layout: Layout },
+    SetView {
+        view: ViewId,
+        layout: Layout,
+    },
     Settings,
+    Replace {
+        read: Box<Settings>,
+        new: Box<Settings>,
+    },
     Cameras,
     Watch,
 }
@@ -111,6 +118,10 @@ async fn reply(line: &str, link: Link, to: &mut OwnedWriteHalf) -> io::Result<()
             Ok(settings) => return say(to, &settings).await,
             Err(failed) => Outcome::Failed(failed),
         },
+        Ok(Ask::Replace { read, new }) => {
+            let outcome = link.replace_settings(*read, *new).await;
+            return say(to, &outcome).await;
+        }
         Ok(Ask::Cameras) => match link.cameras().await {
             Ok(cameras) => return say(to, &cameras).await,
             Err(failed) => Outcome::Failed(failed),
@@ -163,6 +174,9 @@ pub(crate) async fn carry(path: PathBuf, mut requests: mpsc::Receiver<Request>) 
                     reply,
                 } => way.ask(&Ask::SetView { view, layout }, reply).await,
                 Request::Settings { reply } => way.ask(&Ask::Settings, reply).await,
+                Request::Replace { read, new, reply } => {
+                    way.ask(&Ask::Replace { read, new }, reply).await;
+                }
                 Request::Cameras { reply } => way.ask(&Ask::Cameras, reply).await,
                 Request::Watch { reply } => way.watch(reply).await,
             }

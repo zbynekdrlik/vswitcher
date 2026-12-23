@@ -20,20 +20,19 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use axum::Router;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
-use tokio::sync::{Mutex, oneshot};
+use tokio::sync::oneshot;
 use tokio::time::sleep;
 use tracing::{info, warn};
 use vs_link::Link;
 
-pub use machine::Machine;
+pub use machine::{Identity, Machine};
 pub use page::Files;
 pub use parts::Parts;
 
 /// What the server says about itself, and what it has beside the link.
 pub struct About {
     pub version: String,
-    /// `None` when the box does not say which one it is.
-    pub machine: Option<Machine>,
+    pub machine: Identity,
     /// What can be switched off here. `None` when nothing can.
     pub parts: Option<Parts>,
     /// The page for a browser.
@@ -45,7 +44,7 @@ impl About {
     pub fn new(version: impl Into<String>, name: impl Into<String>) -> Self {
         Self {
             version: version.into(),
-            machine: Some(Machine {
+            machine: Identity::Known(Machine {
                 name: name.into(),
                 addresses: Vec::new(),
             }),
@@ -61,8 +60,6 @@ pub(crate) struct Shared {
     /// Another one with every start.
     run_id: String,
     started: Instant,
-    /// Whoever has it may write the settings that were read before.
-    settings: Mutex<()>,
 }
 
 pub(crate) type App = Arc<Shared>;
@@ -74,7 +71,6 @@ pub fn router(about: About, link: Link) -> Router {
         about,
         run_id: format!("{:x}", since.unwrap_or_default().as_nanos()),
         started: Instant::now(),
-        settings: Mutex::default(),
     });
     http::routes(app)
 }

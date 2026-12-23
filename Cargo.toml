@@ -37,8 +37,8 @@ card-share = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.34", f
 cef = { version = "=158.1.1", default-features = false }
 clap = { version = "4.6", features = ["derive"] }
 # The Dante device of our own programs.
-dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.324" }
-dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.324" }
+dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.326" }
+dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.326" }
 console_error_panic_hook = "0.1"
 futures-channel = "0.3"
 futures-util = "0.3"
@@ -68,6 +68,7 @@ sd-notify = "0.5"
 serde = { version = "1", features = ["derive"] }
 signal-hook = "0.4"
 serde_json = "1"
+serde_path_to_error = "0.1"
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1.55", features = ["fs", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }

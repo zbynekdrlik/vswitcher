@@ -12,7 +12,7 @@ use tokio::net::TcpListener;
 use tokio::time::sleep;
 use vs_api::*;
 use vs_link::{Link, Request, Watch};
-use vs_server::{About, Machine, Parts};
+use vs_server::{About, Identity, Machine, Parts};
 use vs_sim::Control;
 
 struct Service {
@@ -92,7 +92,7 @@ async fn state() -> State {
 #[tokio::test]
 async fn the_status_says_who_it_is_and_what_it_is_connected_to() {
     let about = About {
-        machine: Some(Machine {
+        machine: Identity::Known(Machine {
             name: "strih-snv".into(),
             addresses: vec!["10.77.9.22".parse().unwrap()],
         }),
@@ -167,6 +167,40 @@ async fn a_camera_without_a_picture_is_a_problem_of_vswitcher_only_when_it_is_se
     assert_eq!(status["problems"], json!([text]));
 }
 
+/// Between the services Resolume and the computers with the pages are off.
+#[tokio::test]
+async fn a_page_or_an_ndi_source_is_a_problem_only_when_it_is_seen() {
+    let mut state = state().await;
+    let sources = ["presenter", "sp-program", "bible", "moderatori-ndi"];
+    let lost = |id: &str| Alert {
+        code: AlertCode::SourceLost,
+        source: Some(id.into()),
+        text: id.into(),
+    };
+    state.alerts = sources.map(lost).into();
+    state.moderatori.over = Some("moderatori-ndi".into());
+    let told = async |state: &State| {
+        let service = Service::with(about(), still(state.clone())).await;
+        let status = service.get("/api/status").await;
+        let is_well = status["problems"] == json!([]);
+        assert_eq!(status["health"], if is_well { "ok" } else { "warn" });
+        status["problems"].clone()
+    };
+    assert_eq!(told(&state).await, json!([]));
+    let layer = |state: &mut State, layer, phase| state.cg.get_mut(&layer).unwrap().state = phase;
+    layer(&mut state, CgLayer::Presenter, CgPhase::On);
+    assert_eq!(told(&state).await, json!(["presenter"]));
+    layer(&mut state, CgLayer::Presenter, CgPhase::Off);
+    layer(&mut state, CgLayer::SpProgram, CgPhase::FadingIn);
+    assert_eq!(told(&state).await, json!(["sp-program"]));
+    state.program = "bible".into();
+    assert_eq!(told(&state).await, json!(["sp-program", "bible"]));
+    // CG is not over Moderatori.
+    state.program = "moderatori".into();
+    layer(&mut state, CgLayer::Presenter, CgPhase::On);
+    assert_eq!(told(&state).await, json!(["moderatori-ndi"]));
+}
+
 #[tokio::test]
 async fn a_recording_that_does_not_run_and_a_vswitcher_that_does_not_answer_are_bad() {
     let mut state = state().await;
@@ -204,17 +238,21 @@ async fn a_box_that_does_not_say_which_one_it_is_is_told() {
     );
     fs::write(
         &file,
-        r#"{"name":"cam2","venue":"snv","addresses":["10.77.9.2","10.77.7.2"]}"#,
+        r#"{"name":"cam2","venue":"snv","addresses":["10.77.9.2","127.0.0.1","169.254.3.4","0.0.0.0","10.77.7.2"]}"#,
     )
     .unwrap();
     let machine = Machine::read(&file).unwrap();
+    let addresses = ["10.77.9.2", "10.77.7.2"].map(|it| it.parse().unwrap());
     assert_eq!(
-        (machine.name.as_str(), machine.addresses.len()),
-        ("cam2", 2)
+        (machine.name.as_str(), machine.addresses),
+        ("cam2", addresses.to_vec())
     );
+    fs::write(&file, r#"{"name":" ","addresses":["10.77.9.2"]}"#).unwrap();
+    let nameless = Machine::read(&file).unwrap_err();
+    assert!(format!("{nameless:#}").contains("no name"), "{nameless:#}");
 
     let about = About {
-        machine: None,
+        machine: Identity::In(file.clone()),
         ..about()
     };
     let simulator = vs_sim::start(vs_sim::strih("test-box"), None).await;
@@ -226,6 +264,14 @@ async fn a_box_that_does_not_say_which_one_it_is_is_told() {
         (&json!("warn"), &json!(""))
     );
     assert_eq!(status["problems"].as_array().unwrap().len(), 1);
+
+    // It is written there later, and the server goes on.
+    fs::write(&file, r#"{"name":"cam2","addresses":["10.77.9.2"]}"#).unwrap();
+    let status = service.get("/api/status").await;
+    assert_eq!(
+        (&status["health"], &status["box"]),
+        (&json!("ok"), &json!("cam2"))
+    );
 }
 
 /// What stands for `systemctl` in the folder: it keeps whether the parts are on in a file, writes down what it was
@@ -378,7 +424,8 @@ async fn a_systemd_that_does_not_answer_does_not_hold_the_status() {
     fs::write(folder.path().join("silent"), "").unwrap();
     let start = Instant::now();
     let status = service.get("/api/status").await;
-    assert!(start.elapsed() < Duration::from_secs(4));
+    // dcontroller waits for 2 s.
+    assert!(start.elapsed() < Duration::from_millis(1800));
     assert_eq!(
         (&status["state"], &status["health"]),
         (&json!("on"), &json!("warn"))
@@ -495,6 +542,51 @@ async fn the_settings_are_written_only_over_those_that_were_read() {
     assert_eq!(code, StatusCode::PRECONDITION_FAILED);
 }
 
+/// What the page of vswitcher or a key changes between the reading and the writing must not be lost.
+#[tokio::test]
+async fn a_change_that_is_faster_than_the_writing_is_kept() {
+    let simulator = vs_sim::start(vs_sim::strih("test-box"), None).await;
+    let own = simulator.unwrap().link;
+    let (link, mut requests) = Link::new();
+    let there = own.clone();
+    let faster = tokio::spawn(async move {
+        let mut count = 0;
+        while let Some(request) = requests.recv().await {
+            match request {
+                Request::Settings { reply } => {
+                    drop(reply.send(there.settings().await.unwrap()));
+                    count += 1;
+                    // The second time it is read to be written.
+                    if count == 2 {
+                        let mut settings = there.settings().await.unwrap();
+                        settings.fade_ms = 900;
+                        there.set_settings(settings).await;
+                    }
+                }
+                Request::Replace { read, new, reply } => {
+                    drop(reply.send(there.replace_settings(*read, *new).await));
+                }
+                other => panic!("nobody needs {other:?}"),
+            }
+        }
+    });
+    let service = Service::with(about(), link).await;
+    let (mut config, tag) = service.config().await;
+    config["cgFadeMs"] = json!(100);
+    let (code, answer) = service.set_config(&config, &tag).await;
+    assert_eq!(code, StatusCode::PRECONDITION_FAILED, "{answer}");
+    let settings = own.settings().await.unwrap();
+    assert_eq!((settings.fade_ms, settings.cg_fade_ms), (900, 500));
+
+    let (mut config, tag) = service.config().await;
+    config["cgFadeMs"] = json!(100);
+    let (code, _) = service.set_config(&config, &tag).await;
+    assert_eq!(code, StatusCode::OK);
+    let settings = own.settings().await.unwrap();
+    assert_eq!((settings.fade_ms, settings.cg_fade_ms), (900, 100));
+    faster.abort();
+}
+
 #[tokio::test]
 async fn of_two_who_write_at_once_one_reads_again() {
     let service = Service::new().await;
@@ -524,7 +616,15 @@ async fn wrong_settings_are_refused_with_the_reason() {
     for (wrong, why) in [
         (with("version", json!(2)), "version"),
         (with("colour", json!("red")), "colour"),
-        (with("fadeMs", json!("long")), "string"),
+        (
+            with("fadeMs", json!("long")),
+            "fadeMs: invalid type: string",
+        ),
+        (
+            with("names", json!({"cam1": 1})),
+            "names.cam1: invalid type",
+        ),
+        (with("names", json!({"cam9": "Nobody"})), "cam9"),
         (with("cgFadeMs", json!(60_000)), "60000"),
         (with("programMbps", json!(121)), "121"),
         (with("moderatoriOver", json!("cam1")), "cam1"),

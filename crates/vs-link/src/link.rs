@@ -7,8 +7,9 @@ use vs_api::*;
 
 use crate::socket;
 
-/// The longest wait for the owner of the switcher. It answers within a frame when it is well.
-const PATIENCE: Duration = Duration::from_secs(2);
+/// The longest wait for the owner of the switcher. It answers within a frame when it is well, and dcontroller
+/// and the icon wait only 2 s for the server that says it does not.
+const PATIENCE: Duration = Duration::from_secs(1);
 
 /// What the server asks the owner of the switcher for.
 #[derive(Debug)]
@@ -25,6 +26,12 @@ pub enum Request {
     Settings {
         reply: oneshot::Sender<Settings>,
     },
+    /// Settings in the place of those that were read. It is answered with `None` when they are others now.
+    Replace {
+        read: Box<Settings>,
+        new: Box<Settings>,
+        reply: oneshot::Sender<Option<Outcome>>,
+    },
     Cameras {
         reply: oneshot::Sender<Vec<Reception>>,
     },
@@ -40,6 +47,7 @@ impl Request {
         match self {
             Self::Command { reply, .. } | Self::SetView { reply, .. } => reply.is_closed(),
             Self::Settings { reply } => reply.is_closed(),
+            Self::Replace { reply, .. } => reply.is_closed(),
             Self::Cameras { reply } => reply.is_closed(),
             Self::Watch { reply } => reply.is_closed(),
         }
@@ -100,6 +108,15 @@ impl Link {
 
     pub async fn settings(&self) -> Result<Settings, Failed> {
         self.ask(|reply| Request::Settings { reply }).await
+    }
+
+    /// Puts new settings in the place of those that were read. `None` when somebody has changed them meanwhile.
+    pub async fn replace_settings(&self, read: Settings, new: Settings) -> Option<Outcome> {
+        let (read, new) = (Box::new(read), Box::new(new));
+        let asked = self.ask(|reply| Request::Replace { read, new, reply });
+        asked
+            .await
+            .unwrap_or_else(|failed| Some(Outcome::Failed(failed)))
     }
 
     pub async fn cameras(&self) -> Result<Vec<Reception>, Failed> {

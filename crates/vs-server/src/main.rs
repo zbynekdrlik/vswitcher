@@ -6,7 +6,7 @@ use clap::Parser;
 use tracing::error;
 use tracing_subscriber::EnvFilter;
 use vs_link::Link;
-use vs_server::{About, Machine, Parts};
+use vs_server::{About, Identity, Machine, Parts};
 
 /// The API of vswitcher and its page for a browser. The engine makes the pictures in a process of its own, so a new
 /// start of either does not stop the other.
@@ -36,10 +36,12 @@ async fn main() -> anyhow::Result<()> {
         .with_ansi(std::io::stdout().is_terminal())
         .init();
     let args = Args::parse();
-    let machine = Machine::read(&args.machine);
+    // It is told in the status too, and it can come later. The cameras are cut without it.
+    if let Err(e) = Machine::read(&args.machine) {
+        error!("{e:#}");
+    }
     let about = About {
-        // It is told in the status too. The cameras are cut without it.
-        machine: machine.inspect_err(|e| error!("{e:#}")).ok(),
+        machine: Identity::In(args.machine),
         parts: args.parts.map(Parts::new),
         ..About::new(env!("CARGO_PKG_VERSION"), "")
     };

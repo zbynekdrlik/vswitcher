@@ -9,7 +9,7 @@ mod sources;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::broadcast;
 use tracing::{error, info, warn};
 use vs_api::{Change, Done, Failed, Health, Outcome, Reception, Signal, SourceId};
 use vs_core::{Applied, CommandError, Effect, Setup, StoreError, Stored, Switcher};
@@ -120,7 +120,7 @@ impl Desk {
                 // What ended by this frame is told also when the command is refused.
                 self.step(frame);
                 let applied = self.switcher.apply(command, frame);
-                self.finish(applied, reply, act);
+                self.finish(applied, |outcome| reply.send(outcome).is_ok(), act);
             }
             Request::SetView {
                 view,
@@ -128,10 +128,18 @@ impl Desk {
                 reply,
             } => {
                 let applied = self.switcher.set_view(view, layout);
-                self.finish(applied, reply, act);
+                self.finish(applied, |outcome| reply.send(outcome).is_ok(), act);
             }
             Request::Settings { reply } => {
                 let _ = reply.send(self.switcher.settings());
+            }
+            Request::Replace { read, new, reply } => {
+                if *read != self.switcher.settings() {
+                    let _ = reply.send(None);
+                    return;
+                }
+                let applied = self.switcher.set_settings(*new);
+                self.finish(applied, |outcome| reply.send(Some(outcome)).is_ok(), act);
             }
             Request::Cameras { reply } => {
                 let _ = reply.send(self.cameras.clone());
@@ -148,13 +156,13 @@ impl Desk {
     fn finish(
         &mut self,
         applied: Result<Applied, CommandError>,
-        reply: oneshot::Sender<Outcome>,
+        reply: impl FnOnce(Outcome) -> bool,
         mut act: impl FnMut(Effect) -> Option<(SourceId, Signal)>,
     ) {
         let applied = match applied {
             Ok(applied) => applied,
             Err(e) => {
-                let _ = reply.send(Outcome::Failed(Failed::from(e)));
+                reply(Outcome::Failed(Failed::from(e)));
                 return;
             }
         };
@@ -175,7 +183,7 @@ impl Desk {
             rev: self.switcher.rev(),
             ..applied.done
         };
-        let _ = reply.send(Outcome::Done(done));
+        reply(Outcome::Done(done));
     }
 
     fn tell(&self, change: Option<Change>) {

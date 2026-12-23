@@ -129,6 +129,15 @@ async fn everything_that_is_asked_gets_there_and_back() {
     let done = link.set_settings(settings.clone()).await;
     assert!(matches!(done, Outcome::Done(_)), "{done:?}");
     assert_eq!(link.settings().await.unwrap(), settings);
+    let new = Settings {
+        fade_ms: 1234,
+        ..settings.clone()
+    };
+    let replaced = link.replace_settings(settings.clone(), new.clone()).await;
+    assert!(matches!(replaced, Some(Outcome::Done(_))), "{replaced:?}");
+    let again = link.replace_settings(settings.clone(), settings).await;
+    assert_eq!(again, None, "they are others now");
+    assert_eq!(link.settings().await.unwrap(), new);
     let done = link.set_view(ViewId::Crew, layout).await;
     assert!(matches!(done, Outcome::Done(_)), "{done:?}");
 }

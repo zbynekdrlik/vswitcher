@@ -118,11 +118,16 @@ impl From<Failed> for Refused {
 /// The settings with a tag that changes with them.
 struct Tagged(String);
 
+impl From<Settings> for Tagged {
+    fn from(settings: Settings) -> Self {
+        // Numbers, texts and maps of them can always be written.
+        Self(serde_json::to_string(&Config::from(settings)).unwrap_or_default())
+    }
+}
+
 impl Tagged {
     async fn read(app: &App) -> Result<Self, Refused> {
-        let config = Config::from(app.link.settings().await?);
-        // Numbers, texts and maps of them can always be written.
-        Ok(Self(serde_json::to_string(&config).unwrap_or_default()))
+        Ok(app.link.settings().await?.into())
     }
 
     fn tag(&self) -> String {
@@ -167,7 +172,10 @@ pub(crate) async fn write(
 }
 
 async fn change(app: &App, headers: &HeaderMap, body: &Bytes) -> Result<(Tagged, Tagged), Refused> {
-    let config: Config = serde_json::from_slice(body).map_err(Refused::wrong)?;
+    // It says which field is wrong.
+    let from = &mut serde_json::Deserializer::from_slice(body);
+    let config: Config = serde_path_to_error::deserialize(&mut *from).map_err(Refused::wrong)?;
+    from.end().map_err(Refused::wrong)?;
     if config.version != SHAPE {
         let text = format!("version {} is not {SHAPE}", config.version);
         return Err(Refused::wrong(text));
@@ -175,15 +183,23 @@ async fn change(app: &App, headers: &HeaderMap, body: &Bytes) -> Result<(Tagged,
     let Some(known) = headers.get(IF_MATCH) else {
         return Err(Refused::wrong("If-Match with the ETag is missing"));
     };
-    let _only = app.settings.lock().await;
-    let before = Tagged::read(app).await?;
-    if known.as_bytes() != before.tag().as_bytes() {
-        let text = "the settings have changed since they were read";
-        return Err(Refused(StatusCode::PRECONDITION_FAILED, text.into()));
-    }
-    match app.link.set_settings(config.into()).await {
-        Outcome::Done(_) => Ok((before, Tagged::read(app).await?)),
-        Outcome::Failed(failed) => Err(Refused::wrong(failed.error.message)),
+    let read = app.link.settings().await?;
+    let before = Tagged::from(read.clone());
+    let done = match known.as_bytes() == before.tag().as_bytes() {
+        // Somebody can still be faster.
+        true => app.link.replace_settings(read, config.into()).await,
+        false => None,
+    };
+    match done {
+        Some(Outcome::Done(_)) => Ok((before, Tagged::read(app).await?)),
+        Some(Outcome::Failed(failed)) => Err(match failed.error.code {
+            ErrorCode::Unavailable => failed.into(),
+            _ => Refused::wrong(failed.error.message),
+        }),
+        None => {
+            let text = "the settings have changed since they were read";
+            Err(Refused(StatusCode::PRECONDITION_FAILED, text.into()))
+        }
     }
 }
 

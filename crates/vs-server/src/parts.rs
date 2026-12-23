@@ -11,8 +11,8 @@ use tokio::process::Command;
 use tokio::sync::{Mutex, MutexGuard, oneshot};
 use tokio::time::timeout;
 
-/// How long systemd may take to say how something is.
-const PATIENCE: Duration = Duration::from_secs(2);
+/// How long systemd may take to say how something is. Whoever asks for the status waits for it.
+const PATIENCE: Duration = Duration::from_secs(1);
 
 #[derive(Debug)]
 pub struct Parts {
