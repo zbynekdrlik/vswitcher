@@ -154,8 +154,8 @@ impl Pace {
                 }
                 Next::End => return Ok(None),
                 Next::Nothing if !self.is_over.load(Ordering::Relaxed) => since = Instant::now(),
-                Next::Nothing if since.elapsed() < LAST => {}
-                Next::Nothing => return Ok(None),
+                Next::Nothing if since.elapsed() >= LAST => return Ok(None),
+                Next::Nothing => {}
             }
         }
     }
@@ -491,6 +491,50 @@ fn zoned(ns: i64) -> anyhow::Result<jiff::ZonedDateTime> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The card takes so many turns for each packet. After the last one it hangs.
+    struct Late {
+        turns: usize,
+        packets: usize,
+        waited: usize,
+    }
+
+    impl Packets for Late {
+        fn next(&mut self, within: Duration) -> anyhow::Result<Next> {
+            self.waited += 1;
+            if self.packets == 0 || self.waited <= self.turns {
+                thread::sleep(within);
+                return Ok(Next::Nothing);
+            }
+            self.waited = 0;
+            self.packets -= 1;
+            Ok(Next::Packet(Packet {
+                grid_ns: self.packets as i64,
+                key: true,
+                data: Vec::new(),
+            }))
+        }
+    }
+
+    #[test]
+    fn the_last_packets_get_their_time_and_a_card_that_hangs_no_more() {
+        let pace = Pace::default();
+        let mut late = Late {
+            turns: 3,
+            packets: 3,
+            waited: 0,
+        };
+        let mut next = || {
+            let packet = pace.next(&mut late).unwrap();
+            packet.map(|packet| packet.grid_ns)
+        };
+        assert_eq!(next(), Some(2));
+        pace.is_over.store(true, Ordering::Relaxed);
+        assert_eq!([next(), next()], [Some(1), Some(0)]);
+        let start = Instant::now();
+        assert_eq!(next(), None);
+        assert!(start.elapsed() >= LAST);
+    }
 
     #[test]
     fn sound_gets_the_time_to_come() {
