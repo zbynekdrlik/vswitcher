@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.8.0"
+version = "0.9.0"
 edition = "2024"
 publish = false
 license = "LicenseRef-Proprietary"
@@ -21,6 +21,7 @@ vs-media = { path = "crates/vs-media" }
 vs-pages = { path = "crates/vs-pages" }
 vs-server = { path = "crates/vs-server" }
 vs-sim = { path = "crates/vs-sim" }
+vs-words = { path = "crates/vs-words" }
 aide = { version = "0.15.1", features = ["axum", "axum-json", "axum-ws", "scalar"] }
 anyhow = "1"
 ash = "0.38"
@@ -35,8 +36,14 @@ clap = { version = "4.6", features = ["derive"] }
 # The Dante device of our own programs.
 dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.324" }
 dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.324" }
+console_error_panic_hook = "0.1"
+futures-channel = "0.3"
 futures-util = "0.3"
+gloo-net = { version = "0.6", default-features = false, features = ["http", "json", "websocket"] }
+gloo-timers = { version = "0.3", features = ["futures"] }
 jiff = "1.1"
+js-sys = "0.3"
+leptos = { version = "0.8", features = ["csr"] }
 # All crates of vstack move together, by its tag.
 camera-box-jxs = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.34", features = ["jxs"] }
 rig-core = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.34" }
@@ -50,6 +57,7 @@ oxideav-mkv = "=0.0.13"
 pollster = "0.4"
 quinn-udp = { version = "0.6.3", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
+rust-embed = "8.14"
 rustix = { version = "1.1", features = ["fs"] }
 schemars = "0.9"
 sd-notify = "0.5"
@@ -68,6 +76,8 @@ wgpu = { version = "31", default-features = false, features = ["std", "vulkan", 
 # As in av-ndi, for the name of a kind of pixels.
 v4l = "0.14"
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11"] }
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["Document", "HtmlInputElement", "HtmlSelectElement", "Location", "Storage", "Window"] }
 x11-dl = "2.21"
 x11rb = { version = "0.13", features = ["randr", "xtest"] }
 

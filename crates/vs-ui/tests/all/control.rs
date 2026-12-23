@@ -1,0 +1,160 @@
+use vs_api::*;
+use vs_ui::control::*;
+
+use crate::strih::{ids, state, switcher};
+
+fn names<'a>(choices: impl IntoIterator<Item = &'a Choice>) -> Vec<&'a str> {
+    let chosen = choices.into_iter().filter(|it| it.is_chosen);
+    chosen.map(|it| it.name.as_str()).collect()
+}
+
+#[test]
+fn the_cameras_and_moderatori_have_a_button_until_people_choose() {
+    let mut state = state();
+    let cameras = ["cam1", "cam2", "cam3", "cam4", "cam5", "cam6", "cam7"];
+    let mut usual = ids(&cameras);
+    usual.push("moderatori".into());
+    assert_eq!(shown(&state), usual);
+    let hidden_ids = |state: &State| {
+        hidden(state)
+            .into_iter()
+            .map(|it| it.id)
+            .collect::<Vec<_>>()
+    };
+    let others = [
+        "bible",
+        "camera-info",
+        "ableset",
+        "presenter",
+        "moderatori-page",
+        "sp-program",
+    ];
+    assert_eq!(hidden_ids(&state), ids(&others));
+
+    state.buttons = ids(&["bible", "cam2"]);
+    let tiles = tiles(&state);
+    let seen: Vec<_> = tiles.iter().map(|it| (it.name.as_str(), it.look)).collect();
+    assert_eq!(seen, [("Bible", Look::Plain), ("Cam 2", Look::Preview)]);
+    assert_eq!(hidden_ids(&state).len(), 12);
+}
+
+#[test]
+fn a_button_shows_program_and_preview_as_they_are_on_the_strih() {
+    let mut switcher = switcher();
+    let looks = |state: &State| {
+        let looks = tiles(state).into_iter().map(|it| it.look.class());
+        looks.take(3).collect::<Vec<_>>()
+    };
+    assert_eq!(looks(&switcher.state()), ["program", "preview", ""]);
+    let fade = Command::Take(TakeArgs {
+        kind: TransitionKind::Fade,
+        duration_ms: None,
+    });
+    switcher.apply(fade, 1).unwrap();
+    // Both are in the picture until the end of the fade.
+    assert_eq!(looks(&switcher.state()), ["program", "program", ""]);
+    for frame in 2..60 {
+        switcher.step(frame);
+    }
+    assert_eq!(looks(&switcher.state()), ["preview", "program", ""]);
+    assert_eq!(Look::On.class(), "on");
+}
+
+#[test]
+fn a_button_says_that_its_picture_does_not_come() {
+    let mut switcher = switcher();
+    for (signal, words) in [
+        (Signal::Ok, None),
+        (Signal::Late, Some("mešká")),
+        (Signal::Lost, Some("bez obrazu")),
+    ] {
+        switcher.set_signal(&"cam3".into(), signal).unwrap();
+        assert_eq!(tiles(&switcher.state())[2].trouble, words);
+    }
+}
+
+#[test]
+fn the_buttons_can_be_put_in_another_order() {
+    let now = ids(&["cam1", "cam2", "cam3"]);
+    let move_to = |id: &str, how| moved(&now, &id.into(), how);
+    assert_eq!(
+        move_to("cam2", Move::Before),
+        Some(ids(&["cam2", "cam1", "cam3"]))
+    );
+    assert_eq!(
+        move_to("cam2", Move::After),
+        Some(ids(&["cam1", "cam3", "cam2"]))
+    );
+    assert_eq!(move_to("cam2", Move::Away), Some(ids(&["cam1", "cam3"])));
+    let with_bible = ids(&["cam1", "cam2", "cam3", "bible"]);
+    assert_eq!(move_to("bible", Move::Here), Some(with_bible));
+    // The ends of the row, what is not in it, and what is there already.
+    for (id, how) in [
+        ("cam1", Move::Before),
+        ("cam3", Move::After),
+        ("bible", Move::Before),
+        ("bible", Move::Away),
+        ("cam1", Move::Here),
+    ] {
+        assert_eq!(move_to(id, how), None, "{id} {how:?}");
+    }
+    // An empty order would mean the usual one.
+    assert_eq!(moved(&ids(&["cam1"]), &"cam1".into(), Move::Away), None);
+}
+
+#[test]
+fn cg_has_two_buttons_that_say_how_it_goes() {
+    let mut state = state();
+    let seen = |state: &State| {
+        let buttons = cg(state).into_iter();
+        buttons
+            .map(|it| (it.name, it.note, it.is_on))
+            .collect::<Vec<_>>()
+    };
+    let presenter = ("CG Presenter", "vypnuté", false);
+    let sp_program = ("CG SP-program", "vypnuté", false);
+    assert_eq!(seen(&state), [presenter, sp_program]);
+    for (phase, note, is_on) in [
+        (CgPhase::FadingIn, "zapína sa", true),
+        (CgPhase::On, "v programe", true),
+        (CgPhase::FadingOut, "vypína sa", false),
+    ] {
+        state.cg.get_mut(&CgLayer::SpProgram).unwrap().state = phase;
+        assert_eq!(seen(&state), [presenter, ("CG SP-program", note, is_on)]);
+    }
+    state.cg.remove(&CgLayer::Presenter);
+    assert_eq!(cg(&state)[0].layer, CgLayer::SpProgram);
+}
+
+#[test]
+fn only_cameras_can_be_chosen_for_moderatori_shading_and_a_recording() {
+    let mut state = state();
+    assert_eq!(moderatori(&state).len(), 7);
+    assert_eq!(names(&moderatori(&state)), ["Cam 3"]);
+    // Shading looks at the program too.
+    assert_eq!(grading(&state).len(), 8);
+    assert_eq!(names(&grading(&state)), ["Cam 1"]);
+    state.grading.source = SourceId::PROGRAM.into();
+    assert_eq!(names(&grading(&state)), ["Program"]);
+
+    assert_eq!(recorded(&state).len(), 7);
+    assert_eq!(names(&recorded(&state)), [""; 0]);
+    let recording = |active| Recording {
+        active,
+        ..state.recording.clone()
+    };
+    let recordings = [
+        ("cam2".into(), recording(true)),
+        ("cam4".into(), recording(false)),
+    ];
+    state.camera_recordings = recordings.into();
+    assert_eq!(names(&recorded(&state)), ["Cam 2"]);
+}
+
+#[test]
+fn the_time_of_a_recording_is_read_as_on_a_clock() {
+    assert_eq!(clock(0), "00:00:00");
+    assert_eq!(clock(59), "00:00:59");
+    assert_eq!(clock(42 * 60 + 10), "00:42:10");
+    assert_eq!(clock(3600 * 11 + 60), "11:01:00");
+}

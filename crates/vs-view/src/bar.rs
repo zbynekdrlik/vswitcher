@@ -145,14 +145,19 @@ impl Bar {
             let Some(cg) = state.cg.get(&layer) else {
                 continue;
             };
-            let (note, look) = match cg.state {
-                CgPhase::On => ("v programe", Look::On),
-                CgPhase::FadingIn => ("zapína sa", Look::On),
-                CgPhase::FadingOut => ("vypína sa", Look::Plain),
-                CgPhase::Off | CgPhase::Unknown => ("vypnuté", Look::Plain),
+            let look = match cg.state {
+                CgPhase::On | CgPhase::FadingIn => Look::On,
+                _ => Look::Plain,
             };
+            let note = vs_words::cg(cg.state);
             // As wide for every note, so that nothing moves under the mouse.
-            let widest = ["v programe", "zapína sa", "vypína sa", "vypnuté"];
+            let widest = [
+                CgPhase::On,
+                CgPhase::FadingIn,
+                CgPhase::FadingOut,
+                CgPhase::Off,
+            ]
+            .map(vs_words::cg);
             let place = plate.button_right(label, &widest);
             self.buttons.push(Button {
                 place,

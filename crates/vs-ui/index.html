@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>vswitcher</title>
+    <link data-trunk rel="css" href="style.css" />
+    <!-- Chrome warns about a checksum on the code, and all of it comes from the same place anyway. -->
+    <link data-trunk rel="rust" href="Cargo.toml" data-integrity="none" />
+    <link data-trunk rel="copy-file" href="manifest.webmanifest" />
+    <link data-trunk rel="copy-file" href="sw.js" />
+    <link data-trunk rel="copy-dir" href="icons" />
+    <!-- The page works in the network of the strih without the internet. -->
+    <link data-trunk rel="copy-file" href="../vs-look/fonts/Barlow-SemiBold.ttf" />
+    <link data-trunk rel="copy-file" href="../vs-look/fonts/BarlowCondensed-Bold.ttf" />
+    <!-- Behind Cloudflare Access the manifest is given only to somebody who is signed in. -->
+    <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
+    <link rel="icon" type="image/png" href="/icons/192.png" />
+    <link rel="apple-touch-icon" href="/icons/192.png" />
+    <meta name="theme-color" content="#07070c" />
+    <meta name="mobile-web-app-capable" content="yes" />
+</head>
+<body>
+    <div id="shell">
+        <p id="loading">Načítavam vswitcher…</p>
+        <div id="failed" hidden>
+            <p>Stránka sa nenačítala. Skontroluj, či je zariadenie v sieti.</p>
+            <button type="button" id="again">Skúsiť znova</button>
+        </div>
+    </div>
+    <script>
+    // The loader in Trunk.toml calls it.
+    window.notLoaded = function (error) {
+        console.log('the page did not load: ' + error);
+        document.getElementById('loading').hidden = true;
+        document.getElementById('failed').hidden = false;
+    };
+    document.getElementById('again').addEventListener('click', function () {
+        location.reload();
+    });
+    // Only a page that came over https can be installed.
+    if (location.protocol === 'https:' && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.register('/sw.js').catch(function (error) {
+            console.log('the page cannot be installed: ' + error);
+        });
+    }
+    </script>
+</body>
+</html>

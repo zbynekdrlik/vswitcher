@@ -1,0 +1,191 @@
+//! The control screen: what its buttons show and what they do.
+
+use vs_api::*;
+
+/// How a button looks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Look {
+    #[default]
+    Plain,
+    Program,
+    Preview,
+    /// What it stands for is on.
+    On,
+}
+
+impl Look {
+    /// The class in the style sheet.
+    pub fn class(self) -> &'static str {
+        match self {
+            Self::Plain => "",
+            Self::Program => "program",
+            Self::Preview => "preview",
+            Self::On => "on",
+        }
+    }
+}
+
+/// The button of a source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tile {
+    pub id: SourceId,
+    pub name: String,
+    pub look: Look,
+    /// What is wrong with its picture.
+    pub trouble: Option<&'static str>,
+}
+
+/// The sources with a button, in the order that is kept in the settings.
+pub fn tiles(state: &State) -> Vec<Tile> {
+    let known = |id: &SourceId| state.sources.iter().find(|s| s.id == *id);
+    shown(state)
+        .iter()
+        .filter_map(known)
+        .map(|source| tile(state, source))
+        .collect()
+}
+
+/// The sources with a button. Without a choice of the people they are the cameras and the compositions.
+pub fn shown(state: &State) -> Vec<SourceId> {
+    if !state.buttons.is_empty() {
+        return state.buttons.clone();
+    }
+    let usual = |s: &&Source| matches!(s.kind, SourceKind::Camera | SourceKind::Composition);
+    let usual = state.sources.iter().filter(usual);
+    usual.map(|s| s.id.clone()).collect()
+}
+
+/// The sources without a button.
+pub fn hidden(state: &State) -> Vec<Tile> {
+    let shown = shown(state);
+    let hidden = state.sources.iter().filter(|s| !shown.contains(&s.id));
+    hidden.map(|source| tile(state, source)).collect()
+}
+
+fn tile(state: &State, source: &Source) -> Tile {
+    let fades_away = state.transition.active && state.transition.from.as_ref() == Some(&source.id);
+    let look = if source.id == state.program || fades_away {
+        Look::Program
+    } else if source.id == state.preview {
+        Look::Preview
+    } else {
+        Look::Plain
+    };
+    Tile {
+        id: source.id.clone(),
+        name: source.name.clone(),
+        look,
+        trouble: trouble(source),
+    }
+}
+
+/// A camera that was left at home is no trouble, and neither is a page that is not used.
+pub fn trouble(source: &Source) -> Option<&'static str> {
+    match source.signal {
+        Signal::Ok => None,
+        Signal::Late => Some("mešká"),
+        Signal::Lost | Signal::Off | Signal::Unknown => Some("bez obrazu"),
+    }
+}
+
+/// Where a button goes when the order is changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Move {
+    Before,
+    After,
+    Away,
+    /// It gets a button, the last one.
+    Here,
+}
+
+/// The new order. `None` when nothing changes, and when no button would be left: an empty order means
+/// the usual one.
+pub fn moved(shown: &[SourceId], id: &SourceId, how: Move) -> Option<Vec<SourceId>> {
+    let mut new = shown.to_vec();
+    let at = shown.iter().position(|other| other == id);
+    match (how, at) {
+        (Move::Before, Some(at)) if at > 0 => new.swap(at - 1, at),
+        (Move::After, Some(at)) if at + 1 < shown.len() => new.swap(at, at + 1),
+        (Move::Away, Some(at)) if shown.len() > 1 => drop(new.remove(at)),
+        (Move::Here, None) => new.push(id.clone()),
+        _ => return None,
+    }
+    Some(new)
+}
+
+/// The button of a layer of CG.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CgButton {
+    pub layer: CgLayer,
+    pub name: &'static str,
+    pub note: &'static str,
+    pub is_on: bool,
+}
+
+pub fn cg(state: &State) -> Vec<CgButton> {
+    let names = [
+        (CgLayer::Presenter, "CG Presenter"),
+        (CgLayer::SpProgram, "CG SP-program"),
+    ];
+    let button = |(layer, name)| {
+        let phase = state.cg.get(&layer)?.state;
+        Some(CgButton {
+            layer,
+            name,
+            note: vs_words::cg(phase),
+            is_on: matches!(phase, CgPhase::On | CgPhase::FadingIn),
+        })
+    };
+    names.into_iter().filter_map(button).collect()
+}
+
+/// One of a few that can be chosen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub id: SourceId,
+    pub name: String,
+    pub is_chosen: bool,
+}
+
+fn cameras(state: &State, is_chosen: impl Fn(&SourceId) -> bool) -> Vec<Choice> {
+    let cameras = state
+        .sources
+        .iter()
+        .filter(|s| s.kind == SourceKind::Camera);
+    let choice = |s: &Source| Choice {
+        id: s.id.clone(),
+        name: s.name.clone(),
+        is_chosen: is_chosen(&s.id),
+    };
+    cameras.map(choice).collect()
+}
+
+/// The cameras for Moderatori.
+pub fn moderatori(state: &State) -> Vec<Choice> {
+    cameras(state, |id| *id == state.moderatori.camera)
+}
+
+/// What shading can look at.
+pub fn grading(state: &State) -> Vec<Choice> {
+    let mut all = cameras(state, |id| *id == state.grading.source);
+    let program = SourceId::new(SourceId::PROGRAM);
+    all.push(Choice {
+        name: "Program".into(),
+        is_chosen: state.grading.source == program,
+        id: program,
+    });
+    all
+}
+
+/// The cameras that can be recorded alone. Those that are, are chosen.
+pub fn recorded(state: &State) -> Vec<Choice> {
+    cameras(state, |id| {
+        state.camera_recordings.get(id).is_some_and(|r| r.active)
+    })
+}
+
+/// How long something goes on, as `00:42:10`.
+pub fn clock(seconds: u64) -> String {
+    let (minutes, seconds) = (seconds / 60, seconds % 60);
+    format!("{:02}:{:02}:{seconds:02}", minutes / 60, minutes % 60)
+}

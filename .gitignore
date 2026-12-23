@@ -7,3 +7,4 @@
 *.key
 __pycache__/
 .claude/worktrees/
+/crates/vs-ui/dist

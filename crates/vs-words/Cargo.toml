@@ -1,0 +1,13 @@
+[package]
+name = "vs-words"
+description = "What people read about vswitcher, the same in its window and in a browser"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+vs-api.workspace = true
+
+[lints]
+workspace = true

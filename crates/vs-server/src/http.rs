@@ -4,14 +4,13 @@ use aide::transform::TransformOperation;
 use axum::extract::State as Shared;
 use axum::http::StatusCode;
 use axum::middleware::from_fn;
-use axum::response::Redirect;
-use axum::routing::get;
 use axum::{Json, Router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 use vs_api::*;
 
+use crate::page::{self, Files};
 use crate::reply::{Answer, Body, OneLine, Place, Read, Who};
 use crate::{App, docs, origin, ws};
 
@@ -57,7 +56,7 @@ fn about(tag: &'static str, summary: &'static str) -> impl FnOnce(Op<'_>) -> Op<
     move |op| op.tag(tag).summary(summary)
 }
 
-pub(crate) fn routes(app: App) -> Router {
+pub(crate) fn routes(app: App, files: Option<Files>) -> Router {
     let mut description = docs::description(&app.identity.version);
     let v1 = ApiRouter::new()
         .api_route(
@@ -163,14 +162,13 @@ pub(crate) fn routes(app: App) -> Router {
     );
     let api = api.finish_api_with(&mut description, docs::finish);
     api.merge(docs::routes(&description))
-        .route("/", get(|| async { Redirect::temporary(docs::PAGE) }))
-        .fallback(nothing)
+        .merge(page::routes(files))
         .method_not_allowed_fallback(wrong_method)
         .layer(from_fn(origin::guard))
         .with_state(app)
 }
 
-async fn nothing() -> Answer {
+pub(crate) async fn nothing() -> Answer {
     Failed::new(ErrorCode::NotFound, "nothing is at this address").into()
 }
 

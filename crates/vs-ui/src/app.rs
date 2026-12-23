@@ -1,0 +1,141 @@
+//! Draws the page.
+
+mod control;
+mod layouts;
+mod parts;
+mod settings;
+mod status;
+
+use leptos::prelude::*;
+
+use crate::remote::Remote;
+use crate::version::is_old;
+
+use control::Control;
+use layouts::Layouts;
+use settings::Settings;
+use status::Status;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Screen {
+    Control,
+    Status,
+    Settings,
+    Layouts,
+}
+
+impl Screen {
+    /// The last one is opened from the settings.
+    const ALL: [(Self, &str, &str); 4] = [
+        (Self::Control, "ovladanie", "Ovládanie"),
+        (Self::Status, "stav", "Stav"),
+        (Self::Settings, "nastavenia", "Nastavenia"),
+        (Self::Layouts, "rozlozenie", ""),
+    ];
+
+    /// The one that the address of the page asks for, so that it stays after the page is loaded again.
+    fn asked() -> Self {
+        let hash = window().location().hash().unwrap_or_default();
+        let asked = |(_, name, _): &&(Self, &str, &str)| hash.strip_prefix('#') == Some(name);
+        Self::ALL
+            .iter()
+            .find(asked)
+            .map_or(Self::Control, |it| it.0)
+    }
+
+    /// Where it is in the menu.
+    fn menu(self) -> Self {
+        match self {
+            Self::Layouts => Self::Settings,
+            other => other,
+        }
+    }
+}
+
+#[component]
+pub fn App() -> impl IntoView {
+    let remote = Remote::start();
+    provide_context(remote);
+    let screen = RwSignal::new(Screen::asked());
+    window_event_listener(leptos::ev::hashchange, move |_| screen.set(Screen::asked()));
+    load_new_version(remote);
+
+    let box_name = remote.show(|state| state.box_name.clone());
+    let version = remote.show(|state| state.version.clone());
+    let has_state = remote.show(|_| ());
+    let in_menu = Screen::ALL.into_iter().filter(|it| it.0 != Screen::Layouts);
+    let links = in_menu.map(|(one, name, label)| {
+        let current = move || (screen.get().menu() == one).then_some("page");
+        view! { <a href=format!("#{name}") aria-current=current>{label}</a> }
+    });
+    view! {
+        <div class="page" class:away=move || remote.is_away.get()>
+            <header>
+                <nav>{links.collect_view()}</nav>
+                <p class="who">
+                    <b>{move || box_name.get()}</b>
+                    <span id="version">{move || version.get().map(|v| format!("v{v}"))}</span>
+                </p>
+            </header>
+            <News/>
+            <Show
+                when=move || has_state.get().is_some()
+                fallback=|| view! { <p class="wait">"Pripájam sa k vswitcheru…"</p> }
+            >
+                <main>
+                    {move || match screen.get() {
+                        Screen::Control => view! { <Control/> }.into_any(),
+                        Screen::Status => view! { <Status/> }.into_any(),
+                        Screen::Settings => view! { <Settings/> }.into_any(),
+                        Screen::Layouts => view! { <Layouts/> }.into_any(),
+                    }}
+                </main>
+            </Show>
+        </div>
+    }
+}
+
+/// What the operator should know now.
+#[component]
+fn News() -> impl IntoView {
+    let remote = expect_context::<Remote>();
+    let alerts = remote.show(|state| {
+        let texts = state.alerts.iter().map(|alert| alert.text.clone());
+        texts.collect::<Vec<_>>()
+    });
+    let away = move || {
+        let is_lost = remote.is_away.get() && remote.state.with(Option::is_some);
+        is_lost.then(|| view! { <li>"Bez spojenia s vswitcherom"</li> })
+    };
+    let alerts = move || {
+        let one = |text| view! { <li>{text}</li> };
+        alerts
+            .get()
+            .unwrap_or_default()
+            .into_iter()
+            .map(one)
+            .collect_view()
+    };
+    view! {
+        <ul class="alerts" role="alert">{away} {alerts}</ul>
+        <p class="notice" role="status">{move || remote.notice.get()}</p>
+    }
+}
+
+/// After an update of the server the page is an old one, and loads itself again.
+fn load_new_version(remote: Remote) {
+    const TRIED: &str = "vswitcher-version";
+    let version = remote.show(|state| state.version.clone());
+    Effect::new(move |_| {
+        let Some(server) = version.get() else { return };
+        let Ok(Some(memory)) = window().session_storage() else {
+            return;
+        };
+        let tried = memory.get_item(TRIED).ok().flatten();
+        if is_old(env!("CARGO_PKG_VERSION"), &server, tried.as_deref())
+            && memory.set_item(TRIED, &server).is_ok()
+        {
+            let _ = window().location().reload();
+        }
+    });
+}

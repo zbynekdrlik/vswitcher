@@ -16,6 +16,10 @@ path = "src/main.rs"
 name = "card"
 test = false
 
+[features]
+# With the page for a browser, see vs-server.
+ui = ["vs-server/ui"]
+
 [dependencies]
 anyhow.workspace = true
 av-ndi.workspace = true

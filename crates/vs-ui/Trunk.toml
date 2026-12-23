@@ -1,0 +1,23 @@
+[build]
+target = "index.html"
+dist = "dist"
+# In place of Trunk's own loader and preload (the pattern of fohmixer): when the code does not arrive, the page
+# says so and offers to try again. A panic in the code stays a loud error. The code is not preloaded, because
+# WebKit does not use such a preload and warns about it.
+pattern_script = '''
+<script type="module">
+let app;
+let code;
+try {
+    app = await import("{base}{js}");
+    code = await WebAssembly.compileStreaming(fetch("{base}{wasm}"));
+} catch (error) {
+    window.notLoaded(error);
+}
+if (code) {
+    await app.default({ module_or_path: code });
+    document.getElementById("shell").remove();
+}
+</script>
+'''
+pattern_preload = '<link rel="modulepreload" href="{base}{js}" crossorigin="anonymous">'
