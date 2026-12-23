@@ -272,9 +272,9 @@ fn what_a_disk_did_not_take_is_stored_when_it_does() {
     // One line when it begins and one when it ends.
     let log = fs::read_to_string(log).unwrap();
     let lines: Vec<_> = log.lines().filter(|l| l.contains("stored")).collect();
-    assert_eq!(lines.len(), 3, "{log}");
+    assert_eq!(lines.len(), 2, "{log}");
     assert!(
-        lines[1].contains("not stored") && lines[2].contains("again"),
+        lines[0].contains("not stored") && lines[1].contains("again"),
         "{log}"
     );
     let stored = Stored::load(&store).unwrap().unwrap();
