@@ -1,0 +1,32 @@
+name: Packages of Ubuntu
+description: Installs them, and keeps what was downloaded for the next runs. A mirror was once so slow that a job ran out of its time.
+inputs:
+  names:
+    description: The packages, apart by spaces
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: bash
+      env:
+        NAMES: ${{ inputs.names }}
+      # A new week brings the new versions, and an old file of another version only does no harm.
+      run: echo "key=apt-$(lsb_release -rs)-$(printf %s "$NAMES" | sha256sum | cut -c1-16)-$(date +%G-%V)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v4
+      with:
+        path: ~/apt
+        key: ${{ steps.key.outputs.key }}
+    - shell: bash
+      env:
+        NAMES: ${{ inputs.names }}
+      run: |
+        set -euo pipefail
+        mkdir -p ~/apt/partial
+        sudo apt-get update
+        read -ra names <<< "$NAMES"
+        sudo apt-get install --yes --no-install-recommends \
+          -o Dir::Cache::archives="$HOME/apt" -o APT::Keep-Downloaded-Packages=true "${names[@]}"
+        # The cache is written by another user than the one who installs.
+        sudo rm -rf ~/apt/partial ~/apt/lock
+        sudo chown -R "$USER" ~/apt
