@@ -177,6 +177,7 @@ async fn answer(State(web): State<Web>, Path(page): Path<String>) -> Response {
             "alert('hello'); confirm('really?'); open('/box'); \
              document.body.style.background = 'blue'",
         ),
+        ("long", _) => format!("{}<div style='height: 5000px'>", colour("blue")),
         ("endless", _) => format!("{}<img src='/never'>", colour("blue")),
         ("never", _) => std::future::pending().await,
         ("keeps", _) => script(
@@ -266,6 +267,11 @@ fn pages_do_what_vswitcher_wants(strih: &Strih, wall: &Kept) {
     let page = wall.get("ableset");
     assert_eq!((page.at(359, 179), page.at(361, 100)), (BLUE, CLEAR));
     assert_eq!((page.at(0, 0), page.at(100, 181)), (BLUE, CLEAR));
+
+    println!("A page that is longer than the picture has no scroll bar.");
+    strih.set_address("camera-info", &format!("{at}/long"), None);
+    shows("camera-info", BLUE);
+    assert_eq!(wall.get("camera-info").at(SIZE.width - 5, 100), BLUE);
 
     println!("Loaded again without a gap, and without the time in which it has nothing.");
     set("presenter", "again");

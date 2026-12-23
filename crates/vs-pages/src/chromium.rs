@@ -38,6 +38,8 @@ const ON_CARD: &[&str] = &[
 ];
 const ON_PROCESSOR: &[&str] = &["ozone-platform=headless", "disable-gpu"];
 const ALWAYS: &[&str] = &[
+    // Nobody scrolls a picture that is on air.
+    "hide-scrollbars",
     // The sound of the program comes from elsewhere.
     "mute-audio",
     // Nobody can click a video to start it.
@@ -175,7 +177,10 @@ fn start_chromium(setup: &Setup) -> anyhow::Result<()> {
         std::ptr::null_mut(),
     );
     ensure!(started == 1, "Chromium does not start");
-    info!("Chromium {} is here", env!("CARGO_PKG_VERSION"));
+    info!(
+        "Chromium is here, for vswitcher {}",
+        env!("CARGO_PKG_VERSION")
+    );
     Ok(())
 }
 

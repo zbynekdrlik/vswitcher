@@ -188,15 +188,25 @@ impl Instance {
 }
 
 impl Instance {
-    /// Whether the card has these extensions. Its driver can still refuse what they are for.
-    fn has(&self, card: vk::PhysicalDevice, extensions: &[&CStr]) -> Result<bool, Error> {
+    /// Whether the card can share its pictures, and whether it can open those of other programs, which only one
+    /// for passing on needs. The driver can still refuse it.
+    fn sharing(&self, found: &Found, purpose: Purpose) -> (bool, bool) {
         // SAFETY: the card comes from this instance.
-        let all = unsafe { self.handle.enumerate_device_extension_properties(card)? };
-        let has = |name: &CStr| {
-            all.iter()
-                .any(|extension| extension.extension_name_as_c_str() == Ok(name))
+        let all = unsafe {
+            self.handle
+                .enumerate_device_extension_properties(found.card)
         };
-        Ok(extensions.iter().all(|name| has(name)))
+        let all = all.unwrap_or_else(|e| {
+            tracing::warn!("{} does not say what it can do: {e}", found.name);
+            Vec::new()
+        });
+        let has = |name: &&CStr| {
+            all.iter()
+                .any(|extension| extension.extension_name_as_c_str() == Ok(*name))
+        };
+        let shares = REQUIRED_EXTENSIONS.iter().all(has);
+        let opens = purpose == Purpose::Passing && DMA_BUF_EXTENSIONS.iter().all(has);
+        (shares, shares && opens)
     }
 }
 
@@ -230,14 +240,7 @@ impl Card {
         // Every card with Vulkan 1.3 has these two.
         let mut features12 = vk::PhysicalDeviceVulkan12Features::default().timeline_semaphore(true);
         let mut features13 = vk::PhysicalDeviceVulkan13Features::default().synchronization2(true);
-        let has = |extensions: &[&CStr]| {
-            instance.has(found.card, extensions).unwrap_or_else(|e| {
-                tracing::warn!("{} does not say what it can do: {e}", found.name);
-                false
-            })
-        };
-        let shares = has(&REQUIRED_EXTENSIONS);
-        let opens = shares && purpose == Purpose::Passing && has(&DMA_BUF_EXTENSIONS);
+        let (shares, opens) = instance.sharing(&found, purpose);
         let mut extensions = Vec::new();
         if shares {
             extensions.extend(REQUIRED_EXTENSIONS.map(CStr::as_ptr));
