@@ -93,15 +93,29 @@ The exact description is made from the code and served by vswitcher itself: a pa
 ```json cameras
 [
   { "camera": "cam1", "way": "jpeg-xs", "address": "0.0.0.0:7001", "signal": "ok",
-    "received": 107893, "damaged": 0, "lost": 2, "shown": 107892, "repeated": 3, "dropped": 1, "offClock": 0 },
+    "received": 107893, "damaged": 0, "lost": 2, "shown": 107892, "repeated": 3, "dropped": 1, "offClock": 0,
+    "latencyMs": 80, "resendHoldMs": 27, "asked": 14, "askedSlices": 1, "recovered": 13, "tooLate": 1 },
   { "camera": "cam6", "way": "ndi", "address": "CAM6", "signal": "off",
-    "received": 0, "shown": 0, "repeated": 0, "dropped": 0, "offClock": 0 }
+    "received": 0, "shown": 0, "repeated": 0, "dropped": 0, "offClock": 0, "latencyMs": 80 }
 ]
 ```
 
 - `way` and `address` say where vswitcher takes the camera from: the port where it waits for JPEG XS, or the name of the NDI source or a part of it.
 - All numbers count from the start of vswitcher. `received` are the pictures that came and were read, `damaged` those of them with a part missing, and `lost` those that should have been between them, by their times: they never came or could not be read, or the camera left them out itself. After more than ten seconds without a picture none is lost, because the camera was off or its clock was set. NDI does not say what was damaged or lost, so both are left out there.
 - `shown` counts the slots of the program with a new picture, and `repeated` those without one, in which the last picture stayed. `dropped` are pictures that came and were never shown, because they came too late, another one took their place, or vswitcher did not manage to read them; `offClock` are those whose time was far from the clock of the strih.
+- `latencyMs` is the time from the capture of a picture to the slot of the program into which it is mixed.
+- What does not come over JPEG XS is asked for again, and the picture waits for it for `resendHoldMs`. `asked` are the packets asked for again and `askedSlices` the slices of which nothing came, so that nobody knows how many packets they were. `recovered` are the packets that came then, and `tooLate` the slices that were not whole in time. NDI says nothing of this, so all five are left out there.
+
+## Sound
+
+`GET /api/v1/sound` says what came of the sound of the program and what did not. Whether it comes now is in the state, at `sound`.
+
+```json sound
+{ "packets": 6000132, "lost": 32, "gaps": 2, "underruns": 0 }
+```
+
+- All numbers count from the start of the recorder, which receives the sound, and they are told once a second. When the recorder starts again, they begin at 0.
+- `packets` are those that came from the Dante network. `lost` are the samples that were not there when they had to be heard, because they never came or came too late; `gaps` are the breaks between the packets; `underruns` says how often vswitcher itself took the sound so late that a piece of it is missing.
 
 ## Commands
 

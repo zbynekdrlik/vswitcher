@@ -35,6 +35,10 @@ pub enum Request {
     Cameras {
         reply: oneshot::Sender<Vec<Reception>>,
     },
+    /// What came of the sound of the program.
+    Sound {
+        reply: oneshot::Sender<SoundCounts>,
+    },
     Watch {
         reply: oneshot::Sender<Watch>,
     },
@@ -54,6 +58,7 @@ impl Request {
             Self::Settings { reply } => reply.is_closed(),
             Self::Replace { reply, .. } => reply.is_closed(),
             Self::Cameras { reply } => reply.is_closed(),
+            Self::Sound { reply } => reply.is_closed(),
             Self::Watch { reply } => reply.is_closed(),
             Self::Level { reply, .. } => reply.is_closed(),
         }
@@ -127,6 +132,10 @@ impl Link {
 
     pub async fn cameras(&self) -> Result<Vec<Reception>, Failed> {
         self.ask(|reply| Request::Cameras { reply }).await
+    }
+
+    pub async fn sound(&self) -> Result<SoundCounts, Failed> {
+        self.ask(|reply| Request::Sound { reply }).await
     }
 
     pub async fn watch(&self) -> Result<Watch, Failed> {

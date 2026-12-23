@@ -4,7 +4,10 @@ use schemars::{JsonSchema, Schema};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{CgLayer, Disk, FalseColor, Settings, Show, Signal, SourceId, TransitionKind, ViewId};
+use crate::{
+    CgLayer, Disk, FalseColor, Settings, Show, Signal, SoundCounts, SourceId, TransitionKind,
+    ViewId,
+};
 
 /// The longest fade vswitcher accepts.
 pub const MAX_FADE_MS: u32 = 10_000;
@@ -275,6 +278,9 @@ pub struct Report {
     pub disk: Disk,
     /// Of the sound of the program.
     pub sound: Signal,
+    /// What came of it. It is not in the state, because it changes all the time.
+    #[serde(default)]
+    pub sound_counts: SoundCounts,
     /// Why something that was asked for is not being written.
     #[serde(default)]
     pub troubles: Vec<Trouble>,

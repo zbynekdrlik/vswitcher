@@ -60,6 +60,10 @@ pub(crate) fn routes(app: App) -> Router {
             ),
         )
         .api_route(
+            "/sound",
+            get_with(sound, about("State", "How the sound of the program comes")),
+        )
+        .api_route(
             "/ws",
             get_with(ws::upgrade, |op| {
                 about("State", "WebSocket: the state, every change, commands")(op)
@@ -204,6 +208,10 @@ async fn wrong_method() -> (StatusCode, Json<Failed>) {
 
 async fn cameras(Shared(app): Shared<App>) -> Read<Vec<Reception>> {
     Read(app.link.cameras().await)
+}
+
+async fn sound(Shared(app): Shared<App>) -> Read<SoundCounts> {
+    Read(app.link.sound().await)
 }
 
 async fn state(Shared(app): Shared<App>) -> Read<State> {

@@ -41,6 +41,7 @@ fn a_command_has_a_name_and_args() {
             "recordings": [{"source": "cam2", "since": "2026-12-22T10:00:00+01:00", "file": "a.mkv"}],
             "disk": {"freeGb": 347, "minutesLeft": 380},
             "sound": "ok",
+            "soundCounts": {"packets": 6000, "lost": 32, "gaps": 2, "underruns": 1},
             "troubles": [{"source": "program", "reason": "disk_full"}],
             "cut": [{"source": "cam3", "reason": "cannot_write"}],
             "ndi": {"program": {"signal": "ok", "receivers": 2}}
@@ -54,6 +55,19 @@ fn a_command_has_a_name_and_args() {
         let command: Command = from_value(case.clone()).unwrap();
         assert_eq!(to_value(command).unwrap(), case);
     }
+}
+
+/// The engine, the recorder and the server can be of different versions for a while.
+#[test]
+fn what_an_older_vswitcher_does_not_count_is_not_there() {
+    let older = json!({"camera": "cam1", "way": "jpeg-xs", "address": "0.0.0.0:7001", "signal": "ok",
+        "received": 9, "damaged": 1, "lost": 2, "shown": 8, "repeated": 0, "dropped": 1, "offClock": 0});
+    let read: Reception = from_value(older.clone()).unwrap();
+    assert_eq!((read.latency_ms, read.resends), (None, None));
+    assert_eq!(to_value(read).unwrap(), older);
+    let older = json!({"wanted": [], "recordings": [], "disk": {"freeGb": 1, "minutesLeft": 2}, "sound": "ok"});
+    let read: Report = from_value(older).unwrap();
+    assert_eq!(read.sound_counts, SoundCounts::default());
 }
 
 #[test]

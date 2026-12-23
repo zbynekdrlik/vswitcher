@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use camera_box_jxs::jxs_recv::ReceiverConfig;
-use camera_box_jxs::jxs_send::JxsHandoff;
+use camera_box_jxs::jxs_send::{JxsHandoff, JxsSender};
 use vs_api::Signal;
 use vs_engine::{Arrived, Camera, Origin, Refused, Traffic};
 use vs_grid::{Slot, Ticks};
@@ -99,22 +99,34 @@ fn a_picture_that_finds_no_place_is_left_out_until_there_is_one() {
     );
 }
 
-/// A network between the sender and the camera. It loses parts of the pictures: `is_lost` is asked with the
-/// number of the picture and of its part. Part 0 says what is in the others.
-fn network(to: SocketAddr, is_lost: impl Fn(u32, u8) -> bool + Send + 'static) -> SocketAddr {
+/// A network between the sender and the camera, there and back. It loses parts of the pictures: `is_lost` is
+/// asked with the number of the picture and of its part. Part 0 says what is in the others.
+fn network(
+    to: SocketAddr,
+    mut is_lost: impl FnMut(u32, u8) -> bool + Send + 'static,
+) -> SocketAddr {
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
     let at = socket.local_addr().unwrap();
     thread::spawn(move || {
         let mut buffer = [0; 65536];
-        let (mut picture, mut number) = ([0; 7], 0);
-        while let Ok(length) = socket.recv(&mut buffer) {
+        let (mut pictures, mut sender) = (Vec::new(), None);
+        while let Ok((length, from)) = socket.recv_from(&mut buffer) {
             let datagram = &buffer[..length];
-            // The header of vstack's JPEG XS: from byte 3 the time of the picture, then the number of the part.
-            if datagram[3..10] != picture {
-                picture.copy_from_slice(&datagram[3..10]);
-                number += 1;
+            if from == to {
+                // What the camera's receiver asks for.
+                let _ = sender.map(|sender| socket.send_to(datagram, sender));
+                continue;
             }
-            if !is_lost(number, datagram[10]) {
+            sender = Some(from);
+            // The header of vstack's JPEG XS: from byte 3 the time of the picture, then the number of the part.
+            // A part that is sent again can come after the next picture.
+            let picture = datagram[3..10].to_vec();
+            let place = pictures.iter().position(|known| *known == picture);
+            let place = place.unwrap_or_else(|| {
+                pictures.push(picture);
+                pictures.len() - 1
+            });
+            if !is_lost(place as u32 + 1, datagram[10]) {
                 let _ = socket.send_to(datagram, to);
             }
         }
@@ -140,6 +152,45 @@ fn what_is_lost_or_damaged_on_the_way_is_counted() {
     // A busy computer leaves some out.
     assert!(traffic.lost >= Some(6), "{traffic:?}");
     assert_eq!(traffic.left_out, 0, "{traffic:?}");
+}
+
+#[test]
+fn what_is_missing_is_asked_for_again() {
+    let port = free_port();
+    let config = ReceiverConfig {
+        hold_ms: 27,
+        ..ReceiverConfig::new(port)
+    };
+    let camera = Camera::start("cam1", Origin::JpegXs(config), grid(), first_byte).unwrap();
+    let mut packets = [0; 50];
+    let way = network(port, move |picture, part| {
+        let packet = packets.get_mut(picture as usize).filter(|_| part == 2);
+        let packet = packet.map_or(0, |packet| {
+            *packet += 1;
+            *packet
+        });
+        // Each part is two packets, and one that can repair them. Those after them were asked for again.
+        match picture {
+            20 => (1..=3).contains(&packet),
+            25 => packet == 1 || packet == 3,
+            30 => packet > 0,
+            _ => false,
+        }
+    });
+    let mut link = link(way, 1);
+    link.opts = link.opts.with_resend(27, 512);
+    let sender = JxsSender::start_link(link).unwrap();
+    let mut resends = None;
+    send_until(&sender, |_| {
+        resends = camera.traffic().resends;
+        resends.is_some_and(|resends| resends.too_late > 0)
+    });
+    let resends = resends.unwrap();
+    assert_eq!(resends.resend_hold_ms, 27);
+    // A busy computer loses some more.
+    assert!(resends.asked >= 1, "{resends:?}");
+    assert!(resends.asked_slices >= 2, "{resends:?}");
+    assert!(resends.recovered >= 1, "{resends:?}");
 }
 
 /// What comes from a camera while the computer is so busy that nobody reads its pictures for a while.

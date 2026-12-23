@@ -311,6 +311,7 @@ mod tests {
             recordings: Vec::new(),
             disk: Disk::default(),
             sound: Signal::Ok,
+            sound_counts: vs_api::SoundCounts::default(),
             troubles: Vec::new(),
             cut: Vec::new(),
             ndi: Told::new(),

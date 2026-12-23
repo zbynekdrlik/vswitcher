@@ -405,6 +405,43 @@ pub struct Reception {
     pub dropped: u64,
     /// The pictures whose time was far from the clock of the box.
     pub off_clock: u64,
+    /// How long after it was captured a picture is mixed, in ms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_ms: Option<u32>,
+    /// What was asked again. Not here for NDI, which does not say it.
+    #[serde(flatten)]
+    pub resends: Option<Resends>,
+}
+
+/// The parts of the pictures that did not come, and the camera was asked for them again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Resends {
+    /// How long a picture waits for what is missing, in ms. With 0 nothing is asked again.
+    pub resend_hold_ms: u32,
+    /// Since the start of vswitcher, as the numbers below: the packets that were asked for again.
+    pub asked: u64,
+    /// The slices of a picture of which nothing came, so that nobody knows how many packets they were.
+    pub asked_slices: u64,
+    /// The packets that came after they were asked for, and in time.
+    pub recovered: u64,
+    /// The slices that were not whole in time although they were asked for.
+    pub too_late: u64,
+}
+
+/// What came of the sound of the program and what did not, since the recorder started, whatever happens to its
+/// Dante device.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SoundCounts {
+    /// The packets that came.
+    pub packets: u64,
+    /// The samples that were not there when they had to be heard: they never came, or too late.
+    pub lost: u64,
+    /// The breaks between the packets.
+    pub gaps: u64,
+    /// How often vswitcher itself took the sound from the device so late that a piece is missing.
+    pub underruns: u64,
 }
 
 /// How a camera sends its pictures.

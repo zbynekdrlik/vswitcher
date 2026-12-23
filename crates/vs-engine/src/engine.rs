@@ -96,12 +96,13 @@ impl Engine {
             let twice = config.cameras[..n].iter().any(|(other, _)| other == id);
             ensure!(!twice, "camera {id} is given twice");
         }
+        let latency = u32::try_from(config.delay.as_millis()).context("the delay is too long")?;
         let cameras = config
             .cameras
             .into_iter()
             .map(|(id, origin)| {
                 let zoom = Arc::new(AtomicU32::new(zoom(&sources, &id)));
-                Input::start(id, origin, grid, mixing.shelf(), zoom)
+                Input::start(id, origin, grid, latency, mixing.shelf(), zoom)
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
         let guests = guests
@@ -198,6 +199,8 @@ struct Input {
     camera: Camera<Kept>,
     way: Way,
     address: String,
+    /// How long after it was captured its picture is mixed, in ms.
+    latency: u32,
     /// The last one told in the log.
     signal: Signal,
     /// How large its picture is made, in percent, for the thread of the camera.
@@ -209,6 +212,7 @@ impl Input {
         id: SourceId,
         origin: Origin,
         grid: Grid,
+        latency: u32,
         shelf: Shelf,
         zoom: Arc<AtomicU32>,
     ) -> anyhow::Result<Self> {
@@ -227,6 +231,7 @@ impl Input {
             id,
             way,
             address,
+            latency,
             signal: Signal::Off,
             zoom,
         })
@@ -245,6 +250,8 @@ impl Input {
             repeated: 0,
             dropped: 0,
             off_clock: 0,
+            latency_ms: Some(self.latency),
+            resends: None,
         };
         counted(empty, self.camera.counts(), self.camera.traffic())
     }
@@ -381,12 +388,15 @@ fn counted(reception: Reception, counts: Counts, traffic: Traffic) -> Reception 
         repeated: counts.repeated,
         dropped: counts.dropped + traffic.left_out,
         off_clock: counts.off_clock,
+        resends: traffic.resends,
         ..reception
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use vs_api::Resends;
+
     use super::*;
 
     #[test]
@@ -403,7 +413,16 @@ mod tests {
             repeated: 0,
             dropped: 0,
             off_clock: 0,
+            latency_ms: Some(80),
+            resends: None,
         };
+        let resends = Some(Resends {
+            resend_hold_ms: 27,
+            asked: 8,
+            asked_slices: 5,
+            recovered: 7,
+            too_late: 2,
+        });
         let counts = Counts {
             new: 90,
             repeated: 4,
@@ -415,6 +434,7 @@ mod tests {
             damaged: Some(5),
             lost: Some(6),
             left_out: 4,
+            resends,
         };
         let expected = Reception {
             received: 98,
@@ -424,6 +444,7 @@ mod tests {
             repeated: 4,
             dropped: 7,
             off_clock: 1,
+            resends,
             ..reception.clone()
         };
         assert_eq!(counted(reception, counts, traffic), expected);

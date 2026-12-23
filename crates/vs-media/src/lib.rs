@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 
 use sd_notify::NotifyState;
 use tracing::info;
-use vs_api::{Command, Report, Signal};
+use vs_api::{Command, Report, Signal, SoundCounts};
 use vs_client::{News, Remote};
 
 pub use card::{CardFeeds, GraphicsCard};
@@ -69,11 +69,18 @@ pub struct Setup {
 pub trait Ears: Send {
     /// Whether it comes.
     fn signal(&mut self) -> Signal;
+
+    /// What came and what did not, since the start.
+    fn counts(&mut self) -> SoundCounts;
 }
 
 impl<T: Ears + ?Sized> Ears for Box<T> {
     fn signal(&mut self) -> Signal {
         (**self).signal()
+    }
+
+    fn counts(&mut self) -> SoundCounts {
+        (**self).counts()
     }
 }
 
@@ -90,6 +97,10 @@ pub struct Deaf;
 impl Ears for Deaf {
     fn signal(&mut self) -> Signal {
         Signal::Off
+    }
+
+    fn counts(&mut self) -> SoundCounts {
+        SoundCounts::default()
     }
 }
 
@@ -189,6 +200,7 @@ fn run(
         }
         let report = Report {
             ndi: outputs.report(),
+            sound_counts: ears.counts(),
             ..recorder.report(ears.signal())
         };
         remote.send(Command::Recorder(report));

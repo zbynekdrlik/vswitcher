@@ -544,11 +544,44 @@ fn who_asks_for_the_cameras_hears_how_their_pictures_come() {
         repeated: 3,
         dropped: 2,
         off_clock: 1,
+        latency_ms: Some(80),
+        resends: None,
     };
     desk.set_cameras(vec![camera.clone()]);
     let (reply, answer) = oneshot::channel();
     desk.serve(Request::Cameras { reply }, 0, nothing);
     assert_eq!(answer.blocking_recv().unwrap(), [camera]);
+}
+
+#[test]
+fn who_asks_for_the_sound_hears_what_the_recorder_said_last() {
+    let mut desk = Desk::open(strih("test-box", "9.8.7"), None).unwrap();
+    let ask = |desk: &mut Desk| {
+        let (reply, answer) = oneshot::channel();
+        desk.serve(Request::Sound { reply }, 0, nothing);
+        answer.blocking_recv().unwrap()
+    };
+    assert_eq!(ask(&mut desk), SoundCounts::default());
+    let sound_counts = SoundCounts {
+        packets: 6000,
+        lost: 32,
+        gaps: 2,
+        underruns: 1,
+    };
+    let report = Report {
+        wanted: Vec::new(),
+        with_program: Vec::new(),
+        recordings: Vec::new(),
+        disk: Disk::default(),
+        sound: Signal::Ok,
+        sound_counts,
+        troubles: Vec::new(),
+        cut: Vec::new(),
+        ndi: Default::default(),
+    };
+    let (request, _answer) = command(Command::Recorder(report));
+    desk.serve(request, 0, nothing);
+    assert_eq!(ask(&mut desk), sound_counts);
 }
 
 /// Starts with a stored file that somebody has changed, and stores something. Whether the changed one is kept.
