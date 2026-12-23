@@ -146,18 +146,18 @@ impl Pace {
     /// Waits for the next packet. `None` when there are no more.
     fn next(&self, packets: &mut dyn Packets) -> anyhow::Result<Option<Packet>> {
         let mut since = Instant::now();
-        loop {
+        let next = loop {
             match packets.next(TURN)? {
-                Next::Packet(packet) => {
-                    *held(&self.came) = Some(Instant::now());
-                    return Ok(Some(packet));
-                }
-                Next::End => return Ok(None),
+                Next::Packet(packet) => break Some(packet),
+                Next::End => break None,
                 Next::Nothing if !self.is_over.load(Ordering::Relaxed) => since = Instant::now(),
-                Next::Nothing if since.elapsed() < LAST => {}
-                Next::Nothing => return Ok(None),
+                Next::Nothing if since.elapsed() >= LAST => break None,
+                Next::Nothing => {}
             }
-        }
+        };
+        // After the last one nothing waits for the encoder any more.
+        *held(&self.came) = next.is_some().then(Instant::now);
+        Ok(next)
     }
 }
 
@@ -465,7 +465,7 @@ impl Binding {
         let end = self.grid.start_ns(slot.next());
         let delay = i64::from(self.order.sound_delay_ms) * 1_000_000;
         let now = i64::try_from(Ticks::now() * 100).unwrap_or(i64::MAX);
-        thread::sleep(until_heard(end - delay, now));
+        thread::sleep(until_heard(end, delay, now));
         // The delay is taken off the places and not off the times, so that no sample comes twice or is left out.
         let places = tape::place(grid_ns)..tape::place(end);
         let count = places.end - places.start;
@@ -474,9 +474,9 @@ impl Binding {
     }
 }
 
-/// How long to wait until the sound up to the time `end` is on the tape.
-fn until_heard(end: i64, now: i64) -> Duration {
-    let wait = (end + SETTLED).saturating_sub(now);
+/// How long to wait until the sound that belongs to the pictures up to the time `end` is on the tape.
+fn until_heard(end: i64, delay: i64, now: i64) -> Duration {
+    let wait = (end - delay + SETTLED).saturating_sub(now);
     match wait {
         0..=LONGEST => Duration::from_nanos(wait.unsigned_abs()),
         _ => Duration::ZERO,
@@ -492,16 +492,66 @@ fn zoned(ns: i64) -> anyhow::Result<jiff::ZonedDateTime> {
 mod tests {
     use super::*;
 
+    /// The card waits so many turns before each packet. After the last one it hangs.
+    struct Late {
+        turns: usize,
+        packets: usize,
+        waited: usize,
+    }
+
+    impl Packets for Late {
+        fn next(&mut self, within: Duration) -> anyhow::Result<Next> {
+            self.waited += 1;
+            if self.packets == 0 || self.waited <= self.turns {
+                thread::sleep(within);
+                return Ok(Next::Nothing);
+            }
+            self.waited = 0;
+            self.packets -= 1;
+            Ok(Next::Packet(Packet {
+                grid_ns: self.packets as i64,
+                key: true,
+                data: Vec::new(),
+            }))
+        }
+    }
+
+    #[test]
+    fn the_last_packets_get_their_time_and_a_card_that_hangs_no_more() {
+        let pace = Pace::default();
+        let mut late = Late {
+            // Longer than the last ones may take, and it is not over yet.
+            turns: 22,
+            packets: 3,
+            waited: 0,
+        };
+        let next = |late: &mut Late| {
+            let packet = pace.next(late).unwrap();
+            packet.map(|packet| packet.grid_ns)
+        };
+        assert_eq!(next(&mut late), Some(2));
+        late.turns = 3;
+        let mut next = || next(&mut late);
+        pace.is_over.store(true, Ordering::Relaxed);
+        assert_eq!([next(), next()], [Some(1), Some(0)]);
+        let start = Instant::now();
+        assert_eq!(next(), None);
+        assert!(start.elapsed() >= LAST);
+    }
+
     #[test]
     fn sound_gets_the_time_to_come() {
         let ms = |n: i64| n * 1_000_000;
-        let wait = |end, now| until_heard(ms(end), ms(now)).as_millis();
+        let wait = |end, now| until_heard(ms(end), 0, ms(now)).as_millis();
         assert_eq!(wait(1000, 1000), 50);
         assert_eq!(wait(1000, 990), 60);
         assert_eq!(wait(1000, 1049), 1);
         assert_eq!(wait(1000, 1051), 0);
         assert_eq!(wait(1900, 1000), 950);
         assert_eq!(wait(1951, 1000), 0, "a clock that was set holds up nothing");
-        assert_eq!(until_heard(ms(1000), i64::MAX), Duration::ZERO);
+        assert_eq!(until_heard(ms(1000), 0, i64::MAX), Duration::ZERO);
+        // What belongs to a later picture is there sooner.
+        let delayed = |by| until_heard(ms(1000), ms(by), ms(1000)).as_millis();
+        assert_eq!([31, 60, -100].map(delayed), [19, 0, 150]);
     }
 }
