@@ -15,9 +15,10 @@ TimeoutStopSec=5
 # worked for a while, the next start draws on the processor.
 Restart=always
 RestartSec=1
-# When Chromium starts, it takes a core and a half for half a minute (strih-snv, 23.12.2026). The cameras and the
-# program come before it.
-Nice=5
+# After a start the pages load everything they have, and Chromium takes two cores for half a minute. With seven
+# cameras nothing is left for that, and at 5 it still took so much that they were late (strih-snv, 23.12.2026). The
+# cameras and the program come before it.
+Nice=15
 
 [Install]
 WantedBy=vswitcher.target
