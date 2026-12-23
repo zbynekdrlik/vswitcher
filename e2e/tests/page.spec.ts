@@ -30,6 +30,43 @@ test('without a connection the page says so, and it comes back by itself', async
   expect(context.pages()).toHaveLength(1);
 });
 
+test('the page says that vswitcher is switched off, and shows it when it is on again', async ({ page, vswitcher }) => {
+  // The server answers also then, but it closes the connection: there is nobody who could say something.
+  let isOff = true;
+  let tries = 0;
+  await page.route('**/api/status', async (route) => {
+    const status = await (await fetch(`${vswitcher.address}/api/status`)).json();
+    await route.fulfill({ json: { ...status, state: isOff ? 'off' : 'on' } });
+  });
+  const open = new Set<() => void>();
+  await page.routeWebSocket(/\/api\/v1\/ws$/, (socket) => {
+    tries += 1;
+    if (isOff) {
+      void socket.close();
+      return;
+    }
+    socket.connectToServer();
+    open.add(() => void socket.close());
+  });
+  await page.reload();
+  await expect(page.getByText('vswitcher je vypnutý')).toBeVisible();
+  await expect(page.locator('.who')).toContainText('strih-sim');
+  await expect(page.locator('#version')).toContainText('v');
+  // It does not ask all the time: the page may stay open for days.
+  tries = 0;
+  await page.waitForTimeout(3000);
+  expect(tries).toBeLessThanOrEqual(2);
+
+  isOff = false;
+  await expect(page.getByLabel('Program', { exact: true })).toContainText('Cam 1');
+  await expect(page.getByText('vswitcher je vypnutý')).toBeHidden();
+
+  // It is switched off while the page is open.
+  isOff = true;
+  for (const close of open) close();
+  await expect(page.getByRole('alert')).toContainText('vswitcher je vypnutý');
+});
+
 test('a connection that never opens is given up', async ({ page }) => {
   let tries = 0;
   await page.routeWebSocket(/\/api\/v1\/ws$/, async (socket) => {

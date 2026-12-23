@@ -5,7 +5,7 @@ members = ["crates/*"]
 exclude = ["crates/vs-tray"]
 
 [workspace.package]
-version = "0.12.1"
+version = "0.12.2"
 edition = "2024"
 publish = false
 license = "LicenseRef-Proprietary"
