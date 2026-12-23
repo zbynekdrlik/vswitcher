@@ -2,6 +2,7 @@
 //!
 //! `cargo run --release -p vs-engine --example watch -- --listen 0.0.0.0:7100 --seconds 30`
 
+use std::collections::VecDeque;
 use std::fs;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -19,9 +20,12 @@ struct Args {
     listen: SocketAddr,
     #[arg(long, default_value_t = 30)]
     seconds: u64,
-    /// Writes the last picture here, as planar 4:2:2.
+    /// Writes the last pictures here, as planar 4:2:2.
     #[arg(long)]
     save: Option<PathBuf>,
+    /// So many of them.
+    #[arg(long, default_value_t = 1)]
+    pictures: usize,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -32,7 +36,7 @@ fn main() -> anyhow::Result<()> {
     let (mut pictures, mut missing) = (0_u64, 0);
     let mut ages = Times::default();
     let mut last = None;
-    let mut bytes = Vec::new();
+    let mut kept = VecDeque::new();
     while Instant::now() < end {
         let Some(frame) = receiver.poll(Duration::from_millis(100))? else {
             continue;
@@ -45,11 +49,15 @@ fn main() -> anyhow::Result<()> {
         }
         pictures += 1;
         if args.save.is_some() {
-            bytes = [frame.planes.y(), frame.planes.u(), frame.planes.v()].concat();
+            if kept.len() == args.pictures {
+                kept.pop_front();
+            }
+            kept.push_back([frame.planes.y(), frame.planes.u(), frame.planes.v()].concat());
         }
     }
     println!("{pictures} pictures, {missing} slots missing, decoded {ages} ms after their slot");
     if let Some(path) = args.save {
+        let bytes = kept.make_contiguous().concat();
         fs::write(&path, bytes).with_context(|| path.display().to_string())?;
     }
     Ok(())
