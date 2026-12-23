@@ -114,44 +114,6 @@ fn a_picture_that_is_not_enlarged_stays_as_it_is() {
 }
 
 #[test]
-fn the_card_and_the_processor_make_the_same_picture() {
-    // Every pixel is another than its neighbours, and nothing repeats.
-    let noise = picture(|x, y| {
-        let n = (x * 7919 + y * 104_729 + 17) % 65_521;
-        (n * n % 251) as u8
-    });
-    for percent in [101, 105, 110, 133, 200, 350] {
-        let [y, u, v] = enlarged(percent, &noise);
-        // It is a picture and not one grey.
-        for plane in [y, u, v] {
-            let (least, most) = (plane.iter().min().unwrap(), plane.iter().max().unwrap());
-            assert!(most - least > 150, "{percent}");
-        }
-    }
-}
-
-#[test]
-fn the_planes_of_every_size_are_found() {
-    // Of the second and the third the card cannot make the colours, so the processor does it.
-    for (width, height) in [(8, 2), (10, 6), (12, 2), (16, 6), (64, 36)] {
-        let size = Size { width, height };
-        let bytes: Vec<u8> = (0..size.bytes()).map(|i| (i * 37 % 256) as u8).collect();
-        let picture = size.split(&bytes).unwrap();
-        let [own, of_card] = [false, true].map(|on_card| {
-            let inputs = inputs(size, 1, on_card);
-            let kept = inputs.keep_enlarged(&picture, 300, &mut enlarger());
-            let kept = kept.unwrap();
-            let seen = kept.picture();
-            [seen.y, seen.u, seen.v].concat()
-        });
-        assert!(
-            furthest(&own, &of_card) <= ROUNDING,
-            "{size}: {own:?} {of_card:?}"
-        );
-    }
-}
-
-#[test]
 fn what_cannot_be_kept_takes_no_place() {
     let inputs = inputs(SIZE, 1, true);
     let bytes = picture(|_, _| 90);

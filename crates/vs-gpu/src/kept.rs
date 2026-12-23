@@ -164,11 +164,7 @@ impl Inputs {
             enlarger.rest();
             return self.keep(picture);
         }
-        let patience = enlarger.patience;
-        if let Some(home) = self.home()
-            && let Some(grower) = enlarger.on_card(home, self.size())
-            && let Some(kept) = grower.keep(self, picture, percent, patience)?
-        {
+        if let Some(kept) = enlarger.keep_by_card(self, picture, percent)? {
             return Ok(kept);
         }
         let size = self.size();

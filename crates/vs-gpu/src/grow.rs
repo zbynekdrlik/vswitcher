@@ -130,8 +130,11 @@ impl Grower {
 
 impl Drop for Grower {
     fn drop(&mut self) {
-        let late = self.late.take();
-        InUse::new(Work::Cameras, self.kit.take(), late, &self.home).let_go();
+        // The next picture of the camera does not wait for a card that hangs.
+        if !self.is_free() {
+            let late = self.late.take();
+            InUse::new(Work::Cameras, self.kit.take(), late, &self.home).leave();
+        }
     }
 }
 
@@ -144,7 +147,9 @@ mod tests {
 
     use super::*;
     use crate::card::held;
+    use crate::enlarge::REST;
     use crate::gate::Gate;
+    use crate::in_use::LAST_WORK;
     use crate::{Choice, Enlarger, Setup};
 
     const SIZE: Size = Size {
@@ -155,9 +160,13 @@ mod tests {
     const PATIENCE: Duration = Duration::from_secs(20);
 
     fn opened(pictures: usize) -> Inputs {
+        opened_for(SIZE, pictures)
+    }
+
+    fn opened_for(size: Size, pictures: usize) -> Inputs {
         let setup = Setup {
             choice: Choice::Software,
-            size: SIZE,
+            size,
             pictures,
             layers: 0,
             slots: 1,
@@ -194,6 +203,47 @@ mod tests {
     }
 
     #[test]
+    fn the_card_makes_the_same_picture_as_the_processor() {
+        let mut enlarger = Enlarger::new(PATIENCE);
+        // The colours of the last two have rows that a shader cannot write, so the processor makes them.
+        let sizes = [(8, 2), (16, 6), (104, 80), (10, 6), (12, 2)];
+        for (width, height) in sizes {
+            let size = Size { width, height };
+            // Every pixel is another than its neighbours, and nothing repeats.
+            let noise = (0..size.bytes() as u64).map(|i| (i * i * 7919 % 65_521 % 251) as u8);
+            let noise: Vec<u8> = noise.collect();
+            let picture = size.split(&noise).unwrap();
+            let inputs = opened_for(size, 1);
+            let without = Inputs::without_card(size, 1).unwrap();
+            let percents = [101, 105, 110, 133, 200, 350];
+            for percent in percents {
+                let mut made = |inputs: &Inputs| {
+                    bytes(
+                        &inputs
+                            .keep_enlarged(&picture, percent, &mut enlarger)
+                            .unwrap(),
+                    )
+                };
+                let (of_card, of_processor) = (made(&inputs), made(&without));
+                assert_ne!(of_processor, noise);
+                assert_near(&of_card, &of_processor);
+            }
+            let by_card = width % 8 == 0;
+            assert_eq!(
+                asked(&inputs),
+                if by_card { percents.len() as u64 } else { 0 }
+            );
+        }
+    }
+
+    /// The processor has its shares in whole numbers, and the card in broken ones.
+    fn assert_near(one: &[u8], other: &[u8]) {
+        assert_eq!(one.len(), other.len());
+        let apart = one.iter().zip(other).map(|(a, b)| a.abs_diff(*b));
+        assert!(apart.max().unwrap() <= 2, "{one:?} {other:?}");
+    }
+
+    #[test]
     fn the_processor_does_it_while_the_card_does_not_get_on() {
         let inputs = opened(3);
         let mut enlarger = Enlarger::new(PATIENCE);
@@ -207,8 +257,7 @@ mod tests {
         let first = keep(&inputs, &mut enlarger).unwrap();
         assert!(started.elapsed() >= SHORT);
         let of_processor = bytes(&first);
-        let near = of_card.iter().zip(&of_processor);
-        assert!(near.clone().all(|(a, b)| a.abs_diff(*b) <= 1));
+        assert_near(&of_card, &of_processor);
         // The gate counts as one.
         assert_eq!(asked(&inputs), 3);
 
@@ -223,9 +272,17 @@ mod tests {
         drop((gate, first));
         let done = || home(&inputs).card.finished(Work::Cameras, Duration::ZERO);
         until("the card is never done", done);
-        let third = keep(&inputs, &mut enlarger).unwrap();
-        assert_eq!((bytes(&third), asked(&inputs)), (of_card, 4));
-        assert!(keep(&inputs, &mut enlarger).is_ok());
+        // The card is left alone for a while, and then it is asked again, and the late place is free.
+        let resting = Instant::now();
+        drop(keep(&inputs, &mut enlarger).unwrap());
+        assert_eq!(asked(&inputs), 3);
+        until("the card is never asked again", || {
+            drop(keep(&inputs, &mut enlarger).unwrap());
+            asked(&inputs) > 3
+        });
+        assert!(resting.elapsed() > REST / 2);
+        let all = [(); 2].map(|()| keep(&inputs, &mut enlarger).unwrap());
+        assert_eq!((bytes(&all[0]), asked(&inputs)), (of_card, 6));
     }
 
     #[test]
@@ -234,12 +291,10 @@ mod tests {
         let mut enlarger = Enlarger::new(SHORT);
         let gate = Gate::close(home(&inputs), Work::Cameras);
         let kept = keep(&inputs, &mut enlarger).unwrap();
-        let (done, wait) = std::sync::mpsc::channel();
-        thread::spawn(move || {
-            drop(enlarger);
-            done.send(()).unwrap();
-        });
-        wait.recv_timeout(PATIENCE).expect("letting go has an end");
+        // The camera goes on at once.
+        let started = Instant::now();
+        drop(enlarger);
+        assert!(started.elapsed() < LAST_WORK / 2);
         let mut other = Enlarger::new(SHORT);
         assert!(matches!(keep(&inputs, &mut other), Err(Error::Full)));
 

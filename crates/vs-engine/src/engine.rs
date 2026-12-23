@@ -168,11 +168,11 @@ const VIEWED: usize = 2;
 
 /// How many pictures have a place at once. Of every camera there are those that wait for their slot
 /// (the whole slots of the delay and the one that has begun, and one may come a slot early), the one on
-/// air and the one just being written. The views hold the pictures of their slots longer, and with them
+/// air, the one just being written, and one that the card did not make larger in time. The views hold the pictures of their slots longer, and with them
 /// those that they took over from another card. The same holds for the takes: the slots that wait, the one in
 /// hand, and the two pictures of each on the card.
 fn places(cameras: usize, delay: u64) -> usize {
-    let waiting = cameras * (delay as usize + 4);
+    let waiting = cameras * (delay as usize + 5);
     let viewed = VIEWED * (cameras + 3);
     let taken = (takes::WAITING + 1) * cameras + takes::PLACES * 2;
     waiting + MIXED + viewed + taken
@@ -435,7 +435,7 @@ mod tests {
         // early, the one on air and the one being written. Two plans of two pictures on the card. Black.
         // Two slots of the views, each with all cameras and the three that it can have taken over. Four slots
         // for the recorder, and four plans of two pictures on the card.
-        assert_eq!(places(7, 2), 7 * 6 + 4 + 1 + 2 * 10 + 4 * 7 + 4 * 2);
+        assert_eq!(places(7, 2), 7 * 7 + 4 + 1 + 2 * 10 + 4 * 7 + 4 * 2);
         assert_eq!(places(0, 5), SLOTS * 2 + 1 + 2 * 3 + 4 * 2);
         // The same six of each guest, and one for each of the slots of the program and of the views.
         assert_eq!(rooms(6, 2), 6 * 6 + 6 * 4 + 6 * 8);

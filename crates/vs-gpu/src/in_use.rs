@@ -41,8 +41,14 @@ impl<P: Send + 'static> InUse<P> {
         let card = &self.things.home.card;
         if card.finished(self.work, LAST_WORK) {
             drop(ManuallyDrop::into_inner(self.things));
-            return;
+        } else {
+            self.leave();
         }
+    }
+
+    /// The same for a card that hangs, by one who cannot wait at all.
+    pub(crate) fn leave(self) {
+        let card = &self.things.home.card;
         tracing::error!(card = card.name, work = ?self.work, "the card hangs, its memory stays taken");
         let waiting = thread::Builder::new()
             .name("hanging-card".into())
