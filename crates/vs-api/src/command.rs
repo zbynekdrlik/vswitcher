@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +33,8 @@ pub enum Command {
     CameraRecording(CameraRecordingArgs),
     /// Chooses what an output to a screen shows.
     Output(OutputArgs),
+    /// Turns an output over NDI on or off.
+    Ndi(NdiArgs),
     /// Loads a web page again.
     Reload(ReloadArgs),
     /// What the recorder of vswitcher does. Only it sends this, every second.
@@ -150,6 +154,17 @@ pub struct Report {
     /// What was stopped a moment ago and does not have the end of its file, or lost it.
     #[serde(default)]
     pub cut: Vec<Trouble>,
+    /// The outputs over NDI, by their ids.
+    #[serde(default)]
+    pub ndi: BTreeMap<String, NdiTold>,
+}
+
+/// How it goes with an output over NDI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct NdiTold {
+    /// `ok` also while nobody takes it, and `lost` when its picture does not come or cannot be sent.
+    pub signal: Signal,
+    pub receivers: u32,
 }
 
 /// A file that is being written.
@@ -187,6 +202,13 @@ pub struct OutputArgs {
     /// The name of the connector, as the state has it.
     pub output: String,
     pub show: Show,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct NdiArgs {
+    /// The id of the output, as the state has it.
+    pub output: String,
+    pub on: Switch,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

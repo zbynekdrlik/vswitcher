@@ -6,6 +6,7 @@ use vs_api::*;
 use crate::cg::Layer;
 use crate::layouts;
 use crate::looks::CG;
+use crate::ndi::Outputs;
 use crate::outcome::{Applied, CommandError, Effect};
 use crate::recordings::{PROGRAM, Recordings};
 use crate::setup::Setup;
@@ -48,6 +49,7 @@ pub struct Switcher {
     sound_delay_ms: i32,
     views: BTreeMap<ViewId, Layout>,
     outputs: BTreeMap<String, Show>,
+    ndi: Outputs,
     /// A part of the stored settings could not be used and nobody has set them again yet.
     settings_incomplete: bool,
     /// The graphics card does not work and the processor makes the pictures.
@@ -97,6 +99,7 @@ impl Switcher {
             sound_delay_ms: 31,
             views: layouts::defaults(),
             outputs: setup.outputs,
+            ndi: Outputs::default(),
             settings_incomplete: false,
             card_failed: false,
             program_unheard: false,
@@ -117,6 +120,8 @@ impl Switcher {
         for layout in switcher.views.values() {
             switcher.check_layout(layout)?;
         }
+        switcher.check_ndi(&setup.ndi)?;
+        switcher.ndi.set(setup.ndi);
         switcher.known = parts(&switcher.state());
         Ok(switcher)
     }
@@ -217,6 +222,12 @@ impl Switcher {
                     id.as_str() == PROGRAM || sources.iter().any(|s| s.def.id == *id)
                 };
                 self.recordings.tell(report, self.frame, known);
+            }
+            Command::Ndi(a) => {
+                let output = self.ndi.get(&a.output);
+                let output = output.ok_or(CommandError::NotFound("output over NDI"))?;
+                output.on = a.on.resolve(output.on);
+                effects.push(Effect::Store);
             }
             Command::Output(a) => {
                 let shown = self.outputs.get_mut(&a.output);

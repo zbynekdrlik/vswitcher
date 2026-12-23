@@ -1,16 +1,19 @@
-//! The pictures for the recorder: the program and single cameras, every slot of them. The views leave out what
-//! comes too fast; here a slot waits for its turn instead.
+//! The pictures for the recorder and for the outputs over NDI: the program and single sources, every slot of them.
+//! The views leave out what comes too fast; here a slot waits for its turn instead.
 
+use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use tracing::{info, warn};
+use vs_api::{SourceId, ViewId};
 use vs_gpu::{Colours, Error, Plan};
 
-use crate::gallery::{Moment, is_ahead};
+use crate::gallery::is_ahead;
 use crate::mixing::Shelf;
+use crate::moment::Moment;
 use crate::stand::{Goods, Sharing, Stand};
 
 /// The slots that can wait. It is for a card that has a lot to do at once, and what does not fit is left out.
@@ -22,7 +25,7 @@ const PATIENCE: Duration = Duration::from_secs(1);
 /// The time after a failure before it is tried again.
 const AGAIN: Duration = Duration::from_secs(1);
 
-/// Gives the recorder its pictures on a thread of its own, so that the program never waits for it.
+/// Gives every picture to those who need them on a thread of its own, so that the program never waits for it.
 pub(crate) struct Takes {
     cuts: Option<SyncSender<Cut>>,
     thread: Option<JoinHandle<()>>,
@@ -33,25 +36,44 @@ pub(crate) struct Takes {
 struct Cut {
     grid_ns: i64,
     has_card: bool,
-    /// By the names under which the recorder finds them.
+    /// By the names under which others find them.
     plans: Vec<(String, Plan)>,
 }
 
 impl Cut {
     fn of(moment: &Moment) -> Self {
-        let program = (vs_feed::take("program"), moment.program.clone());
-        let recordings = moment.state.camera_recordings.keys();
-        // A camera is recorded as it is, without what lies over the program.
-        let cameras = recordings.filter_map(|id| {
-            let mut cameras = moment.shown.cameras.iter();
-            let came = cameras.find(|came| came.source == *id)?;
-            let plan = Plan::cut(came.picture.clone()?);
-            Some((vs_feed::take(id.as_str()), plan))
-        });
+        let recorded = &moment.state.camera_recordings;
+        // A camera is recorded as it is, without what lies over the program. The recorder tells when one of them
+        // has no picture, so nothing takes its place.
+        let cameras = recorded
+            .keys()
+            .filter_map(|id| Some((id, moment.picture(id)?)));
+        let outputs = moment.state.ndi.values().filter(|output| output.on);
+        let shown = outputs.map(|output| &output.show);
+        // The views are there for all who want them.
+        let sources = shown
+            .filter(|id| ViewId::named(id.as_str()).is_none() && !recorded.contains_key(*id))
+            .map(|id| {
+                let picture = moment.picture(id);
+                (
+                    id,
+                    picture.unwrap_or_else(|| Plan::cut(moment.black.clone())),
+                )
+            });
+        let program = SourceId::from(SourceId::PROGRAM);
+        let program = (&program, moment.program.clone());
+        let plans: BTreeMap<_, _> = [program]
+            .into_iter()
+            .chain(sources)
+            .chain(cameras)
+            .collect();
+        let plans = plans.into_iter();
         Self {
             grid_ns: moment.grid_ns,
             has_card: moment.has_card,
-            plans: [program].into_iter().chain(cameras).collect(),
+            plans: plans
+                .map(|(id, plan)| (vs_feed::take(id.as_str()), plan))
+                .collect(),
         }
     }
 }
@@ -82,7 +104,7 @@ impl Takes {
         self.left_out += u64::from(!sent);
     }
 
-    /// The slots since the start that the recorder did not get, because too many waited.
+    /// The slots since the start that nobody could take, because too many waited.
     pub(crate) fn left_out(&self) -> u64 {
         self.left_out
     }
@@ -151,13 +173,13 @@ impl Taking {
             takes.make(plan, offer, cut.grid_ns, PATIENCE)?;
         }
         if self.rest.take().is_some() {
-            info!("the recorder gets its pictures again");
+            info!("the recorder and NDI get their pictures again");
         }
         Ok(())
     }
 
     fn give_up(&mut self, why: &str) {
-        warn!("the recorder gets no pictures: {why}");
+        warn!("the recorder and NDI get no pictures: {why}");
         self.open = None;
         self.rest = Some(Instant::now() + AGAIN);
     }
@@ -165,11 +187,10 @@ impl Taking {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use vs_api::{Recording, Signal, SourceId, State};
+    use vs_api::{NdiOutput, Recording, Signal, State};
     use vs_core::Switcher;
     use vs_gpu::{Choice, Inputs, Kept, Setup, Share, Size};
 
@@ -222,10 +243,21 @@ mod tests {
     }
 
     #[test]
-    fn the_program_and_the_wanted_cameras_are_taken() {
+    fn the_program_and_what_is_wanted_are_taken() {
         let inputs = Inputs::without_card(SIZE, 10).unwrap();
-        let taken = |recorded: &[&str]| {
-            let cut = Cut::of(&moment(&inputs, state(recorded)));
+        let taken = |recorded: &[&str], ndi: &[&str]| {
+            let one = |show: &&str| NdiOutput {
+                name: String::new(),
+                show: SourceId::from(*show),
+                on: true,
+                signal: Signal::Off,
+                receivers: 0,
+            };
+            let mut state = state(recorded);
+            for output in ndi.iter().map(one) {
+                state.ndi.insert(output.show.to_string(), output);
+            }
+            let cut = Cut::of(&moment(&inputs, state));
             assert_eq!((cut.grid_ns, cut.has_card), (7, true));
             let told = |(name, plan): &(String, Plan)| {
                 let level = plan.first.picture.picture().y[0];
@@ -233,11 +265,21 @@ mod tests {
             };
             cut.plans.iter().map(told).collect::<Vec<_>>()
         };
-        let program = || ("vswitcher/record-program".to_string(), 1, true);
-        assert_eq!(taken(&[]), [program()]);
+        let take = |id: &str, level, is_fade| (format!("vswitcher/take-{id}"), level, is_fade);
+        let program = || take("program", 1, true);
+        // The outputs over NDI are there, but off.
+        assert_eq!(taken(&[], &[]), [program()]);
         // The third camera has no picture, and nobody knows the last one.
-        let camera = ("vswitcher/record-cam2".to_string(), 2, false);
-        assert_eq!(taken(&["cam2", "cam3", "cam9"]), [program(), camera]);
+        let camera = || take("cam2", 2, false);
+        let cameras = ["cam2", "cam3", "cam9"];
+        assert_eq!(taken(&cameras, &[]), [camera(), program()]);
+        let shown = ["program", "multiview", "crew", "shading", "cam2", "cam3"];
+        // An output shows black where there is nothing.
+        let black = || take("cam3", 16, false);
+        assert_eq!(taken(&[], &shown), [camera(), black(), program()]);
+        assert_eq!(taken(&["cam3"], &shown), [camera(), program()]);
+        let grading = take("grading", 1, false);
+        assert_eq!(taken(&[], &["grading"]), [grading, program()]);
     }
 
     #[test]

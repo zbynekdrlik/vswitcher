@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use vs_api::{SourceId, SourceKind};
+use vs_api::{NdiSetting, SourceId, SourceKind};
 use vs_core::{Setup, SourceDef};
 
 /// The sources of a strih, as on strih-snv on 22.12.2026. Where the pages and the NDI sources come from is
@@ -30,5 +30,20 @@ pub fn strih(box_name: &str, version: &str) -> Setup {
         grading: SourceId::from("cam1"),
         // Which connectors there are, is said at the start.
         outputs: BTreeMap::new(),
+        ndi: [
+            ("program", "2ME PGM", "program"),
+            ("preview", "2ME PVW", "preview"),
+            ("crew", "interkom", "crew"),
+            ("grading", "Grading", "grading"),
+            ("multiview", "MULTIVIEW", "multiview"),
+        ]
+        .map(|(id, name, show)| NdiSetting {
+            id: id.into(),
+            name: name.into(),
+            show: show.into(),
+            // OBS sends these names from the same computer until it is replaced.
+            on: false,
+        })
+        .into(),
     }
 }

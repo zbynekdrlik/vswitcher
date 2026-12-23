@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 publish = false
 license = "LicenseRef-Proprietary"
@@ -24,6 +24,7 @@ vs-sim = { path = "crates/vs-sim" }
 aide = { version = "0.15.1", features = ["axum", "axum-json", "axum-ws", "scalar"] }
 anyhow = "1"
 ash = "0.38"
+av-capture = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.34" }
 av-ndi = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.34" }
 axum = { version = "0.8.9", features = ["ws"] }
 card-encode = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.34", features = ["vulkan"] }
@@ -64,6 +65,8 @@ tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2.5"
 wgpu = { version = "31", default-features = false, features = ["std", "vulkan", "wgsl"] }
+# As in av-ndi, for the name of a kind of pixels.
+v4l = "0.14"
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11"] }
 x11-dl = "2.21"
 x11rb = { version = "0.13", features = ["randr", "xtest"] }

@@ -1,0 +1,213 @@
+//! The outputs over NDI. Each has a thread of its own: it takes its picture from the engine, already packed as
+//! NDI wants it, and sends it. The program has its sound with it.
+
+mod library;
+mod output;
+mod voice;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU32;
+use std::sync::mpsc::{Sender as Wishes, channel};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use tracing::warn;
+use vs_api::{NdiTold, Signal, SourceId, State};
+use vs_grid::Grid;
+
+use crate::held;
+use crate::tape::Tape;
+pub use library::Ndi;
+use output::{Output, Wanted};
+
+/// Gives the pictures that go out.
+pub trait Feeds: Send + Sync {
+    /// The pictures of a source or a view from now on, by the names that an output can have.
+    fn feed(&self, show: &SourceId) -> anyhow::Result<Box<dyn Feed>>;
+}
+
+pub trait Feed: Send {
+    /// Waits for the picture after the last one. After an error it is of no use any more.
+    fn next(&mut self, within: Duration) -> anyhow::Result<Option<Packed<'_>>>;
+}
+
+/// A picture with U, Y, V and Y again for two pixels side by side and no gaps between the rows.
+#[derive(Clone, Copy, Debug)]
+pub struct Packed<'a> {
+    pub width: u32,
+    pub height: u32,
+    /// Its time in ns since 1970.
+    pub grid_ns: i64,
+    pub pixels: &'a [u8],
+}
+
+/// NDI, as far as the outputs need it.
+pub trait Network: Send + Sync {
+    /// Begins a source with this name in the network. It ends when it is dropped.
+    fn sender(&self, name: &str, rate: NonZeroU32) -> anyhow::Result<Box<dyn Sender>>;
+}
+
+pub trait Sender: Send {
+    /// How many take it now. To be asked again and again: a sender also looks here whether the network changed.
+    fn receivers(&mut self) -> anyhow::Result<u32>;
+    fn picture(&mut self, picture: &Packed) -> anyhow::Result<()>;
+    /// What sends the sound. It goes before the sender does.
+    fn voice(&self) -> Box<dyn SoundSender>;
+}
+
+pub trait SoundSender: Send {
+    /// Sound at [`SAMPLES`](crate::SAMPLES) a second: first all of the left side, then as much of the right one.
+    fn sound(&mut self, grid_ns: i64, planes: &[f32]) -> anyhow::Result<()>;
+}
+
+/// What every output needs.
+#[derive(Clone)]
+pub(crate) struct Studio {
+    pub feeds: Arc<dyn Feeds>,
+    pub network: Arc<dyn Network>,
+    pub tape: Arc<Tape>,
+    pub rate: NonZeroU32,
+    /// The names that are in the network now. Two of the same name would get other ones there.
+    pub names: Arc<Mutex<BTreeSet<String>>>,
+}
+
+impl Studio {
+    pub fn new(
+        feeds: Arc<dyn Feeds>,
+        network: Arc<dyn Network>,
+        tape: Arc<Tape>,
+        rate: NonZeroU32,
+    ) -> Self {
+        Self {
+            feeds,
+            network,
+            tape,
+            rate,
+            names: Arc::default(),
+        }
+    }
+
+    pub fn grid(&self) -> Grid {
+        Grid::new(self.rate)
+    }
+}
+
+/// All outputs that vswitcher has, by their ids.
+pub(crate) struct Outputs {
+    studio: Studio,
+    running: BTreeMap<String, Running>,
+    /// Those that vswitcher does not have any more.
+    ending: Vec<JoinHandle<()>>,
+}
+
+struct Running {
+    wanted: Wanted,
+    /// The output ends when this is gone.
+    wishes: Wishes<Wanted>,
+    told: Arc<Mutex<NdiTold>>,
+    thread: JoinHandle<()>,
+}
+
+impl Outputs {
+    pub fn new(studio: Studio) -> Self {
+        Self {
+            studio,
+            running: BTreeMap::new(),
+            ending: Vec::new(),
+        }
+    }
+
+    /// Takes over what vswitcher wants.
+    pub fn follow(&mut self, state: &State) {
+        self.ending.retain(|thread| !thread.is_finished());
+        // One that broke begins anew. The panic is in the log.
+        let gone = |id: &String, running: &mut Running| {
+            !state.ndi.contains_key(id) || running.thread.is_finished()
+        };
+        let gone = self.running.extract_if(.., gone);
+        self.ending.extend(gone.map(|(_, running)| running.thread));
+        for (id, output) in &state.ndi {
+            let mut sources = state.sources.iter();
+            let source = sources.find(|source| source.id == output.show);
+            let wanted = Wanted {
+                name: output.name.clone(),
+                show: output.show.clone(),
+                on: output.on,
+                may_be_dark: source.is_some_and(|source| source.signal == Signal::Off),
+                delay_ms: state.sound.delay_ms,
+            };
+            match self.running.get_mut(id) {
+                Some(running) => running.wish(wanted),
+                None => match Running::start(&self.studio, wanted) {
+                    Ok(running) => drop(self.running.insert(id.clone(), running)),
+                    Err(why) => warn!("the NDI output {id} does not start: {why}"),
+                },
+            }
+        }
+    }
+
+    /// How it goes with those that are on.
+    pub fn report(&self) -> BTreeMap<String, NdiTold> {
+        let on = self.running.iter().filter(|(_, running)| running.wanted.on);
+        on.map(|(id, running)| (id.clone(), running.told()))
+            .collect()
+    }
+
+    /// Begins to end all of them.
+    pub fn stop(&mut self) {
+        let running = std::mem::take(&mut self.running).into_values();
+        self.ending.extend(running.map(|running| running.thread));
+    }
+
+    /// Waits until all of them are gone from the network, at most `until` then.
+    pub fn end(mut self, until: Instant) {
+        self.stop();
+        while !self.ending.iter().all(JoinHandle::is_finished) {
+            if Instant::now() >= until {
+                warn!("an NDI output does not come to its end");
+                return;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+impl Running {
+    fn start(studio: &Studio, wanted: Wanted) -> std::io::Result<Self> {
+        let (wishes, waiting) = channel();
+        // Nothing is known of it before its first turn, and that comes at once.
+        let told = Arc::new(Mutex::new(NdiTold {
+            signal: Signal::Ok,
+            receivers: 0,
+        }));
+        let output = Output::new(studio.clone(), wanted.clone(), Arc::clone(&told));
+        let thread = thread::Builder::new()
+            .name("ndi-output".into())
+            .spawn(move || output.run(&waiting))?;
+        Ok(Self {
+            wanted,
+            wishes,
+            told,
+            thread,
+        })
+    }
+
+    fn wish(&mut self, wanted: Wanted) {
+        if self.wanted != wanted {
+            self.wanted = wanted.clone();
+            // It is gone only after a panic, and then a new one takes its place.
+            let _ = self.wishes.send(wanted);
+        }
+    }
+
+    fn told(&self) -> NdiTold {
+        match self.thread.is_finished() {
+            true => NdiTold {
+                signal: Signal::Lost,
+                receivers: 0,
+            },
+            false => *held(&self.told),
+        }
+    }
+}

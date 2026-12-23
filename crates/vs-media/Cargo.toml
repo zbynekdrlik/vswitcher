@@ -13,6 +13,8 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 ash.workspace = true
+av-capture.workspace = true
+av-ndi.workspace = true
 card-encode.workspace = true
 card-share.workspace = true
 clap.workspace = true
@@ -27,9 +29,11 @@ signal-hook.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+v4l.workspace = true
 vs-api.workspace = true
 vs-client.workspace = true
 vs-feed.workspace = true
+vs-gpu.workspace = true
 vs-grid.workspace = true
 
 [dev-dependencies]

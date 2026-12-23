@@ -84,6 +84,7 @@ impl Switcher {
                 .iter()
                 .map(|(name, show)| (name.clone(), Output { show: *show }))
                 .collect(),
+            ndi: self.ndi.state(self.recordings.ndi(self.frame)),
             alerts: self.alerts(),
         }
     }
@@ -173,7 +174,10 @@ impl Switcher {
         });
         let name = |id: &SourceId| self.find(id).map_or(id.to_string(), |s| s.def.name.clone());
         let ours = [unheard, card, settings].into_iter().flatten();
+        let told = self.recordings.ndi(self.frame);
+        let ndi = self.ndi.alerts(told, self.recordings.is_silent(self.frame));
         ours.chain(self.recordings.alerts(self.frame, name))
+            .chain(ndi)
             .chain(sources)
             .collect()
     }

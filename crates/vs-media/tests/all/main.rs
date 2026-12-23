@@ -1,7 +1,11 @@
-//! The program at work with a real vswitcher, a pretended card and real files.
+//! The program at work with a real vswitcher, a pretended card, a pretended network and real files.
 
+mod air;
 mod files;
+mod log;
+mod ndi;
 mod pretend;
 mod process;
 mod recordings;
+mod sound;
 mod vswitcher;

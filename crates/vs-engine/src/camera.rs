@@ -1,38 +1,73 @@
-use std::io;
+mod jxs;
+mod ndi;
+mod planes;
+
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
-use svt_jpegxs_sys::YuvPlanes;
+use anyhow::{Context, anyhow};
+use camera_box_jxs::jxs_recv::ReceiverConfig;
 use tracing::{info, warn};
 use vs_api::Signal;
+use vs_gpu::{Picture, Size};
 use vs_grid::{Grid, Slot, Ticks};
 
+use self::jxs::Jxs;
+use self::ndi::Ndi;
 use crate::report::Times;
 use crate::track::{Counts, Track};
 
-/// How long the receiver waits for a picture before it looks whether it should stop.
+/// How long one wait for a picture is, before it is looked whether the camera should stop.
 const PATIENCE: Duration = Duration::from_millis(100);
 
-/// How long datagrams may come without a picture before the receiver starts anew.
-const NO_USE: Duration = Duration::from_secs(2);
-
-/// The time between two attempts to open the receiver again.
+/// The shortest time between two attempts to receive.
 const AGAIN: Duration = Duration::from_secs(1);
 
-/// Why a decoded picture was not kept.
+/// How a camera sends its pictures.
+#[derive(Clone, Debug)]
+pub enum Origin {
+    JpegXs(ReceiverConfig),
+    /// The name of an NDI source or a part of it.
+    Ndi(String),
+}
+
+impl Origin {
+    fn open(&self, name: &str) -> anyhow::Result<Box<dyn Arrivals>> {
+        Ok(match self {
+            Self::JpegXs(config) => Box::new(Jxs::open(name, *config)?),
+            Self::Ndi(source) => Box::new(Ndi::open(name, source)?),
+        })
+    }
+}
+
+/// The pictures of a camera, one after another.
+trait Arrivals: Send {
+    /// Waits for the next one. After an error it is of no use any more.
+    fn next(&mut self, within: Duration) -> anyhow::Result<Option<Arrived<'_>>>;
+}
+
+/// A picture that came.
+#[derive(Clone, Copy, Debug)]
+pub struct Arrived<'a> {
+    /// When it was captured, in 100 ns since the Unix epoch.
+    pub stamp: u64,
+    pub size: Size,
+    pub picture: Picture<'a>,
+}
+
+/// Why a picture was not kept.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Refused {
     #[error("no free place for a picture")]
     Full,
-    #[error("a picture of {width}x{height} does not fit the mix")]
-    Unfit { width: u32, height: u32 },
+    #[error("a picture of {0} does not fit the mix")]
+    Unfit(Size),
 }
 
-/// One camera: a thread that receives and decodes its JPEG XS and puts the pictures on the grid.
+/// One camera: a thread that receives its pictures and puts them on the grid.
 #[derive(Debug)]
 pub struct Camera<P> {
     held: Arc<Mutex<Held<P>>>,
@@ -48,34 +83,37 @@ struct Held<P> {
 }
 
 impl<P: Clone + Send + 'static> Camera<P> {
-    /// Starts to receive. `keep` copies a decoded picture to where the mixing reads it. It runs on
-    /// the camera's own thread, so that a slow copy holds up no other camera.
+    /// Starts to receive. `keep` copies a picture to where the mixing reads it. It runs on the camera's own
+    /// thread, so that a slow copy holds up no other camera.
     pub fn start(
         name: &str,
-        config: ReceiverConfig,
+        origin: Origin,
         grid: Grid,
-        keep: impl FnMut(&YuvPlanes) -> Result<P, Refused> + Send + 'static,
-    ) -> io::Result<Self> {
-        let receiver = JxsReceiver::bind(config)
-            .map_err(|e| io::Error::new(e.kind(), format!("{name} at {}: {e}", config.listen)))?;
-        info!("{name}: {}", receiver.listen_line()?);
+        keep: impl FnMut(&Arrived) -> Result<P, Refused> + Send + 'static,
+    ) -> anyhow::Result<Self> {
         let held = Arc::new(Mutex::new(Held {
             track: Track::new(grid.rate()),
             ages: Times::default(),
         }));
         let stop = Arc::new(AtomicBool::new(false));
+        // An address in use is a wrong setting, and it is told at once. A source of NDI may come later.
+        let first = match origin {
+            Origin::JpegXs(_) => Some(origin.open(name).with_context(|| name.to_owned())?),
+            Origin::Ndi(_) => None,
+        };
         let reception = Reception {
             name: name.to_owned(),
-            config,
+            origin,
             grid,
             held: Arc::clone(&held),
             stop: Arc::clone(&stop),
             keep,
+            trouble: String::new(),
             refused: None,
         };
         let thread = thread::Builder::new()
             .name(name.to_owned())
-            .spawn(move || reception.run(receiver))?;
+            .spawn(move || reception.run(first))?;
         Ok(Self {
             held,
             stop,
@@ -120,71 +158,76 @@ fn lock<P>(held: &Mutex<Held<P>>) -> MutexGuard<'_, Held<P>> {
 
 struct Reception<P, K> {
     name: String,
-    config: ReceiverConfig,
+    origin: Origin,
     grid: Grid,
     held: Arc<Mutex<Held<P>>>,
     stop: Arc<AtomicBool>,
     keep: K,
-    /// Why the last picture was refused, so that the log tells it once.
+    /// Why nothing comes, so that the log tells it once.
+    trouble: String,
+    /// The same of the last picture that was refused.
     refused: Option<Refused>,
 }
 
-impl<P, K: FnMut(&YuvPlanes) -> Result<P, Refused>> Reception<P, K> {
+impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
     /// Receives until the camera is stopped, whatever happens to one receiver.
-    fn run(mut self, receiver: JxsReceiver) {
-        let mut receiver = Some(receiver);
-        while !self.stop.load(Ordering::Relaxed) {
-            let Some(receiver) = receiver.take() else {
-                match JxsReceiver::bind(self.config) {
-                    Ok(new) => receiver = Some(new),
-                    Err(e) => {
-                        warn!("{}: cannot listen: {e}", self.name);
-                        thread::sleep(AGAIN);
-                    }
-                }
-                continue;
-            };
+    fn run(mut self, mut open: Option<Box<dyn Arrivals>>) {
+        while !self.is_stopped() {
+            let begun = Instant::now();
+            let received = AssertUnwindSafe(|| self.receive(open.take()));
             // The panic itself is in the log already. What it may have left half done is the receiver, and
             // that is gone with it.
-            if catch_unwind(AssertUnwindSafe(|| self.receive(receiver))).is_err() {
-                warn!("{}: the receiver broke and starts anew", self.name);
+            let done =
+                catch_unwind(received).unwrap_or_else(|_| Err(anyhow!("the receiver broke")));
+            if let Err(why) = done {
+                self.tell(format!("{why:#}"));
+            }
+            loop {
+                let left = AGAIN.saturating_sub(begun.elapsed());
+                if left.is_zero() || self.is_stopped() {
+                    break;
+                }
+                thread::sleep(left.min(PATIENCE));
             }
         }
     }
 
-    /// Receives until the camera is stopped or the receiver is of no use any more. A receiver takes only
-    /// the first camera it hears, so a spare one with another number needs a new receiver.
-    fn receive(&mut self, mut receiver: JxsReceiver) {
-        let mut useful = Instant::now();
-        while !self.stop.load(Ordering::Relaxed) {
-            let came = match receiver.poll(PATIENCE) {
-                Ok(frame) => frame.map(|f| self.put(f.timecode_100ns, &f.planes)),
-                Err(e) => {
-                    warn!("{}: cannot receive: {e}", self.name);
-                    return thread::sleep(AGAIN);
-                }
-            };
-            // Where nothing came at all, nothing is wrong with the receiver.
-            if came.is_some() || receiver.totals().datagrams == 0 {
-                useful = Instant::now();
-            } else if useful.elapsed() >= NO_USE {
-                return info!("{}: no more pictures, the receiver starts anew", self.name);
+    fn is_stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    /// Receives until the camera is stopped or the receiver is of no use any more.
+    fn receive(&mut self, open: Option<Box<dyn Arrivals>>) -> anyhow::Result<()> {
+        let mut arrivals = match open {
+            Some(open) => open,
+            None => self.origin.open(&self.name)?,
+        };
+        while !self.is_stopped() {
+            if let Some(arrived) = arrivals.next(PATIENCE)? {
+                self.tell(String::new());
+                self.put(&arrived);
             }
-            if let Some(line) = receiver.take_window_line() {
-                info!("{}: {line}", self.name);
-                if let Some(e) = receiver.take_last_error() {
-                    warn!("{}: {e}", self.name);
-                }
+        }
+        Ok(())
+    }
+
+    /// Says once why nothing comes, and that something comes again.
+    fn tell(&mut self, trouble: String) {
+        if self.trouble != trouble {
+            match trouble.as_str() {
+                "" => info!("{}: its pictures come again", self.name),
+                why => warn!("{}: {why}, it is tried again", self.name),
             }
+            self.trouble = trouble;
         }
     }
 
-    fn put(&mut self, stamp: u64, planes: &YuvPlanes) {
-        let refused = match (self.keep)(planes) {
+    fn put(&mut self, arrived: &Arrived) {
+        let refused = match (self.keep)(arrived) {
             Ok(picture) => {
-                let slot = self.grid.slot_of_stamp(stamp);
+                let slot = self.grid.slot_of_stamp(arrived.stamp);
                 let now = Ticks::now();
-                let age = now.saturating_sub(stamp) * 100;
+                let age = now.saturating_sub(arrived.stamp) * 100;
                 let mut held = lock(&self.held);
                 held.ages.push(Duration::from_nanos(age));
                 held.track.put(slot, self.grid.slot_at(now), picture);

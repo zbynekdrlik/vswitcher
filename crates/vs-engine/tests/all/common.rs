@@ -8,7 +8,7 @@ use camera_box_jxs::jxs_recv::ReceiverConfig;
 use camera_box_jxs::jxs_send::{
     BppMode, JxsHandoff, JxsSender, LinkConfig, Offered, RawFrame, RawLayout, SenderOptions,
 };
-use vs_engine::Config;
+use vs_engine::{Config, Origin};
 use vs_gpu::{Choice, Size};
 use vs_grid::{Grid, Slot};
 
@@ -87,7 +87,7 @@ pub fn send_planes(
 pub fn config(cameras: &[SocketAddr], program: SocketAddr, card: Choice) -> Config {
     let camera = |(n, at): (usize, &SocketAddr)| {
         let id = format!("cam{}", n + 1);
-        (id.as_str().into(), ReceiverConfig::new(*at))
+        (id.as_str().into(), Origin::JpegXs(ReceiverConfig::new(*at)))
     };
     Config {
         setup: vs_desk::strih("test", "0.0.0"),

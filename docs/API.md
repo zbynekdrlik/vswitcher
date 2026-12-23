@@ -59,6 +59,9 @@ The exact description is made from the code and served by vswitcher itself: a pa
     }
   },
   "outputs": { "HDMI-1": { "show": "program" } },
+  "ndi": {
+    "program": { "name": "2ME PGM", "show": "program", "on": true, "signal": "ok", "receivers": 2 }
+  },
   "alerts": [ { "code": "source_lost", "source": "cam6", "text": "Cam 6 nemá obraz" } ]
 }
 ```
@@ -70,11 +73,12 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - CG is made of the sources `presenter` and `sp-program`, which have a signal like any other. It lies over the program, but never over `moderatori`, which has a layer of its own: `moderatori.over`, a page or an NDI source.
 - `kind` is `camera`, `composition` (Moderatori), `page` or `ndi`. A page and an NDI source have an `address`; one without it is not used.
 - `signal` is `ok`, `late`, `lost`, or `off` for a source of which nothing has come yet: since the start, and of a page or an NDI source also since it has another address or the graphics card was opened again. A page or an NDI source that has an address and is `off` raises the alert `source_lost` too; a camera does not, because it may be left at home.
-- `views` are the layouts of the pictures put together from fields: `multiview`, `crew` (for the cameramen) and `shading`. A field shows a source, or `program`, `preview`, `grading`, `cg`.
+- `views` are the layouts of the pictures put together from fields: `multiview`, `crew` (for the cameramen) and `shading`. A field shows a source, or `program`, `preview`, `grading`, `cg`. The width and the height are even.
 - `recording` is the program with everything over it, as it goes on air. `cameraRecordings` has the cameras that are recorded alone, without CG; one that is not there is not recorded. `active` means that it was asked for, and `file` and `since` are there only while it is really being written. When the file is missing for three seconds, the alert `not_recording` comes, with the camera in `source`. When a recording was stopped and its last pictures are still not in the file after three seconds, `recording_cut` comes until they are; when they are lost, for a minute. The program and one camera are recorded without a loss; each further camera may cost those that run some pictures as it begins.
 - `recorder` says with how many Mb/s it is recorded and how much room there is on the `disk`: `minutesLeft` for what is to be recorded now, or for the program when nothing is. The last 2 GB stay free. Without `disk` the part of vswitcher that records does not run. When something is recorded and less than an hour is left, the alert `disk_low` comes.
 - `sound` is the sound of the program, in the recordings and over NDI. Its `signal` is `off` when this vswitcher takes none; `lost` raises the alert `sound_lost`.
 - `outputs` are the screens connected to the strih outside of its desktop, by the names of their connectors. Each shows `program` or `multiview`.
+- `ndi` are the pictures that go out over NDI, by their ids. `name` is the name in the network after the one of the computer, and `show` is `program`, `preview`, `grading`, `cg`, one of the `views` or a source. The program has its sound with it. `receivers` says how many take it. One that is `on` and does not go out is `lost`, and the alert `ndi_lost` comes.
 
 ## Commands
 
@@ -91,6 +95,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 | `POST /recording` | `{"active":true}` | starts or stops the recording of the program |
 | `POST /recording/cam2` | `{"active":true}` | starts or stops the recording of a camera alone |
 | `POST /outputs/HDMI-1` | `{"show":"multiview"}` or `{"show":"program"}` | what an output to a screen shows |
+| `POST /ndi/program` | `{"on":true}` or `{"on":"toggle"}` | turns an output over NDI on or off |
 | `POST /sources/bible/reload` | | loads a web page again; `reloads` counts it |
 
 `GET` and `PUT /views/{multiview,crew,shading}` read and change a layout, `GET` and `PUT /settings` the settings. Both are HTTP only.
@@ -104,13 +109,16 @@ The exact description is made from the code and served by vswitcher itself: a pa
     { "id": "sp-program", "address": "SP-program" }
   ],
   "moderatoriOver": "moderatori-page",
-  "programMbps": 20, "cameraMbps": 100, "soundDelayMs": 31
+  "programMbps": 20, "cameraMbps": 100, "soundDelayMs": 31,
+  "ndi": [ { "id": "program", "name": "2ME PGM", "show": "program", "on": true } ]
 }
 ```
 
 `PUT` always needs `fadeMs`, `cgFadeMs` and `names`, which may be empty. What is left out of `names` or `addresses` keeps what it has, and so do `addresses` and `moderatoriOver`, the page or the NDI source that lies over the camera in Moderatori. An address of a page starts with `http://` or `https://` and has no password in it; of an NDI source it is its name or a part of it; an empty one means that the source is not used. `zoom` says how large a page is drawn, 25 to 500 percent, as in a browser; left out, it stays.
 
 `programMbps` and `cameraMbps` are the rates of the recordings, 1 to 120 Mb/s; `soundDelayMs` says how much later than it comes the sound belongs to the picture, -500 to 1000 ms. Left out, each of them stays. A recording that has its file keeps all of this until its end.
+
+`ndi` is the whole list of the outputs over NDI, up to 32: one that is not in it is gone, and left out, all of them stay. An `id` has small letters, digits and `-`, and every `name` is there once.
 
 The answer is one of:
 
@@ -147,7 +155,7 @@ server: { "type": "alive", "rev": 1844 }
 - `change` carries every changed top-level part whole; the client replaces that part. `rev` grows by one with each change. After a gap the client asks for `state` again; a client that is too slow gets it without asking.
 - The change a command made comes before its `result`.
 - `alive` comes every second. Nothing for 3 seconds means the connection is dead: connect again and take the new whole state.
-- The command `recorder` is only for the part of vswitcher that writes the recordings: it says every second what it does.
+- The command `recorder` is only for the part of vswitcher that writes the recordings and sends over NDI: it says every second what it does.
 - All clients see the same changes, whoever caused them: the Stream Deck, the mouse on the multiview, the phone.
 
 ## What a Companion module can make of it

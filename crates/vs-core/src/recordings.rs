@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::ndi::Told;
 use vs_api::{Alert, AlertCode, Disk, Recording, Report, Signal, SourceId, TroubleReason};
 
 pub(crate) const PROGRAM: &str = SourceId::PROGRAM;
@@ -65,14 +66,31 @@ impl Recordings {
 
     /// Whether the time alone changes something on the way from one frame to another.
     pub fn changes(&self, from: u64, to: u64) -> bool {
-        let told = self.told.iter().map(|(_, frame)| frame);
-        let mut ends = told.chain(self.wanted.values()).map(|f| f + self.patience);
+        let heard = [self.heard()].into_iter();
+        let mut ends = heard
+            .chain(self.wanted.values().copied())
+            .map(|f| f + self.patience);
         ends.any(|end| from < end && end <= to)
     }
 
+    /// The frame of the last report, or of the start.
+    fn heard(&self) -> u64 {
+        self.told.as_ref().map_or(0, |(_, frame)| *frame)
+    }
+
+    /// Whether the recorder does not run.
+    pub fn is_silent(&self, frame: u64) -> bool {
+        frame >= self.heard() + self.patience
+    }
+
     fn report(&self, frame: u64) -> Option<&Report> {
-        let (report, told) = self.told.as_ref()?;
-        (frame < told + self.patience).then_some(report)
+        let (report, _) = self.told.as_ref()?;
+        (!self.is_silent(frame)).then_some(report)
+    }
+
+    /// What it says of the outputs over NDI, which are its work, too.
+    pub fn ndi(&self, frame: u64) -> Option<&Told> {
+        self.report(frame).map(|report| &report.ndi)
     }
 
     pub fn of_program(&self, frame: u64) -> Recording {
@@ -181,15 +199,18 @@ mod tests {
     #[test]
     fn time_alone_changes_something_only_at_the_end_of_the_patience() {
         let mut recordings = Recordings::new(30);
-        assert!(!recordings.changes(0, 1000));
+        // Nothing was heard of the recorder since the start.
+        assert!(!recordings.changes(0, 89));
+        assert!(recordings.changes(89, 90));
+        assert!(!recordings.changes(90, 1000));
 
-        recordings.ask("cam1".into(), true, 10);
+        recordings.ask("cam1".into(), true, 110);
         for (from, to, changes) in [
-            (10, 99, false),
-            (10, 100, true),
-            (99, 100, true),
-            (99, 500, true),
-            (100, 101, false),
+            (110, 199, false),
+            (110, 200, true),
+            (199, 200, true),
+            (199, 500, true),
+            (200, 201, false),
         ] {
             assert_eq!(recordings.changes(from, to), changes, "from {from} to {to}");
         }
@@ -201,10 +222,11 @@ mod tests {
             sound: Signal::Ok,
             troubles: Vec::new(),
             cut: Vec::new(),
+            ndi: Told::new(),
         };
-        recordings.ask("cam1".into(), false, 200);
-        recordings.tell(report, 200, |_| true);
-        assert!(!recordings.changes(200, 289));
-        assert!(recordings.changes(200, 290));
+        recordings.ask("cam1".into(), false, 300);
+        recordings.tell(report, 300, |_| true);
+        assert!(!recordings.changes(300, 389));
+        assert!(recordings.changes(300, 390));
     }
 }

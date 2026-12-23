@@ -20,7 +20,8 @@ use crate::film::{Film, Head};
 use crate::h265::Colour;
 use crate::held;
 use crate::slots::{Due, Slots};
-use crate::tape::{self, Tape};
+use crate::tape::{Frame, Tape};
+use crate::track::{Track, now_ns};
 
 /// How long one wait for a picture or a packet is.
 const TURN: Duration = Duration::from_millis(100);
@@ -28,10 +29,6 @@ const TURN: Duration = Duration::from_millis(100);
 const PATIENCE: Duration = Duration::from_secs(2);
 /// How long the last packets may take. It is for a card that hangs.
 const LAST: Duration = Duration::from_secs(2);
-/// Sound is on the tape no later than this after it was to be heard.
-const SETTLED: i64 = 50_000_000;
-/// The longest wait for sound. Whoever waited longer would wait for a clock that was set.
-const LONGEST: i64 = 1_000_000_000;
 
 /// The graphics card, as far as a recording needs it.
 pub trait Card: Send + Sync {
@@ -311,11 +308,14 @@ fn record(
     let first = slot_of(&grid, first);
     let encoding = reel.begin(&order.quality).because(CannotEncode)?;
     let binding = Binding {
+        track: Track {
+            tape: Arc::clone(&place.tape),
+            grid,
+            delay_ms: order.sound_delay_ms,
+        },
         order,
-        grid,
         first,
         folder: Arc::clone(&place.folder),
-        tape: Arc::clone(&place.tape),
         teller: teller.clone(),
         pace: Arc::clone(pace),
     };
@@ -402,10 +402,10 @@ fn take(
 /// Puts pictures and sound together.
 struct Binding {
     order: Order,
-    grid: Grid,
+    /// Its grid is the one of the pictures.
+    track: Track,
     first: Slot,
     folder: Arc<dyn Store>,
-    tape: Arc<Tape>,
     teller: Teller,
     pace: Arc<Pace>,
 }
@@ -421,9 +421,10 @@ impl Binding {
         let Some(mut packet) = next()? else {
             return Ok(());
         };
-        let start = self.grid.start_ns(self.first);
+        let grid = &self.track.grid;
+        let start = grid.start_ns(self.first);
         let begun = zoned(start).because(CannotWrite)?;
-        let rate = self.grid.rate();
+        let rate = grid.rate();
         let head = Head {
             width,
             height,
@@ -460,26 +461,10 @@ impl Binding {
     }
 
     /// The sound that belongs to the picture of this time.
-    fn sound(&self, grid_ns: i64) -> Vec<tape::Frame> {
-        let slot = slot_of(&self.grid, grid_ns);
-        let end = self.grid.start_ns(slot.next());
-        let delay = i64::from(self.order.sound_delay_ms) * 1_000_000;
-        let now = i64::try_from(Ticks::now() * 100).unwrap_or(i64::MAX);
-        thread::sleep(until_heard(end, delay, now));
-        // The delay is taken off the places and not off the times, so that no sample comes twice or is left out.
-        let places = tape::place(grid_ns)..tape::place(end);
-        let count = places.end - places.start;
-        let from = places.start.checked_add_signed(-tape::length(delay));
-        self.tape.read(from.unwrap_or(0), count as usize)
-    }
-}
-
-/// How long to wait until the sound that belongs to the pictures up to the time `end` is on the tape.
-fn until_heard(end: i64, delay: i64, now: i64) -> Duration {
-    let wait = (end - delay + SETTLED).saturating_sub(now);
-    match wait {
-        0..=LONGEST => Duration::from_nanos(wait.unsigned_abs()),
-        _ => Duration::ZERO,
+    fn sound(&self, grid_ns: i64) -> Vec<Frame> {
+        let slot = slot_of(&self.track.grid, grid_ns);
+        thread::sleep(self.track.wait(slot, now_ns()));
+        self.track.of(slot)
     }
 }
 
@@ -537,21 +522,5 @@ mod tests {
         let start = Instant::now();
         assert_eq!(next(), None);
         assert!(start.elapsed() >= LAST);
-    }
-
-    #[test]
-    fn sound_gets_the_time_to_come() {
-        let ms = |n: i64| n * 1_000_000;
-        let wait = |end, now| until_heard(ms(end), 0, ms(now)).as_millis();
-        assert_eq!(wait(1000, 1000), 50);
-        assert_eq!(wait(1000, 990), 60);
-        assert_eq!(wait(1000, 1049), 1);
-        assert_eq!(wait(1000, 1051), 0);
-        assert_eq!(wait(1900, 1000), 950);
-        assert_eq!(wait(1951, 1000), 0, "a clock that was set holds up nothing");
-        assert_eq!(until_heard(ms(1000), 0, i64::MAX), Duration::ZERO);
-        // What belongs to a later picture is there sooner.
-        let delayed = |by| until_heard(ms(1000), ms(by), ms(1000)).as_millis();
-        assert_eq!([31, 60, -100].map(delayed), [19, 0, 150]);
     }
 }

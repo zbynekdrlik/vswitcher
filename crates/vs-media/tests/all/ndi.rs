@@ -1,0 +1,414 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use tempfile::{TempDir, tempdir};
+use vs_api::{Command, NdiArgs, NdiOutput, NdiSetting, Signal, State, Switch};
+use vs_grid::{Grid, Slot};
+use vs_media::{Deaf, Media, Setup, place};
+
+use crate::air::{Pretend, Sent, Sky, look};
+use crate::log::Log;
+use crate::pretend;
+use crate::sound::{hum, value};
+use crate::vswitcher::Vswitcher;
+
+/// How much later than it comes the sound belongs to the picture, on a strih that begins.
+const DELAY_MS: i64 = 31;
+
+/// The outputs, and what is around them.
+struct Studio {
+    vswitcher: Vswitcher,
+    air: Pretend,
+    media: Option<Media>,
+    ends: Arc<AtomicBool>,
+    _folder: TempDir,
+}
+
+impl Studio {
+    fn open() -> Self {
+        let (vswitcher, air) = (Vswitcher::start(), Pretend::default());
+        let (ends, folder) = (Arc::default(), tempdir().unwrap());
+        let setup = Setup {
+            vswitcher: vswitcher.address.to_string(),
+            folder: folder.path().into(),
+            rate: 30.try_into().unwrap(),
+        };
+        let card = Arc::new(pretend::Pretend::default());
+        let media = Media::start(setup, card, air.air(), hum(&ends), Deaf).unwrap();
+        vswitcher.wait("the recorder", |state| state.recorder.disk);
+        Self {
+            vswitcher,
+            air,
+            media: Some(media),
+            ends,
+            _folder: folder,
+        }
+    }
+
+    fn turn(&self, output: &str, on: bool) {
+        self.vswitcher.command(Command::Ndi(NdiArgs {
+            output: output.into(),
+            on: Switch::Set(on),
+        }));
+    }
+
+    /// Changes the outputs in the settings.
+    fn change(&self, change: impl FnOnce(&mut Vec<NdiSetting>)) {
+        let mut settings = self.vswitcher.settings();
+        change(settings.ndi.as_mut().unwrap());
+        self.vswitcher.set(settings);
+    }
+
+    /// Waits until this is told of an output.
+    fn told(&self, output: &str, signal: Signal, receivers: u32) {
+        let what = format!("{output} {signal:?} {receivers}");
+        self.vswitcher.wait(&what, |state| {
+            let NdiOutput {
+                signal: is,
+                receivers: take,
+                ..
+            } = &state.ndi[output];
+            ((*is, *take) == (signal, receivers)).then_some(())
+        });
+    }
+
+    /// Waits until so many more pictures of this source went out under a name. Gives what was sent there.
+    fn shows(&self, name: &str, show: Option<&str>, count: usize) -> Sent {
+        let show = show.map(look);
+        let of = |sent: Option<&Sent>| {
+            sent.map_or(0, |sent| {
+                sent.pictures.iter().filter(|it| it.1 == show).count()
+            })
+        };
+        let before = of(self.air.sky().sent.get(name));
+        let sky = self.air.wait(&format!("{show:?} in {name}"), |sky| {
+            of(sky.sent.get(name)) >= before + count
+        });
+        sky.sent[name].clone()
+    }
+}
+
+impl Drop for Studio {
+    fn drop(&mut self) {
+        self.ends.store(true, Ordering::Relaxed);
+    }
+}
+
+fn slots(times: impl Iterator<Item = i64>) -> Vec<Slot> {
+    let grid = Grid::new(30.try_into().unwrap());
+    times
+        .map(|time| {
+            let slot = grid.slot_of_stamp((time / 100) as u64);
+            assert_eq!(grid.start_ns(slot), time, "it is off the grid");
+            slot
+        })
+        .collect()
+}
+
+/// Whether the sound of every slot is there once and in its order.
+fn is_whole(sent: &Sent) -> bool {
+    let sounds = slots(sent.sounds.iter().map(|it| it.0));
+    let is_next = |two: &[Slot]| two[1] == two[0].next();
+    sounds.len() > 30 && sounds.windows(2).all(is_next)
+}
+
+fn no_alert(state: &State) -> Option<()> {
+    state.alerts.is_empty().then_some(())
+}
+
+#[test]
+fn a_view_is_in_the_network_while_it_is_on_and_taken_while_somebody_wants_it() {
+    let studio = Studio::open();
+    assert_eq!(studio.air.sky().begun.len(), 0, "all of them begin off");
+    studio.turn("multiview", true);
+    studio
+        .air
+        .wait("the name", |sky| sky.names == ["MULTIVIEW"]);
+    studio.told("multiview", Signal::Ok, 0);
+    assert_eq!(studio.air.sky().asked, 0, "nobody wants it yet");
+
+    studio.air.set(|sky| sky.receivers = 2);
+    let sent = studio.shows("MULTIVIEW", Some("multiview"), 20);
+    studio.told("multiview", Signal::Ok, 2);
+    let slots = slots(sent.pictures.iter().map(|it| it.0));
+    // A busy computer leaves one out now and then, but none goes out twice.
+    let is_later = |two: &[Slot]| two[1] > two[0];
+    assert!(slots.windows(2).all(is_later), "{slots:?}");
+    assert_eq!(sent.sounds.len(), 0, "only the program has sound");
+    let sky = studio.air.sky();
+    assert_eq!((sky.asked, sky.feeds.len()), (1, 1));
+
+    studio.air.set(|sky| sky.receivers = 0);
+    studio
+        .air
+        .wait("the end of the pictures", |sky| sky.feeds.is_empty());
+    studio.told("multiview", Signal::Ok, 0);
+    studio.turn("multiview", false);
+    studio
+        .air
+        .wait("the end of the name", |sky| sky.names.is_empty());
+    studio.told("multiview", Signal::Off, 0);
+    studio.vswitcher.wait("no alert", no_alert);
+}
+
+#[test]
+fn the_program_has_its_sound_with_it() {
+    let mut studio = Studio::open();
+    studio.air.set(|sky| sky.receivers = 1);
+    studio.turn("program", true);
+    let sent = studio.shows("2ME PGM", Some("program"), 40);
+    assert!(is_whole(&sent));
+    let delay = (DELAY_MS * 48) as u64;
+    for (time, planes) in &sent.sounds {
+        let from = place(*time) - delay;
+        let left = (from..from + 1600).map(value);
+        let right = (from..from + 1600).map(|place| -value(place));
+        assert!(*planes == left.chain(right).collect::<Vec<_>>(), "{time}");
+    }
+    studio.media.take().unwrap().stop();
+    assert_eq!(studio.air.sky().names.len(), 0, "it ends with the program");
+}
+
+#[test]
+fn a_card_that_hangs_does_not_hold_up_the_sound() {
+    let studio = Studio::open();
+    studio.air.set(|sky| sky.receivers = 1);
+    studio.turn("program", true);
+    studio.shows("2ME PGM", Some("program"), 5);
+    let of = |sky: &Sky| {
+        let sent = &sky.sent["2ME PGM"];
+        (sent.pictures.len(), sent.sounds.len())
+    };
+    studio
+        .air
+        .set(|sky| sky.hangs = Some(Duration::from_millis(2500)));
+    studio
+        .air
+        .wait("the picture that hangs", |sky| sky.hangs.is_none());
+    let (pictures, sounds) = of(&studio.air.sky());
+    let sky = studio.air.wait("its sound", |sky| of(sky).1 >= sounds + 45);
+    assert_eq!(of(&sky).0, pictures, "there was one more picture");
+    assert!(is_whole(&studio.shows("2ME PGM", Some("program"), 5)));
+}
+
+#[test]
+fn another_delay_leaves_no_sound_out_and_sends_none_twice() {
+    let studio = Studio::open();
+    studio.air.set(|sky| sky.receivers = 1);
+    studio.turn("program", true);
+    for delay in [31, 600, 31, -500, 0] {
+        let mut settings = studio.vswitcher.settings();
+        settings.sound_delay_ms = Some(delay);
+        studio.vswitcher.set(settings);
+        let sent = studio.shows("2ME PGM", Some("program"), 30);
+        let (picture, _) = sent.pictures.last().unwrap();
+        let (sound, _) = sent.sounds.last().unwrap();
+        // Whoever plays what comes hears nothing before its picture.
+        assert!(sound <= picture, "{delay}: {sound} {picture}");
+    }
+    assert!(is_whole(&studio.shows("2ME PGM", Some("program"), 5)));
+}
+
+#[test]
+fn black_goes_out_when_no_picture_comes_and_the_sound_goes_on() {
+    let studio = Studio::open();
+    studio.air.set(|sky| sky.receivers = 1);
+    studio.turn("program", true);
+    studio.shows("2ME PGM", Some("program"), 5);
+    studio.air.set(|sky| sky.is_dark = true);
+    let sent = studio.shows("2ME PGM", None, 30);
+    studio.vswitcher.alert("NDI výstup 2ME PGM nejde");
+    studio.told("program", Signal::Lost, 1);
+    let black = sent.pictures.iter().filter(|it| it.1.is_none());
+    let black = slots(black.map(|it| it.0));
+    let passed = black.last().unwrap().0 - black[0].0;
+    // It is a computer with other work, so not every picture is there, but they come as often as others.
+    assert!((29..60).contains(&passed), "{passed}");
+    assert!(is_whole(&sent));
+
+    studio.air.set(|sky| sky.is_dark = false);
+    studio.told("program", Signal::Ok, 1);
+    studio.vswitcher.wait("the end of the alert", no_alert);
+    let sky = studio.air.sky();
+    assert_eq!((sky.asked, sky.begun.len()), (1, 1), "nothing began anew");
+}
+
+#[test]
+fn a_camera_that_is_off_is_black_and_no_trouble() {
+    let studio = Studio::open();
+    studio
+        .air
+        .set(|sky| (sky.receivers, sky.is_dark) = (1, true));
+    studio.change(|all| {
+        let program = all.iter_mut().find(|it| it.id == "program").unwrap();
+        (program.show, program.on) = ("cam5".into(), true);
+    });
+    // The engine offers none for a camera that is off and is to be recorded.
+    let sources = studio.vswitcher.state().sources;
+    let cam5 = sources.iter().find(|it| it.id.as_str() == "cam5").unwrap();
+    assert_eq!(cam5.signal, Signal::Off);
+    studio.shows("2ME PGM", None, 45);
+    studio.told("program", Signal::Ok, 1);
+    assert_eq!(no_alert(&studio.vswitcher.state()), Some(()));
+}
+
+#[test]
+fn a_picture_that_fails_is_tried_again_and_those_who_take_it_stay() {
+    let studio = Studio::open();
+    studio.air.set(|sky| sky.receivers = 1);
+    studio.turn("crew", true);
+    studio.shows("interkom", Some("crew"), 1);
+    studio.air.set(|sky| sky.fails = Some("the card is away"));
+    studio.shows("interkom", None, 30);
+    studio.told("crew", Signal::Lost, 1);
+    studio.air.wait("another try", |sky| sky.asked >= 3);
+    // It is tried now and then, and black goes out in between.
+    let sky = studio.air.sky();
+    let black = sky.sent["interkom"].pictures.iter();
+    let black = black.filter(|it| it.1.is_none()).count();
+    assert!(black > 30 * (sky.asked - 2), "{black} {}", sky.asked);
+
+    studio.air.set(|sky| sky.fails = None);
+    studio.shows("interkom", Some("crew"), 1);
+    studio.told("crew", Signal::Ok, 1);
+    assert_eq!(studio.air.sky().begun, ["interkom"]);
+}
+
+#[test]
+fn a_network_that_refuses_is_told_and_tried_again() {
+    let studio = Studio::open();
+    studio
+        .air
+        .set(|sky| sky.refuses = Some("there is no library"));
+    studio.turn("grading", true);
+    studio.vswitcher.alert("NDI výstup Grading nejde");
+    studio.air.set(|sky| sky.refuses = None);
+    studio.told("grading", Signal::Ok, 0);
+    studio.vswitcher.wait("the end of the alert", no_alert);
+    // One that breaks begins anew.
+    studio.air.set(|sky| sky.panics = true);
+    studio
+        .air
+        .wait("another beginning", |sky| sky.begun.len() == 2);
+    studio.told("grading", Signal::Ok, 0);
+    assert_eq!(studio.air.sky().names, ["Grading"]);
+}
+
+#[test]
+fn an_output_can_change_while_it_goes_out() {
+    let studio = Studio::open();
+    studio.air.set(|sky| sky.receivers = 1);
+    studio.turn("program", true);
+    studio.turn("preview", true);
+    studio.shows("2ME PGM", Some("program"), 5);
+    studio.shows("2ME PVW", Some("preview"), 5);
+
+    // Another picture under the same name: who takes it does not lose it.
+    studio.change(|all| all.iter_mut().find(|it| it.id == "program").unwrap().show = "cam3".into());
+    let sent = studio.shows("2ME PGM", Some("cam3"), 5);
+    let sounds = sent.sounds.len();
+    assert!(sounds > 0);
+    let sent = studio.shows("2ME PGM", Some("cam3"), 5);
+    assert_eq!(sent.sounds.len(), sounds, "a camera has no sound");
+    assert_eq!(studio.air.sky().begun.len(), 2);
+
+    // The two change their names with each other. NDI would give one of them another name if both had the
+    // same one for a moment.
+    studio.change(|all| {
+        for it in all {
+            match it.id.as_str() {
+                "program" => it.name = "2ME PVW".into(),
+                "preview" => it.name = "2ME PGM".into(),
+                _ => {}
+            }
+        }
+    });
+    let start = Instant::now();
+    let mut sky = studio.air.wait("both of them", |sky| sky.begun.len() == 4);
+    let long = start.elapsed();
+    assert!(long < Duration::from_secs(1), "one was gone for {long:?}");
+    studio.shows("2ME PVW", Some("cam3"), 5);
+    studio.shows("2ME PGM", Some("preview"), 5);
+    assert_eq!(no_alert(&studio.vswitcher.state()), Some(()));
+    sky.names.sort();
+    assert_eq!(sky.names, ["2ME PGM", "2ME PVW"]);
+    assert!(!sky.is_mixed_up);
+
+    // Another delay does not begin the pictures anew.
+    let asked = studio.air.sky().asked;
+    let mut settings = studio.vswitcher.settings();
+    settings.sound_delay_ms = Some(40);
+    studio.vswitcher.set(settings);
+    studio.shows("2ME PGM", Some("preview"), 5);
+    assert_eq!(studio.air.sky().asked, asked);
+    studio.change(|all| all.retain(|it| it.id != "program"));
+    studio
+        .air
+        .wait("the end of one", |sky| sky.names == ["2ME PGM"]);
+    studio.shows("2ME PGM", Some("preview"), 5);
+    studio.turn("preview", false);
+    let is_over = |sky: &Sky| sky.names.is_empty() && sky.feeds.is_empty();
+    studio.air.wait("the end of all", is_over);
+}
+
+#[test]
+fn the_end_waits_for_an_output_that_was_going_already() {
+    let mut studio = Studio::open();
+    studio.turn("program", true);
+    studio.air.wait("the name", |sky| sky.names == ["2ME PGM"]);
+    studio.air.set(|sky| sky.is_slow = Some("2ME PGM"));
+    studio.change(|all| all.retain(|it| it.id != "program"));
+    studio.turn("preview", true);
+    let sky = studio.air.wait("another one", |sky| sky.begun.len() == 2);
+    assert_eq!(sky.names.len(), 2, "the first one is still going");
+    studio.media.take().unwrap().stop();
+    assert_eq!(studio.air.sky().names.len(), 0);
+}
+
+#[test]
+fn the_log_says_every_change_once() {
+    let log = Log::start();
+    let studio = Studio::open();
+    studio.air.set(|sky| sky.receivers = 3);
+    studio.turn("program", true);
+    studio.shows("2ME PGM", Some("program"), 5);
+    studio.air.set(|sky| sky.is_dark = true);
+    studio.shows("2ME PGM", None, 5);
+    studio.air.set(|sky| sky.fails = Some("the card is away"));
+    let asked = studio.air.sky().asked;
+    studio
+        .air
+        .wait("two more tries", |sky| sky.asked >= asked + 2);
+    studio
+        .air
+        .set(|sky| (sky.is_dark, sky.fails) = (false, None));
+    studio.shows("2ME PGM", Some("program"), 5);
+    let told = log.lines_with("2ME PGM");
+    let expected = [
+        "2ME PGM is in the network over NDI",
+        "2ME PGM: 3 take it over NDI",
+        "2ME PGM does not go out over NDI: no picture comes",
+        "2ME PGM does not go out over NDI: the card is away",
+        "2ME PGM goes out over NDI again",
+    ];
+    assert_eq!(told.len(), expected.len(), "{told:#?}");
+    for (told, expected) in told.iter().zip(expected) {
+        assert!(told.ends_with(expected), "{told}");
+    }
+}
+
+#[test]
+fn a_sound_that_fails_begins_anew() {
+    let studio = Studio::open();
+    studio.air.set(|sky| sky.receivers = 1);
+    studio.turn("program", true);
+    studio.shows("2ME PGM", Some("program"), 5);
+    studio.air.set(|sky| sky.mutes = Some("no room for it"));
+    studio.vswitcher.alert("NDI výstup 2ME PGM nejde");
+    let sounds = studio.air.sky().sent["2ME PGM"].sounds.len();
+    studio.air.wait("more sound", |sky| {
+        sky.sent["2ME PGM"].sounds.len() > sounds + 5
+    });
+    studio.vswitcher.wait("the end of the alert", no_alert);
+}

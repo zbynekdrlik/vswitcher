@@ -34,9 +34,11 @@ fn a_command_has_a_name_and_args() {
             "disk": {"freeGb": 347, "minutesLeft": 380},
             "sound": "ok",
             "troubles": [{"source": "program", "reason": "disk_full"}],
-            "cut": [{"source": "cam3", "reason": "cannot_write"}]
+            "cut": [{"source": "cam3", "reason": "cannot_write"}],
+            "ndi": {"program": {"signal": "ok", "receivers": 2}}
         }}),
         json!({"name": "output", "args": {"output": "HDMI-1", "show": "multiview"}}),
+        json!({"name": "ndi", "args": {"output": "program", "on": true}}),
         json!({"name": "reload", "args": {"source": "bible"}}),
     ];
     for case in cases {
@@ -153,6 +155,7 @@ fn a_new_client_reads_the_state_of_an_older_vswitcher() {
     }))
     .unwrap();
     assert!(state.outputs.is_empty());
+    assert!(state.ndi.is_empty());
     assert_eq!(state.moderatori.over, None);
     assert_eq!(state.camera_recordings, Default::default());
     assert_eq!(state.recorder, Recorder::default());

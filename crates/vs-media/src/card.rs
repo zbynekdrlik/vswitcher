@@ -4,6 +4,7 @@
 //! No test of the CI covers this: it needs a real card (`tests/card` of `vs-engine`).
 
 mod device;
+mod feed;
 mod shots;
 
 use std::path::PathBuf;
@@ -22,6 +23,7 @@ use crate::h265::Colour;
 use crate::recording::{Card, Encoding, Next, Packet, Packets, Quality, Reel, Refused};
 use crate::{Said, held};
 use device::Device;
+pub use feed::CardFeeds;
 use shots::{Shots, Size};
 
 /// So many devices are open from the start: for the program, for one camera, and for a recording that begins while
