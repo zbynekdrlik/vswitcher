@@ -38,6 +38,10 @@ fn what_was_written_is_there_afterwards() {
         form.cg_fade = " 0.3 ".into();
         form.program_mbps = " 30 ".into();
         form.camera_mbps = "60".into();
+        form.record(&"cam2".into(), true);
+        form.record(&"cam3".into(), true);
+        form.record(&"cam2".into(), false);
+        form.record(&"cam3".into(), true);
         form.sound_delay_ms = "-12".into();
         form.ndi[0].name = " Kameramani ".into();
     });
@@ -51,12 +55,14 @@ fn what_was_written_is_there_afterwards() {
     assert_eq!(now.moderatori_over, Some("sp-program".into()));
     let numbers = (now.program_mbps, now.camera_mbps, now.sound_delay_ms);
     assert_eq!(numbers, (Some(30), Some(60), Some(-12)));
+    assert_eq!(now.record_with_program, Some(ids(&["cam3"])));
     assert_eq!(now.ndi.unwrap()[0].name, "Kameramani");
     // It is read as it is written.
     let read = Form::of(&switcher.settings());
     assert_eq!(read.fade, "1,25");
     let numbers = [read.program_mbps, read.camera_mbps, read.sound_delay_ms];
     assert_eq!(numbers, ["30", "60", "-12"]);
+    assert_eq!(read.recorded, ids(&["cam3"]));
 }
 
 #[test]

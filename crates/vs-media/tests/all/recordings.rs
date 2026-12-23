@@ -246,6 +246,39 @@ fn a_recording_goes_on_when_vswitcher_starts_again() {
 }
 
 #[test]
+fn a_camera_that_is_recorded_with_the_program_ends_with_it_also_after_vswitcher_started_again() {
+    let mut studio = Studio::open();
+    let mut settings = studio.vswitcher.settings();
+    settings.record_with_program = Some(vec!["cam2".into()]);
+    studio.vswitcher.set(settings);
+    studio.vswitcher.record("cam3", true);
+    studio.vswitcher.record("program", true);
+    let files = |state: &State| {
+        let cameras = state.camera_recordings.iter();
+        let camera =
+            cameras.filter_map(|(id, r)| Some((id.clone(), r.with_program, r.file.clone()?)));
+        let cameras: Vec<_> = camera.collect();
+        (cameras.len() == 2 && state.recording.file.is_some()).then_some(cameras)
+    };
+    let before = studio.vswitcher.wait("the files", files);
+    let ends = |n: usize| (before[n].0.as_str(), before[n].1);
+    assert_eq!([ends(0), ends(1)], [("cam2", true), ("cam3", false)]);
+
+    studio.vswitcher.restart();
+    // The new one does not even know which cameras are chosen.
+    assert_eq!(studio.vswitcher.wait("the files", files), before);
+    studio.vswitcher.record("program", false);
+    let left = studio.vswitcher.wait("the end", |state| {
+        let ids: Vec<_> = state.camera_recordings.keys().cloned().collect();
+        state.recording.file.is_none().then_some(ids)
+    });
+    assert_eq!(left, ["cam3".into()]);
+    studio.stop();
+    assert_eq!(studio.files().len(), 3);
+    studio.check(&before[0].2, &studio.encoded(&"cam2".into()));
+}
+
+#[test]
 fn a_recorder_that_starts_again_begins_a_new_file() {
     let mut studio = Studio::open();
     studio.vswitcher.record("program", true);

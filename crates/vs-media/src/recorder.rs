@@ -1,6 +1,6 @@
 //! What is recorded and what should be.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -26,6 +26,8 @@ pub(crate) struct Recorder {
     news: Arc<dyn Fn() + Send + Sync>,
     /// What vswitcher asked for last.
     wanted: BTreeMap<SourceId, Order>,
+    /// The cameras among them that end with the program. A vswitcher that starts anew learns it from here.
+    with_program: BTreeSet<SourceId>,
     running: BTreeMap<SourceId, Recording>,
     /// Those that were stopped and still write their last pictures.
     ending: Vec<Ending>,
@@ -82,6 +84,7 @@ impl Recorder {
             rate,
             news: Arc::new(news),
             wanted: BTreeMap::new(),
+            with_program: BTreeSet::new(),
             running: BTreeMap::new(),
             ending: Vec::new(),
             cut: BTreeMap::new(),
@@ -100,7 +103,11 @@ impl Recorder {
         let orders = self.orders(state);
         if state.recorder.disk.is_some() {
             self.wanted.retain(|source, _| orders.contains_key(source));
+            self.with_program.clear();
         }
+        let cameras = state.camera_recordings.iter();
+        let ends = cameras.filter(|(_, recording)| recording.with_program);
+        self.with_program.extend(ends.map(|(id, _)| id.clone()));
         for (source, order) in orders {
             let running = self.running.get(&source);
             if running.is_some_and(Recording::has_file) {
@@ -264,6 +271,7 @@ impl Recorder {
         });
         Report {
             wanted: self.wanted.keys().cloned().collect(),
+            with_program: self.with_program.iter().cloned().collect(),
             troubles: troubles.collect(),
             cut: cut.collect(),
             ndi: BTreeMap::new(),

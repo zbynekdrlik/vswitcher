@@ -16,6 +16,8 @@ pub struct Form {
     pub cg_fade: String,
     pub program_mbps: String,
     pub camera_mbps: String,
+    /// The cameras that are recorded together with the program.
+    pub recorded: Vec<SourceId>,
     pub sound_delay_ms: String,
     pub ndi: Vec<NdiSetting>,
 }
@@ -48,6 +50,7 @@ impl Form {
             cg_fade: seconds(settings.cg_fade_ms),
             program_mbps: text(settings.program_mbps),
             camera_mbps: text(settings.camera_mbps),
+            recorded: settings.record_with_program.clone().unwrap_or_default(),
             sound_delay_ms: text(settings.sound_delay_ms),
             ndi: settings.ndi.clone().unwrap_or_default(),
         }
@@ -136,6 +139,7 @@ impl Form {
                 &RECORDING_MBPS,
                 MBPS,
             )?,
+            record_with_program: (self.recorded != before.recorded).then(|| self.recorded.clone()),
             sound_delay_ms: number(
                 &before.sound_delay_ms,
                 &self.sound_delay_ms,
@@ -218,6 +222,16 @@ fn as_name(text: &str) -> Option<String> {
     is_name.then(|| name.into())
 }
 
+impl Form {
+    /// Records the camera together with the program, or not.
+    pub fn record(&mut self, camera: &SourceId, is_on: bool) {
+        self.recorded.retain(|id| id != camera);
+        if is_on {
+            self.recorded.push(camera.clone());
+        }
+    }
+}
+
 /// Settings that change only the buttons of the control screen.
 pub fn of_buttons(state: &State, buttons: Vec<SourceId>) -> Settings {
     Settings {
@@ -228,6 +242,7 @@ pub fn of_buttons(state: &State, buttons: Vec<SourceId>) -> Settings {
         moderatori_over: None,
         program_mbps: None,
         camera_mbps: None,
+        record_with_program: None,
         sound_delay_ms: None,
         ndi: None,
         buttons: Some(buttons),

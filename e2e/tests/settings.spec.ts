@@ -24,6 +24,23 @@ test('settings are written, stored and there after the page is opened again', as
   await expect(page.getByRole('button', { name: 'Pódium' })).toBeVisible();
 });
 
+test('a camera is recorded together with the program', async ({ page, vswitcher, press }) => {
+  await press(page.getByRole('link', { name: 'Nastavenia' }));
+  await press(page.getByText('Kamery nahrávané s programom'));
+  const camera = page.getByRole('switch', { name: 'cam2 s programom' });
+  await expect(camera).toHaveAttribute('aria-checked', 'false');
+  await press(camera);
+  await expect(camera).toHaveAttribute('aria-checked', 'true');
+  // It is written on the screen only.
+  expect((await vswitcher.settings()).recordWithProgram).toEqual([]);
+  await press(page.getByRole('button', { name: 'Uložiť' }));
+  await expect(page.getByRole('status')).toHaveText('Zmeny platia');
+  await vswitcher.send('recording', { active: true });
+  await expect.poll(async () => (await vswitcher.state()).cameraRecordings).toMatchObject({ cam2: { withProgram: true } });
+  await vswitcher.send('recording', { active: false });
+  await expect.poll(async () => (await vswitcher.state()).cameraRecordings).toEqual({});
+});
+
 test('what cannot be set is said and stays on the screen', async ({ page, vswitcher, press }) => {
   await press(page.getByRole('link', { name: 'Nastavenia' }));
   await press(page.getByText('Časy a kvalita'));

@@ -34,6 +34,7 @@ struct Config {
     cg_fade_ms: u32,
     program_mbps: Option<u32>,
     camera_mbps: Option<u32>,
+    record_with_program: Vec<SourceId>,
     sound_delay_ms: Option<i32>,
     ndi: BTreeMap<String, Output>,
     buttons: Vec<SourceId>,
@@ -79,6 +80,7 @@ impl From<Settings> for Config {
             cg_fade_ms: settings.cg_fade_ms,
             program_mbps: settings.program_mbps,
             camera_mbps: settings.camera_mbps,
+            record_with_program: settings.record_with_program.unwrap_or_default(),
             sound_delay_ms: settings.sound_delay_ms,
             ndi: settings.ndi.into_iter().flatten().map(output).collect(),
             buttons: settings.buttons.unwrap_or_default(),
@@ -99,6 +101,7 @@ impl From<Config> for Settings {
             cg_fade_ms: config.cg_fade_ms,
             program_mbps: config.program_mbps,
             camera_mbps: config.camera_mbps,
+            record_with_program: Some(config.record_with_program),
             sound_delay_ms: config.sound_delay_ms,
             ndi: Some(config.ndi.into_iter().map(output).collect()),
             buttons: Some(config.buttons),
@@ -261,9 +264,10 @@ pub(crate) async fn schema(Shared(app): Shared<App>) -> Result<Json<Value>, Refu
                     "required": ["name", "show", "on"],
                 },
             },
-            // They are arranged on the page of vswitcher.
+            // These two are chosen on the page of vswitcher: a list has no field in dcontroller.
+            "recordWithProgram": {"type": "array", "items": {"type": "string"}, "readOnly": true},
             "buttons": {"type": "array", "items": {"type": "string"}, "readOnly": true},
         },
-        "required": ["version", "names", "addresses", "fadeMs", "cgFadeMs", "ndi", "buttons"],
+        "required": ["version", "names", "addresses", "fadeMs", "cgFadeMs", "ndi", "recordWithProgram", "buttons"],
     })))
 }

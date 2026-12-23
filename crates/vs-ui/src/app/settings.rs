@@ -4,7 +4,8 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use vs_api::{Command, NdiSetting, SourceId};
 
-use super::parts::{Options, Select};
+use super::parts::{Options, Select, Turn};
+use crate::control;
 use crate::remote::{AGAIN, Remote};
 use crate::settings::{Form, new_output};
 
@@ -95,6 +96,7 @@ fn Fields(
                 <Names paper/>
                 <Addresses paper/>
                 <Times paper/>
+                <Recorded paper/>
                 <Senders paper/>
                 <div class="pair save">
                     <button class="big" type="submit" disabled=is_same>"Uložiť"</button>
@@ -218,6 +220,47 @@ fn Times(paper: Paper) -> impl IntoView {
         <details>
             <summary>"Časy a kvalita"</summary>
             {parts.map(row).collect_view()}
+        </details>
+    }
+}
+
+/// The cameras that are recorded together with the program.
+#[component]
+fn Recorded(paper: Paper) -> impl IntoView {
+    let remote = expect_context::<Remote>();
+    let cameras = remote.show(control::recorded);
+    // Their names may change meanwhile, and the switches stay.
+    let ids = Memo::new(move |_| {
+        let cameras = cameras.get().unwrap_or_default();
+        cameras
+            .into_iter()
+            .map(|camera| camera.id)
+            .collect::<Vec<_>>()
+    });
+    let row = move |id: SourceId| {
+        let name = {
+            let id = id.clone();
+            let is_it = move |camera: &control::Choice| camera.id == id;
+            move || {
+                let cameras = cameras.get().unwrap_or_default();
+                cameras.into_iter().find(&is_it).map(|camera| camera.name)
+            }
+        };
+        let is_on = {
+            let id = id.clone();
+            Signal::derive(move || paper.now.with(|form| form.recorded.contains(&id)))
+        };
+        let label = format!("{id} s programom");
+        let turn = move |is_on| paper.now.update(|form| form.record(&id, is_on));
+        view! { <li><span class="label">{name}</span> <Turn label is_on turn/></li> }
+    };
+    view! {
+        <details>
+            <summary>"Kamery nahrávané s programom"</summary>
+            <p class="hint">"Ich nahrávka sa začne a skončí s nahrávkou programu. Zmena platí od jej ďalšieho začiatku."</p>
+            <ul class="lines">
+                <For each=move || ids.get() key=Clone::clone children=row/>
+            </ul>
         </details>
     }
 }

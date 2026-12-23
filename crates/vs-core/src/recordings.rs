@@ -1,6 +1,7 @@
 //! What is to be recorded, and what the recorder says about it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
 
 use crate::ndi::Told;
 use vs_api::{Alert, AlertCode, Disk, Recording, Report, Signal, SourceId, TroubleReason};
@@ -20,6 +21,8 @@ pub(crate) struct Recordings {
     /// What was asked for, and the last frame in which all was well with it: it was asked for, or it had its
     /// file.
     wanted: BTreeMap<SourceId, u64>,
+    /// The cameras among them that end with the program.
+    with_program: BTreeSet<SourceId>,
     /// The last report and its frame.
     told: Option<(Report, u64)>,
     /// What somebody asked for or stopped before the first report. None after it.
@@ -31,6 +34,7 @@ impl Recordings {
         Self {
             patience: PATIENCE * u64::from(rate),
             wanted: BTreeMap::new(),
+            with_program: BTreeSet::new(),
             told: None,
             early: Some(BTreeSet::new()),
         }
@@ -44,7 +48,37 @@ impl Recordings {
             self.wanted.entry(source).or_insert(frame);
         } else {
             self.wanted.remove(&source);
+            self.with_program.remove(&source);
         }
+    }
+
+    /// Begins the recording of the program and with it those of the `cameras`, or ends it and those that began
+    /// with it. A camera that somebody records already goes on afterwards.
+    pub fn ask_program(&mut self, active: bool, cameras: &[SourceId], frame: u64) {
+        let begins = active && !self.is_wanted(PROGRAM);
+        self.ask(PROGRAM.into(), active, frame);
+        if begins {
+            for camera in cameras {
+                if !self.wanted.contains_key(camera) {
+                    self.ask(camera.clone(), true, frame);
+                    self.with_program.insert(camera.clone());
+                }
+            }
+        }
+        self.end_with_program(frame);
+    }
+
+    /// Those that end with the program do not go on without it.
+    fn end_with_program(&mut self, frame: u64) {
+        if !self.is_wanted(PROGRAM) {
+            for camera in mem::take(&mut self.with_program) {
+                self.ask(camera, false, frame);
+            }
+        }
+    }
+
+    fn is_wanted(&self, source: &str) -> bool {
+        self.wanted.contains_key(&SourceId::from(source))
     }
 
     /// The recorder goes on while vswitcher is away. So what it does when vswitcher comes back is what was
@@ -53,8 +87,13 @@ impl Recordings {
         if let Some(early) = self.early.take() {
             let wanted = report.wanted.iter();
             let kept = wanted.filter(|source| !early.contains(*source) && known(source));
+            let kept: Vec<_> = kept.cloned().collect();
+            let ends = report.with_program.iter().filter(|id| kept.contains(id));
+            self.with_program.extend(ends.cloned());
             self.wanted
-                .extend(kept.map(|source| (source.clone(), frame)));
+                .extend(kept.into_iter().map(|source| (source, frame)));
+            // Somebody may have stopped it meanwhile.
+            self.end_with_program(frame);
         }
         for source in report.recordings.iter().map(|r| &r.source) {
             if let Some(well) = self.wanted.get_mut(source) {
@@ -112,6 +151,7 @@ impl Recordings {
             active: self.wanted.contains_key(source),
             since: file.map(|f| f.since.clone()),
             file: file.map(|f| f.file.clone()),
+            with_program: self.with_program.contains(source),
         }
     }
 
@@ -217,6 +257,7 @@ mod tests {
 
         let report = Report {
             wanted: Vec::new(),
+            with_program: Vec::new(),
             recordings: Vec::new(),
             disk: Disk::default(),
             sound: Signal::Ok,

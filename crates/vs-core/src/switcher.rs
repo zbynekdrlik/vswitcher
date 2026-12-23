@@ -46,6 +46,8 @@ pub struct Switcher {
     /// The rates of the recordings.
     program_mbps: u32,
     camera_mbps: u32,
+    /// The cameras that are recorded together with the program.
+    record_with_program: Vec<SourceId>,
     sound_delay_ms: i32,
     /// The sources with a button in a browser.
     buttons: Vec<SourceId>,
@@ -100,6 +102,7 @@ impl Switcher {
             // As OBS records it (22.12.2026).
             program_mbps: 20,
             camera_mbps: 100,
+            record_with_program: Vec::new(),
             // OBS has 34 ms with the cameras 70 ms after their capture. The program is the slot 66.7 ms after it.
             sound_delay_ms: 31,
             buttons: Vec::new(),
@@ -233,7 +236,8 @@ impl Switcher {
             Command::Divide(a) => return self.divide(a),
             Command::Settings(settings) => return self.set_settings(*settings),
             Command::Recording(a) => {
-                self.recordings.ask(PROGRAM.into(), a.active, self.frame);
+                let cameras = &self.record_with_program;
+                self.recordings.ask_program(a.active, cameras, self.frame);
             }
             Command::CameraRecording(a) => {
                 self.camera(&a.source)?;

@@ -20,6 +20,7 @@ impl Switcher {
             moderatori_over,
             program_mbps,
             camera_mbps,
+            record_with_program,
             sound_delay_ms,
             ndi,
             buttons,
@@ -57,6 +58,16 @@ impl Switcher {
             let Some(mbps) = mbps else { continue };
             match check_mbps(mbps) {
                 Ok(()) => *own = mbps,
+                Err(e) => left_out.push(e),
+            }
+        }
+        if let Some(mut cameras) = record_with_program {
+            cameras.retain(|id| {
+                let camera = self.camera(id).map(drop);
+                camera.map_err(|e| left_out.push(e)).is_ok()
+            });
+            match self.check_recorded(&cameras) {
+                Ok(()) => self.record_with_program = cameras,
                 Err(e) => left_out.push(e),
             }
         }
@@ -144,6 +155,7 @@ impl Switcher {
             moderatori_over: self.moderatori.over.clone(),
             program_mbps: Some(self.program_mbps),
             camera_mbps: Some(self.camera_mbps),
+            record_with_program: Some(self.record_with_program.clone()),
             sound_delay_ms: Some(self.sound_delay_ms),
             ndi: Some(self.ndi.settings()),
             buttons: Some(self.buttons.clone()),
@@ -166,6 +178,9 @@ impl Switcher {
             .into_iter()
             .flatten()
             .try_for_each(check_mbps)?;
+        if let Some(cameras) = &settings.record_with_program {
+            self.check_recorded(cameras)?;
+        }
         settings.sound_delay_ms.map_or(Ok(()), check_delay)?;
         if let Some(ndi) = &settings.ndi {
             self.check_ndi(ndi)?;
@@ -186,6 +201,9 @@ impl Switcher {
         }
         self.program_mbps = settings.program_mbps.unwrap_or(self.program_mbps);
         self.camera_mbps = settings.camera_mbps.unwrap_or(self.camera_mbps);
+        if let Some(cameras) = settings.record_with_program {
+            self.record_with_program = cameras;
+        }
         self.sound_delay_ms = settings.sound_delay_ms.unwrap_or(self.sound_delay_ms);
         if let Some(ndi) = settings.ndi {
             self.ndi.set(ndi);
@@ -228,14 +246,17 @@ impl Switcher {
     }
 
     fn check_buttons(&self, buttons: &[SourceId]) -> Result<(), CommandError> {
-        for (n, id) in buttons.iter().enumerate() {
+        for id in buttons {
             self.find(id)?;
-            if buttons[..n].contains(id) {
-                let text = format!("'{id}' has two buttons");
-                return Err(CommandError::BadValue(text));
-            }
         }
-        Ok(())
+        once(buttons, "has two buttons")
+    }
+
+    fn check_recorded(&self, cameras: &[SourceId]) -> Result<(), CommandError> {
+        for id in cameras {
+            self.camera(id)?;
+        }
+        once(cameras, "is recorded twice with the program")
     }
 
     pub(super) fn check_layout(&self, layout: &Layout) -> Result<(), CommandError> {
@@ -247,5 +268,17 @@ impl Switcher {
             return Err(CommandError::NotFound("layout"));
         }
         self.check_layout(layout)
+    }
+}
+
+/// Whether each of them is there once.
+fn once(ids: &[SourceId], wrong: &str) -> Result<(), CommandError> {
+    let twice = ids
+        .iter()
+        .enumerate()
+        .find(|(n, id)| ids[..*n].contains(id));
+    match twice {
+        Some((_, id)) => Err(CommandError::BadValue(format!("'{id}' {wrong}"))),
+        None => Ok(()),
     }
 }

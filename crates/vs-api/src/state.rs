@@ -249,6 +249,7 @@ pub struct NdiOutput {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct Recording {
     /// It was asked for. Whether it is really being written, says `file`.
     pub active: bool,
@@ -258,6 +259,9 @@ pub struct Recording {
     /// The name of the file, only while it is being written.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub file: Option<String>,
+    /// Of a camera: it began with the recording of the program and ends with it. Left out when it is not so.
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub with_program: bool,
 }
 
 /// The part of vswitcher that writes the recordings.

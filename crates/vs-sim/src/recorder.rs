@@ -48,6 +48,8 @@ impl Recorder {
         };
         Report {
             wanted: self.files.keys().cloned().collect(),
+            // It ends with the vswitcher that knows it.
+            with_program: Vec::new(),
             recordings: self.files.values().cloned().collect(),
             disk: Disk::of(FREE, mbps),
             sound: Signal::Ok,

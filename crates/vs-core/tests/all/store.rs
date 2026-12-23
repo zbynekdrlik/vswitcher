@@ -62,6 +62,7 @@ fn what_was_set_comes_back() {
     s.moderatori_over = Some("sp-program".into());
     (s.program_mbps, s.camera_mbps, s.sound_delay_ms) = (Some(30), Some(60), Some(-5));
     s.buttons = Some(vec!["moderatori".into(), "cam2".into()]);
+    s.record_with_program = Some(vec!["cam3".into(), "cam1".into()]);
     m.set_settings(s).unwrap();
     let mut crew = m.state().views[&ViewId::Crew].clone();
     crew.areas[3].fields[0] = Field::of("cam4");
@@ -90,6 +91,8 @@ fn what_was_set_comes_back() {
     let buttons = ["moderatori", "cam2"].map(SourceId::from);
     assert_eq!(again.state().buttons, buttons);
     assert_eq!(again.settings().buttons, Some(buttons.into()));
+    let recorded = ["cam3", "cam1"].map(SourceId::from);
+    assert_eq!(again.settings().record_with_program, Some(recorded.into()));
     assert_eq!(again.state().outputs["HDMI-1"].show, Show::Multiview);
     assert!(!dir.file().with_extension("new").exists());
 }
@@ -216,17 +219,22 @@ fn a_setting_that_no_longer_fits_is_left_out() {
     assert_eq!(m.settings(), Switcher::new(setup()).unwrap().settings());
 
     let mut stored = m.stored();
-    // The other buttons keep their order.
+    // The others keep their order.
     stored.settings.buttons = Some(["cam2", "cam9", "cam1"].map(SourceId::from).into());
-    assert_eq!(m.restore(stored.clone()).len(), 1);
+    stored.settings.record_with_program =
+        Some(["cam3", "bible", "cam1"].map(SourceId::from).into());
+    assert_eq!(m.restore(stored.clone()).len(), 2);
     assert_eq!(m.state().buttons, ["cam2", "cam1"].map(SourceId::from));
+    let recorded = ["cam3", "cam1"].map(SourceId::from);
+    assert_eq!(m.settings().record_with_program, Some(recorded.into()));
 
     let mut m = Switcher::new(setup()).unwrap();
     stored.settings.buttons = None;
+    stored.settings.record_with_program = Some(vec!["cam1".into(); 2]);
     stored.settings.program_mbps = Some(0);
     stored.settings.camera_mbps = Some(121);
     stored.settings.sound_delay_ms = Some(1001);
-    assert_eq!(m.restore(stored).len(), 3);
+    assert_eq!(m.restore(stored).len(), 4);
     assert_eq!(m.settings(), Switcher::new(setup()).unwrap().settings());
 
     let mut stored = m.stored();
