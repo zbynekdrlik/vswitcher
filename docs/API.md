@@ -84,6 +84,22 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - `ndi` are the pictures that go out over NDI, by their ids. `name` is the name in the network after the one of the computer, and `show` is `program`, `preview`, `grading`, `cg`, one of the `views` or a source. The program has its sound with it. `receivers` says how many take it. One that is `on` and does not go out is `lost`, and the alert `ndi_lost` comes; a camera that is off goes out black, and that is `ok`.
 - `health.missed` counts the pictures of the program since the start of vswitcher that were not made in their time; the one before stayed for them. It stands still when all is well.
 
+## Cameras
+
+`GET /api/v1/cameras` says how the pictures of each camera come. The numbers change all the time, so they are not in the state and nobody gets them without asking. They are counted anew once a second.
+
+```json cameras
+[
+  { "camera": "cam1", "way": "jpeg-xs", "address": "0.0.0.0:7001", "signal": "ok",
+    "shown": 107892, "repeated": 3, "dropped": 1, "offClock": 0 },
+  { "camera": "cam6", "way": "ndi", "address": "CAM6", "signal": "off",
+    "shown": 0, "repeated": 0, "dropped": 0, "offClock": 0 }
+]
+```
+
+- `way` and `address` say where vswitcher takes the camera from: the port where it waits for JPEG XS, or the name of the NDI source or a part of it.
+- `shown` counts the slots of the program with a new picture since the start of vswitcher, and `repeated` those without one, in which the last picture stayed. `dropped` are pictures that were never shown, because they came too late or another one took their place; `offClock` are those whose time was far from the clock of the strih.
+
 ## Commands
 
 | Request | Body | Does |
@@ -167,6 +183,31 @@ server: { "type": "alive", "rev": 1844 }
 - The server sends a WebSocket ping with it, which the libraries answer by themselves. A client that has not been heard for 3 seconds is disconnected: what it sent into a network that stands still must not be done later, when nobody expects it any more.
 - The command `recorder` is only for the part of vswitcher that writes the recordings and sends over NDI: it says every second what it does.
 - All clients see the same changes, whoever caused them: the Stream Deck, the mouse on the multiview, the phone.
+
+## For the Map of dcontroller
+
+These addresses follow the contract of the services on the rig, version 2 (`docs/rig-service-contract.md` in zbynekdrlik/dcontroller). `GET /api/status` says what runs here and how it is:
+
+```json status
+{
+  "app": "vswitcher", "version": "0.10.0", "run_id": "18f3d078c0198ed0",
+  "health": "warn", "problems": ["Cam 1 nemá obraz"],
+  "contract": 2,
+  "machine": { "name": "strih-snv", "addresses": ["10.0.0.22"] },
+  "state": "on", "switchable": true,
+  "links": [
+    { "id": "camera/cam1", "to": "cam1", "kind": "jpeg-xs", "direction": "up", "health": "warn",
+      "problems": ["nemá obraz"],
+      "detail": "0.0.0.0:7001: 107892 nových snímok, 3 zopakovaných, 1 zahodených" }
+  ],
+  "name": "vswitcher", "box": "strih-snv", "uptimeS": 3600
+}
+```
+
+- A camera that sends nothing is told at its link. It is among the `problems` only while it is in program, because between the services the cameras are off.
+- `version` is the one of the server, and so of the page. The engine makes the pictures in a process of its own and can have another one: that is `version` in the state.
+- `PUT /api/state` with `{"state":"off"}` switches everything but the server off, and it stays off after a restart of the strih; `{"state":"on"}` switches it on. The answer, 202 with the status, comes when it is done. While it is off, API v1 answers 503.
+- `GET` and `PUT /api/config` are the settings above, with maps in the place of the lists, `GET /api/schema` describes them, and `GET /api/sources` has what can be chosen. `PUT` needs `If-Match` with the `ETag` of the settings that were changed, and answers 412 when somebody else has changed them meanwhile.
 
 ## What a Companion module can make of it
 

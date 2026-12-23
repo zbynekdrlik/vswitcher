@@ -5,6 +5,7 @@
 # What it shows is chosen in vswitcher, which has to know the connector (`--output HDMI-1=program`).
 [Unit]
 Description=vswitcher: the screen on %i
+PartOf=vswitcher.target
 
 [Service]
 Type=notify
@@ -19,4 +20,4 @@ Restart=always
 RestartSec=2
 
 [Install]
-WantedBy=default.target
+WantedBy=vswitcher.target

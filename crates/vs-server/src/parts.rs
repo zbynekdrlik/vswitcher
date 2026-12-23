@@ -37,7 +37,7 @@ impl Parts {
     }
 
     pub(crate) async fn are_on(&self) -> anyhow::Result<bool> {
-        let output = self.ask(&["is-active"]).await?;
+        let output = self.ask(&["is-active", &self.target]).await?;
         match String::from_utf8_lossy(&output.stdout).trim() {
             "active" | "activating" | "reloading" => Ok(true),
             "inactive" | "deactivating" | "failed" => Ok(false),
@@ -55,21 +55,36 @@ impl Parts {
 
     async fn ask(&self, what: &[&str]) -> anyhow::Result<Output> {
         let mut command = Command::new(&self.systemctl);
-        command.arg("--user").args(what).arg(&self.target);
-        command.stdin(Stdio::null());
+        command.arg("--user").args(what).stdin(Stdio::null());
         let output = command.output().await;
         output.with_context(|| self.systemctl.display().to_string())
+    }
+
+    /// Gives what it answered. Returns when systemd has done it.
+    async fn must(&self, what: &[&str]) -> anyhow::Result<String> {
+        let output = self.ask(what).await?;
+        if !output.status.success() {
+            bail!("{}: {}", what.join(" "), complaint(&output));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
 }
 
 impl Change<'_> {
-    /// Returns when systemd has done it.
+    /// Returns when the parts are ready, or when they have ended and hold no device any more.
     pub(crate) async fn switch(self, on: bool) -> anyhow::Result<()> {
-        let how = if on { "enable" } else { "disable" };
-        let output = self.parts.ask(&[how, "--now"]).await?;
-        if !output.status.success() {
-            bail!("{how} {}: {}", self.parts.target, complaint(&output));
+        let target = self.parts.target.as_str();
+        if on {
+            self.parts.must(&["enable", "--now", target]).await?;
+            return Ok(());
         }
+        self.parts.must(&["disable", "--now", target]).await?;
+        // The target ends before what belongs to it, and systemd waits only for what is named.
+        let show = ["show", "--property=ConsistsOf", "--value", target];
+        let parts = self.parts.must(&show).await?;
+        let mut stop = vec!["stop", target];
+        stop.extend(parts.split_whitespace());
+        self.parts.must(&stop).await?;
         Ok(())
     }
 }

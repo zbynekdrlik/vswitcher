@@ -9,6 +9,7 @@ use camera_box_jxs::jxs_recv::ReceiverConfig;
 use camera_box_jxs::jxs_send::{BppMode, LinkConfig, SenderOptions};
 use clap::Parser;
 use nix::unistd::{Gid, Group};
+use sd_notify::NotifyState;
 use tokio::signal::unix::{SignalKind, signal};
 use tracing::info;
 use tracing_subscriber::EnvFilter;
@@ -202,6 +203,7 @@ async fn main() -> anyhow::Result<()> {
     let path = args.link.clone();
     let engine = Engine::start(args.config()).context("the engine does not start")?;
     info!("the server finds it at {}", path.display());
+    let _ = sd_notify::notify(&[NotifyState::Ready]);
     let mut stop = signal(SignalKind::terminate())?;
     tokio::select! {
         // Whoever started this process starts it again.

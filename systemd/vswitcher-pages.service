@@ -6,6 +6,7 @@
 # Which pages it draws is set in vswitcher.
 [Unit]
 Description=vswitcher: the web pages
+PartOf=vswitcher.target
 StartLimitIntervalSec=0
 
 [Service]
@@ -20,4 +21,4 @@ Restart=always
 RestartSec=1
 
 [Install]
-WantedBy=default.target
+WantedBy=vswitcher.target

@@ -1,0 +1,16 @@
+# The API of vswitcher and its page, on port 8780 (vswitcher#7). A user service:
+#   cp systemd/vswitcher-server.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now vswitcher-server
+# It is started anew without the engine, and it goes on when the other parts are switched off.
+[Unit]
+Description=vswitcher: the API and the page
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=%h/.local/bin/vswitcher-server --link %t/vswitcher/engine.sock --parts vswitcher.target
+TimeoutStopSec=5
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=default.target

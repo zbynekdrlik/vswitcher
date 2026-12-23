@@ -1,7 +1,7 @@
 //! The engine as it is started on a box: a process of its own.
 
 use std::io::{BufRead, BufReader, Lines, Read, Write};
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{UnixDatagram, UnixStream};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -20,6 +20,8 @@ struct Process {
     child: Child,
     /// Where its socket is.
     folder: TempDir,
+    /// What it tells systemd.
+    systemd: UnixDatagram,
 }
 
 impl Drop for Process {
@@ -31,7 +33,11 @@ impl Drop for Process {
 
 fn start(camera: &str, program: &str) -> Process {
     let folder = tempfile::tempdir().unwrap();
+    let to_systemd = folder.path().join("systemd");
+    let systemd = UnixDatagram::bind(&to_systemd).unwrap();
+    systemd.set_read_timeout(Some(LONG)).unwrap();
     let child = Command::new(env!("CARGO_BIN_EXE_vswitcher-engine"))
+        .env("NOTIFY_SOCKET", to_systemd)
         .arg("--link")
         .arg(folder.path().join("engine.sock"))
         .args([
@@ -49,6 +55,7 @@ fn start(camera: &str, program: &str) -> Process {
     Process {
         child: child.unwrap(),
         folder,
+        systemd,
     }
 }
 
@@ -62,6 +69,12 @@ impl Process {
             "it ended"
         );
         lines
+    }
+
+    fn told(&self) -> String {
+        let mut bytes = [0; 64];
+        let count = self.systemd.recv(&mut bytes).unwrap();
+        String::from_utf8_lossy(&bytes[..count]).trim().into()
     }
 
     fn socket(&self) -> PathBuf {
@@ -136,6 +149,11 @@ fn it_serves_and_sends_the_program_until_it_is_stopped() {
         (cam1.address.clone(), cam1.signal),
         (camera.to_string(), Signal::Off)
     );
+
+    // The thread of the program says to systemd once a second that it works, whether before or after it is ready.
+    let told: Vec<_> = (0..4).map(|_| process.told()).collect();
+    let is = |what: &str| told.iter().filter(|told| *told == what).count();
+    assert_eq!((is("READY=1"), is("WATCHDOG=1")), (1, 3), "{told:?}");
 
     // Black, because the camera sends nothing.
     let frame = viewer.poll(LONG).unwrap().expect("no program");

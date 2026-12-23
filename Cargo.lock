@@ -4857,6 +4857,7 @@ dependencies = [
  "futures-util",
  "nix 0.32.0",
  "quinn-udp",
+ "sd-notify",
  "serde_json",
  "svt-jpegxs-sys",
  "tempfile",

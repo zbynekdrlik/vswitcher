@@ -237,7 +237,9 @@ cd "$(dirname "$0")" || exit 1
 case "$*" in
     "--user is-active vswitcher.target") cat is ;;
     "--user enable --now vswitcher.target") is=active ;;
-    "--user disable --now vswitcher.target") is=inactive ;;
+    "--user disable --now vswitcher.target") is=deactivating ;;
+    "--user show --property=ConsistsOf --value vswitcher.target") echo engine.service media.service ;;
+    "--user stop vswitcher.target engine.service media.service") is=inactive ;;
     *) echo "not known: $*" >&2; exit 1 ;;
 esac
 [ -n "$is" ] || exit 0
@@ -287,8 +289,13 @@ async fn it_is_turned_off_and_on() {
         (StatusCode::ACCEPTED, &json!("on"))
     );
     let asked = fs::read_to_string(folder.path().join("asked")).unwrap();
-    let expected = "--user disable --now vswitcher.target\n--user enable --now vswitcher.target\n";
-    assert_eq!(asked, expected);
+    let expected = [
+        "--user disable --now vswitcher.target",
+        // It is off when they have ended.
+        "--user stop vswitcher.target engine.service media.service",
+        "--user enable --now vswitcher.target",
+    ];
+    assert_eq!(asked.lines().collect::<Vec<_>>(), expected);
 }
 
 #[tokio::test]
@@ -307,7 +314,7 @@ async fn it_says_why_it_was_not_turned_off() {
     fs::write(folder.path().join("broken"), "").unwrap();
     let (code, answer) = service.put("/api/state", r#"{"state":"off"}"#).await;
     assert_eq!(code, StatusCode::INTERNAL_SERVER_ERROR);
-    let expected = "disable vswitcher.target: Unit is masked.";
+    let expected = "disable --now vswitcher.target: Unit is masked.";
     assert_eq!(answer["error"], expected);
 
     // Nobody knows whether it runs, so it is asked itself.

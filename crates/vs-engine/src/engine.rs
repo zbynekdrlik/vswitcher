@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
 use camera_box_jxs::jxs_send::LinkConfig;
+use sd_notify::NotifyState;
 use tracing::{info, warn};
 use vs_api::{Reception, Signal, SourceId, SourceKind, State, Way};
 use vs_desk::Desk;
@@ -276,6 +277,8 @@ impl Line {
             if tick.slot.0.is_multiple_of(self.grid.rate()) {
                 let cameras = self.cameras.iter().map(Input::reception);
                 self.program.set_cameras(cameras.collect());
+                // This is the thread that must not stand still.
+                let _ = sd_notify::notify(&[NotifyState::Watchdog]);
             }
             self.report.slot(tick.missed, started.elapsed());
             match made {

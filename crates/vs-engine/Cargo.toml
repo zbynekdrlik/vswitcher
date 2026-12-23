@@ -22,6 +22,7 @@ av-ndi.workspace = true
 camera-box-jxs.workspace = true
 clap.workspace = true
 nix.workspace = true
+sd-notify.workspace = true
 svt-jpegxs-sys.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

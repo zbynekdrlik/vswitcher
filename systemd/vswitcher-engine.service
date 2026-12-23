@@ -1,0 +1,24 @@
+# The engine of vswitcher: the cameras in, the program out (vswitcher#3). A user service:
+#   cp systemd/vswitcher-engine.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now vswitcher-engine
+# The server finds it at the socket.
+[Unit]
+Description=vswitcher: the engine
+PartOf=vswitcher.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+# OPTIONS=--box strih-snv --camera cam1=0.0.0.0:7001 ... --output HDMI-1=program --program host:port
+EnvironmentFile=%h/.config/vswitcher/engine.env
+RuntimeDirectory=vswitcher
+StateDirectory=vswitcher
+ExecStart=%h/.local/bin/vswitcher-engine --link %t/vswitcher/engine.sock --store %S/vswitcher/vswitcher.json $OPTIONS
+# A program that stands still is worse than one that is black for a second.
+WatchdogSec=10
+TimeoutStopSec=5
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=vswitcher.target

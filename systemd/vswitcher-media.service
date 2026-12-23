@@ -4,6 +4,7 @@
 # What is recorded is chosen in vswitcher. Where to, and where the sound comes from, is in the file below.
 [Unit]
 Description=vswitcher: the recordings
+PartOf=vswitcher.target
 StartLimitIntervalSec=0
 
 [Service]
@@ -19,4 +20,4 @@ Restart=always
 RestartSec=1
 
 [Install]
-WantedBy=default.target
+WantedBy=vswitcher.target
