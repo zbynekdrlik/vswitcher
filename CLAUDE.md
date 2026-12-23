@@ -63,4 +63,4 @@ Ask the linked projects with `peer_send`; `peers` lists them with the topic of e
 
 Through the `fleet` MCP server: `linux-strih-snv` and `linux-strih-pp` (owner, 22.12.2026), no other machine. Both cut live productions with OBS today, and the `obs` and `camera-box` projects work on them too. Ask airuleset over peer when the work needs another machine.
 
-Nothing of vswitcher runs on a strih without the lease of the rig, not even a short trial beside OBS: ask dcontroller for it over peer, begin at its "go", and say when it is done. A look (files, `nvidia-smi`) needs none. Never `tcpdump` on its network card: that cost OBS a picture in seven and holes in the sound (zbynekdrlik/camera-box#1656).
+Nothing of vswitcher runs on a strih without the lease of the rig, not even a short trial beside OBS: ask dcontroller for it over peer, begin at its "go", and say when it is done. A look (files, `nvidia-smi`) needs none. Never `tcpdump` on its network card: that cost OBS three pictures in ten and holes in the sound (zbynekdrlik/camera-box#1656).
