@@ -192,6 +192,13 @@ fn a_setting_that_no_longer_fits_is_left_out() {
     assert_eq!(m.settings(), Switcher::new(setup()).unwrap().settings());
 
     let mut stored = m.stored();
+    // The other buttons keep their order.
+    stored.settings.buttons = Some(["cam2", "cam9", "cam1"].map(SourceId::from).into());
+    assert_eq!(m.restore(stored.clone()).len(), 1);
+    assert_eq!(m.state().buttons, ["cam2", "cam1"].map(SourceId::from));
+
+    let mut m = Switcher::new(setup()).unwrap();
+    stored.settings.buttons = None;
     stored.settings.program_mbps = Some(0);
     stored.settings.camera_mbps = Some(121);
     stored.settings.sound_delay_ms = Some(1001);

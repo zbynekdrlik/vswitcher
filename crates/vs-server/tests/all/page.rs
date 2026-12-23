@@ -106,9 +106,22 @@ async fn a_browser_gets_the_page_and_knows_what_it_may_keep() {
         let header = |name: &str| answer.headers()[name].to_str().unwrap().to_owned();
         assert_eq!(header("content-type"), kind, "{path}");
         assert_eq!(header("cache-control"), keep, "{path}");
+        // A page from elsewhere could lay it under something else that people click on.
+        let framed = header("content-security-policy");
+        assert_eq!(framed, "frame-ancestors 'self'", "{path}");
         let name = if name.is_empty() { &path[1..] } else { name };
         assert_eq!(answer.text().await.unwrap(), name);
     }
+}
+
+#[tokio::test]
+async fn only_the_head_of_the_page_is_given_when_it_is_asked_for() {
+    let server = server(Some(files as Files)).await;
+    let ask = reqwest::Client::new().request(Method::HEAD, format!("{server}/"));
+    let answer = ask.send().await.unwrap();
+    assert_eq!(answer.status(), StatusCode::OK);
+    assert_eq!(answer.headers()["content-type"], "text/html; charset=utf-8");
+    assert_eq!(answer.text().await.unwrap(), "");
 }
 
 #[tokio::test]

@@ -1,12 +1,13 @@
 //! The API over a real WebSocket.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::common::{Client, listen, listen_narrow, server};
+use futures_util::SinkExt;
 use serde_json::{Value, json};
-use tokio_tungstenite::tungstenite::Error;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::StatusCode;
+use tokio_tungstenite::tungstenite::{Error, Message};
 use vs_api::{Outcome, ViewId};
 use vs_server::Link;
 
@@ -148,6 +149,26 @@ async fn a_slow_client_gets_the_whole_state_again() {
         }
     }
     assert!(states > 1, "nothing was missed, so the test shows nothing");
+}
+
+/// What is sent by a client whose network stands still would come and be done when nobody expects it any more.
+#[tokio::test]
+async fn a_client_that_is_not_heard_is_given_up() {
+    let s = server().await;
+    let mut client = s.connect().await;
+    let mut silent = s.connect().await;
+    let start = Instant::now();
+    // Who reads answers the pings of the server by itself, and that is enough.
+    while start.elapsed() < Duration::from_secs(5) {
+        assert!(client.try_next().await.is_some(), "a client was given up");
+    }
+    // The other one has read nothing. It hears the end only now, and nothing it says is done.
+    let take = json!({"type": "command", "id": "1", "name": "take", "args": {"kind": "cut"}});
+    let _ = silent.0.send(Message::text(take.to_string())).await;
+    while let Some(message) = silent.try_next().await {
+        assert_ne!(message["type"], "result", "{message}");
+    }
+    assert_eq!(s.get("/state").await.1["program"], "cam1");
 }
 
 /// Connects as a browser does: with the page in `origin` and the name it used in `host`.

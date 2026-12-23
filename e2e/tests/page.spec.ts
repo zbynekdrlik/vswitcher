@@ -42,6 +42,104 @@ test('a connection that never opens is given up', async ({ page }) => {
   expect(tries).toBe(2);
 });
 
+test('what is pressed while the network stands still is not done later', async ({ page, vswitcher, network, press }) => {
+  await page.goto(network.address);
+  await press(page.getByRole('button', { name: 'Cam 5', exact: true }));
+  await expect(page.getByLabel('Náhľad', { exact: true })).toContainText('Cam 5');
+  network.hold();
+  await press(page.getByRole('button', { name: 'Strih' }));
+  await expect(page.getByRole('alert')).toContainText('Bez spojenia');
+  // It may have been done, so the operator hears that nobody has answered.
+  await expect(page.getByRole('status')).toHaveText('vswitcher neodpovedá');
+  await page.waitForTimeout(1500);
+  network.release();
+  await expect(page.getByRole('alert')).toBeEmpty();
+  await expect(page.getByLabel('Program', { exact: true })).toContainText('Cam 1');
+  expect((await vswitcher.state()).program).toBe('cam1');
+});
+
+test('settings are not changed while there is no connection', async ({ page, vswitcher, network, press }) => {
+  await page.goto(`${network.address}/#rozlozenie`);
+  await press(page.locator('.area').nth(2).getByRole('button').first());
+  const what = page.getByLabel('V poli je');
+  await expect(what).toHaveValue('cam1');
+  network.hold();
+  await expect(page.getByRole('alert')).toContainText('Bez spojenia');
+  await what.selectOption('Cam 7');
+  await expect(page.getByRole('status')).toHaveText('vswitcher neodpovedá');
+  await expect(what).toHaveValue('cam1');
+  network.release();
+  await expect(page.getByRole('alert')).toBeEmpty();
+  await expect(what).toHaveValue('cam1');
+  expect((await vswitcher.state()).views.multiview.areas[2].fields[0].source).toBe('cam1');
+});
+
+test('a connection that goes silent is given up', async ({ page }) => {
+  let tries = 0;
+  let isSilent = false;
+  await page.routeWebSocket(/\/api\/v1\/ws$/, (socket) => {
+    tries += 1;
+    if (isSilent) {
+      void socket.close();
+      return;
+    }
+    socket.connectToServer().onMessage((message) => {
+      if (!isSilent) socket.send(message);
+    });
+  });
+  await page.reload();
+  await expect(page.getByLabel('Program', { exact: true })).toContainText('Cam 1');
+  isSilent = true;
+  await expect(page.getByRole('alert')).toContainText('Bez spojenia');
+  isSilent = false;
+  await expect(page.getByRole('alert')).toBeEmpty();
+  expect(tries).toBeGreaterThan(1);
+});
+
+test('after a change that was lost the whole state comes again', async ({ page, vswitcher }) => {
+  let isLost = false;
+  await page.routeWebSocket(/\/api\/v1\/ws$/, (socket) => {
+    socket.connectToServer().onMessage((message) => {
+      if (!isLost && message.toString().includes('"type":"change"')) isLost = true;
+      else socket.send(message);
+    });
+  });
+  await page.reload();
+  await expect(page.getByLabel('Program', { exact: true })).toContainText('Cam 1');
+  await vswitcher.command('program', { source: 'cam7', kind: 'cut' });
+  // The next one shows that something is missing.
+  await vswitcher.command('preview', { source: 'cam3' });
+  await expect(page.getByLabel('Náhľad', { exact: true })).toContainText('Cam 3');
+  await expect(page.getByLabel('Program', { exact: true })).toContainText('Cam 7');
+  expect(isLost).toBe(true);
+});
+
+test('a phone that slept shows no old state as a true one', async ({ page }) => {
+  const alert = await page.evaluate(async () => {
+    const now = Date.now;
+    Date.now = () => now() + 60_000;
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return document.querySelector('[role=alert]')?.textContent;
+  });
+  expect(alert).toContain('Bez spojenia');
+  await expect(page.getByRole('alert')).toBeEmpty();
+});
+
+test('what vswitcher says about a command is read', async ({ page, vswitcher, press }) => {
+  await page.routeWebSocket(/\/api\/v1\/ws$/, (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((message) => server.send(message.toString().replace('cam5', 'cam55')));
+  });
+  await page.reload();
+  const status = page.getByRole('status');
+  await press(page.getByRole('button', { name: 'Cam 5', exact: true }));
+  await expect(status).toHaveText('Príkaz sa nepodaril');
+  await vswitcher.signal('cam2', 'lost');
+  await press(page.getByRole('button', { name: 'Strih' }));
+  await expect(status).toHaveText('Zdroj v programe nemá obraz');
+});
+
 test('a page of an older version loads itself again, and only once', async ({ page }) => {
   let loads = 0;
   page.on('load', () => loads++);
