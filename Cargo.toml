@@ -5,7 +5,7 @@ members = ["crates/*"]
 exclude = ["crates/vs-tray"]
 
 [workspace.package]
-version = "0.10.0"
+version = "0.11.0"
 edition = "2024"
 publish = false
 license = "LicenseRef-Proprietary"
@@ -35,10 +35,12 @@ card-encode = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.34", 
 card-share = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.34", features = ["vulkan"] }
 # The number is that of Chromium, too. The program and the files of Chromium beside it are of one version.
 cef = { version = "=158.1.1", default-features = false }
-clap = { version = "4.6", features = ["derive"] }
+clap = { version = "4.6", features = ["derive", "env"] }
 # The Dante device of our own programs.
 dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.326" }
 dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.326" }
+ebur128 = "0.1.11"
+fast_image_resize = { version = "6.2.0", default-features = false, features = ["std"] }
 console_error_panic_hook = "0.1"
 futures-channel = "0.3"
 futures-util = "0.3"
@@ -97,6 +99,9 @@ all = { level = "deny", priority = -1 }
 opt-level = 2
 
 # The same for the sound, which has to keep up with its clock.
+[profile.dev.package.ebur128]
+opt-level = 3
+
 [profile.dev.package.dstack-resample]
 opt-level = 3
 

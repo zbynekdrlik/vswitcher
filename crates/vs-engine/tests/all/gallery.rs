@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use vs_api::{Area, FalseColor, Field, Layout, Signal, State, ViewId};
+use vs_api::{Area, ChannelLevel, FalseColor, Field, Layout, Level, Signal, State, ViewId};
 use vs_core::Switcher;
 use vs_engine::{Came, Drawing, Gallery, Mixing, Moment, Shown, Subject, Taker};
 use vs_gpu::{Choice, Form, Kept, Layer, Plan, Setup, Share, Side, Size};
@@ -95,6 +95,7 @@ fn moment(mixing: &Mixing, frame: u64, state: &Arc<State>) -> Moment {
         frame,
         grid_ns: 0,
         state: Arc::clone(state),
+        level: None,
         program: Plan::cut(white.clone()),
         black: grey(mixing, 16),
         shown: Shown {
@@ -626,4 +627,72 @@ fn camera_4_lies_over_ableset_for_the_cameramen() {
     let without = shown(false);
     assert_eq!(without, [level_of_an_empty_field(), [128; 3]]);
     assert_eq!(shown(true), [[255; 3], [128; 3]]);
+}
+
+/// The operator hears nothing at the strih, but sees it.
+#[test]
+fn the_sound_is_seen_in_the_field_of_the_program() {
+    let mixing = mixing(Choice::Software);
+    let mut gallery = Gallery::start(mixing.shelf(), LONG, None).unwrap();
+    let mut multiview = gallery.wall().take(ViewId::Multiview);
+    let mut crew = gallery.wall().take(ViewId::Crew);
+    let mut state = state(&["program", "program", "cam1"]);
+    state.views.insert(ViewId::Crew, row(&["program"]));
+    state.sound.signal = Signal::Ok;
+    let state = Arc::new(state);
+    let level = |db| {
+        let channel = ChannelLevel {
+            peak_db: db,
+            held_db: db,
+        };
+        Some(Level {
+            channels: [channel; 2],
+            lufs: None,
+        })
+    };
+    // The meter is 10 wide and 58 high, and its right bar ends a pixel before it does.
+    let row_of_meter = |drawing: &Drawing, field: u32, row| pixel(drawing, field * 100 + 96, row);
+    let mut drawn = |level| {
+        until_drawn(&mut gallery, &mut multiview, |frame| Moment {
+            level,
+            ..moment(&mixing, frame, &state)
+        })
+    };
+    let loud = drawn(level(0.0));
+    assert_eq!(row_of_meter(&loud, 0, 30), GREEN);
+    assert_eq!(row_of_meter(&loud, 1, 30), [255; 3], "one is enough");
+    assert_eq!(row_of_meter(&loud, 2, 30), [255; 3], "no sound of its own");
+    assert_eq!(pixel(&loud, 80, 30), [255; 3]);
+    // It follows the sound.
+    let quiet = drawn(level(-50.0));
+    assert_eq!(row_of_meter(&quiet, 0, 30), GREEN.map(|part| part / 5));
+    let mut silent = State::clone(&state);
+    silent.sound.signal = Signal::Lost;
+    let silent = Arc::new(silent);
+    let lost = until_drawn(&mut gallery, &mut multiview, |frame| {
+        moment(&mixing, frame, &silent)
+    });
+    assert_eq!(pixel(&lost, 90, 57), [0xf5, 0xa6, 0x23]);
+
+    // The first field with the program is too small for it.
+    let mut small_first = State::clone(&state);
+    let mut layout = row(&["cam1", "cam1", "program"]);
+    let mut small = layout.areas[0].clone();
+    (small.width, small.height, small.cols) = (30, 20, 1);
+    small.fields = vec![Field::of("program")];
+    layout.areas.insert(0, small);
+    small_first.views.insert(ViewId::Multiview, layout);
+    let small_first = Arc::new(small_first);
+    let drawing = until_drawn(&mut gallery, &mut multiview, |frame| Moment {
+        level: level(0.0),
+        ..moment(&mixing, frame, &small_first)
+    });
+    assert_eq!(row_of_meter(&drawing, 2, 30), GREEN);
+
+    let for_crew = until_drawn(&mut gallery, &mut crew, |frame| Moment {
+        level: level(0.0),
+        ..moment(&mixing, frame, &state)
+    });
+    let edge: Vec<_> = (90..99).map(|x| pixel(&for_crew, x, 10)).collect();
+    assert_eq!(edge, [[255; 3]; 9]);
 }

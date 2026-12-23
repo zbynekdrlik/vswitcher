@@ -25,6 +25,7 @@
 mod canvas;
 mod card;
 pub mod cpu;
+mod enlarge;
 mod error;
 #[cfg(test)]
 mod gate;
@@ -48,6 +49,7 @@ pub use canvas::{Canvas, Described, Easel, Foreign};
 pub use card::Choice;
 /// The name of an [`Offer`].
 pub use card_share::ShareName;
+pub use enlarge::Enlarger;
 pub use error::Error;
 pub use kept::{Inputs, Kept};
 pub use layer::{Form, Layer, Layers};
@@ -57,7 +59,7 @@ pub use picture::{Picture, PictureMut, Size};
 pub use plan::{Plan, Share, Side};
 pub use renderer::{CardTimes, Program, Renderer};
 pub use takes::Takes;
-pub use views::{Drawn, Field, Offering, Overlay, Scale, Scene, Views, ViewsSetup};
+pub use views::{Drawn, Field, Offering, Overlay, Patch, Scale, Scene, Views, ViewsSetup};
 
 /// What to open.
 #[derive(Debug, Clone)]

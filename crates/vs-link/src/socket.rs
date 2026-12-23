@@ -19,7 +19,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::sleep;
 use tracing::{debug, info, warn};
-use vs_api::{Command, ErrorCode, Failed, Layout, Outcome, Settings, ViewId};
+use vs_api::{Command, ErrorCode, Failed, Layout, Level, Outcome, Settings, ViewId};
 
 use crate::{Link, Request, Watch};
 
@@ -39,6 +39,7 @@ enum Ask {
     },
     Cameras,
     Watch,
+    Level(Level),
 }
 
 /// The longest question, in bytes. It is more than the server takes from a client.
@@ -130,6 +131,7 @@ async fn reply(line: &str, link: Link, to: &mut OwnedWriteHalf) -> io::Result<()
             Ok(watch) => return tell(to, watch).await,
             Err(failed) => Outcome::Failed(failed),
         },
+        Ok(Ask::Level(level)) => link.level(level).await,
         // The server can be newer.
         Err(e) => {
             warn!("the server asks for something else: {e}");
@@ -179,6 +181,7 @@ pub(crate) async fn carry(path: PathBuf, mut requests: mpsc::Receiver<Request>) 
                 }
                 Request::Cameras { reply } => way.ask(&Ask::Cameras, reply).await,
                 Request::Watch { reply } => way.watch(reply).await,
+                Request::Level { level, reply } => way.ask(&Ask::Level(level), reply).await,
             }
         });
     }

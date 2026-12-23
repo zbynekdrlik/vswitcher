@@ -10,6 +10,8 @@ use vs_api::*;
 pub struct Form {
     pub names: Vec<(SourceId, String)>,
     pub addresses: Vec<Address>,
+    /// How large each camera is made, in percent.
+    pub zooms: Vec<(SourceId, String)>,
     pub over: Option<SourceId>,
     /// In seconds, and so is the next one.
     pub fade: String,
@@ -45,6 +47,9 @@ impl Form {
         Self {
             names: names.map(|it| (it.id.clone(), it.name.clone())).collect(),
             addresses: settings.addresses.iter().map(address).collect(),
+            zooms: (settings.cameras.iter())
+                .map(|it| (it.id.clone(), it.zoom.to_string()))
+                .collect(),
             over: settings.moderatori_over.clone(),
             fade: seconds(settings.fade_ms),
             cg_fade: seconds(settings.cg_fade_ms),
@@ -63,6 +68,7 @@ impl Form {
         const MBPS: &str = "Nahrávka má 1 až 120 Mb/s";
         const DELAY: &str = "Oneskorenie zvuku je -500 až 1000 ms";
         const ZOOM: &str = "Veľkosť stránky je 25 až 500 %";
+        const LARGE: &str = "Zväčšenie kamery je 100 až 200 %";
         const NAME: &str = "Názov zdroja má 1 až 64 znakov";
         const PAGE: &str = "Adresa stránky začína http:// alebo https://";
         fn read<T: FromStr + PartialOrd>(text: &str, among: &RangeInclusive<T>) -> Option<T> {
@@ -95,6 +101,13 @@ impl Form {
             let name = as_name(name).ok_or(NAME)?;
             Ok(SourceName { id, name })
         };
+        let zooms = self.zooms.iter();
+        let zooms = zooms.filter(|zoom| !before.zooms.contains(zoom));
+        let camera = |(id, zoom): &(SourceId, String)| {
+            let id = id.clone();
+            let zoom = read(zoom, &CAMERA_ZOOM).ok_or(LARGE)?;
+            Ok(CameraSetting { id, zoom })
+        };
         let old = |id: &SourceId| before.addresses.iter().find(|it| it.id == *id);
         let addresses = self.addresses.iter();
         let addresses = addresses.filter(|address| !before.addresses.contains(address));
@@ -126,6 +139,7 @@ impl Form {
             cg_fade_ms: fade(&before.cg_fade, &self.cg_fade, state.fades.cg_ms)?,
             names: names.map(name).collect::<Result<_, &str>>()?,
             addresses: addresses.map(address).collect::<Result<_, _>>()?,
+            cameras: zooms.map(camera).collect::<Result<_, &str>>()?,
             moderatori_over: self.over.clone().filter(|_| self.over != before.over),
             program_mbps: number(
                 &before.program_mbps,
@@ -257,6 +271,7 @@ pub fn of_buttons(state: &State, buttons: Vec<SourceId>) -> Settings {
         cg_fade_ms: state.fades.cg_ms,
         names: Vec::new(),
         addresses: Vec::new(),
+        cameras: Vec::new(),
         moderatori_over: None,
         program_mbps: None,
         camera_mbps: None,

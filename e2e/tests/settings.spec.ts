@@ -24,6 +24,19 @@ test('settings are written, stored and there after the page is opened again', as
   await expect(page.getByRole('button', { name: 'Pódium' })).toBeVisible();
 });
 
+test('a camera is made larger', async ({ page, vswitcher, press }) => {
+  await press(page.getByRole('link', { name: 'Nastavenia' }));
+  await press(page.getByText('Zväčšenie kamier v %'));
+  const camera = page.getByLabel('Cam 3', { exact: true });
+  await expect(camera).toHaveValue('100');
+  await camera.fill('105');
+  await press(page.getByRole('button', { name: 'Uložiť' }));
+  await expect(page.getByRole('status')).toHaveText('Zmeny platia');
+  const { sources } = await vswitcher.state();
+  const zoom = (id: string) => sources.find((source: { id: string }) => source.id === id).zoom;
+  expect([zoom('cam2'), zoom('cam3')]).toEqual([100, 105]);
+});
+
 test('a camera is recorded together with the program', async ({ page, vswitcher, press }) => {
   await press(page.getByRole('link', { name: 'Nastavenia' }));
   await press(page.getByText('Kamery nahrávané s programom'));

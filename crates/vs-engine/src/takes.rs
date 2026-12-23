@@ -228,6 +228,7 @@ mod tests {
             frame: 1,
             grid_ns: 7,
             state: Arc::new(state),
+            level: None,
             program: Plan::fade(grey(inputs, 1), grey(inputs, 2), Share::of(1, 2)),
             black: grey(inputs, 16),
             shown: Shown {

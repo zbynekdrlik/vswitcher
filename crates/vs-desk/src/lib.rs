@@ -152,6 +152,14 @@ impl Desk {
                     changes: self.changes.subscribe(),
                 });
             }
+            Request::Level { level, reply } => {
+                self.switcher.set_level(level);
+                let _ = reply.send(Outcome::Done(Done {
+                    ok: true,
+                    rev: self.switcher.rev(),
+                    warning: None,
+                }));
+            }
         }
     }
 

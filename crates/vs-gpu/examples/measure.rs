@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, bail, ensure};
 use clap::{Parser, ValueEnum};
 use vs_gpu::{
-    Choice, Error, Field, Kept, Overlay, Picture, Plan, Scene, Setup, Share, Size, Views,
+    Choice, Error, Field, Kept, Overlay, Patch, Picture, Plan, Scene, Setup, Share, Size, Views,
     ViewsSetup, cpu,
 };
 
@@ -195,6 +195,16 @@ type Times = (Vec<Duration>, [Vec<Duration>; 3]);
 /// The operator's multiview: preview, program and all inputs.
 fn draw_views(mut views: Views, slots: &Receiver<Slot>) -> anyhow::Result<Times> {
     let over = Arc::new(Overlay::new(MULTIVIEW, vec![0; 2560 * 1440 * 4])?);
+    // As big as the meter of the sound.
+    let meter = Size {
+        width: 87,
+        height: 710,
+    };
+    let patch = Patch {
+        x: 2468,
+        y: 5,
+        over: Arc::new(Overlay::new(meter, vec![204; meter.bytes() * 2])?),
+    };
     let mut whole = Vec::new();
     let mut card: [Vec<Duration>; 3] = Default::default();
     for (slot, program, inputs) in slots {
@@ -219,6 +229,7 @@ fn draw_views(mut views: Views, slots: &Receiver<Slot>) -> anyhow::Result<Times>
         let scene = Scene {
             fields,
             over,
+            patch: Some(patch.clone()),
             is_read: true,
         };
         views.draw(slot, &[Some(scene)], vec![])?;

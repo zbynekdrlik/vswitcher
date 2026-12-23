@@ -13,6 +13,8 @@ mod disk;
 mod files;
 mod film;
 mod h265;
+mod memory;
+mod meter;
 mod ndi;
 mod recorder;
 mod recording;
@@ -41,6 +43,8 @@ pub use sound::{Dante, Setup as SoundSetup};
 pub use tape::{Frame, SAMPLES, Tape, place};
 
 use disk::Folder;
+use memory::Memory;
+use meter::Watching;
 use ndi::{Outputs, Studio};
 use recorder::Recorder;
 use recording::Place;
@@ -55,6 +59,8 @@ pub struct Setup {
     pub vswitcher: String,
     /// Where the files go.
     pub folder: PathBuf,
+    /// The file that says after a start of the whole strih what was recorded before it. Without it nothing goes on.
+    pub memory: Option<PathBuf>,
     /// Pictures a second, as the engine makes them.
     pub rate: NonZeroU32,
 }
@@ -98,6 +104,7 @@ enum Wake {
 pub struct Media {
     wakes: Sender<Wake>,
     thread: JoinHandle<()>,
+    _meter: Watching,
 }
 
 impl Media {
@@ -113,6 +120,10 @@ impl Media {
         let news = wakes.clone();
         let news = move |news_of| news.send(Wake::News(news_of)).is_ok();
         let remote = Remote::start("vswitcher-media", setup.vswitcher, news)?;
+        let meter = Watching::start(Arc::clone(&tape), {
+            let remote = remote.clone();
+            move |level| remote.send_level(level)
+        })?;
         let Air { feeds, network } = air;
         let outputs = Outputs::new(Studio::new(feeds, network, Arc::clone(&tape), setup.rate));
         let place = Place {
@@ -123,11 +134,19 @@ impl Media {
         let changed = wakes.clone();
         // Nobody listens any more only when the program ends.
         let changed = move || drop(changed.send(Wake::Changed));
-        let recorder = Recorder::new(place, setup.rate, changed);
+        let mut recorder = Recorder::new(place, setup.rate, changed);
+        if let Some(path) = setup.memory {
+            let (memory, before) = Memory::open(path)?;
+            recorder.remember(memory, before);
+        }
         let thread = thread::Builder::new()
             .name("recorder".into())
             .spawn(move || run(recorder, outputs, &remote, ears, &waiting))?;
-        Ok(Self { wakes, thread })
+        Ok(Self {
+            wakes,
+            thread,
+            _meter: meter,
+        })
     }
 
     /// Ends the recordings, so that their files are complete.

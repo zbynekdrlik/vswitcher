@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -8,9 +8,9 @@ use anyhow::{Context, bail, ensure};
 use camera_box_jxs::jxs_send::LinkConfig;
 use sd_notify::NotifyState;
 use tracing::{info, warn};
-use vs_api::{Reception, Signal, SourceId, SourceKind, State, Way};
+use vs_api::{Reception, Signal, Source, SourceId, SourceKind, State, Way};
 use vs_desk::Desk;
-use vs_gpu::{Choice, Error, Kept, Picture, Size};
+use vs_gpu::{Choice, Enlarger, Error, Kept, Picture, Size};
 use vs_grid::{Grid, Slot, Ticks};
 use vs_link::Link;
 
@@ -99,7 +99,10 @@ impl Engine {
         let cameras = config
             .cameras
             .into_iter()
-            .map(|(id, origin)| Input::start(id, origin, grid, mixing.shelf()))
+            .map(|(id, origin)| {
+                let zoom = Arc::new(AtomicU32::new(zoom(&sources, &id)));
+                Input::start(id, origin, grid, mixing.shelf(), zoom)
+            })
             .collect::<anyhow::Result<Vec<_>>>()?;
         let guests = guests
             .into_iter()
@@ -179,6 +182,12 @@ fn rooms(guests: usize, delay: u64) -> usize {
     guests * of_each
 }
 
+/// How large the pictures of a camera are made, in percent.
+fn zoom(sources: &[Source], camera: &SourceId) -> u32 {
+    let source = sources.iter().find(|source| source.id == *camera);
+    source.and_then(|source| source.zoom).unwrap_or(100)
+}
+
 /// A camera as the program uses it.
 struct Input {
     id: SourceId,
@@ -187,16 +196,26 @@ struct Input {
     address: String,
     /// The last one told in the log.
     signal: Signal,
+    /// How large its picture is made, in percent, for the thread of the camera.
+    zoom: Arc<AtomicU32>,
 }
 
 impl Input {
-    fn start(id: SourceId, origin: Origin, grid: Grid, shelf: Shelf) -> anyhow::Result<Self> {
+    fn start(
+        id: SourceId,
+        origin: Origin,
+        grid: Grid,
+        shelf: Shelf,
+        zoom: Arc<AtomicU32>,
+    ) -> anyhow::Result<Self> {
         let (way, address) = match &origin {
             Origin::JpegXs(config) => (Way::JpegXs, config.listen.to_string()),
             Origin::Ndi(source) => (Way::Ndi, source.clone()),
         };
+        let (percent, mut enlarger) = (Arc::clone(&zoom), Enlarger::default());
         let keep = move |arrived: &Arrived| {
-            let kept = shelf.keep(&arrived.picture);
+            let percent = percent.load(Ordering::Relaxed);
+            let kept = shelf.keep_enlarged(&arrived.picture, percent, &mut enlarger);
             kept.map_err(|e| refused(&e, arrived.size))
         };
         Ok(Self {
@@ -205,6 +224,7 @@ impl Input {
             way,
             address,
             signal: Signal::Off,
+            zoom,
         })
     }
 
@@ -253,7 +273,7 @@ struct Line {
     grid: Grid,
     cameras: Vec<Input>,
     guests: Vec<Guest>,
-    /// The state from which the guests have their addresses.
+    /// The state from which the guests have their addresses and the cameras their zoom.
     known: Option<Arc<State>>,
     /// From the slot of the cameras to the slot of the program that shows it.
     delay: u64,
@@ -270,7 +290,7 @@ impl Line {
         while !stop.load(Ordering::Relaxed) {
             let tick = ticks.wait();
             let started = Instant::now();
-            self.send_guests();
+            self.follow_state();
             let shown = Shown {
                 cameras: self.cameras.iter_mut().map(|c| c.take(tick.slot)).collect(),
                 layers: self.guests.iter_mut().map(|g| g.take(tick.slot)).collect(),
@@ -305,8 +325,9 @@ impl Line {
         }
     }
 
-    /// Tells the pages and the NDI sources where they are now, when something changed.
-    fn send_guests(&mut self) {
+    /// Tells the pages and the NDI sources where they are now, and the cameras how large they are, when something
+    /// changed.
+    fn follow_state(&mut self) {
         let state = self.program.state();
         if (self.known.as_ref()).is_some_and(|known| Arc::ptr_eq(known, &state)) {
             return;
@@ -315,6 +336,9 @@ impl Line {
             let source = state.sources.iter().find(|s| s.id == *guest.id());
             let address = source.and_then(|s| s.address.as_deref());
             guest.follow(address.unwrap_or_default());
+        }
+        for camera in &self.cameras {
+            (camera.zoom).store(zoom(&state.sources, &camera.id), Ordering::Relaxed);
         }
         self.known = Some(state);
     }

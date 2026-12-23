@@ -1,14 +1,14 @@
-use vs_api::ViewId;
+use vs_api::{SourceId, ViewId};
 
 use crate::colour::{
     DARK, EDGE, FREE, LIGHT, PREVIEW, PROGRAM, SHADE, STRIPES, VEIL, WARNING, WHITE,
 };
 use crate::false_colour::legend;
-use crate::{Canvas, Caption, Colour, Face, Fill, Mark, Pen, Rect};
+use crate::{Canvas, Caption, Colour, Face, Fill, Mark, Pen, Rect, meter};
 
 /// Lengths in hundredths of the width of the view, so that a view of another size looks the same.
-const THIN: f32 = 0.18;
-const THICK: f32 = 0.3;
+pub const THIN: f32 = 0.18;
+pub const THICK: f32 = 0.3;
 const TAG: f32 = 1.15;
 const NAME: f32 = 1.05;
 /// The letters for the cameramen, who look at a small monitor, are so many times bigger.
@@ -38,12 +38,21 @@ pub fn paint(view: ViewId, width: u32, height: u32, faces: &[Face]) -> Vec<u8> {
     let times = if view == ViewId::Crew { FOR_CREW } else { 1.0 };
     let letter = line * times;
     for each in faces {
-        face(&mut canvas, Units { line, letter }, each);
+        let source = each.spot.source.as_ref();
+        let has_meter = view == ViewId::Multiview
+            && source.is_some_and(|source| source.as_str() == SourceId::PROGRAM);
+        // The meter of the sound is at the right edge.
+        let room = if has_meter {
+            pixels(meter::WIDTH * line)
+        } else {
+            0
+        };
+        face(&mut canvas, Units { line, letter }, each, room);
     }
     canvas.into_pixels()
 }
 
-fn face(canvas: &mut Canvas, unit: Units, face: &Face) {
+fn face(canvas: &mut Canvas, unit: Units, face: &Face, room: u32) {
     let spot = Rect {
         x: face.spot.x,
         y: face.spot.y,
@@ -69,7 +78,11 @@ fn face(canvas: &mut Canvas, unit: Units, face: &Face) {
         Some(Caption::Tag(text)) => {
             tag(canvas, unit, spot, text, face.mark);
             if face.fill == Fill::Picture {
-                colours(canvas, unit, spot, &legend(face.spot.false_color));
+                let left = Rect {
+                    width: spot.width.saturating_sub(room),
+                    ..spot
+                };
+                colours(canvas, unit, left, &legend(face.spot.false_color));
             }
         }
         Some(Caption::Name(text)) => name(canvas, unit, spot, text, LIGHT),
@@ -160,6 +173,6 @@ fn between(width: u32, margin: f32) -> f32 {
 }
 
 /// A length in whole pixels, at least one.
-fn pixels(length: f32) -> u32 {
+pub fn pixels(length: f32) -> u32 {
     (length.round() as u32).max(1)
 }

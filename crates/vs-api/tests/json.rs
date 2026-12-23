@@ -325,6 +325,22 @@ fn a_layer_that_fades_counts_as_what_it_will_be() {
 }
 
 #[test]
+fn a_silent_sound_has_the_lowest_bars_and_no_loudness() {
+    let bar = ChannelLevel {
+        peak_db: ChannelLevel::BOTTOM_DB,
+        held_db: ChannelLevel::BOTTOM_DB,
+    };
+    let silent = Level {
+        channels: [bar; 2],
+        lufs: None,
+    };
+    let bar = json!({"peakDb": -60.0, "heldDb": -60.0});
+    let json = json!({"channels": [bar, bar]});
+    assert_eq!(to_value(silent).unwrap(), json);
+    assert_eq!(from_value::<Level>(json).unwrap(), silent);
+}
+
+#[test]
 fn the_sound_can_also_be_moved_ahead() {
     let is_right = [-501, -500, 0, 1000, 1001].map(|ms| SOUND_DELAY_MS.contains(&ms));
     assert_eq!(is_right, [false, true, true, true, false]);

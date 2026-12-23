@@ -43,8 +43,8 @@ The exact description is made from the code and served by vswitcher itself: a pa
   "recorder": { "programMbps": 20, "cameraMbps": 100, "withProgram": ["cam5"], "disk": { "freeGb": 347, "minutesLeft": 365 } },
   "sound": { "signal": "ok", "delayMs": 31 },
   "sources": [
-    { "id": "cam5", "name": "Cam 5", "kind": "camera", "signal": "ok" },
-    { "id": "cam6", "name": "Cam 6", "kind": "camera", "signal": "lost" },
+    { "id": "cam5", "name": "Cam 5", "kind": "camera", "signal": "ok", "zoom": 100 },
+    { "id": "cam6", "name": "Cam 6", "kind": "camera", "signal": "lost", "zoom": 105 },
     { "id": "moderatori", "name": "Moderatori", "kind": "composition", "signal": "ok" },
     { "id": "bible", "name": "Bible", "kind": "page", "signal": "ok", "address": "http://bible.example/", "zoom": 100, "reloads": 0 },
     { "id": "sp-program", "name": "SP-program", "kind": "ndi", "signal": "ok", "address": "SP-program" }
@@ -132,6 +132,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
     { "id": "bible", "address": "http://bible.example/", "zoom": 150 },
     { "id": "sp-program", "address": "SP-program" }
   ],
+  "cameras": [ { "id": "cam3", "zoom": 105 } ],
   "moderatoriOver": "moderatori-page",
   "programMbps": 20, "cameraMbps": 100, "recordWithProgram": ["cam2"], "soundDelayMs": 31,
   "ndi": [ { "id": "program", "name": "2ME PGM", "show": "program", "on": true } ],
@@ -139,7 +140,9 @@ The exact description is made from the code and served by vswitcher itself: a pa
 }
 ```
 
-`PUT` always needs `fadeMs`, `cgFadeMs` and `names`, which may be empty. What is left out of `names` or `addresses` keeps what it has, and so do `addresses` and `moderatoriOver`, the page or the NDI source that lies over the camera in Moderatori. An address of a page starts with `http://` or `https://` and has no password in it; of an NDI source it is its name or a part of it; an empty one means that the source is not used. `zoom` says how large a page is drawn, 25 to 500 percent, as in a browser; left out, it stays.
+`PUT` always needs `fadeMs`, `cgFadeMs` and `names`, which may be empty. What is left out of `names`, `addresses` or `cameras` keeps what it has, and so do `addresses`, `cameras` and `moderatoriOver`, the page or the NDI source that lies over the camera in Moderatori. An address of a page starts with `http://` or `https://` and has no password in it; of an NDI source it is its name or a part of it; an empty one means that the source is not used. `zoom` says how large a page is drawn, 25 to 500 percent, as in a browser; left out, it stays.
+
+`zoom` of a camera says how large its picture is made, 100 to 200 percent. It grows from the middle and its edges are cut off, such as the bars that some cameras send. That is done when the picture comes, so the camera looks the same everywhere, also in its own recording. A change is seen at once.
 
 `programMbps` and `cameraMbps` are the rates of the recordings, 1 to 120 Mb/s; `soundDelayMs` says how much later than it comes the sound belongs to the picture, -500 to 1000 ms. Left out, each of them stays. A recording that has its file keeps all of this until its end.
 
@@ -159,7 +162,7 @@ The answer is one of:
 
 - `ok` means vswitcher has done it, not only received it. For a fade it means the fade has started; its end comes as a change of state.
 - HTTP uses 200, 400 (wrong request), 403 (a web page from another machine), 404 (no such source or address), 409 (not possible now), 501 (this vswitcher does not have what the command needs) and 503 (vswitcher does not answer). vswitcher leaves out a command it was too late for, so after 503 it can be sent again.
-- When vswitcher starts again, everything that was chosen is there as it was: program, preview, CG, the camera of Moderatori, Grading, and camera 4 for the cameramen. A recording is made by another part of vswitcher and goes on while this one starts again. After a restart of the whole strih nothing is recorded until somebody begins it.
+- When vswitcher starts again, everything that was chosen is there as it was: program, preview, CG, the camera of Moderatori, Grading, and camera 4 for the cameramen. A recording is made by another part of vswitcher and goes on while this one starts again. When the whole strih was started again, what was recorded goes on in new files if vswitcher is back within 15 minutes; later nothing is recorded until somebody begins it.
 - Settings and layouts are in use at once and are stored behind it. When they do not get to the disk, the alert `not_stored` says so until they do; a restart in that time would bring the old ones back.
 - A second fade during a fade is refused with `transition_active`. A cut during a fade ends it at once.
 - A source without a picture can be put on air, also a camera into Moderatori that is on air, and CG can be turned on without one; the answer then carries the warning.
@@ -181,7 +184,8 @@ client: { "type": "command", "id": "20", "name": "output", "args": { "output": "
 client: { "type": "command", "id": "22", "name": "false-color", "args": { "view": "shading", "area": 1, "field": 0, "falseColor": "next" } }
 client: { "type": "command", "id": "23", "name": "field", "args": { "view": "shading", "area": 2, "field": 1, "source": "cam6" } }
 client: { "type": "command", "id": "24", "name": "divide", "args": { "view": "shading", "area": 2, "cols": 3, "rows": 2 } }
-client: { "type": "command", "id": "25", "name": "settings", "args": { "fadeMs": 800, "cgFadeMs": 500, "names": [], "addresses": [] } }
+client: { "type": "command", "id": "25", "name": "settings", "args": { "fadeMs": 800, "cgFadeMs": 500, "names": [], "addresses": [], "cameras": [] } }
+client: { "type": "level", "channels": [ { "peakDb": -14.2, "heldDb": -9.8 }, { "peakDb": -15.0, "heldDb": -10.1 } ], "lufs": -18.4 }
 client: { "type": "state" }
 server: { "type": "alive", "rev": 1844 }
 ```
@@ -192,7 +196,7 @@ server: { "type": "alive", "rev": 1844 }
 - `alive` comes every second. Nothing for 3 seconds means the connection is dead: connect again and take the new whole state.
 - The server sends a WebSocket ping with it, which the libraries answer by themselves. A client that has not been heard for 3 seconds is disconnected: what it sent into a network that stands still must not be done later, when nobody expects it any more.
 - After `unavailable`, vswitcher does not answer and the server ends the connection: the commands behind that one would only wait. Connect again.
-- The command `recorder` is only for the part of vswitcher that writes the recordings and sends over NDI: it says every second what it does.
+- The command `recorder` and the message `level` are only for the part of vswitcher that writes the recordings and sends over NDI. `recorder` says every second what it does. `level` says about thirty times a second how loud the program is, for the meter in the multiview: `peakDb` is the bar of a channel and `heldDb` its highest peak of the last moments, both in dBTP, and `lufs` the loudness of the last three seconds, which silence does not have. It has no answer, and the state does not have it.
 - All clients see the same changes, whoever caused them: the Stream Deck, the mouse on the multiview, the phone.
 
 ## For the Map of dcontroller
@@ -201,7 +205,7 @@ These addresses follow the contract of the services on the rig, version 2 (`docs
 
 ```json status
 {
-  "app": "vswitcher", "version": "0.10.0", "run_id": "18f3d078c0198ed0",
+  "app": "vswitcher", "version": "0.11.0", "run_id": "18f3d078c0198ed0",
   "health": "warn", "problems": ["Cam 1 nemá obraz"],
   "contract": 2,
   "machine": { "name": "strih-snv", "addresses": ["10.0.0.22"] },

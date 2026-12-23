@@ -14,10 +14,10 @@ Every version on `main` is a release on GitHub with two files: `vswitcher-vX.Y.Z
 As the user of the desktop, without root:
 
 1. Unpack it in `~/.local/lib`. It makes `~/.local/lib/vswitcher-vX.Y.Z`.
-2. `ln -sfn vswitcher-vX.Y.Z ~/.local/lib/vswitcher`. The units name their programs behind this link, so all of them change at once and back again in the same way.
+2. `ln -sfn vswitcher-vX.Y.Z ~/.local/lib/vswitcher`. The units name their programs behind this link, so all of them change at once.
 3. Copy `systemd/*` to `~/.config/systemd/user/`, then `systemctl --user daemon-reload`.
 4. The first time: `systemctl --user enable` each unit that this box needs, `vswitcher-output@CONNECTOR` for each connector, and then `systemctl --user enable --now vswitcher-server vswitcher-tray vswitcher.target`.
-5. Later: `systemctl --user restart vswitcher-server vswitcher-tray vswitcher.target`. The picture is gone for as long as the engine starts.
+5. Later the same with the new version: 1 to 3, because the units belong to the version, and then `systemctl --user restart vswitcher-server vswitcher-tray vswitcher.target`. The picture is gone for as long as the engine starts. The way back to an older version is the same, from step 2 on. What the older version does not know it leaves out of the settings at its first change, for example how much a camera is enlarged; the file as it was stays beside it as `*.unread-1`.
 
 `vswitcher.target` holds the parts that make the picture and use it. It is what `PUT /api/state` turns off and on. The server and the icon are not in it and always run.
 
@@ -39,11 +39,11 @@ An empty vswitcher knows the sources but not where they come from. All of this i
 - the addresses of the pages with their zoom, and the names of the NDI sources as they are on the network, `COMPUTER (NAME)`;
 - which of the two lies over Moderatori, `moderatori-page` or `moderatori-ndi`;
 - the five outputs over NDI are off, because OBS sends the same names until it is stopped. Then they are switched on;
-- the names of the cameras, the layouts, the quality of the recordings, and which cameras are recorded together with the program.
+- the names of the cameras, how large each of them is made when it sends bars at its edges, the layouts, the quality of the recordings, and which cameras are recorded together with the program.
 
-It keeps them, and also what is on air: after another start everything goes on as it was. Only a recording that ran has to be begun again when all of vswitcher or the box was started again.
+It keeps them, and also what is on air: after another start everything goes on as it was. A recording that ran goes on by itself in a new file when vswitcher is back within 15 minutes; after a longer time it has to be begun again.
 
-What vswitcher keeps itself is in `~/.local/state/vswitcher` (names, layouts, settings, what is on air) and `~/.local/state/vswitcher-pages`. A new version leaves both.
+What vswitcher keeps itself is in `~/.local/state/vswitcher` (names, layouts, settings, what is on air, what is recorded) and `~/.local/state/vswitcher-pages`. A new version leaves both.
 
 The ports: 8780 for the API and the page, on every address of the box, and the ports of the cameras from `engine.env`. OBS uses the same ones for the cameras, so only one of the two can run.
 

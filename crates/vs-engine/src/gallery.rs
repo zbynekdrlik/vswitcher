@@ -10,9 +10,11 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use tracing::{info, warn};
-use vs_api::{Layout, Show, State, ViewId};
-use vs_gpu::{Colours, Error, Field, Inputs, Offering, Overlay, Scene, Size, Views, ViewsSetup};
-use vs_look::{FALSE_COLOURS, Face, Fill, faces, paint, scale, spots_now};
+use vs_api::{Layout, Show, SourceId, State, ViewId};
+use vs_gpu::{
+    Colours, Error, Field, Inputs, Offering, Overlay, Patch, Scene, Size, Views, ViewsSetup,
+};
+use vs_look::{FALSE_COLOURS, Face, Fill, Meter, Plate, faces, paint, scale, spots_now};
 
 use crate::mixing::Shelf;
 use crate::moment::Moment;
@@ -446,10 +448,15 @@ impl Canvas {
                 Arc::new(Overlay::new(self.size, pixels)?)
             }
         };
+        let patch = match view {
+            ViewId::Multiview => meter(self.size, moment, &faces)?,
+            _ => None,
+        };
         self.over = Some((faces, Arc::clone(&over)));
         Ok(Some(Scene {
             fields,
             over,
+            patch,
             is_read: wanted.is_read,
         }))
     }
@@ -470,9 +477,31 @@ impl Canvas {
                 scale: None,
             }],
             over,
+            patch: None,
             is_read: wanted.is_read,
         }
     }
+}
+
+/// The meter of the sound, in the first field with the program that has room for it.
+fn meter(view: Size, moment: &Moment, faces: &[Face]) -> Result<Option<Patch>, Error> {
+    let spots = faces.iter().map(|face| &face.spot);
+    let shows_program = |source: &SourceId| source.as_str() == SourceId::PROGRAM;
+    let mut programs = spots.filter(|spot| spot.source.as_ref().is_some_and(shows_program));
+    let meter = Meter::of(&moment.state, moment.level.as_ref());
+    let plate = meter.and_then(|meter| programs.find_map(|spot| meter.paint(view.width, spot)));
+    let patch = |plate: Plate| {
+        let size = Size {
+            width: plate.width,
+            height: plate.height,
+        };
+        Ok(Patch {
+            x: plate.x,
+            y: plate.y,
+            over: Arc::new(Overlay::new(size, plate.pixels)?),
+        })
+    };
+    plate.map(patch).transpose()
 }
 
 /// What other programs can take, and under which names.
@@ -554,6 +583,7 @@ mod tests {
             frame,
             grid_ns: 0,
             state: Arc::new(state.clone()),
+            level: None,
             program: Plan::cut(picture.clone()),
             black: picture.clone(),
             shown: Shown {
@@ -666,5 +696,21 @@ mod tests {
     fn a_time_is_ahead_until_it_comes() {
         assert!(is_ahead(Instant::now() + LONG));
         assert!(!is_ahead(Instant::now()));
+    }
+
+    /// Otherwise no view would be drawn at all.
+    #[test]
+    fn the_meter_of_the_biggest_view_has_room_on_the_card() {
+        let field = vs_look::Spot {
+            x: 0,
+            y: 0,
+            width: 7680,
+            height: 7680,
+            source: None,
+            false_color: vs_api::FalseColor::Off,
+            is_alone: true,
+        };
+        let plate = Meter::Lost.paint(7680, &field).unwrap();
+        assert!(plate.pixels.len() <= Patch::MOST_BYTES);
     }
 }

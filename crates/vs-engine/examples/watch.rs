@@ -4,6 +4,7 @@
 
 use std::collections::VecDeque;
 use std::fs;
+use std::io::{BufWriter, Write};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -26,6 +27,25 @@ struct Args {
     /// So many of them.
     #[arg(long, default_value_t = 1)]
     pictures: usize,
+    /// Writes here the stamp of each picture and its brightness in 160x90 points, so that the same picture can be
+    /// found in two streams.
+    #[arg(long)]
+    points: Option<PathBuf>,
+}
+
+/// So many columns and rows of points.
+const POINTS: (usize, usize) = (160, 90);
+
+/// The mean brightness of each part of a picture.
+fn points(y: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let (columns, rows) = (width / POINTS.0, height / POINTS.1);
+    let part = |n: usize| {
+        let (left, top) = (n % POINTS.0 * columns, n / POINTS.0 * rows);
+        let lines = (top..top + rows).map(|row| &y[row * width + left..][..columns]);
+        let sum: u32 = lines.flatten().map(|value| u32::from(*value)).sum();
+        (sum / (columns * rows) as u32) as u8
+    };
+    (0..POINTS.0 * POINTS.1).map(part).collect()
 }
 
 fn main() -> anyhow::Result<()> {
@@ -37,6 +57,8 @@ fn main() -> anyhow::Result<()> {
     let mut ages = Times::default();
     let mut last = None;
     let mut kept = VecDeque::new();
+    let create = |path: &PathBuf| fs::File::create(path).map(BufWriter::new);
+    let mut points_to = args.points.as_ref().map(create).transpose()?;
     while Instant::now() < end {
         let Some(frame) = receiver.poll(Duration::from_millis(100))? else {
             continue;
@@ -48,6 +70,14 @@ fn main() -> anyhow::Result<()> {
             missing += slot.0.saturating_sub(last.0 + 1);
         }
         pictures += 1;
+        if let Some(to) = &mut points_to {
+            let (width, height) = (
+                frame.planes.width() as usize,
+                frame.planes.height() as usize,
+            );
+            to.write_all(&frame.timecode_100ns.to_le_bytes())?;
+            to.write_all(&points(frame.planes.y(), width, height))?;
+        }
         if args.save.is_some() {
             if kept.len() == args.pictures {
                 kept.pop_front();

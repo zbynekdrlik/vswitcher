@@ -7,13 +7,14 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::{IntoResponse, Response};
 use serde_json::Value;
 use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::watch;
 use tokio::time::{Instant, interval, sleep_until, timeout};
 use tracing::{debug, info, warn};
-use vs_api::{Change, ClientMessage, ErrorCode, Failed, Outcome, ServerMessage};
+use vs_api::{Change, ClientMessage, ErrorCode, Failed, Level, Outcome, ServerMessage};
 
 use crate::reply::{Answer, OneLine, Who};
 use crate::{App, http};
-use vs_link::Watch;
+use vs_link::{Link, Watch};
 
 const ALIVE: Duration = Duration::from_secs(1);
 /// A client answers a ping by itself. One that has not been heard for so long, or takes nothing, is behind a
@@ -37,7 +38,13 @@ pub(crate) async fn upgrade(
     socket
         .max_message_size(LARGEST)
         .on_upgrade(move |socket| async move {
-            Session { app, who, socket }.run().await;
+            let session = Session {
+                app,
+                who,
+                socket,
+                level: None,
+            };
+            session.run().await;
         })
 }
 
@@ -45,6 +52,8 @@ struct Session {
     app: App,
     who: Who,
     socket: WebSocket,
+    /// The newest level of the sound, on its way to vswitcher. There is one only for whoever sends it.
+    level: Option<watch::Sender<Level>>,
 }
 
 /// Why a session ended.
@@ -133,6 +142,10 @@ impl Session {
                 *watch = self.start().await?;
                 Ok(())
             }
+            Ok(ClientMessage::Level(level)) => {
+                self.pass_on_level(level);
+                Ok(())
+            }
             Ok(ClientMessage::Command { id, command }) => {
                 let outcome = http::run(&self.app, &self.who, command).await;
                 if let Outcome::Done(done) = &outcome {
@@ -175,6 +188,22 @@ impl Session {
         }
     }
 
+    /// The connection does not wait for it: vswitcher takes one thing in a frame, and there is a level for every
+    /// frame.
+    fn pass_on_level(&mut self, level: Level) {
+        match &self.level {
+            Some(newest) => {
+                newest.send_replace(level);
+            }
+            None => {
+                let (newest, mut levels) = watch::channel(level);
+                levels.mark_changed();
+                tokio::spawn(carry(self.app.link.clone(), levels));
+                self.level = Some(newest);
+            }
+        }
+    }
+
     async fn send(&mut self, message: &ServerMessage) -> Result<(), End> {
         let text = serde_json::to_string(message).map_err(|_| "a message could not be written")?;
         self.say(Message::text(text)).await
@@ -185,6 +214,20 @@ impl Session {
             Ok(Ok(())) => Ok(()),
             Ok(Err(_)) => Err("the connection broke"),
             Err(_) => Err("the client takes nothing"),
+        }
+    }
+}
+
+/// Passes the newest level on, and the next one when vswitcher has taken it, as long as the client is there.
+async fn carry(link: Link, mut levels: watch::Receiver<Level>) {
+    while levels.changed().await.is_ok() {
+        let level = *levels.borrow_and_update();
+        // One that does not answer is told by everything else, but an older one will never take it.
+        if let Outcome::Failed(failed) = link.level(level).await
+            && failed.error.code == ErrorCode::NotSupported
+        {
+            info!("vswitcher does not take the level of the sound");
+            return;
         }
     }
 }

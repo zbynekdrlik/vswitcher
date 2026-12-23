@@ -11,6 +11,7 @@ use vs_api::{Disk, Report, Signal, SourceId, State, Trouble, TroubleReason};
 use crate::Said;
 use crate::disk::Room;
 use crate::h265::Colour;
+use crate::memory::{Entry, Memory, Recorded};
 use crate::recording::{Failure, Order, Place, Quality, Recording};
 
 /// The time after a failure before it is tried again.
@@ -40,6 +41,9 @@ pub(crate) struct Recorder {
     trouble: Said,
     /// The rate that a recording of the program would have.
     program_mbps: u32,
+    memory: Option<Memory>,
+    /// What was recorded before the start of the whole strih, until vswitcher knows it.
+    before: Option<Entry>,
 }
 
 struct Failed {
@@ -92,7 +96,15 @@ impl Recorder {
             room: Room::default(),
             trouble: Said::default(),
             program_mbps: 0,
+            memory: None,
+            before: None,
         }
+    }
+
+    /// Keeps in the `memory` what is recorded. What was there `before` is told to vswitcher.
+    pub fn remember(&mut self, memory: Memory, before: Option<Entry>) {
+        self.memory = Some(memory);
+        self.before = before;
     }
 
     /// Takes over what vswitcher wants. It must have heard a report before: one that has just started knows
@@ -100,6 +112,9 @@ impl Recorder {
     pub fn follow(&mut self, state: &State) {
         let orders = self.orders(state);
         self.wanted.retain(|source, _| orders.contains_key(source));
+        // One that has just started took it over, and it is asked for now. One that was here all the time knows
+        // better.
+        self.before = None;
         let cameras = state.camera_recordings.iter();
         let ends = cameras.filter(|(_, recording)| recording.with_program);
         self.with_program = ends.map(|(id, _)| id.clone()).collect();
@@ -146,6 +161,16 @@ impl Recorder {
     pub fn tend(&mut self) {
         self.look_at_the_disk();
         self.arrange();
+        self.before.take_if(|before| !before.is_valid());
+        // Until then it is what the next start should know, too.
+        if self.before.is_none()
+            && let Some(memory) = &mut self.memory
+        {
+            memory.keep(Recorded {
+                wanted: self.wanted.keys().cloned().collect(),
+                with_program: self.with_program.clone(),
+            });
+        }
     }
 
     /// Lets run what is wanted and what the disk has room for, and nothing else.
@@ -264,9 +289,14 @@ impl Recorder {
             source: source.clone(),
             reason,
         });
+        let before = self.before.as_ref().map(|before| &before.recorded);
+        let wanted = before.into_iter().flat_map(|before| &before.wanted);
+        let wanted: BTreeSet<_> = wanted.chain(self.wanted.keys()).cloned().collect();
+        let with_program = before.into_iter().flat_map(|before| &before.with_program);
+        let with_program: BTreeSet<_> = with_program.chain(&self.with_program).cloned().collect();
         Report {
-            wanted: self.wanted.keys().cloned().collect(),
-            with_program: self.with_program.iter().cloned().collect(),
+            wanted: wanted.into_iter().collect(),
+            with_program: with_program.into_iter().collect(),
             troubles: troubles.collect(),
             cut: cut.collect(),
             ndi: BTreeMap::new(),
@@ -287,6 +317,8 @@ impl Recorder {
 
     /// Ends everything and waits for the files, at most `until` then.
     pub fn end(mut self, until: Instant) {
+        // That the program ends does not mean that nothing is to be recorded.
+        let memory = self.memory.take();
         self.wanted.clear();
         self.tend();
         let late = |ending: &&Ending| !ending.recording.has_ended();
@@ -298,6 +330,9 @@ impl Recorder {
             std::thread::sleep(Duration::from_millis(5));
         }
         self.look_at_the_ends();
+        if let Some(memory) = memory {
+            memory.end(until);
+        }
     }
 }
 

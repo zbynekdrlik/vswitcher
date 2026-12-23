@@ -33,6 +33,7 @@ fn what_was_written_is_there_afterwards() {
         form.names[1].1 = " Pódium ".into();
         form.addresses[0].address = " http://bible.example/ ".into();
         form.addresses[0].zoom = Some(" 150".into());
+        form.zooms[2].1 = " 105 ".into();
         form.over = Some("sp-program".into());
         form.fade = "1,25".into();
         form.cg_fade = " 0.3 ".into();
@@ -48,11 +49,17 @@ fn what_was_written_is_there_afterwards() {
     });
     let new = new.unwrap();
     assert_eq!((new.names.len(), new.addresses.len()), (1, 1));
+    let cam3 = CameraSetting {
+        id: "cam3".into(),
+        zoom: 105,
+    };
+    assert_eq!(new.cameras, std::slice::from_ref(&cam3));
     let now = switcher.settings();
     assert_eq!((now.fade_ms, now.cg_fade_ms), (1250, 300));
     assert_eq!(now.names[1].name, "Pódium");
     assert_eq!(now.addresses[0].address, "http://bible.example/");
     assert_eq!(now.addresses[0].zoom, Some(150));
+    assert_eq!(now.cameras[2], cam3);
     assert_eq!(now.moderatori_over, Some("sp-program".into()));
     let numbers = (now.program_mbps, now.camera_mbps, now.sound_delay_ms);
     assert_eq!(numbers, (Some(30), Some(60), Some(-12)));
@@ -61,6 +68,7 @@ fn what_was_written_is_there_afterwards() {
     // It is read as it is written.
     let read = Form::of(&switcher.settings());
     assert_eq!(read.fade, "1,25");
+    assert_eq!(read.zooms[2], ("cam3".into(), "105".into()));
     let numbers = [read.program_mbps, read.camera_mbps, read.sound_delay_ms];
     assert_eq!(numbers, ["30", "60", "-12"]);
     assert_eq!(read.recorded, ids(&["cam3", "cam5"]));
@@ -77,7 +85,10 @@ fn what_cannot_be_set_is_said_and_nothing_is_sent() {
     const PAGE: &str = "Adresa stránky začína http:// alebo https://";
     const NDI: &str = "Výstup cez NDI má meno z 1 až 64 znakov";
     const TWICE: &str = "Dva výstupy cez NDI majú rovnaké meno";
-    let cases: [(Write, &str); 18] = [
+    const LARGE: &str = "Zväčšenie kamery je 100 až 200 %";
+    let cases: [(Write, &str); 20] = [
+        (|form| form.zooms[0].1 = "99".into(), LARGE),
+        (|form| form.zooms[0].1 = "".into(), LARGE),
         (|form| form.fade = "pol".into(), FADE),
         (|form| form.fade = "-1".into(), FADE),
         (|form| form.cg_fade = "10,1".into(), FADE),

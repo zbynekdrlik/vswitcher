@@ -38,6 +38,11 @@ pub enum Request {
     Watch {
         reply: oneshot::Sender<Watch>,
     },
+    /// How loud the program is. It is answered so that the next one comes only when this one was taken.
+    Level {
+        level: Level,
+        reply: oneshot::Sender<Outcome>,
+    },
 }
 
 impl Request {
@@ -50,6 +55,7 @@ impl Request {
             Self::Replace { reply, .. } => reply.is_closed(),
             Self::Cameras { reply } => reply.is_closed(),
             Self::Watch { reply } => reply.is_closed(),
+            Self::Level { reply, .. } => reply.is_closed(),
         }
     }
 }
@@ -125,6 +131,11 @@ impl Link {
 
     pub async fn watch(&self) -> Result<Watch, Failed> {
         self.ask(|reply| Request::Watch { reply }).await
+    }
+
+    /// Says how loud the program is, and waits until it was taken.
+    pub async fn level(&self, level: Level) -> Outcome {
+        self.change(|reply| Request::Level { level, reply }).await
     }
 
     async fn change(&self, request: impl FnOnce(oneshot::Sender<Outcome>) -> Request) -> Outcome {

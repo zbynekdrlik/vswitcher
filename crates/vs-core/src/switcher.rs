@@ -40,6 +40,9 @@ pub struct Switcher {
     grading: SourceId,
     crew: Crew,
     recordings: Recordings,
+    /// How loud the program is, and the frame in which it was told. It is no part of the state: it changes many times
+    /// a second.
+    level: Option<(Level, u64)>,
     fade_ms: u32,
     cg_fade_ms: u32,
     /// The rates of the recordings.
@@ -96,6 +99,7 @@ impl Switcher {
             grading: setup.grading,
             crew: Crew { cam4: false },
             recordings: Recordings::new(setup.rate),
+            level: None,
             fade_ms: 500,
             cg_fade_ms: 500,
             // As OBS records it (22.12.2026).
@@ -152,6 +156,16 @@ impl Switcher {
             || self.recordings.changes(self.frame, frame);
         self.move_to(frame);
         if moving { self.commit() } else { None }
+    }
+
+    pub fn set_level(&mut self, level: Level) {
+        self.level = Some((level.in_limits(), self.frame));
+    }
+
+    /// How loud the program is. `None` when nobody has said it for a second.
+    pub fn level(&self) -> Option<&Level> {
+        let (level, at) = self.level.as_ref()?;
+        (self.frame < at + u64::from(self.rate)).then_some(level)
     }
 
     /// Does a command in this frame.

@@ -10,6 +10,7 @@
 mod command;
 mod follow;
 mod layout;
+mod level;
 mod message;
 mod settings;
 mod state;
@@ -17,6 +18,7 @@ mod state;
 pub use command::*;
 pub use follow::*;
 pub use layout::*;
+pub use level::*;
 pub use message::*;
 pub use settings::*;
 pub use state::*;
