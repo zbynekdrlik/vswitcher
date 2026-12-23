@@ -166,10 +166,12 @@ mod tests {
         let bible = ("bible".into(), "http://bible/".into());
         assert_eq!(pages.drawn(Tab(2), now), Some(bible));
         assert!(!pages.are_too_silent());
+        pages.failed(Tab(2), "it crashed", now);
+        assert!(!pages.has(Tab(2)) && pages.is_wanted(&"bible".into()));
 
         pages.follow(&state(&[("ableset", "http://ableset/")]));
         assert!(!pages.has(Tab(1)), "it has another size");
-        assert!(!pages.has(Tab(2)) && !pages.is_wanted(&"bible".into()));
+        assert!(!pages.is_wanted(&"bible".into()));
         let again = opened(pages.step(now));
         assert_eq!(again, [(3, "http://ableset/".into(), 100)]);
         assert!(pages.has(Tab(3)));
