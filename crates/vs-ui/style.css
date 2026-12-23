@@ -57,7 +57,7 @@ nav a[aria-current] { color: var(--text); border-color: var(--accent); }
 .onair .fades { animation: fades 0.4s infinite alternate; }
 @keyframes fades { to { border-color: var(--line); } }
 
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .tile { min-height: 64px; padding: 2px; font-size: 16px; overflow-wrap: anywhere; }
 .tile small, .big small { color: var(--warn); }
 .tile.preview { background: var(--pvw); color: var(--bg); }
@@ -97,6 +97,11 @@ nav a[aria-current] { color: var(--text); border-color: var(--accent); }
 .links { margin-top: 24px; }
 
 input, select { background: var(--panel); min-height: 40px; padding: 0 10px; min-width: 0; }
+select {
+    appearance: none; padding-right: 28px; text-overflow: ellipsis;
+    background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(-45deg, transparent 50%, var(--muted) 50%);
+    background-size: 6px 6px; background-position: right 16px center, right 10px center; background-repeat: no-repeat;
+}
 .settings label > :last-child, .edit label > :last-child { width: 60%; }
 summary { min-height: 48px; display: flex; align-items: center; border-top: 1px solid var(--line); cursor: pointer; }
 summary::after { content: "+"; margin-left: auto; color: var(--muted); font-size: 20px; }

@@ -102,6 +102,54 @@ jobs:
       - name: The real Chromium draws pages
         run: cargo test --locked -p vs-pages --features chromium --test chromium
 
+  # The page as a person uses it: built, put into the simulator, and used in Chromium and WebKit.
+  page:
+    name: The page in browsers
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: trunk@0.22.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - name: Clippy
+        run: cargo clippy --locked -p vs-ui --target wasm32-unknown-unknown -- -D warnings
+      - name: The page
+        run: scripts/build-ui.sh
+      - name: The simulator with the page
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p vs-server -p vs-sim --features ui --all-targets -- -D warnings
+          cargo build --locked -p vs-sim --features ui
+      - name: Browsers
+        working-directory: e2e
+        run: |
+          set -euo pipefail
+          npm ci
+          npx playwright install --with-deps chromium webkit
+      - name: The tests
+        working-directory: e2e
+        run: |
+          set -euo pipefail
+          npm run check
+          npm test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: page-in-browsers
+          path: e2e/playwright-report/
+          retention-days: 7
+
   # The threshold is the first measured value minus 2; it only goes up.
   coverage:
     name: Coverage
@@ -124,10 +172,11 @@ jobs:
       - name: Coverage
         # These files hand pictures to other programs or take them, or show them on a connector. That needs a real
         # card, and there is none here. The tests called `card` cover them, by hand (CLAUDE.md), but not all: a source
-        # of NDI, and a picture that comes from Chromium over the card, are seen only on a strih.
+        # of NDI, and a picture that comes from Chromium over the card, are seen only on a strih. What draws the page
+        # for a browser runs only there; the job with the browsers covers it.
         run: >-
           cargo llvm-cov nextest --locked --workspace
-          --ignore-filename-regex 'vs-gpu/src/(canvas|offer)\.rs|vs-pages/src/card\.rs|vs-engine/src/((camera/|guest/)?ndi|guest/page)\.rs|vs-view/src/feed\.rs|vs-feed/src/lib\.rs|vs-media/src/(card(/.*)?|ndi/library)\.rs|vs-out/src/screen\.rs'
+          --ignore-filename-regex 'vs-gpu/src/(canvas|offer)\.rs|vs-pages/src/card\.rs|vs-engine/src/((camera/|guest/)?ndi|guest/page)\.rs|vs-view/src/feed\.rs|vs-feed/src/lib\.rs|vs-media/src/(card(/.*)?|ndi/library)\.rs|vs-out/src/screen\.rs|vs-ui/src/(app(/.*)?|remote|lib)\.rs'
           --fail-under-lines ${{ vars.COVERAGE_THRESHOLD || '95' }}
 
   deny:
