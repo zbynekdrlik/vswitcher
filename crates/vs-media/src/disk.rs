@@ -79,6 +79,23 @@ fn name(source: &SourceId, start: &ZonedDateTime) -> String {
     }
 }
 
+/// What the thread of a file does with it.
+pub(crate) trait Target {
+    fn put(&self, bytes: &[u8], at: u64) -> io::Result<()>;
+    /// Waits until everything is really there.
+    fn make_sure(&self) -> io::Result<()>;
+}
+
+impl Target for File {
+    fn put(&self, bytes: &[u8], at: u64) -> io::Result<()> {
+        self.write_all_at(bytes, at)
+    }
+
+    fn make_sure(&self) -> io::Result<()> {
+        self.sync_data()
+    }
+}
+
 struct Piece {
     at: u64,
     bytes: Vec<u8>,
@@ -96,13 +113,13 @@ pub(crate) struct Later {
 pub(crate) struct Writing(JoinHandle<io::Result<()>>);
 
 impl Later {
-    pub fn new(file: File) -> io::Result<(Self, Writing)> {
+    pub fn new(file: impl Target + Send + 'static) -> io::Result<(Self, Writing)> {
         let (pieces, waiting) = sync_channel(WAITING);
         let failed = Arc::new(OnceLock::new());
         let thread = thread::Builder::new().name("disk".into()).spawn({
             let failed = Arc::clone(&failed);
             move || {
-                let written = write(&file, &waiting);
+                let written = write(&file, &waiting, SURE);
                 if let Err(why) = &written {
                     // Before the queue goes, so that whoever finds it gone finds the reason, too.
                     let _ = failed.set(why.to_string());
@@ -127,21 +144,22 @@ impl Writing {
     }
 }
 
-fn write(file: &File, pieces: &Receiver<Piece>) -> io::Result<()> {
+/// Writes what comes, and makes sure of it at the end and `every` so often.
+fn write(file: &impl Target, pieces: &Receiver<Piece>, every: Duration) -> io::Result<()> {
     let mut sure = Instant::now();
     for Piece { at, bytes } in pieces {
-        file.write_all_at(&bytes, at)?;
-        if sure.elapsed() >= SURE {
+        file.put(&bytes, at)?;
+        if sure.elapsed() >= every {
             let start = Instant::now();
-            file.sync_data()?;
+            file.make_sure()?;
             let took = start.elapsed();
-            if took >= SLOW {
+            if (SLOW..).contains(&took) {
                 warn!("the disk took {} ms", took.as_millis());
             }
             sure = Instant::now();
         }
     }
-    file.sync_all()
+    file.make_sure()
 }
 
 impl Write for Later {
@@ -178,6 +196,7 @@ impl Seek for Later {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::fs;
 
     use tempfile::tempdir;
@@ -252,6 +271,37 @@ mod tests {
         drop(later);
         writing.end().unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"01ab4c678de");
+    }
+
+    /// Counts how often somebody made sure of it.
+    #[derive(Default)]
+    struct Counting(Cell<u32>);
+
+    impl Target for Counting {
+        fn put(&self, _: &[u8], _: u64) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn make_sure(&self) -> io::Result<()> {
+            self.0.set(self.0.get() + 1);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn what_was_written_is_made_sure_of_now_and_then() {
+        let times = |every| {
+            let (to, pieces) = sync_channel(WAITING);
+            for at in 0..5 {
+                to.send(Piece { at, bytes: vec![1] }).unwrap();
+            }
+            drop(to);
+            let target = Counting::default();
+            write(&target, &pieces, every).unwrap();
+            target.0.get()
+        };
+        assert_eq!(times(Duration::ZERO), 5 + 1);
+        assert_eq!(times(Duration::from_secs(3600)), 1, "only at the end");
     }
 
     #[test]

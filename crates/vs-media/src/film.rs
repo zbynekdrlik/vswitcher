@@ -19,9 +19,9 @@ const SOUND: u32 = 1;
 /// A block of the file is closed after so many ms. Players find their way by the blocks.
 const BLOCK_MS: u32 = 1000;
 /// A block with more bytes is closed sooner. A second has 15 MB at the highest rate.
-const BLOCK_BYTES: u64 = 64 << 20;
+const BLOCK_BYTES: u64 = 64_000_000;
 /// How much is written to the disk at once.
-const PIECE: usize = 1 << 20;
+const PIECE: usize = 1_000_000;
 /// Matroska counts its dates from the year 2001, in ns.
 const SINCE_2001: i64 = 978_307_200 * 1_000_000_000;
 const NS: TimeBase = TimeBase::new(1, 1_000_000_000);
