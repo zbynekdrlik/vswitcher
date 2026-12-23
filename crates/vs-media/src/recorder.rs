@@ -17,6 +17,8 @@ use crate::recording::{Failure, Order, Place, Quality, Recording};
 const REST: Duration = Duration::from_secs(2);
 /// How long the operator is told that a file lost its end.
 const TOLD: Duration = Duration::from_secs(60);
+/// A file that was stopped so long ago should have its end.
+const ENOUGH: Duration = Duration::from_secs(3);
 
 pub(crate) struct Recorder {
     place: Place,
@@ -47,6 +49,7 @@ struct Failed {
 
 struct Ending {
     source: SourceId,
+    since: Instant,
     /// Whether it had one when it was stopped.
     has_file: bool,
     recording: Recording,
@@ -58,6 +61,7 @@ impl Ending {
         recording.stop();
         Self {
             source,
+            since: Instant::now(),
             has_file: recording.has_file(),
             recording,
         }
@@ -197,6 +201,7 @@ impl Recorder {
                 source,
                 has_file,
                 recording,
+                ..
             } = ended;
             let Some(Failure { reason, why }) = recording.failure() else {
                 continue;
@@ -241,9 +246,21 @@ impl Recorder {
             })
         });
         let files = told.values().filter_map(|told| told.file.clone());
-        let cut = self.cut.iter().map(|(source, cut)| Trouble {
+        // Those that still wait for their end may get it yet, or not.
+        let late = self.ending.iter().filter(|ending| {
+            let is_late = ending.since.elapsed() >= ENOUGH;
+            ending.has_file && is_late && !ending.recording.has_ended()
+        });
+        let late = late.map(|ending| {
+            let trouble = ending.recording.told().trouble;
+            let reason = trouble.unwrap_or(TroubleReason::CannotWrite);
+            (&ending.source, reason)
+        });
+        let cut = self.cut.iter().map(|(source, cut)| (source, cut.reason));
+        let cut: BTreeMap<_, _> = cut.chain(late).collect();
+        let cut = cut.into_iter().map(|(source, reason)| Trouble {
             source: source.clone(),
-            reason: cut.reason,
+            reason,
         });
         Report {
             wanted: self.wanted.keys().cloned().collect(),
@@ -269,10 +286,11 @@ impl Recorder {
         self.wanted.clear();
         self.tend();
         let until = Instant::now() + within;
-        while !self.ending.iter().all(|e| e.recording.has_ended()) {
+        let late = |ending: &&Ending| !ending.recording.has_ended();
+        while let Some(late) = self.ending.iter().find(late) {
             if Instant::now() >= until {
-                warn!("a recording does not come to its end");
-                return;
+                warn!("the recording of {} does not come to its end", late.source);
+                break;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -555,10 +573,41 @@ mod tests {
         let cut = recorder.report(Signal::Off).cut.remove(0);
         assert_eq!(cut.source.as_str(), SourceId::PROGRAM);
         assert_eq!(cut.reason, TroubleReason::CannotWrite);
+        recorder.tend();
+        assert_eq!(recorder.report(Signal::Off).cut, [cut], "it stays");
         let cut = recorder.cut.values_mut().next().unwrap();
         cut.until = Instant::now();
         recorder.tend();
         assert_eq!(recorder.report(Signal::Off).cut, []);
+    }
+
+    #[test]
+    fn a_file_that_waits_for_its_end_is_told_until_it_has_it() {
+        let dir = tempdir().unwrap();
+        let gate = Arc::default();
+        let mut recorder = recorder_to(standing(dir.path(), &gate), &Arc::default());
+        recorder.follow(&state(true));
+        wait("the file", || {
+            !recorder.report(Signal::Off).recordings.is_empty()
+        });
+        let stands = gate.lock().unwrap();
+        recorder.follow(&state(false));
+        recorder.tend();
+        assert_eq!(recorder.report(Signal::Off).cut, [], "it needs a moment");
+        wait("the trouble", || {
+            !recorder.report(Signal::Off).cut.is_empty()
+        });
+        let cut = recorder.report(Signal::Off).cut.remove(0);
+        assert_eq!(cut.source.as_str(), SourceId::PROGRAM);
+        assert_eq!(cut.reason, TroubleReason::CannotWrite);
+        drop(stands);
+        let end = Instant::now() + Duration::from_secs(20);
+        while !recorder.report(Signal::Off).cut.is_empty() {
+            assert!(Instant::now() < end, "it is told for ever");
+            sleep(Duration::from_millis(5));
+            recorder.tend();
+        }
+        assert!(recorder.ending.is_empty() && recorder.cut.is_empty());
     }
 
     #[test]
