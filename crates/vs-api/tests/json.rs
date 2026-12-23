@@ -253,3 +253,58 @@ fn false_colour_is_a_type_or_the_next_one() {
     let from_unknown = FalseColorWish::NEXT.resolve(FalseColor::Unknown);
     assert_eq!(from_unknown, FalseColor::Off);
 }
+
+fn message(message: serde_json::Value) -> String {
+    message.to_string()
+}
+
+#[test]
+fn a_client_follows_the_state_change_by_change() {
+    let mut follower = Follower::default();
+    let change = |rev: u64| {
+        let set = json!({"program": "cam2", "buttons": ["cam2"]});
+        message(json!({"type": "change", "rev": rev, "set": set}))
+    };
+    let state = json!({
+        "api": 1, "version": "0.9.0", "box": "strih-snv", "rev": 7,
+        "program": "cam1", "preview": "cam2",
+        "transition": {"active": false, "kind": "cut", "durationMs": 500},
+        "fades": {"sourcesMs": 500, "cgMs": 500},
+        "tally": {"program": ["cam1"], "preview": ["cam2"]},
+        "cg": {}, "moderatori": {"camera": "cam3"}, "grading": {"source": "cam3"},
+        "crew": {"cam4": false},
+        "recording": {"active": false}, "sources": [], "views": {}, "alerts": []
+    });
+    // Nothing is known that could change.
+    assert_eq!(follower.hear(&change(8)).unwrap(), Heard::Gap);
+    let whole = message(json!({"type": "state", "state": state}));
+    let Heard::State(first) = follower.hear(&whole).unwrap() else {
+        panic!("it is the state");
+    };
+    assert_eq!((first.rev, first.program.as_str()), (7, "cam1"));
+    let Heard::State(second) = follower.hear(&change(8)).unwrap() else {
+        panic!("it is a change");
+    };
+    assert_eq!((second.rev, second.program.as_str()), (8, "cam2"));
+    assert_eq!(second.preview, first.preview);
+    assert_eq!(second.buttons, [SourceId::from("cam2")]);
+    // One was missed, and one came twice.
+    assert_eq!(follower.hear(&change(10)).unwrap(), Heard::Gap);
+    assert_eq!(follower.hear(&change(8)).unwrap(), Heard::Gap);
+}
+
+#[test]
+fn a_client_hears_answers_and_what_is_no_news() {
+    let mut follower = Follower::default();
+    let mut hear = |value: serde_json::Value| follower.hear(&message(value));
+    let answer = hear(json!({"type": "result", "id": "5", "ok": true, "rev": 9})).unwrap();
+    let Heard::Answer { id, outcome } = answer else {
+        panic!("{answer:?}");
+    };
+    assert!(id == "5" && matches!(outcome, Outcome::Done(_)));
+    let error = json!({"code": "bad_request", "message": "no JSON"});
+    let error = hear(json!({"type": "error", "error": error})).unwrap();
+    assert!(matches!(error, Heard::Error(e) if e.code == ErrorCode::BadRequest));
+    assert_eq!(hear(json!({"type": "newer"})).unwrap(), Heard::Nothing);
+    assert!(hear(json!({"kind": "of another API"})).is_err());
+}

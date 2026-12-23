@@ -31,6 +31,10 @@ pub struct Settings {
     /// All outputs over NDI: one that is not in the list is gone. Left out, they stay as they are.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub ndi: Option<Vec<NdiSetting>>,
+    /// The sources that have a button on the control screen in a browser, in their order. Empty, the cameras and
+    /// the compositions have one. Left out, it stays.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub buttons: Option<Vec<SourceId>>,
 }
 
 /// An output over NDI.

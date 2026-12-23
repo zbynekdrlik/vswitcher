@@ -47,6 +47,8 @@ pub struct Switcher {
     program_mbps: u32,
     camera_mbps: u32,
     sound_delay_ms: i32,
+    /// The sources with a button in a browser.
+    buttons: Vec<SourceId>,
     views: BTreeMap<ViewId, Layout>,
     outputs: BTreeMap<String, Show>,
     ndi: Outputs,
@@ -98,6 +100,7 @@ impl Switcher {
             camera_mbps: 100,
             // OBS has 34 ms with the cameras 70 ms after their capture. The program is the slot 66.7 ms after it.
             sound_delay_ms: 31,
+            buttons: Vec::new(),
             views: layouts::defaults(),
             outputs: setup.outputs,
             ndi: Outputs::default(),

@@ -1,6 +1,6 @@
 //! What stays the same between two starts.
 
-use vs_api::{Layout, NdiSetting, Settings, Show, SourceAddress, SourceName, ViewId};
+use vs_api::{Layout, NdiSetting, Settings, Show, SourceAddress, SourceId, SourceName, ViewId};
 
 use super::{Switcher, check_delay, check_fade, check_mbps};
 use crate::layouts::{self, LayoutError};
@@ -22,6 +22,7 @@ impl Switcher {
             camera_mbps,
             sound_delay_ms,
             ndi,
+            buttons,
         } = stored.settings;
         match check_fade(fade_ms) {
             Ok(()) => self.fade_ms = fade_ms,
@@ -68,6 +69,12 @@ impl Switcher {
         if let Some(ndi) = ndi {
             match self.check_ndi(&ndi) {
                 Ok(()) => self.ndi.set(ndi),
+                Err(e) => left_out.push(e),
+            }
+        }
+        if let Some(buttons) = buttons {
+            match self.check_buttons(&buttons) {
+                Ok(()) => self.buttons = buttons,
                 Err(e) => left_out.push(e),
             }
         }
@@ -134,6 +141,7 @@ impl Switcher {
             camera_mbps: Some(self.camera_mbps),
             sound_delay_ms: Some(self.sound_delay_ms),
             ndi: Some(self.ndi.settings()),
+            buttons: Some(self.buttons.clone()),
         }
     }
 
@@ -157,6 +165,9 @@ impl Switcher {
         if let Some(ndi) = &settings.ndi {
             self.check_ndi(ndi)?;
         }
+        if let Some(buttons) = &settings.buttons {
+            self.check_buttons(buttons)?;
+        }
         self.fade_ms = settings.fade_ms;
         self.cg_fade_ms = settings.cg_fade_ms;
         for name in settings.names {
@@ -174,6 +185,9 @@ impl Switcher {
         if let Some(ndi) = settings.ndi {
             self.ndi.set(ndi);
         }
+        if let Some(buttons) = settings.buttons {
+            self.buttons = buttons;
+        }
         self.settings_incomplete = false;
         Ok(self.applied(None, vec![Effect::Store]))
     }
@@ -187,6 +201,17 @@ impl Switcher {
 
     pub(super) fn check_ndi(&self, all: &[NdiSetting]) -> Result<(), CommandError> {
         Outputs::check(all, |id| self.find(id).is_ok())
+    }
+
+    fn check_buttons(&self, buttons: &[SourceId]) -> Result<(), CommandError> {
+        for (n, id) in buttons.iter().enumerate() {
+            self.find(id)?;
+            if buttons[..n].contains(id) {
+                let text = format!("'{id}' has two buttons");
+                return Err(CommandError::BadValue(text));
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn check_layout(&self, layout: &Layout) -> Result<(), CommandError> {

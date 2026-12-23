@@ -63,6 +63,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
     "program": { "name": "2ME PGM", "show": "program", "on": true, "signal": "ok", "receivers": 2 }
   },
   "health": { "missed": 0 },
+  "buttons": ["cam5", "cam6", "moderatori", "bible"],
   "alerts": [ { "code": "source_lost", "source": "cam6", "text": "Cam 6 nemá obraz" } ]
 }
 ```
@@ -115,7 +116,8 @@ The exact description is made from the code and served by vswitcher itself: a pa
   ],
   "moderatoriOver": "moderatori-page",
   "programMbps": 20, "cameraMbps": 100, "soundDelayMs": 31,
-  "ndi": [ { "id": "program", "name": "2ME PGM", "show": "program", "on": true } ]
+  "ndi": [ { "id": "program", "name": "2ME PGM", "show": "program", "on": true } ],
+  "buttons": ["cam5", "cam6", "moderatori", "bible"]
 }
 ```
 
@@ -124,6 +126,8 @@ The exact description is made from the code and served by vswitcher itself: a pa
 `programMbps` and `cameraMbps` are the rates of the recordings, 1 to 120 Mb/s; `soundDelayMs` says how much later than it comes the sound belongs to the picture, -500 to 1000 ms. Left out, each of them stays. A recording that has its file keeps all of this until its end.
 
 `ndi` is the whole list of the outputs over NDI, up to 32: one that is not in it is gone, and left out, all of them stay. An `id` has small letters, digits and `-`, and every `name` is there once.
+
+`buttons` are the sources that have a button on the control screen in a browser, in their order, the same in the settings and in the state. An empty list means the cameras and the compositions; left out, the buttons stay.
 
 The answer is one of:
 
