@@ -12,8 +12,8 @@ use crate::program::Due;
 pub const RUN: u32 = 911_002;
 
 /// Black and white in the limited range of the cameras.
-const BLACK: u32 = 16;
-const WHITE: u32 = 235;
+const BLACK: u8 = 16;
+const WHITE: u8 = 235;
 
 /// The code for the picture of this slot, in the corner that belongs to the strih.
 pub(crate) fn code(program: Size, due: Due) -> Result<Code, Error> {
@@ -35,10 +35,10 @@ pub(crate) fn code(program: Size, due: Due) -> Result<Code, Error> {
         width: square.width().next_multiple_of(2),
         height: square.height(),
     };
-    let mut luma = vec![WHITE as u8; (size.width * size.height) as usize];
+    let mut luma = vec![WHITE; (size.width * size.height) as usize];
     for (x, y, grey) in square.enumerate_pixels() {
-        let bright = BLACK + u32::from(grey.0[0]) * (WHITE - BLACK) / 255;
-        luma[(y * size.width + x) as usize] = bright as u8;
+        let is_black = grey.0[0] == 0;
+        luma[(y * size.width + x) as usize] = if is_black { BLACK } else { WHITE };
     }
     Code::new(place.x / 2 * 2, place.y, size, luma)
 }
