@@ -6,12 +6,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use burn_geom::code_read::decode_qr_luma_all;
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
+use image::GrayImage;
 use vs_api::{
-    AlertCode, Area, CgArgs, CgLayer, Command, Field, Layout, Outcome, Signal, SourceAddress,
-    SourceKind, State, Switch, TakeArgs, TransitionKind, ViewId,
+    AlertCode, Area, CgArgs, CgLayer, Command, Field, Layout, MeasurementCodeArgs, Outcome, Signal,
+    SourceAddress, SourceKind, State, Switch, TakeArgs, TransitionKind, ViewId,
 };
-use vs_engine::{Engine, Feed};
+use vs_engine::{Engine, Feed, RUN};
 use vs_gpu::{Choice, Form, Layer, Layers, Size};
 use vs_grid::{Slot, Ticks};
 
@@ -277,6 +279,33 @@ fn a_camera_is_made_larger_while_it_is_on_air() {
         }
         is_over.store(true, Ordering::Relaxed);
     });
+}
+
+/// As the release test reads it on the box that gets the program.
+#[test]
+fn the_measurement_code_outlives_jpeg_xs_and_names_the_slot() {
+    let target = free_port();
+    let mut viewer = JxsReceiver::bind(ReceiverConfig::new(target)).unwrap();
+    let mut config = config(&[], target, Choice::Software);
+    let (width, height) = (1280, 720);
+    config.size = Size { width, height };
+    let engine = Engine::start(config).unwrap();
+    let command = Command::MeasurementCode(MeasurementCodeArgs { active: true });
+    let outcome = block_on(engine.link.command(command));
+    assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
+    let end = Instant::now() + LONG;
+    let mut read = 0;
+    while read < 3 {
+        assert!(Instant::now() < end, "only {read} codes were read");
+        let frame = viewer.poll(LONG).unwrap().expect("no program");
+        let luma = GrayImage::from_raw(width, height, frame.planes.y().to_vec());
+        for says in decode_qr_luma_all(luma.unwrap()) {
+            let slot = grid().slot_of_stamp(frame.timecode_100ns);
+            assert_eq!((says.run_id, says.frame_id), (RUN, slot.0 as u32));
+            assert_eq!(says.gen_ts_ns, grid().start_ns(slot));
+            read += 1;
+        }
+    }
 }
 
 #[test]

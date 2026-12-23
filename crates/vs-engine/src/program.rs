@@ -8,6 +8,7 @@ use vs_desk::Desk;
 use vs_gpu::{Error, Kept, Layer, Picture, Plan, Share, Side, Size};
 use vs_link::Request;
 
+use crate::code::code;
 use crate::mixing::Mixing;
 use crate::moment::Moment;
 
@@ -149,13 +150,19 @@ impl Program {
         };
         let OnAir { program, fade } = self.desk.switcher().on_air();
         let to = side(&program);
-        let plan = match fade {
+        let mut plan = match fade {
             None => Plan::cut(to),
             Some(fade) => {
                 let share = Share::of(fade.passed, fade.frames);
                 Plan::fade(side(&fade.from), to, share)
             }
         };
+        if self.desk.switcher().has_measurement_code() {
+            match code(self.size, self.due) {
+                Ok(code) => plan.code = Some(Arc::new(code)),
+                Err(e) => warn!("no code for measuring: {e}"),
+            }
+        }
         self.plan = Some(plan.clone());
         self.mixing.make(self.frame, plan, send)?;
         self.tell_about_the_card();

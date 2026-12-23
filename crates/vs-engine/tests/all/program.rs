@@ -4,12 +4,16 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use burn_geom::burn_regions::{slot_for_run_id, slot_rect};
+use burn_geom::code_read::decode_qr_luma_all_reads;
 use futures_util::FutureExt;
+use image::GrayImage;
 use vs_api::{
-    AlertCode, ChannelLevel, Command, Level, Outcome, ProgramArgs, Signal, TransitionKind,
+    AlertCode, ChannelLevel, Command, Level, MeasurementCodeArgs, Outcome, ProgramArgs, Signal,
+    TransitionKind,
 };
 use vs_desk::Desk;
-use vs_engine::{Came, Due, Mixing, Program, Shown};
+use vs_engine::{Came, Due, Mixing, Program, RUN, Shown};
 use vs_gpu::{Choice, Form, Kept, Layer, Setup, Size};
 use vs_link::Link;
 
@@ -211,6 +215,68 @@ async fn commands_are_done_with_the_next_slot() {
         assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
     }
     assert!(program.state().recording.active);
+}
+
+/// The decoder is the one of the release test.
+#[tokio::test]
+async fn the_measurement_code_says_which_picture_it_is_and_when() {
+    let size = Size {
+        width: 1280,
+        height: 720,
+    };
+    let setup = Setup {
+        choice: Choice::Software,
+        size,
+        pictures: 4,
+        layers: 1,
+        slots: 2,
+    };
+    let long = Duration::from_secs(20);
+    let (mut program, link) = of(Mixing::start(setup, long, long).unwrap(), size);
+    let mut read = async |slot: u64, active: Option<bool>| {
+        let mut asked = pin!(async {
+            let args = MeasurementCodeArgs { active: active? };
+            Some(link.command(Command::MeasurementCode(args)).await)
+        });
+        assert_eq!(asked.as_mut().now_or_never().is_some(), active.is_none());
+        let mut luma = Vec::new();
+        let due = Due {
+            missed: 0,
+            slot,
+            grid_ns: 1_798_041_600_000_000_000 + slot as i64,
+        };
+        let keep = |p: &vs_gpu::Picture| luma.extend_from_slice(p.y);
+        program.make(due, &Shown::default(), keep).unwrap();
+        let luma = GrayImage::from_raw(size.width, size.height, luma).unwrap();
+        decode_qr_luma_all_reads(luma)
+    };
+    let first = (3 << 32) + 41;
+    assert!(
+        read(first, None).await.is_empty(),
+        "it is off after a start"
+    );
+    for (slot, active) in [(first + 1, Some(true)), (first + 2, None)] {
+        let found = read(slot, active).await;
+        // It is read in two ways, so it can be there twice.
+        let one = &found[0];
+        assert!(
+            found.iter().all(|read| read.payload == one.payload),
+            "{found:?}"
+        );
+        let says = one.payload;
+        assert_eq!((says.run_id, says.frame_id), (RUN, slot as u32));
+        assert_eq!(says.gen_ts_ns, 1_798_041_600_000_000_000 + slot as i64);
+        // In the corner where the release test looks for the code of the strih.
+        let place = slot_for_run_id(RUN).and_then(|at| slot_rect(at, size.width, size.height));
+        let place = place.unwrap();
+        let across = f64::from(place.x)..f64::from(place.x + place.w);
+        let down = f64::from(place.y)..f64::from(place.y + place.h);
+        assert!(
+            across.contains(&one.cx) && down.contains(&one.cy),
+            "{one:?}"
+        );
+    }
+    assert!(read(first + 3, Some(false)).await.is_empty());
 }
 
 #[tokio::test]
