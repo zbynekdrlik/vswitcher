@@ -225,7 +225,7 @@ These addresses follow the contract of the services on the rig, version 2 (`docs
 
 ```json status
 {
-  "app": "vswitcher", "version": "0.12.1", "run_id": "18f3d078c0198ed0",
+  "app": "vswitcher", "version": "0.12.2", "run_id": "18f3d078c0198ed0",
   "health": "warn", "problems": ["Cam 1 nemá obraz"],
   "contract": 2,
   "machine": { "name": "strih-snv", "addresses": ["10.0.0.22"] },

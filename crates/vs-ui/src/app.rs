@@ -8,6 +8,7 @@ mod status;
 
 use leptos::prelude::*;
 
+use crate::away;
 use crate::remote::Remote;
 use crate::version::is_old;
 
@@ -61,7 +62,7 @@ pub fn App() -> impl IntoView {
     load_new_version(remote);
 
     let box_name = remote.show(|state| state.box_name.clone());
-    let version = remote.server;
+    let server = remote.server;
     let has_state = remote.show(|_| ());
     let in_menu = Screen::ALL.into_iter().filter(|it| it.0 != Screen::Layouts);
     let links = in_menu.map(|(one, name, label)| {
@@ -73,8 +74,8 @@ pub fn App() -> impl IntoView {
             <header>
                 <nav>{links.collect_view()}</nav>
                 <p class="who">
-                    <b>{move || box_name.get()}</b>
-                    <span id="version">{move || version.get().map(|v| format!("v{v}"))}</span>
+                    <b>{move || box_name.get().or_else(|| server.get().map(|it| it.box_name))}</b>
+                    <span id="version">{move || server.get().map(|it| format!("v{}", it.version))}</span>
                 </p>
                 // Over the menu, which is always at the top: nothing under it changes the program.
                 <p class="notice" role="status">{move || remote.notice.get()}</p>
@@ -84,7 +85,7 @@ pub fn App() -> impl IntoView {
             </Show>
             <Show
                 when=move || has_state.get().is_some()
-                fallback=|| view! { <p class="wait">"Pripájam sa k vswitcheru…"</p> }
+                fallback=move || view! { <p class="wait">{move || away::waiting(remote.is_off.get())}</p> }
             >
                 <main>
                     {move || match screen.get() {
@@ -109,7 +110,7 @@ fn News() -> impl IntoView {
     });
     let away = move || {
         let is_lost = remote.is_away.get() && remote.state.with(Option::is_some);
-        is_lost.then(|| view! { <li>"Bez spojenia s vswitcherom"</li> })
+        is_lost.then(|| view! { <li>{away::lost(remote.is_off.get())}</li> })
     };
     let alerts = move || {
         let one = |text| view! { <li>{text}</li> };
@@ -136,8 +137,9 @@ fn load_new_version(remote: Remote) {
             return;
         };
         let tried = memory.get_item(TRIED).ok().flatten();
-        if is_old(env!("CARGO_PKG_VERSION"), &server, tried.as_deref())
-            && memory.set_item(TRIED, &server).is_ok()
+        let version = server.version;
+        if is_old(env!("CARGO_PKG_VERSION"), &version, tried.as_deref())
+            && memory.set_item(TRIED, &version).is_ok()
         {
             let _ = window().location().reload();
         }
