@@ -152,6 +152,7 @@ impl Switcher {
             *layer = Layer::still(chosen.cg.contains(id));
         }
         self.crew.cam4 = chosen.crew_cam4;
+        self.recordings.restore(chosen.recorded);
         checks.into_iter().filter_map(Result::err).collect()
     }
 
@@ -165,6 +166,7 @@ impl Switcher {
             moderatori: self.moderatori.camera.clone(),
             grading: self.grading.clone(),
             crew_cam4: self.crew.cam4,
+            recorded: self.recordings.stored(),
         }
     }
 

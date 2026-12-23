@@ -36,6 +36,8 @@ struct Early {
     asked: BTreeSet<SourceId>,
     /// The cameras that begin with the program, when it was not recorded yet.
     cameras: Vec<SourceId>,
+    /// What was to be recorded before the start, when it is known.
+    stored: Option<BTreeSet<SourceId>>,
 }
 
 impl Recordings {
@@ -47,6 +49,24 @@ impl Recordings {
             told: None,
             early: Some(Early::default()),
         }
+    }
+
+    /// What was to be recorded before the start. The recorder may remember something that was stopped while it
+    /// was down.
+    pub fn restore(&mut self, stored: Option<BTreeSet<SourceId>>) {
+        if let Some(early) = &mut self.early {
+            early.stored = stored;
+        }
+    }
+
+    /// What the next start should know. `None` as long as this one does not know it.
+    pub fn stored(&self) -> Option<BTreeSet<SourceId>> {
+        let wanted = self.wanted.keys();
+        let Some(Early { asked, stored, .. }) = &self.early else {
+            return Some(wanted.cloned().collect());
+        };
+        let before = stored.as_ref()?.difference(asked);
+        Some(before.chain(wanted).cloned().collect())
     }
 
     pub fn ask(&mut self, source: SourceId, active: bool, frame: u64) {
@@ -98,12 +118,21 @@ impl Recordings {
     }
 
     /// The recorder goes on while vswitcher is away. So what it does when vswitcher comes back is what was
-    /// asked for, as far as the sources are `known`.
+    /// asked for, as far as the sources are `known`. What it only remembers must have been asked for before the
+    /// start, too.
     pub fn tell(&mut self, report: Report, frame: u64, known: impl Fn(&SourceId) -> bool) {
-        if let Some(Early { asked, mut cameras }) = self.early.take() {
+        if let Some(early) = self.early.take() {
+            let Early {
+                asked,
+                mut cameras,
+                stored,
+            } = early;
+            let runs = |source: &SourceId| report.recordings.iter().any(|r| r.source == *source);
+            let was_wanted = |source| stored.as_ref().is_none_or(|stored| stored.contains(source));
             let begins = self.is_wanted(PROGRAM) && !report.wanted.contains(&PROGRAM.into());
             let wanted = report.wanted.iter();
             let kept = wanted.filter(|source| !asked.contains(*source) && known(source));
+            let kept = kept.filter(|source| runs(source) || was_wanted(source));
             let kept: Vec<_> = kept.cloned().collect();
             let ends = report.with_program.iter().filter(|id| kept.contains(id));
             self.with_program.extend(ends.cloned());

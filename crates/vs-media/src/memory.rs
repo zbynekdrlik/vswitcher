@@ -131,7 +131,11 @@ fn write(path: &Path, jobs: &Receiver<Recorded>) {
         let trouble = trouble.unwrap_or_default();
         not_written = (!trouble.is_empty()).then_some(entry.recorded);
         if said.is_new(&trouble) {
-            warn!("what is recorded cannot be kept for the next start: {trouble}");
+            if trouble.is_empty() {
+                info!("what is recorded is kept for the next start again");
+            } else {
+                warn!("what is recorded cannot be kept for the next start: {trouble}");
+            }
         }
     }
 }
