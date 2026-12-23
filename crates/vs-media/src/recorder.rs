@@ -562,6 +562,35 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_waits_for_its_end_is_told_until_it_has_it() {
+        let dir = tempdir().unwrap();
+        let gate = Arc::default();
+        let mut recorder = recorder_to(standing(dir.path(), &gate), &Arc::default());
+        recorder.follow(&state(true));
+        wait("the file", || {
+            !recorder.report(Signal::Off).recordings.is_empty()
+        });
+        let stands = gate.lock().unwrap();
+        recorder.follow(&state(false));
+        recorder.tend();
+        assert_eq!(recorder.report(Signal::Off).cut, [], "it needs a moment");
+        wait("the trouble", || {
+            !recorder.report(Signal::Off).cut.is_empty()
+        });
+        let cut = recorder.report(Signal::Off).cut.remove(0);
+        assert_eq!(cut.source.as_str(), SourceId::PROGRAM);
+        assert_eq!(cut.reason, TroubleReason::CannotWrite);
+        drop(stands);
+        let end = Instant::now() + Duration::from_secs(20);
+        while !recorder.report(Signal::Off).cut.is_empty() {
+            assert!(Instant::now() < end, "it is told for ever");
+            sleep(Duration::from_millis(5));
+            recorder.tend();
+        }
+        assert!(recorder.ending.is_empty() && recorder.cut.is_empty());
+    }
+
+    #[test]
     fn a_file_that_fails_is_never_told_as_a_trouble_of_the_card() {
         let dir = tempdir().unwrap();
         let gate = Arc::default();
