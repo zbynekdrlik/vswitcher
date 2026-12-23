@@ -34,6 +34,7 @@ cef = { version = "=158.1.1", default-features = false }
 clap = { version = "4.6", features = ["derive"] }
 # The Dante device of our own programs.
 dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.324" }
+dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.324" }
 futures-util = "0.3"
 jiff = "1.1"
 # All crates of vstack move together, by its tag.
@@ -49,8 +50,7 @@ oxideav-mkv = "=0.0.13"
 pollster = "0.4"
 quinn-udp = { version = "0.6.3", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
-rtrb = "0.3"
-rustix = { version = "1.1", features = ["fs", "time"] }
+rustix = { version = "1.1", features = ["fs"] }
 schemars = "0.9"
 sd-notify = "0.5"
 serde = { version = "1", features = ["derive"] }

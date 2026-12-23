@@ -1,0 +1,4 @@
+# A Dante device of a program that cargo starts, as a test, may only be on the loopback address: nothing of it
+# gets into a real Dante network.
+[env]
+DSTACK_TEST_LOOPBACK = "1"
