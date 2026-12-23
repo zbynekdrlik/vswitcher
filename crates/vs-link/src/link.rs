@@ -10,20 +10,17 @@ use crate::socket;
 /// The longest wait for the owner of the switcher. It answers within a frame when it is well.
 const PATIENCE: Duration = Duration::from_secs(2);
 
-/// The longest wait for the disk. One that is busy with recordings can need seconds.
-const DISK: Duration = Duration::from_secs(10);
-
 /// What the server asks the owner of the switcher for.
 #[derive(Debug)]
 pub enum Request {
     Command {
         command: Command,
-        reply: oneshot::Sender<Reply>,
+        reply: oneshot::Sender<Outcome>,
     },
     SetView {
         view: ViewId,
         layout: Layout,
-        reply: oneshot::Sender<Reply>,
+        reply: oneshot::Sender<Outcome>,
     },
     Settings {
         reply: oneshot::Sender<Settings>,
@@ -45,40 +42,6 @@ impl Request {
             Self::Settings { reply } => reply.is_closed(),
             Self::Cameras { reply } => reply.is_closed(),
             Self::Watch { reply } => reply.is_closed(),
-        }
-    }
-}
-
-/// What the owner says to a change, at once.
-#[derive(Debug)]
-pub struct Reply {
-    /// Whether it was done. Then the state has it already.
-    pub outcome: Outcome,
-    /// Where it is told what came of storing it, when it is stored. A slow disk can say it much later.
-    pub stored: Option<oneshot::Receiver<Outcome>>,
-}
-
-impl From<Outcome> for Reply {
-    fn from(outcome: Outcome) -> Self {
-        Self {
-            outcome,
-            stored: None,
-        }
-    }
-}
-
-impl Reply {
-    /// The last word: that it is on the disk too, when it is stored.
-    pub async fn last(self) -> Outcome {
-        let Some(stored) = self.stored else {
-            return self.outcome;
-        };
-        match timeout(DISK, stored).await {
-            Ok(Ok(outcome)) => outcome,
-            _ => Outcome::Failed(Failed::new(
-                ErrorCode::NotStored,
-                "it holds now, but the disk does not answer",
-            )),
         }
     }
 }
@@ -118,11 +81,6 @@ impl Link {
     }
 
     pub async fn command(&self, command: Command) -> Outcome {
-        self.begin(command).await.last().await
-    }
-
-    /// Does not wait for the disk.
-    pub async fn begin(&self, command: Command) -> Reply {
         self.change(|reply| Request::Command { command, reply })
             .await
     }
@@ -131,7 +89,7 @@ impl Link {
         self.command(Command::Settings(Box::new(settings))).await
     }
 
-    pub async fn set_view(&self, view: ViewId, layout: Layout) -> Reply {
+    pub async fn set_view(&self, view: ViewId, layout: Layout) -> Outcome {
         self.change(|reply| Request::SetView {
             view,
             layout,
@@ -152,9 +110,8 @@ impl Link {
         self.ask(|reply| Request::Watch { reply }).await
     }
 
-    async fn change(&self, request: impl FnOnce(oneshot::Sender<Reply>) -> Request) -> Reply {
-        let asked = self.ask(request).await;
-        asked.unwrap_or_else(|failed| Outcome::Failed(failed).into())
+    async fn change(&self, request: impl FnOnce(oneshot::Sender<Outcome>) -> Request) -> Outcome {
+        self.ask(request).await.unwrap_or_else(Outcome::Failed)
     }
 
     async fn ask<T>(

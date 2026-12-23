@@ -9,7 +9,6 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use tracing::{info, warn};
 use vs_api::*;
-use vs_link::Reply;
 
 use crate::page;
 use crate::reply::{Answer, Body, OneLine, Place, Read, Who};
@@ -201,34 +200,30 @@ async fn state(Shared(app): Shared<App>) -> Read<State> {
     Read(app.link.watch().await.map(|w| w.state))
 }
 
-async fn run(app: &App, who: &Who, command: Command) -> Outcome {
-    begin(app, who, command).await.last().await
-}
-
 /// Passes a command on and keeps who sent it in the log.
-pub(crate) async fn begin(app: &App, who: &Who, command: Command) -> Reply {
+pub(crate) async fn run(app: &App, who: &Who, command: Command) -> Outcome {
     let link = app.link.clone();
     // It comes every second. What it changes can be seen in the state.
     if let Command::Recorder(_) = command {
-        return link.begin(command).await;
+        return link.command(command).await;
     }
     let said = format!("{command:?}");
-    to_the_end(who, said, async move { link.begin(command).await }).await
+    to_the_end(who, said, async move { link.command(command).await }).await
 }
 
 /// Waits for vswitcher and keeps who asked in the log, also when the client leaves before that.
 async fn to_the_end(
     who: &Who,
     said: String,
-    asked: impl Future<Output = Reply> + Send + 'static,
-) -> Reply {
+    asked: impl Future<Output = Outcome> + Send + 'static,
+) -> Outcome {
     let who = who.clone();
     let work = tokio::spawn(async move {
-        let reply = asked.await;
-        note(&who, &said, &reply.outcome);
-        reply
+        let outcome = asked.await;
+        note(&who, &said, &outcome);
+        outcome
     });
-    let broken = |e| Outcome::Failed(Failed::new(ErrorCode::Unavailable, format!("{e}"))).into();
+    let broken = |e| Outcome::Failed(Failed::new(ErrorCode::Unavailable, format!("{e}")));
     work.await.unwrap_or_else(broken)
 }
 
@@ -337,7 +332,7 @@ async fn set_view(
 ) -> Answer {
     let said = format!("layout of {view:?}");
     let asked = async move { app.link.set_view(view, layout).await };
-    Answer(to_the_end(&who, said, asked).await.last().await)
+    Answer(to_the_end(&who, said, asked).await)
 }
 
 async fn false_color(

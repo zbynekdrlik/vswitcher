@@ -156,7 +156,8 @@ The answer is one of:
 ```
 
 - `ok` means vswitcher has done it, not only received it. For a fade it means the fade has started; its end comes as a change of state.
-- HTTP uses 200, 400 (wrong request), 403 (a web page from another machine), 404 (no such source or address), 409 (not possible now), 500 (the change is in use, but could not be stored on disk), 501 (this vswitcher does not have what the command needs) and 503 (vswitcher does not answer). vswitcher leaves out a command it was too late for, so after 503 it can be sent again.
+- HTTP uses 200, 400 (wrong request), 403 (a web page from another machine), 404 (no such source or address), 409 (not possible now), 501 (this vswitcher does not have what the command needs) and 503 (vswitcher does not answer). vswitcher leaves out a command it was too late for, so after 503 it can be sent again.
+- Settings and layouts are in use at once and are stored behind it. When they do not get to the disk, the alert `not_stored` says so until they do; a restart in that time would bring the old ones back.
 - A second fade during a fade is refused with `transition_active`. A cut during a fade ends it at once.
 - A source without a picture can be put on air, also a camera into Moderatori that is on air, and CG can be turned on without one; the answer then carries the warning.
 - CG asked for again while it still fades goes on; with a `fadeMs` it goes on with that length, so `"fadeMs":0` takes it off at once.
@@ -187,7 +188,6 @@ server: { "type": "alive", "rev": 1844 }
 - The change a command made comes before its `result`.
 - `alive` comes every second. Nothing for 3 seconds means the connection is dead: connect again and take the new whole state.
 - The server sends a WebSocket ping with it, which the libraries answer by themselves. A client that has not been heard for 3 seconds is disconnected: what it sent into a network that stands still must not be done later, when nobody expects it any more.
-- What is stored has its `result` when it is on the disk. A slow disk holds nothing else: the change itself comes at once, and the results of later commands can come first.
 - After `unavailable`, vswitcher does not answer and the server ends the connection: the commands behind that one would only wait. Connect again.
 - The command `recorder` is only for the part of vswitcher that writes the recordings and sends over NDI: it says every second what it does.
 - All clients see the same changes, whoever caused them: the Stream Deck, the mouse on the multiview, the phone.

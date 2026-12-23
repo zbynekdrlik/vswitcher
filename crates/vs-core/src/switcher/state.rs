@@ -150,6 +150,11 @@ impl Switcher {
             source: None,
             text: "Časť uložených nastavení sa nedala použiť, skontroluj ich".into(),
         });
+        let stored = self.not_stored.then(|| Alert {
+            code: AlertCode::NotStored,
+            source: None,
+            text: "Zmeny sa neukladajú na disk".into(),
+        });
         let card = self.card_failed.then(|| Alert {
             code: AlertCode::CardFailed,
             source: None,
@@ -175,7 +180,7 @@ impl Switcher {
             })
         });
         let name = |id: &SourceId| self.find(id).map_or(id.to_string(), |s| s.def.name.clone());
-        let ours = [unheard, card, settings].into_iter().flatten();
+        let ours = [unheard, card, settings, stored].into_iter().flatten();
         let told = self.recordings.ndi(self.frame);
         let ndi = self.ndi.alerts(told, self.recordings.is_silent(self.frame));
         ours.chain(self.recordings.alerts(self.frame, name))

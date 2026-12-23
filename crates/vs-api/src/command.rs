@@ -405,8 +405,6 @@ pub enum ErrorCode {
     NotFound,
     /// A fade is running and another one cannot start. A cut can.
     TransitionActive,
-    /// The change is in use, but it could not be written to disk and will be gone after a restart.
-    NotStored,
     /// This vswitcher does not have what the command needs. It is of no use to send it again.
     NotSupported,
     /// vswitcher does not answer.

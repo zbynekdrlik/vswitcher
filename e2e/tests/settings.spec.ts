@@ -163,6 +163,28 @@ test('what is pressed right after a division is for the same field', async ({ pa
   await expect(what).toHaveValue('cam6');
 });
 
+test('a disk that hangs hides nothing that others change', async ({ page, vswitcher, press }) => {
+  vswitcher.hangDisk();
+  await press(page.getByRole('link', { name: 'Nastavenia' }));
+  await press(page.getByRole('link', { name: /^Rozloženie obrazov/ }));
+  await press(page.getByRole('button', { name: 'Obraz pre shading' }));
+  const area = page.locator('.area').nth(2);
+  await press(area.getByRole('button').nth(2));
+  await press(page.getByRole('button', { name: 'ARRI' }));
+  await expect.poll(async () => (await vswitcher.state()).views.shading.areas[2].fields[2].falseColor).toBe('arri');
+  // Somebody else divides the same area meanwhile.
+  await vswitcher.command('views/shading/divide', { area: 2, cols: 3, rows: 2 });
+  await expect(area.getByRole('button')).toHaveCount(6, { timeout: 1000 });
+  await page.getByLabel('V poli je').selectOption('Cam 6');
+  await expect.poll(async () => (await vswitcher.state()).views.shading.areas[2].fields[3]).toMatchObject({
+    source: 'cam6',
+    falseColor: 'arri',
+  });
+  // And the operator hears that a restart would bring the old layout back.
+  await press(page.getByRole('link', { name: 'Ovládanie' }));
+  await expect(page.getByRole('alert')).toContainText('neukladajú na disk', { timeout: 10_000 });
+});
+
 test('after a refused division the same field is picked', async ({ page, vswitcher, press }) => {
   await page.routeWebSocket(/\/api\/v1\/ws$/, (socket) => {
     const server = socket.connectToServer();

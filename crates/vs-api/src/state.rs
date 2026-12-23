@@ -430,6 +430,9 @@ pub enum AlertCode {
     SourceLate,
     /// A part of the stored settings could not be used. It ends when they are set again.
     SettingsIncomplete,
+    /// What was changed does not get to the disk, and a restart would bring the old settings back. It is tried again
+    /// until the newest ones are there.
+    NotStored,
     /// The graphics card does not work and the processor makes the pictures.
     CardFailed,
     /// Nobody takes the program: the one it goes to does not answer, or it does not leave vswitcher.

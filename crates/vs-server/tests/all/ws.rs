@@ -133,8 +133,8 @@ async fn a_slow_client_gets_the_whole_state_again() {
     // They must all come before the server gives the client up, also on a busy computer.
     for n in 0..350 {
         layout.areas[2].fields[17].source = [None, Some("cam1".into())][n % 2].clone();
-        let reply = s.link.set_view(ViewId::Multiview, layout.clone()).await;
-        assert!(matches!(reply.outcome, Outcome::Done(_)), "{reply:?}");
+        let outcome = s.link.set_view(ViewId::Multiview, layout.clone()).await;
+        assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
     }
     let last = s.link.watch().await.unwrap().state.rev;
 
@@ -235,24 +235,22 @@ async fn a_disk_that_hangs_holds_neither_a_cut_nor_the_news() {
     let start = Instant::now();
     c.command("1", "settings", s.get("/settings").await.1).await;
     c.command("2", "take", json!({"kind": "cut"})).await;
-    let cut = loop {
+    let mut results = Vec::new();
+    while results.len() < 2 {
         let message = c.next().await;
         if message["type"] == "result" {
-            break message;
+            results.push((message["id"].clone(), message["ok"].clone()));
         }
-    };
-    assert_eq!((&cut["id"], &cut["ok"]), (&json!("2"), &json!(true)));
+    }
+    assert_eq!(results, ["1", "2"].map(|id| (json!(id), json!(true))));
     s.post("/preview", json!({"source": "cam5"})).await;
     assert_eq!(c.next().await["set"]["preview"], "cam5");
     assert!(start.elapsed() < Duration::from_secs(1));
 
-    // However late the disk is, vswitcher itself goes on, and so does the connection.
-    tokio::time::sleep(Duration::from_millis(2500)).await;
+    // Everybody hears that a restart would bring the old settings back.
+    let told = c.next().await;
+    assert_eq!(told["set"]["alerts"][0]["code"], "not_stored", "{told}");
     std::thread::spawn(move || while std::fs::read(&pipe).is_ok() {});
-    let late = c.next().await;
-    assert_eq!(late["id"], "1");
-    // A pipe is no disk.
-    assert_eq!(late["error"]["code"], "not_stored");
 }
 
 /// Connects as a browser does: with the page in `origin` and the name it used in `host`.

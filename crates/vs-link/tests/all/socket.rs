@@ -8,13 +8,12 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc::Receiver;
-use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 use vs_api::*;
 use vs_core::Switcher;
 use vs_desk::{Desk, strih};
-use vs_link::{Link, Reply, Request, bind, serve};
+use vs_link::{Link, Request, bind, serve};
 
 use crate::log::Log;
 
@@ -131,8 +130,7 @@ async fn everything_that_is_asked_gets_there_and_back() {
     assert!(matches!(done, Outcome::Done(_)), "{done:?}");
     assert_eq!(link.settings().await.unwrap(), settings);
     let done = link.set_view(ViewId::Crew, layout).await;
-    // This owner has no disk.
-    assert!(matches!(done.outcome, Outcome::Done(_)) && done.stored.is_none());
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
 }
 
 #[tokio::test]
@@ -213,49 +211,6 @@ async fn what_nobody_waits_for_is_seen_on_the_other_side() {
         assert!(Instant::now() < end, "it still waits for the state");
         sleep(Duration::from_millis(5)).await;
     }
-}
-
-#[tokio::test]
-async fn the_answer_does_not_wait_for_the_disk() {
-    let (_folder, path, mut requests) = silent();
-    let link = Link::to(path);
-    let done = Outcome::Done(Done {
-        ok: true,
-        rev: 7,
-        warning: None,
-    });
-    let full = Outcome::Failed(Failed::new(ErrorCode::NotStored, "no space left"));
-    let mut begin = async || {
-        let asking = tokio::spawn({
-            let link = link.clone();
-            async move { link.begin(preview("cam3")).await }
-        });
-        let request = timeout(SOON, requests.recv()).await.unwrap().unwrap();
-        let Request::Command { reply, .. } = request else {
-            panic!("{request:?}");
-        };
-        let (disk, stored) = oneshot::channel();
-        let outcome = done.clone();
-        let stored = Some(stored);
-        reply.send(Reply { outcome, stored }).unwrap();
-        let reply = timeout(SOON, asking).await.unwrap().unwrap();
-        assert_eq!(reply.outcome, done);
-        (disk, reply)
-    };
-    for said in [&done, &full] {
-        let (disk, reply) = begin().await;
-        disk.send(said.clone()).unwrap();
-        assert_eq!(reply.last().await, *said);
-    }
-    // The thread of the disk is gone.
-    let (disk, reply) = begin().await;
-    drop(disk);
-    assert_eq!(code(reply.last().await), ErrorCode::NotStored);
-    // Nobody waits for the disk any more.
-    let (mut disk, reply) = begin().await;
-    drop(reply);
-    let closed = timeout(SOON, disk.closed()).await;
-    closed.expect("the connection is still there");
 }
 
 #[tokio::test]

@@ -126,10 +126,20 @@ fn a_client_that_never_finishes_does_not_hold_the_end() {
 }
 
 #[tokio::test]
-async fn a_change_that_cannot_be_stored_is_not_called_done() {
+async fn a_change_that_cannot_be_stored_is_in_use_and_everybody_hears_of_it() {
     let p = Process::start(Path::new("/proc/vswitcher/none.json"));
     let settings = json!({"fadeMs": 900, "cgFadeMs": 300, "names": []});
-    assert_eq!(p.put("/api/v1/settings", settings).await, 500);
+    assert_eq!(p.put("/api/v1/settings", settings).await, 200);
+    let start = Instant::now();
+    loop {
+        let state = p.state().await;
+        assert_eq!(state["cg"]["presenter"]["fadeMs"], 300);
+        if state["alerts"][0]["code"] == "not_stored" {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(5), "{state}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 #[tokio::test]

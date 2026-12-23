@@ -7,7 +7,6 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::{IntoResponse, Response};
 use serde_json::Value;
 use tokio::sync::broadcast::error::RecvError;
-use tokio::task::JoinSet;
 use tokio::time::{Instant, interval, sleep_until, timeout};
 use tracing::{info, warn};
 use vs_api::{Change, ClientMessage, ErrorCode, Failed, Outcome, ServerMessage};
@@ -39,13 +38,7 @@ pub(crate) async fn upgrade(
         .max_message_size(LARGEST)
         .on_upgrade(move |socket| async move {
             info!(client = %who, "connected");
-            let storing = JoinSet::new();
-            let mut session = Session {
-                app,
-                who,
-                socket,
-                storing,
-            };
+            let mut session = Session { app, who, socket };
             let end = session.run().await;
             info!(client = %session.who, "disconnected: {end}");
         })
@@ -55,8 +48,6 @@ struct Session {
     app: App,
     who: Who,
     socket: WebSocket,
-    /// The ids of commands that are done, with what the disk says to them. A slow one holds nothing else.
-    storing: JoinSet<(String, Outcome)>,
 }
 
 /// Why a session ended.
@@ -81,9 +72,6 @@ impl Session {
                 _ = alive.tick() => {
                     self.send(&ServerMessage::Alive { rev: watch.state.rev }).await?;
                     self.say(Message::Ping(Bytes::new())).await?;
-                }
-                Some(Ok((id, outcome))) = self.storing.join_next() => {
-                    self.send(&ServerMessage::Result { id, outcome }).await?;
                 }
                 message = self.socket.recv() => {
                     // Both are ready when this computer itself had no time.
@@ -143,19 +131,14 @@ impl Session {
                 Ok(())
             }
             Ok(ClientMessage::Command { id, command }) => {
-                let reply = http::begin(&self.app, &self.who, command).await;
-                if let Outcome::Done(done) = &reply.outcome {
+                let outcome = http::run(&self.app, &self.who, command).await;
+                if let Outcome::Done(done) = &outcome {
                     // The client sees what changed before it hears that it is done.
                     while watch.state.rev < done.rev {
                         let change = watch.changes.recv().await;
                         self.pass_on(watch, change).await?;
                     }
                 }
-                if reply.stored.is_some() {
-                    self.storing.spawn(async { (id, reply.last().await) });
-                    return Ok(());
-                }
-                let outcome = reply.outcome;
                 let is_dead = matches!(&outcome, Outcome::Failed(f) if f.error.code == ErrorCode::Unavailable);
                 self.send(&ServerMessage::Result { id, outcome }).await?;
                 // The next command would wait just as long, and be done when nobody expects it any more.

@@ -123,10 +123,7 @@ async fn a_client_that_left_before_the_answer_is_there_too() {
         rev: 77,
         warning: None,
     };
-    assert!(
-        reply.send(Outcome::Done(done).into()).is_ok(),
-        "it was given up"
-    );
+    assert!(reply.send(Outcome::Done(done)).is_ok(), "it was given up");
     sleep(Duration::from_millis(100)).await;
     let line = log.line_with("Take");
     assert!(line.contains("client=gone 127.0.0.1:"), "{line}");

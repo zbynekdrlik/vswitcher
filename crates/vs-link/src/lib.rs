@@ -6,5 +6,5 @@
 mod link;
 mod socket;
 
-pub use link::{Link, Reply, Request, Watch};
+pub use link::{Link, Request, Watch};
 pub use socket::{bind, serve};
