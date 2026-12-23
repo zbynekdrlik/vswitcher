@@ -8,7 +8,13 @@ use crate::status;
 #[component]
 pub fn Status() -> impl IntoView {
     let remote = expect_context::<Remote>();
-    let whole = remote.show(status::whole);
+    let whole = Memo::new(move |_| {
+        let server = remote.server.get();
+        remote.state.with(|state| {
+            let state = state.as_deref()?;
+            Some(status::whole(state, server.as_deref()))
+        })
+    });
     let count = whole.get_untracked().unwrap_or_default().len();
     let lines = (0..count).map(|n| {
         let line = Signal::derive(move || whole.with(|all| all.as_ref()?.get(n).cloned()));

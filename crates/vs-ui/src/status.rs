@@ -40,15 +40,26 @@ impl Line {
     }
 }
 
-/// The program, the cameras, the sound and the disk.
-pub fn whole(state: &State) -> Vec<Line> {
+/// The program, the cameras, the sound, the disk and the version. `server` is the version of the server.
+pub fn whole(state: &State, server: Option<&str>) -> Vec<Line> {
     vec![
         program(state),
         missed(state.health.missed),
         cameras(state),
         sound(state.sound.signal),
         disk(state.recorder.disk),
+        version(&state.version, server),
     ]
+}
+
+/// The server and what makes the pictures are installed together, so two versions mean that one of them was not
+/// started again.
+fn version(engine: &str, server: Option<&str>) -> Line {
+    let (value, mood) = match server {
+        Some(server) if server != engine => (format!("strih {engine}, server {server}"), Mood::Bad),
+        _ => (engine.into(), Mood::Plain),
+    };
+    Line::new("Verzia", value, mood)
 }
 
 fn program(state: &State) -> Line {

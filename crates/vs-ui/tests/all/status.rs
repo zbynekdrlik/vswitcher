@@ -5,7 +5,7 @@ use crate::strih::{state, switcher};
 
 /// The line with this label.
 fn line(state: &State, label: &str) -> (String, Mood) {
-    let line = whole(state).into_iter().find(|it| it.label == label);
+    let line = whole(state, None).into_iter().find(|it| it.label == label);
     let line = line.unwrap_or_else(|| panic!("no line '{label}'"));
     (line.value, line.mood)
 }
@@ -29,6 +29,23 @@ fn the_program_is_bad_when_nobody_takes_it_or_the_card_is_away() {
     switcher.set_health(health);
     let missed = line(&switcher.state(), "Vynechané snímky");
     assert_eq!(missed, is("4", Mood::Plain));
+}
+
+#[test]
+fn two_versions_at_once_are_told() {
+    let state = state();
+    let own = state.version.clone();
+    let version = |server| whole(&state, server).pop().unwrap();
+    assert_eq!(version(None).label, "Verzia");
+    for server in [None, Some(own.as_str())] {
+        assert_eq!(
+            (version(server).value, version(server).mood),
+            is(&own, Mood::Plain)
+        );
+    }
+    let other = version(Some("99.0.0"));
+    let both = format!("strih {own}, server 99.0.0");
+    assert_eq!((other.value, other.mood), is(&both, Mood::Bad));
 }
 
 #[test]

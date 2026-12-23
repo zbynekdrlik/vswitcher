@@ -61,7 +61,7 @@ pub fn App() -> impl IntoView {
     load_new_version(remote);
 
     let box_name = remote.show(|state| state.box_name.clone());
-    let version = remote.show(|state| state.version.clone());
+    let version = remote.server;
     let has_state = remote.show(|_| ());
     let in_menu = Screen::ALL.into_iter().filter(|it| it.0 != Screen::Layouts);
     let links = in_menu.map(|(one, name, label)| {
@@ -125,9 +125,10 @@ fn News() -> impl IntoView {
 /// After an update of the server the page is an old one, and loads itself again.
 fn load_new_version(remote: Remote) {
     const TRIED: &str = "vswitcher-version";
-    let version = remote.show(|state| state.version.clone());
     Effect::new(move |_| {
-        let Some(server) = version.get() else { return };
+        let Some(server) = remote.server.get() else {
+            return;
+        };
         let Ok(Some(memory)) = window().session_storage() else {
             return;
         };

@@ -12,6 +12,7 @@ use gloo_net::websocket::futures::WebSocket;
 use gloo_timers::future::sleep;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use serde::Deserialize;
 use vs_api::*;
 
 /// vswitcher sends something every second.
@@ -27,6 +28,8 @@ type Commands = mpsc::UnboundedSender<Command>;
 pub struct Remote {
     /// The last state that came. `None` until the first one.
     pub state: RwSignal<Option<Arc<State>>>,
+    /// The version of the server, which the page came with. The engine can have another one.
+    pub server: RwSignal<Option<String>>,
     /// There is no connection, and the state may not be true any more.
     pub is_away: RwSignal<bool>,
     /// What went wrong with the last thing that was asked for.
@@ -41,11 +44,13 @@ impl Remote {
         let (commands, wanted) = mpsc::unbounded();
         let remote = Self {
             state: RwSignal::new(None),
+            server: RwSignal::new(None),
             is_away: RwSignal::new(false),
             notice: RwSignal::new(None),
             notices: StoredValue::new(0),
             commands: StoredValue::new(commands),
         };
+        spawn_local(remote.ask_version());
         spawn_local(remote.keep(wanted));
         remote
     }
@@ -133,7 +138,11 @@ impl Remote {
             match follower.hear(&text) {
                 Ok(Heard::State(state)) => {
                     self.state.set(Some(state));
-                    self.is_away.set(false);
+                    if self.is_away.get_untracked() {
+                        self.is_away.set(false);
+                        // It may have been away because a new one was installed.
+                        spawn_local(self.ask_version());
+                    }
                 }
                 Ok(Heard::Gap) => {
                     if !say(&mut socket, &ClientMessage::State).await {
@@ -154,6 +163,20 @@ impl Remote {
                 .into_iter()
                 .for_each(|w| self.tell(vs_words::warned(w))),
             Outcome::Failed(failed) => self.tell(vs_words::refused(failed.error.code)),
+        }
+    }
+
+    async fn ask_version(self) {
+        #[derive(Deserialize)]
+        struct Status {
+            version: String,
+        }
+        let status = async {
+            let answer = Request::get("/api/status").send().await.ok()?;
+            answer.json::<Status>().await.ok()
+        };
+        if let Some(Status { version }) = status.await {
+            self.server.set(Some(version));
         }
     }
 
