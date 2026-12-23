@@ -4,7 +4,7 @@
 
 use std::fs::{self, Permissions};
 use std::io::{self, ErrorKind};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::UnixStream as Knock;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -48,13 +48,20 @@ pub fn bind(path: &Path) -> io::Result<UnixListener> {
             return Err(io::Error::new(ErrorKind::AddrInUse, text));
         }
         // Whoever listened there has ended.
-        Err(e) if e.kind() == ErrorKind::ConnectionRefused => fs::remove_file(path)?,
+        Err(e) if e.kind() == ErrorKind::ConnectionRefused && is_socket(path) => {
+            fs::remove_file(path)?;
+        }
         Err(_) => {}
     }
     let socket = UnixListener::bind(path)
         .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
     fs::set_permissions(path, Permissions::from_mode(0o600))?;
     Ok(socket)
+}
+
+/// A wrong path must not cost anybody a file: it is refused like a socket, too.
+fn is_socket(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|it| it.file_type().is_socket())
 }
 
 /// Passes what comes to the owner, until the owner is gone.

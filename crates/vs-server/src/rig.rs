@@ -18,6 +18,7 @@ use serde_json::json;
 use tracing::{info, warn};
 use vs_api::*;
 
+use crate::parts::NotSwitched;
 use crate::reply::Who;
 use crate::{App, Machine};
 
@@ -142,17 +143,28 @@ pub(crate) async fn status(Shared(app): Shared<App>) -> Json<Status> {
 async fn look(app: &App) -> Status {
     let mut problems = Vec::new();
     let mut health = Health::Ok;
-    let mut is_on = true;
-    if let Some(parts) = &app.about.parts {
-        is_on = parts.are_on().await.unwrap_or_else(|e| {
+    let wanted = async {
+        match &app.about.parts {
+            Some(parts) => parts.are_on().await,
+            None => Ok(true),
+        }
+    };
+    let (wanted, state, cameras) = tokio::join!(wanted, app.link.watch(), app.link.cameras());
+    // One that answers holds the devices, whoever started it.
+    let is_on = state.is_ok() || !matches!(wanted, Ok(false));
+    match wanted {
+        Ok(false) if is_on => {
+            health = Health::Warn;
+            problems.push("Program strihu beží, hoci vswitcher je vypnutý".into());
+        }
+        Ok(_) => {}
+        Err(e) => {
             health = Health::Warn;
             problems.push(format!("Nevedno, či vswitcher beží: {e:#}"));
-            true
-        });
+        }
     }
     let mut links = Vec::new();
     if is_on {
-        let (state, cameras) = tokio::join!(app.link.watch(), app.link.cameras());
         let (now, why) = match state {
             Ok(watch) => judge(&watch.state),
             Err(_) => (Health::Bad, vec!["Program strihu neodpovedá".into()]),
@@ -227,12 +239,14 @@ async fn turn(app: &App, who: &Who, state: OnOff) -> Result<(StatusCode, Json<St
     let Some(parts) = &app.about.parts else {
         return Err(Refused::wrong("this vswitcher cannot be switched off"));
     };
-    let running = |_| Refused(StatusCode::CONFLICT, "another change runs".into());
-    let change = parts.change().map_err(running)?;
-    info!(client = %who, "vswitcher is turned {state:?}");
-    if let Err(e) = change.switch(state == OnOff::On).await {
-        warn!(client = %who, "it was not turned {state:?}: {e:#}");
-        return Err(Refused(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")));
+    info!(client = %who, "vswitcher is to be turned {state:?}");
+    if let Err(e) = parts.switch(state == OnOff::On).await {
+        let (code, why) = match e {
+            NotSwitched::Other => (StatusCode::CONFLICT, "another change runs".into()),
+            NotSwitched::Failed(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+        };
+        warn!(client = %who, "it was not turned {state:?}: {why}");
+        return Err(Refused(code, why));
     }
     let status = look(app).await;
     info!(client = %who, "vswitcher is {:?} now, {:?}", status.state, status.health);

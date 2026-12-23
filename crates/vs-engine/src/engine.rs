@@ -120,7 +120,7 @@ impl Engine {
             output,
             gallery,
             takes,
-            pulse: Pulse::new(grid),
+            pulse: Pulse::new(Instant::now()),
             report: Report::new(config.report, Instant::now()),
         };
         let thread = thread::Builder::new().name("program".into()).spawn({
@@ -280,7 +280,7 @@ impl Line {
             let made = self.program.make(tick.missed, &shown, send);
             self.program.set_unheard(self.output.is_lost());
             // Once a second is enough for people and for the rig test.
-            if self.pulse.is_due(tick.slot, started) {
+            if self.pulse.is_due(started) {
                 let cameras = self.cameras.iter().map(Input::reception);
                 self.program.set_cameras(cameras.collect());
                 // This is the thread that must not stand still.
