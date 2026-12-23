@@ -14,7 +14,7 @@ use tracing::info;
 use vs_api::{Recorded, SourceId, TroubleReason};
 use vs_grid::{Grid, Slot, Ticks};
 
-use crate::disk::{Folder, Later};
+use crate::disk::{Later, Store};
 use crate::film::{Film, Head};
 use crate::h265::Colour;
 use crate::held;
@@ -90,7 +90,7 @@ pub(crate) struct Order {
 #[derive(Clone)]
 pub(crate) struct Place {
     pub card: Arc<dyn Card>,
-    pub folder: Arc<Folder>,
+    pub folder: Arc<dyn Store>,
     pub tape: Arc<Tape>,
 }
 
@@ -290,7 +290,7 @@ struct Binding {
     order: Order,
     grid: Grid,
     first: Slot,
-    folder: Arc<Folder>,
+    folder: Arc<dyn Store>,
     tape: Arc<Tape>,
     teller: Teller,
 }

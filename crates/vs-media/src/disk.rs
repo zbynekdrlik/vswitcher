@@ -63,22 +63,33 @@ impl Room {
     }
 }
 
+/// Where the files go.
+pub(crate) trait Store: Send + Sync {
+    /// What is left after it was as `before`.
+    fn room(&self, before: Room) -> io::Result<Room>;
+    /// Begins a file for the source. When its name is taken, it gets the one of the next second. A file that is
+    /// there is never touched.
+    fn begin(&self, source: &SourceId, start: &ZonedDateTime) -> io::Result<(Begun, Recorded)>;
+}
+
+/// A new file.
+pub(crate) type Begun = Box<dyn Target + Send>;
+
 pub(crate) struct Folder(PathBuf);
 
 impl Folder {
     pub fn new(path: &Path) -> Self {
         Self(path.to_owned())
     }
+}
 
-    /// What is left after it was as `before`.
-    pub fn room(&self, before: Room) -> io::Result<Room> {
+impl Store for Folder {
+    fn room(&self, before: Room) -> io::Result<Room> {
         let disk = statvfs(&self.0)?;
         Ok(before.then(disk.f_bavail * disk.f_frsize))
     }
 
-    /// Begins a file for the source. When its name is taken, it gets the one of the next second. A file that is
-    /// there is never touched.
-    pub fn begin(&self, source: &SourceId, start: &ZonedDateTime) -> io::Result<(File, Recorded)> {
+    fn begin(&self, source: &SourceId, start: &ZonedDateTime) -> io::Result<(Begun, Recorded)> {
         for later in 0..NAMES {
             let named = start.saturating_add(SignedDuration::from_secs(later));
             let name = name(source, &named);
@@ -99,7 +110,7 @@ impl Folder {
                 since: start.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string(),
                 file: name,
             };
-            return Ok((file, recorded));
+            return Ok((Box::new(file), recorded));
         }
         Err(io::Error::new(
             ErrorKind::AlreadyExists,
@@ -130,6 +141,16 @@ impl Target for File {
 
     fn make_sure(&self) -> io::Result<()> {
         self.sync_data()
+    }
+}
+
+impl<T: Target + ?Sized> Target for Box<T> {
+    fn put(&self, bytes: &[u8], at: u64) -> io::Result<()> {
+        (**self).put(bytes, at)
+    }
+
+    fn make_sure(&self) -> io::Result<()> {
+        (**self).make_sure()
     }
 }
 
@@ -250,8 +271,8 @@ mod tests {
         let folder = Folder::new(dir.path());
         let start = at("2026-12-20T09:59:59+01:00[Europe/Bratislava]");
         let begin = |source: &str| {
-            let (mut file, recorded) = folder.begin(&source.into(), &start).unwrap();
-            file.write_all(recorded.file.as_bytes()).unwrap();
+            let (file, recorded) = folder.begin(&source.into(), &start).unwrap();
+            file.put(recorded.file.as_bytes(), 0).unwrap();
             assert_eq!(recorded.source, source.into());
             assert_eq!(recorded.since, "2026-12-20T09:59:59+01:00");
             recorded.file
@@ -274,7 +295,7 @@ mod tests {
         for _ in 0..NAMES {
             folder.begin(&"program".into(), &start).unwrap();
         }
-        let why = folder.begin(&"program".into(), &start).unwrap_err();
+        let why = folder.begin(&"program".into(), &start).err().unwrap();
         assert_eq!(why.kind(), ErrorKind::AlreadyExists);
     }
 
@@ -283,7 +304,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let folder = Folder::new(&dir.path().join("disk"));
         let start = at("2026-12-20T10:00:00+01:00[Europe/Bratislava]");
-        let why = folder.begin(&"program".into(), &start).unwrap_err();
+        let why = folder.begin(&"program".into(), &start).err().unwrap();
         assert_eq!(why.kind(), ErrorKind::NotFound, "the disk may be away");
         let why = folder.room(Room::Away).unwrap_err();
         assert_eq!(why.kind(), ErrorKind::NotFound);
