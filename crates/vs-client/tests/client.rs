@@ -301,7 +301,10 @@ fn a_server_that_is_silent_or_wrong_is_left() {
         });
         let client = Client::of(&address);
         client.state();
+        let started = Instant::now();
         assert_eq!(client.next(), News::Away, "{wrong}");
+        let left = started.elapsed();
+        assert!(left < Duration::from_millis(2500), "not at once: {left:?}");
         client.state();
     }
 }

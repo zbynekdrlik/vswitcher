@@ -32,15 +32,13 @@ fn a_level_holds_for_a_second_and_is_no_change_of_the_state() {
 #[test]
 fn a_level_that_makes_no_sense_is_brought_into_its_limits() {
     let mut m = switcher();
-    let with = |peak_db, held_db, lufs| Level {
-        channels: [ChannelLevel { peak_db, held_db }; 2],
+    let level = |db, lufs| Level {
+        channels: [ChannelLevel {
+            peak_db: db,
+            held_db: db,
+        }; 2],
         lufs: Some(lufs),
     };
-    m.set_level(with(-1e300, 1e300, -1e300));
-    assert_eq!(m.level(), Some(&with(-60.0, 99.0, -99.0)));
-    m.set_level(with(1e300, -61.0, 1e300));
-    assert_eq!(m.level(), Some(&with(99.0, -60.0, 99.0)));
-    // Too loud is a thing that happens.
-    m.set_level(with(3.5, 6.0, 2.0));
-    assert_eq!(m.level(), Some(&with(3.5, 6.0, 2.0)));
+    m.set_level(level(-1e300, 1e300));
+    assert_eq!(m.level(), Some(&level(-60.0, 99.0)));
 }

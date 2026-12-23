@@ -41,3 +41,24 @@ impl ChannelLevel {
     /// The lowest value there is. Under it nobody hears anything.
     pub const BOTTOM_DB: f64 = -60.0;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_level_without_sense_is_brought_into_the_limits() {
+        let level = |peak_db, held_db, lufs| Level {
+            channels: [ChannelLevel { peak_db, held_db }; 2],
+            lufs: Some(lufs),
+        };
+        let limited = level(-1e300, 1e300, -1e300).in_limits();
+        assert_eq!(limited, level(-60.0, 99.0, -99.0));
+        let limited = level(1e300, -61.0, 1e300).in_limits();
+        assert_eq!(limited, level(99.0, -60.0, 99.0));
+        // Too loud is a thing that happens.
+        let loud = level(3.5, 6.0, 2.0);
+        assert_eq!(loud.in_limits(), loud);
+        assert_eq!(Level { lufs: None, ..loud }.in_limits().lufs, None);
+    }
+}
