@@ -11,7 +11,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 use vs_api::{Change, ClientMessage, Command, ErrorCode, Outcome, ServerMessage, State, Warning};
 
 /// vswitcher sends something every second.
@@ -119,7 +119,11 @@ async fn talk(
                 // The program does not want it any more.
                 let Some(command) = command else { return Ok(()) };
                 number += 1;
-                info!("command {number}: {command:?}");
+                // The recorder reports every second.
+                match command {
+                    Command::Recorder(_) => debug!("command {number}: {command:?}"),
+                    _ => info!("command {number}: {command:?}"),
+                }
                 let id = number.to_string();
                 say(&mut socket, &ClientMessage::Command { id, command }).await?;
                 continue;

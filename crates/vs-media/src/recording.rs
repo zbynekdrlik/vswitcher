@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use tracing::{info, warn};
+use tracing::info;
 use vs_api::{Recorded, SourceId, TroubleReason};
 use vs_grid::{Grid, Slot, Ticks};
 
@@ -127,7 +127,7 @@ impl Teller {
 pub(crate) struct Recording {
     stop: Arc<AtomicBool>,
     told: Arc<Mutex<Told>>,
-    thread: JoinHandle<()>,
+    thread: JoinHandle<Result<(), Failure>>,
 }
 
 impl Recording {
@@ -146,12 +146,11 @@ impl Recording {
         let thread = thread::Builder::new().name("pictures".into()).spawn({
             let stop = Arc::clone(&stop);
             move || {
-                let source = order.source.clone();
                 let ended = record(order, &place, &stop, &teller);
-                if let Err(Failure { reason, why }) = &ended {
-                    warn!("the recording of {source} failed: {why:#}");
-                    teller.tell(|told| told.trouble = Some(*reason));
+                if let Err(failure) = &ended {
+                    teller.tell(|told| told.trouble = Some(failure.reason));
                 }
+                ended
             }
         })?;
         Ok(Self { stop, told, thread })
@@ -169,11 +168,17 @@ impl Recording {
     pub fn has_ended(&self) -> bool {
         self.thread.is_finished()
     }
+
+    /// Why it ended, if it was not asked to. Waits for that.
+    pub fn failure(self) -> Option<Failure> {
+        let gone = |_| Err(anyhow::anyhow!("a thread is gone")).because(CannotEncode);
+        self.thread.join().unwrap_or_else(gone).err()
+    }
 }
 
-struct Failure {
-    reason: TroubleReason,
-    why: anyhow::Error,
+pub(crate) struct Failure {
+    pub reason: TroubleReason,
+    pub why: anyhow::Error,
 }
 
 /// Says for the operator what an error means.

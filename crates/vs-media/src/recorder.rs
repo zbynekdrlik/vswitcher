@@ -9,7 +9,7 @@ use tracing::warn;
 use vs_api::{Disk, Report, Signal, SourceId, State, Trouble, TroubleReason};
 
 use crate::h265::Colour;
-use crate::recording::{Order, Place, Quality, Recording};
+use crate::recording::{Failure, Order, Place, Quality, Recording};
 
 /// The id that means the program picture itself.
 const PROGRAM: &str = "program";
@@ -31,7 +31,8 @@ pub(crate) struct Recorder {
     running: BTreeMap<SourceId, Recording>,
     /// Those that were stopped and still write their last pictures.
     ending: Vec<Recording>,
-    failed: BTreeMap<SourceId, (Instant, TroubleReason)>,
+    /// Those that failed and did not write anything since.
+    failed: BTreeMap<SourceId, Failed>,
     /// The bytes that are left. `None` when the folder is not there.
     free: Option<u64>,
     is_full: bool,
@@ -39,6 +40,13 @@ pub(crate) struct Recorder {
     trouble: String,
     /// The rate that a recording of the program would have.
     program_mbps: u32,
+}
+
+struct Failed {
+    at: Instant,
+    reason: TroubleReason,
+    /// As it was said.
+    why: String,
 }
 
 impl Recorder {
@@ -106,9 +114,16 @@ impl Recorder {
             .running
             .extract_if(.., |_, recording| recording.has_ended());
         for (source, recording) in ended {
-            if let Some(reason) = recording.told().trouble {
-                self.failed.insert(source, (Instant::now(), reason));
+            let Some(Failure { reason, why }) = recording.failure() else {
+                continue;
+            };
+            let why = format!("{why:#}");
+            let before = self.failed.get(&source);
+            if before.is_none_or(|before| before.why != why) {
+                warn!("the recording of {source} failed: {why}");
             }
+            let at = Instant::now();
+            self.failed.insert(source, Failed { at, reason, why });
         }
         let (wanted, is_full) = (&self.wanted, self.is_full);
         let is_wanted = |source: &SourceId| wanted.contains_key(source) && !is_full;
@@ -126,7 +141,7 @@ impl Recorder {
         }
         for (source, order) in &self.wanted {
             let failed = self.failed.get(source);
-            let rests = failed.is_some_and(|(at, _)| at.elapsed() < REST);
+            let rests = failed.is_some_and(|failed| failed.at.elapsed() < REST);
             if rests || self.running.contains_key(source) {
                 continue;
             }
@@ -162,7 +177,7 @@ impl Recorder {
         let trouble = |source| {
             let now = told.get(source).and_then(|told| told.trouble);
             // A new attempt has proved nothing yet.
-            let before = self.failed.get(source).map(|(_, reason)| *reason);
+            let before = self.failed.get(source).map(|failed| failed.reason);
             match self.free {
                 None => Some(TroubleReason::CannotWrite),
                 Some(_) if self.is_full => Some(TroubleReason::DiskFull),
@@ -184,14 +199,10 @@ impl Recorder {
         }
     }
 
-    /// The rate of all that is recorded, or of the program alone when nothing is.
+    /// The rate of all that is to be recorded, or of the program alone when nothing is.
     fn mbps(&self) -> u32 {
-        let rates = self
-            .running
-            .keys()
-            .filter_map(|source| self.wanted.get(source));
-        let mbps = rates.map(|order| order.quality.mbps + SOUND_MBPS).sum();
-        match mbps {
+        let orders = self.wanted.values();
+        match orders.map(|order| order.quality.mbps + SOUND_MBPS).sum() {
             0 => self.program_mbps + SOUND_MBPS,
             mbps => mbps,
         }
