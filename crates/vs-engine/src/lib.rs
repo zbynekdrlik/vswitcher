@@ -10,6 +10,7 @@ mod moment;
 mod ndi;
 mod output;
 mod program;
+mod pulse;
 mod report;
 mod stand;
 mod takes;

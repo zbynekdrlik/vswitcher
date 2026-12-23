@@ -184,6 +184,16 @@ async fn there_is_one_owner_and_only_its_user_gets_in() {
 }
 
 #[tokio::test]
+async fn a_file_that_is_no_socket_stays() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("settings.json");
+    std::fs::write(&file, "keep me").unwrap();
+    let why = bind(&file).unwrap_err().to_string();
+    assert!(why.contains("settings.json"), "{why}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "keep me");
+}
+
+#[tokio::test]
 async fn what_nobody_waits_for_is_seen_on_the_other_side() {
     let (_folder, path, mut requests) = silent();
     let link = Link::to(path);

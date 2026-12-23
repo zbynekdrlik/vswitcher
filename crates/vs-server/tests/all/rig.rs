@@ -2,7 +2,7 @@
 
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use reqwest::{Method, StatusCode};
@@ -229,13 +229,14 @@ async fn a_box_that_does_not_say_which_one_it_is_is_told() {
 }
 
 /// What stands for `systemctl` in the folder: it keeps whether the parts are on in a file, writes down what it was
-/// asked for, and waits as long as there is a file called `wait`.
+/// asked for, and waits as long as there is a file called `wait`. A start also waits while there is one called `hang`,
+/// and with one called `silent` it says nothing at all.
 fn systemctl(folder: &Path) -> Parts {
     let program = folder.join("systemctl");
     let text = r#"#!/bin/sh
 cd "$(dirname "$0")" || exit 1
 case "$*" in
-    "--user is-active vswitcher.target") cat is ;;
+    "--user is-active vswitcher.target") echo $$ > pid; while [ -e silent ]; do sleep 0.02; done; cat is ;;
     "--user enable --now vswitcher.target") is=active ;;
     "--user disable --now vswitcher.target") is=deactivating ;;
     "--user show --property=ConsistsOf --value vswitcher.target") echo engine.service media.service ;;
@@ -245,6 +246,7 @@ esac
 [ -n "$is" ] || exit 0
 echo "$*" >> asked
 while [ -e wait ]; do sleep 0.02; done
+[ "$is" != active ] || while [ -e hang ]; do sleep 0.02; done
 [ ! -e broken ] || { echo "Unit is masked." >&2; exit 1; }
 echo "$is" > is
 "#;
@@ -261,8 +263,27 @@ async fn switchable() -> (Service, TempDir) {
         ..about()
     };
     let simulator = vs_sim::start(vs_sim::strih("test-box"), None).await;
-    let service = Service::with(about, simulator.unwrap().link).await;
-    (service, folder)
+    let link = while_on(folder.path().into(), simulator.unwrap().link);
+    (Service::with(about, link).await, folder)
+}
+
+/// A vswitcher that is there as long as the parts are, or as long as there is a file called `by-hand`.
+fn while_on(folder: PathBuf, link: Link) -> Link {
+    let (way, mut requests) = Link::new();
+    tokio::spawn(async move {
+        while let Some(request) = requests.recv().await {
+            let is_on = fs::read_to_string(folder.join("is")).unwrap() == "active\n";
+            if !is_on && !folder.join("by-hand").exists() {
+                continue;
+            }
+            match request {
+                Request::Watch { reply } => drop(reply.send(link.watch().await.unwrap())),
+                Request::Cameras { reply } => drop(reply.send(link.cameras().await.unwrap())),
+                other => panic!("the switch needs no {other:?}"),
+            }
+        }
+    });
+    way
 }
 
 #[tokio::test]
@@ -300,6 +321,79 @@ async fn it_is_turned_off_and_on() {
     assert_eq!(asked.lines().collect::<Vec<_>>(), expected);
 }
 
+/// So the box can be given back also when vswitcher does not come up.
+#[tokio::test]
+async fn a_start_that_hangs_can_be_turned_off() {
+    let (service, folder) = switchable().await;
+    let (code, _) = service.put("/api/state", r#"{"state":"off"}"#).await;
+    assert_eq!(code, StatusCode::ACCEPTED);
+    let hang = folder.path().join("hang");
+    fs::write(&hang, "").unwrap();
+    let asked = || fs::read_to_string(folder.path().join("asked")).unwrap();
+    let on = service.put("/api/state", r#"{"state":"on"}"#);
+    let off = async {
+        while !asked().contains("enable --now") {
+            sleep(Duration::from_millis(10)).await;
+        }
+        let (code, answer) = service.put("/api/state", r#"{"state":"on"}"#).await;
+        assert_eq!(code, StatusCode::CONFLICT, "{answer}");
+        let start = Instant::now();
+        let answer = service.put("/api/state", r#"{"state":"off"}"#).await;
+        assert!(start.elapsed() < Duration::from_secs(3));
+        answer
+    };
+    let (on, off) = tokio::join!(on, off);
+    assert_eq!(off.0, StatusCode::ACCEPTED, "{}", off.1);
+    assert_eq!(off.1["state"], "off");
+    assert_eq!(on.0, StatusCode::CONFLICT, "{}", on.1);
+    assert!(asked().ends_with("--user stop vswitcher.target engine.service media.service\n"));
+
+    // And then on again, as if nothing had been.
+    fs::remove_file(hang).unwrap();
+    let (code, status) = service.put("/api/state", r#"{"state":"on"}"#).await;
+    assert_eq!(
+        (code, &status["state"]),
+        (StatusCode::ACCEPTED, &json!("on"))
+    );
+}
+
+#[tokio::test]
+async fn a_vswitcher_that_was_started_by_hand_is_not_off() {
+    let (service, folder) = switchable().await;
+    let (_, status) = service.put("/api/state", r#"{"state":"off"}"#).await;
+    assert_eq!(status["state"], "off");
+    fs::write(folder.path().join("by-hand"), "").unwrap();
+    let status = service.get("/api/status").await;
+    assert_eq!(
+        (&status["state"], &status["health"]),
+        (&json!("on"), &json!("warn"))
+    );
+    assert_eq!(status["problems"].as_array().unwrap().len(), 1);
+    assert_eq!(status["links"].as_array().unwrap().len(), 7);
+}
+
+#[tokio::test]
+async fn a_systemd_that_does_not_answer_does_not_hold_the_status() {
+    let (service, folder) = switchable().await;
+    fs::write(folder.path().join("silent"), "").unwrap();
+    let start = Instant::now();
+    let status = service.get("/api/status").await;
+    assert!(start.elapsed() < Duration::from_secs(4));
+    assert_eq!(
+        (&status["state"], &status["health"]),
+        (&json!("on"), &json!("warn"))
+    );
+    assert_eq!(status["problems"].as_array().unwrap().len(), 1);
+    // Nobody is left waiting.
+    let pid = fs::read_to_string(folder.path().join("pid")).unwrap();
+    let process = Path::new("/proc").join(pid.trim());
+    let end = Instant::now() + Duration::from_secs(5);
+    while process.exists() {
+        assert!(Instant::now() < end, "it still waits");
+        sleep(Duration::from_millis(10)).await;
+    }
+}
+
 #[tokio::test]
 async fn it_says_why_it_was_not_turned_off() {
     let service = Service::new().await;
@@ -321,6 +415,7 @@ async fn it_says_why_it_was_not_turned_off() {
 
     // Nobody knows whether it runs, so it is asked itself.
     fs::write(folder.path().join("is"), "").unwrap();
+    fs::write(folder.path().join("by-hand"), "").unwrap();
     let status = service.get("/api/status").await;
     assert_eq!(
         (&status["state"], &status["health"]),

@@ -20,6 +20,7 @@ use crate::guest::{Feeds, Guest};
 use crate::mixing::{Mixing, Shelf};
 use crate::output::Output;
 use crate::program::{Came, Program, Shown};
+use crate::pulse::Pulse;
 use crate::report::Report;
 use crate::stand::Sharing;
 use crate::takes::{self, Takes};
@@ -119,6 +120,7 @@ impl Engine {
             output,
             gallery,
             takes,
+            pulse: Pulse::new(grid),
             report: Report::new(config.report, Instant::now()),
         };
         let thread = thread::Builder::new().name("program".into()).spawn({
@@ -258,6 +260,7 @@ struct Line {
     output: Output,
     gallery: Gallery,
     takes: Takes,
+    pulse: Pulse,
     report: Report,
 }
 
@@ -277,7 +280,7 @@ impl Line {
             let made = self.program.make(tick.missed, &shown, send);
             self.program.set_unheard(self.output.is_lost());
             // Once a second is enough for people and for the rig test.
-            if tick.slot.0.is_multiple_of(self.grid.rate()) {
+            if self.pulse.is_due(tick.slot, started) {
                 let cameras = self.cameras.iter().map(Input::reception);
                 self.program.set_cameras(cameras.collect());
                 // This is the thread that must not stand still.
