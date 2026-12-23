@@ -124,8 +124,19 @@ impl Studio {
         let path = self.folder.path().join("rec").join(name);
         let is = probe(&path);
         let packets = is["packets"].as_array().unwrap();
-        let count = packets.iter().filter(|p| p["stream_index"] == 0).count();
+        let times = |stream: u64| {
+            let of = packets.iter().filter(move |p| p["stream_index"] == stream);
+            of.map(|p| p["pts_time"].as_str().unwrap().parse::<f64>().unwrap())
+        };
+        let count = times(0).count();
         assert_eq!(count, pictures.len());
+        for stream in [0, 1] {
+            for (n, time) in times(stream).enumerate() {
+                let meant = n as f64 / 30.0;
+                // A file counts in whole ms.
+                assert!((time - meant).abs() < 0.002, "{n} of {stream} at {time}");
+            }
+        }
         let length = 1_000_000_000.0 / 30.0;
         for (n, (at, _)) in pictures.iter().enumerate() {
             let meant = pictures[0].0 + (n as f64 * length) as i64;

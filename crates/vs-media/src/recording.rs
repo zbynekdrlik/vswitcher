@@ -324,14 +324,12 @@ impl Binding {
         let mut film = Film::begin(later, &head, &packet.data).because(CannotWrite)?;
         self.teller.tell(|told| told.file = Some(recorded));
 
-        let mut pictures = 0_u64;
         loop {
             let at = packet.grid_ns - start;
             film.picture(at, packet.key, &packet.data)
                 .because(CannotWrite)?;
             film.sound(at, &self.sound(packet.grid_ns))
                 .because(CannotWrite)?;
-            pictures += 1;
             packet = match packets.next().because(CannotEncode)? {
                 Some(next) => next,
                 None => break,
@@ -339,7 +337,7 @@ impl Binding {
         }
         film.end().because(CannotWrite)?;
         writing.end().because(CannotWrite)?;
-        info!("{name} is complete, {pictures} pictures");
+        info!("{name} is complete");
         Ok(())
     }
 
