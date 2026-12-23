@@ -14,6 +14,8 @@ use crate::track::{Track, now_ns};
 
 /// The shortest wait. A clock that was set says nothing of how long to wait.
 const SHORT: Duration = Duration::from_millis(1);
+/// So many ns the sound may come too late. It has its time with it, so a receiver knows where it belongs.
+const LATE: i64 = 200_000_000;
 
 /// It ends when it is dropped.
 pub(super) struct Voice {
@@ -70,6 +72,7 @@ fn speak(
     loop {
         let due = due(next, track.newest(now_ns()), track.grid.rate());
         for slot in due.clone().map(Slot) {
+            track.settle(slot, LATE);
             sender.sound(track.grid.start_ns(slot), &planes(&track.of(slot)))?;
         }
         let following = Slot(due.end);

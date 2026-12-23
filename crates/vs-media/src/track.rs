@@ -11,8 +11,6 @@ use crate::tape::{self, Tape};
 
 /// Sound is on the tape no later than this after it was to be heard, unless the computer is very busy.
 const SETTLED: i64 = 50_000_000;
-/// So much longer a file waits for it then. The encoder keeps the packets of two seconds meanwhile.
-const LATE: i64 = 500_000_000;
 /// How often it is looked whether it has come.
 const LOOK: Duration = Duration::from_millis(5);
 /// The longest wait for sound. Whoever waited longer would wait for a clock that was set.
@@ -46,19 +44,20 @@ impl Track {
         start(slot)..start(slot.next())
     }
 
-    /// Waits until the sound of the slot is on the tape, also when it comes late. What has not come then is silent.
-    pub fn settle(&self, slot: Slot) {
+    /// Waits until the sound of the slot is on the tape, also when it comes by so many ns too late. What has not
+    /// come then is silent.
+    pub fn settle(&self, slot: Slot, late: i64) {
         thread::sleep(self.wait(slot, now_ns()));
         let end = self.places(slot).end;
-        let is_time = || !self.wait_late(slot, now_ns()).is_zero();
+        let is_time = || !self.wait_late(slot, now_ns(), late).is_zero();
         while !self.tape.reaches(end) && is_time() {
             thread::sleep(LOOK);
         }
     }
 
     /// How long the sound of the slot can still come.
-    fn wait_late(&self, slot: Slot, now_ns: i64) -> Duration {
-        until_heard(self.grid.start_ns(slot.next()), self.delay(), now_ns - LATE)
+    fn wait_late(&self, slot: Slot, now_ns: i64, late: i64) -> Duration {
+        until_heard(self.grid.start_ns(slot.next()), self.delay(), now_ns - late)
     }
 
     /// How long to wait until the sound of the slot is on the tape and the slot has begun.
@@ -99,6 +98,7 @@ mod tests {
     use super::*;
 
     const SECOND: i64 = 1_000_000_000;
+    const LATE: i64 = SECOND / 2;
 
     fn track(delay_ms: i32) -> Track {
         Track {
@@ -135,21 +135,22 @@ mod tests {
                 thread::sleep(Duration::from_millis(100));
                 track.tape.write(end - 1, &[[0.5; 2]]);
             });
-            track.settle(slot);
+            track.settle(slot, LATE);
         });
         assert_eq!(track.of(slot).last(), Some(&[0.5; 2]));
 
         let slot = track.newest(now_ns());
         track.tape.write(track.places(slot).end - 1, &[[0.5; 2]]);
         let start = Instant::now();
-        track.settle(slot);
+        track.settle(slot, LATE);
         assert!(start.elapsed() < Duration::from_millis(200), "it is there");
 
         let lost = track.newest(now_ns() + 300_000_000);
-        track.settle(lost);
+        track.settle(lost, LATE);
         let due = track.grid.start_ns(lost.next()) + SETTLED + LATE;
         assert!(now_ns() >= due, "it was not waited for");
-        let wait = |ms: i64| track.wait_late(lost, due - ms * 1_000_000).as_millis();
+        let wait = |ms: i64| track.wait_late(lost, due - ms * 1_000_000, LATE);
+        let wait = |ms: i64| wait(ms).as_millis();
         assert_eq!([500, 1, 0, -1].map(wait), [500, 1, 0, 0]);
     }
 

@@ -29,6 +29,8 @@ const TURN: Duration = Duration::from_millis(100);
 const PATIENCE: Duration = Duration::from_secs(2);
 /// How long the last packets may take. It is for a card that hangs.
 const LAST: Duration = Duration::from_secs(2);
+/// So many ns the sound may come too late. The encoder keeps the packets of two seconds meanwhile.
+const LATE: i64 = 500_000_000;
 
 /// The graphics card, as far as a recording needs it.
 pub trait Card: Send + Sync {
@@ -465,7 +467,7 @@ impl Binding {
     /// The sound that belongs to the picture of this time.
     fn sound(&self, grid_ns: i64) -> Vec<Frame> {
         let slot = slot_of(&self.track.grid, grid_ns);
-        self.track.settle(slot);
+        self.track.settle(slot, LATE);
         self.track.of(slot)
     }
 }
