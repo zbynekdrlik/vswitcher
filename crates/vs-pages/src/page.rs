@@ -557,6 +557,8 @@ mod tests {
         let mut t = Test::with_a_page();
         for tab in 1..=3 {
             assert!(!t.page.is_too_silent());
+            // One picture says nothing: a card can give it to every new tab.
+            t.page.drawn(Tab(tab), t.now);
             t.now += SILENCE - Duration::from_millis(1);
             assert_eq!(t.step(), Some(Order::DrawAgain(Tab(tab))));
             t.now += Duration::from_millis(1);
@@ -569,7 +571,9 @@ mod tests {
         assert!(t.page.is_too_silent());
         t.page.drawn(Tab(1), t.now);
         assert!(t.page.is_too_silent(), "that one is long gone");
-        t.page.drawn(Tab(4), t.now);
+        t.wait(WORKS - Duration::from_millis(100));
+        assert!(t.page.is_too_silent());
+        t.wait(Duration::from_millis(100));
         assert!(!t.page.is_too_silent());
     }
 }

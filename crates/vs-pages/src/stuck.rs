@@ -40,14 +40,15 @@ mod tests {
         let ms = |ms| Some(Duration::from_millis(ms));
         let mut stuck = Stuck::default();
         assert_eq!(stuck.fails(&page, at(0)), None);
-        assert_eq!(stuck.fails(&page, at(999)), ms(999));
-        assert_eq!(stuck.fails(&other, at(1500)), None);
-        assert_eq!(stuck.fails(&page, at(1998)), ms(1998));
-        // For a second it was not asked for anything, for example because the page was closed.
-        assert_eq!(stuck.fails(&page, at(2998)), None);
-        assert_eq!(stuck.fails(&page, at(3000)), ms(2));
+        // Each failure can take half a second, and every page has its turn.
+        assert_eq!(stuck.fails(&page, at(4_999)), ms(4_999));
+        assert_eq!(stuck.fails(&other, at(6_000)), None);
+        assert_eq!(stuck.fails(&page, at(9_998)), ms(9_998));
+        // So long it was not asked for anything, for example because the page was closed.
+        assert_eq!(stuck.fails(&page, at(14_998)), None);
+        assert_eq!(stuck.fails(&page, at(15_000)), ms(2));
         stuck.works(&page);
-        assert_eq!(stuck.fails(&page, at(3100)), None);
-        assert_eq!(stuck.fails(&other, at(2499)), ms(999));
+        assert_eq!(stuck.fails(&page, at(15_100)), None);
+        assert_eq!(stuck.fails(&other, at(10_999)), ms(4_999));
     }
 }

@@ -114,28 +114,41 @@ mod tests {
     fn the_card_has_to_work_for_a_while() {
         let store = tempfile::tempdir().unwrap();
         let first = Instant::now();
-        let end_after = |time: Duration| {
+        // The times of the pictures in milliseconds.
+        let fails_after = |pictures: &mut dyn Iterator<Item = u64>| {
             let trial = Trial::new(store.path());
             trial.begin();
-            trial.works(first);
-            trial.works(first + time);
+            for time in pictures {
+                trial.works(first + Duration::from_millis(time));
+            }
             trial.begin();
             Trial::new(store.path()).failed_last_time()
         };
-        assert!(end_after(PROOF - Duration::from_millis(1)));
-        assert!(!end_after(PROOF));
+        assert!(fails_after(&mut (0..10_000).step_by(200)));
+        assert!(!fails_after(&mut (0..=10_000).step_by(200)));
+        // It is not the same when it gives a picture now and then, for every new tab one.
+        assert!(fails_after(&mut (0..60_000).step_by(7_000)));
+        // After a pause it begins again.
+        let late = (0..5_000).chain(6_000..16_000);
+        assert!(fails_after(&mut late.step_by(200)));
+        let later = (0..5_000).chain(6_000..=16_200);
+        assert!(!fails_after(&mut later.step_by(200)));
     }
 
     #[test]
     fn a_card_that_failed_does_not_pass_any_more() {
         let store = tempfile::tempdir().unwrap();
         let trial = Trial::new(store.path());
+        let works = |from: Instant| {
+            for tenth in 0..=100 {
+                trial.works(from + PROOF * tenth / 100);
+            }
+        };
         let first = Instant::now();
         trial.begin();
-        trial.works(first);
-        trial.works(first + PROOF);
+        works(first);
         trial.fail();
-        trial.works(first + PROOF * 2);
+        works(first + PROOF);
         trial.stopped();
         assert!(trial.failed_last_time());
     }
