@@ -1,8 +1,9 @@
 //! The API over a real WebSocket.
 
+use std::process::Command;
 use std::time::{Duration, Instant};
 
-use crate::common::{Client, listen, listen_narrow, server};
+use crate::common::{Client, listen, listen_narrow, server, server_with};
 use futures_util::SinkExt;
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -218,6 +219,40 @@ async fn commands_do_not_wait_behind_each_other_for_a_vswitcher_that_stands_stil
         Some(Request::Command { .. })
     ));
     assert!(requests.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_disk_that_hangs_holds_neither_a_cut_nor_the_news() {
+    let folder = tempfile::tempdir().unwrap();
+    // Opening a pipe for writing waits until somebody reads it.
+    let pipe = folder.path().join("vswitcher.new");
+    let made = Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    let s = server_with(Some(folder.path().join("vswitcher.json"))).await;
+    let mut c = s.connect().await;
+    c.next().await;
+
+    let start = Instant::now();
+    c.command("1", "settings", s.get("/settings").await.1).await;
+    c.command("2", "take", json!({"kind": "cut"})).await;
+    let cut = loop {
+        let message = c.next().await;
+        if message["type"] == "result" {
+            break message;
+        }
+    };
+    assert_eq!((&cut["id"], &cut["ok"]), (&json!("2"), &json!(true)));
+    s.post("/preview", json!({"source": "cam5"})).await;
+    assert_eq!(c.next().await["set"]["preview"], "cam5");
+    assert!(start.elapsed() < Duration::from_secs(1));
+
+    // However late the disk is, vswitcher itself goes on, and so does the connection.
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    std::thread::spawn(move || while std::fs::read(&pipe).is_ok() {});
+    let late = c.next().await;
+    assert_eq!(late["id"], "1");
+    // A pipe is no disk.
+    assert_eq!(late["error"]["code"], "not_stored");
 }
 
 /// Connects as a browser does: with the page in `origin` and the name it used in `host`.

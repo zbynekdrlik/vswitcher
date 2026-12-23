@@ -1,6 +1,7 @@
 //! A real server with a real vswitcher behind it, and clients that talk to it over the network.
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -42,7 +43,12 @@ fn serve(link: Link, listener: TcpListener) -> SocketAddr {
 }
 
 pub async fn server() -> Server {
-    let simulator: Simulator = vs_sim::start(vs_sim::strih("test-box"), None)
+    server_with(None).await
+}
+
+/// A server that keeps its settings in `store`.
+pub async fn server_with(store: Option<PathBuf>) -> Server {
+    let simulator: Simulator = vs_sim::start(vs_sim::strih("test-box"), store)
         .await
         .unwrap();
     Server {

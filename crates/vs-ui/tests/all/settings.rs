@@ -243,8 +243,11 @@ fn each_new_output_has_an_id_of_its_own() {
 #[test]
 fn only_what_was_written_about_a_thing_is_sent_and_the_rest_is_as_somebody_else_has_set_it() {
     let mut switcher = switcher();
-    let before = Form::of(&switcher.settings());
     let mut others = switcher.settings();
+    others.addresses[0].address = "http://old.example/".into();
+    others.addresses[1].zoom = Some(110);
+    switcher.set_settings(others.clone()).unwrap();
+    let before = Form::of(&switcher.settings());
     others.addresses[0].address = "http://new.example/".into();
     others.addresses[1].zoom = Some(200);
     let ndi = others.ndi.as_mut().unwrap();

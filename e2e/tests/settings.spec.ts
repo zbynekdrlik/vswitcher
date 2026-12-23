@@ -141,6 +141,28 @@ test('quick changes of a layout on a slow line are all kept', async ({ page, vsw
   });
 });
 
+test('what is pressed right after a division is for the same field', async ({ page, vswitcher, press }) => {
+  await page.goto(`${vswitcher.address}/#rozlozenie`);
+  await slow(page, () => pause(400));
+  await press(page.getByRole('button', { name: 'Obraz pre shading' }));
+  await press(page.locator('.area').nth(2).getByRole('button').nth(2));
+  const what = page.getByLabel('V poli je');
+  await expect(what).toHaveValue('cam3');
+  const more = page.getByRole('button', { name: 'Stĺpce v tejto časti: viac' });
+  await press(more);
+  await press(more);
+  await press(page.getByRole('button', { name: 'ARRI' }));
+  await what.selectOption('Cam 6');
+  // The operator sees at once what was chosen, long before vswitcher has it.
+  await page.waitForTimeout(50);
+  expect(await what.inputValue()).toBe('cam6');
+  await expect.poll(async () => (await vswitcher.state()).views.shading.areas[2]).toMatchObject({
+    cols: 4,
+    fields: [{ source: 'cam1' }, { source: 'cam2' }, {}, {}, { source: 'cam6', falseColor: 'arri' }, { source: 'program' }, {}, {}],
+  });
+  await expect(what).toHaveValue('cam6');
+});
+
 test('after a refused division the same field is picked', async ({ page, vswitcher, press }) => {
   await page.routeWebSocket(/\/api\/v1\/ws$/, (socket) => {
     const server = socket.connectToServer();
@@ -188,6 +210,19 @@ test('what is written after the changes were thrown away is kept', async ({ page
   await page.getByLabel('cam2', { exact: true }).fill('Druhá');
   await page.waitForTimeout(1000);
   await expect(page.getByLabel('cam2', { exact: true })).toHaveValue('Druhá');
+});
+
+test('whoever leaves the settings while they are being saved breaks nothing', async ({ page, vswitcher, press }) => {
+  await page.goto(`${vswitcher.address}/#nastavenia`);
+  await slow(page, () => pause(400));
+  await press(page.getByText('Názvy zdrojov'));
+  await page.getByLabel('cam2', { exact: true }).fill('Bočná');
+  await press(page.getByRole('button', { name: 'Uložiť' }));
+  await press(page.getByRole('link', { name: 'Ovládanie' }));
+  await expect(page.getByRole('button', { name: 'Bočná' })).toBeVisible();
+  await expect(page.getByRole('status')).toHaveText('Uložené');
+  // The page says it in its console when something broke.
+  await page.waitForTimeout(600);
 });
 
 test('the keyboard of a phone changes nothing in an address', async ({ page, vswitcher, press }) => {
