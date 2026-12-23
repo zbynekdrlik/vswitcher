@@ -318,6 +318,26 @@ fn what_fails_is_tried_again_and_again() {
 }
 
 #[test]
+fn the_time_that_is_left_counts_what_is_wanted() {
+    let studio = Studio::open();
+    studio
+        .card
+        .set(|play| play.fails = Some("the card is full"));
+    studio.vswitcher.record("cam2", true);
+    studio
+        .vswitcher
+        .alert("Cam 2 sa nenahráva, grafická karta ho nekóduje");
+    // Meanwhile it is tried again and rests again.
+    for _ in 0..30 {
+        let disk = studio.vswitcher.state().recorder.disk.unwrap();
+        let meant = disk.free_gb * 8000 / (100 + 3) / 60;
+        let off = disk.minutes_left.abs_diff(meant);
+        assert!(off <= 1 + meant / 50, "{disk:?}, not {meant} minutes");
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
 fn a_folder_that_is_away_is_told() {
     let mut studio = Studio::open();
     let (here, away) = (
