@@ -127,6 +127,19 @@ fn a_place_that_cannot_be_written_or_read_is_named() {
     ));
 }
 
+#[test]
+fn what_cannot_be_read_is_kept_beside_the_new_one_if_it_is_there() {
+    let dir = Dir::new("beside");
+    let stored = Switcher::new(setup()).unwrap().stored();
+    assert_eq!(stored.save_beside(&dir.file()).unwrap(), None);
+    for name in ["unread-1", "unread-2"] {
+        let kept = dir.file().with_extension(name);
+        assert_eq!(stored.save_beside(&dir.file()).unwrap(), Some(kept.clone()));
+        assert!(kept.exists());
+        assert_eq!(Stored::load(&dir.file()).unwrap().as_ref(), Some(&stored));
+    }
+}
+
 /// A vswitcher that does not start is worse than one with a part of the settings.
 #[test]
 fn what_no_longer_fits_is_left_out_and_the_operator_is_told() {
@@ -157,6 +170,17 @@ fn what_no_longer_fits_is_left_out_and_the_operator_is_told() {
 
     m.set_view(ViewId::Crew, shading).unwrap();
     assert_eq!(m.state().alerts, [], "the operator has set them again");
+}
+
+#[test]
+fn everybody_hears_that_changes_do_not_get_to_the_disk() {
+    let mut m = Switcher::new(setup()).unwrap();
+    assert_eq!(m.set_not_stored(false), None);
+    let change = m.set_not_stored(true).unwrap();
+    assert_eq!(change.set["alerts"][0]["code"], "not_stored");
+    assert_eq!(m.set_not_stored(true), None);
+    let change = m.set_not_stored(false).unwrap();
+    assert_eq!(change.set["alerts"], serde_json::json!([]));
 }
 
 /// The connectors are said at the start, so an old file neither adds one nor takes one away.

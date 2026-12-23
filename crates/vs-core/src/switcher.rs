@@ -54,6 +54,8 @@ pub struct Switcher {
     ndi: Outputs,
     /// A part of the stored settings could not be used and nobody has set them again yet.
     settings_incomplete: bool,
+    /// What was changed does not get to the disk.
+    not_stored: bool,
     /// The graphics card does not work and the processor makes the pictures.
     card_failed: bool,
     /// Nobody takes the program.
@@ -106,6 +108,7 @@ impl Switcher {
             ndi: Outputs::default(),
             settings_incomplete: false,
             card_failed: false,
+            not_stored: false,
             program_unheard: false,
             health: Health::default(),
             frame: 0,
@@ -301,6 +304,15 @@ impl Switcher {
             return None;
         }
         self.card_failed = failed;
+        self.commit()
+    }
+
+    /// The one who stores the settings says whether they get to the disk.
+    pub fn set_not_stored(&mut self, not_stored: bool) -> Option<Change> {
+        if self.not_stored == not_stored {
+            return None;
+        }
+        self.not_stored = not_stored;
         self.commit()
     }
 

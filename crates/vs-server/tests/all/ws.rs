@@ -1,8 +1,9 @@
 //! The API over a real WebSocket.
 
+use std::process::Command;
 use std::time::{Duration, Instant};
 
-use crate::common::{Client, listen, listen_narrow, server};
+use crate::common::{Client, listen, listen_narrow, server, server_with};
 use futures_util::SinkExt;
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -218,6 +219,38 @@ async fn commands_do_not_wait_behind_each_other_for_a_vswitcher_that_stands_stil
         Some(Request::Command { .. })
     ));
     assert!(requests.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_disk_that_hangs_holds_neither_a_cut_nor_the_news() {
+    let folder = tempfile::tempdir().unwrap();
+    // Opening a pipe for writing waits until somebody reads it.
+    let pipe = folder.path().join("vswitcher.new");
+    let made = Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    let s = server_with(Some(folder.path().join("vswitcher.json"))).await;
+    let mut c = s.connect().await;
+    c.next().await;
+
+    let start = Instant::now();
+    c.command("1", "settings", s.get("/settings").await.1).await;
+    c.command("2", "take", json!({"kind": "cut"})).await;
+    let mut results = Vec::new();
+    while results.len() < 2 {
+        let message = c.next().await;
+        if message["type"] == "result" {
+            results.push((message["id"].clone(), message["ok"].clone()));
+        }
+    }
+    assert_eq!(results, ["1", "2"].map(|id| (json!(id), json!(true))));
+    s.post("/preview", json!({"source": "cam5"})).await;
+    assert_eq!(c.next().await["set"]["preview"], "cam5");
+    assert!(start.elapsed() < Duration::from_secs(1));
+
+    // Everybody hears that a restart would bring the old settings back.
+    let told = c.next().await;
+    assert_eq!(told["set"]["alerts"][0]["code"], "not_stored", "{told}");
+    std::thread::spawn(move || while std::fs::read(&pipe).is_ok() {});
 }
 
 /// Connects as a browser does: with the page in `origin` and the name it used in `host`.

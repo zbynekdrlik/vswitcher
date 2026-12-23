@@ -1,7 +1,7 @@
 //! The owner of the mixing logic. The simulator and the engine both have one: it does what the server
 //! asks for, tells everybody what changed, and stores the settings.
 //!
-//! It never waits, so it can live in the thread that makes the program.
+//! It never waits but at its end, so it can live in the thread that makes the program.
 
 mod saves;
 mod sources;
@@ -12,7 +12,7 @@ use anyhow::Context;
 use tokio::sync::{broadcast, oneshot};
 use tracing::{error, info, warn};
 use vs_api::{Change, Done, Failed, Health, Outcome, Signal, SourceId};
-use vs_core::{Applied, CommandError, Effect, Setup, Stored, Switcher};
+use vs_core::{Applied, CommandError, Effect, Setup, StoreError, Stored, Switcher};
 use vs_server::{Request, Watch};
 
 use saves::Saves;
@@ -36,13 +36,14 @@ impl Desk {
             saves: None,
         };
         if let Some(path) = store {
-            desk.restore(&path);
-            desk.saves = Some(Saves::start(path)?);
+            let is_unread = desk.restore(&path);
+            desk.saves = Some(Saves::start(path, is_unread)?);
         }
         Ok(desk)
     }
 
-    fn restore(&mut self, path: &Path) {
+    /// Says whether there is something that could not be read.
+    fn restore(&mut self, path: &Path) -> bool {
         match Stored::load(path) {
             Ok(None) => info!("no stored settings yet"),
             Ok(Some(stored)) => {
@@ -53,8 +54,10 @@ impl Desk {
             Err(e) => {
                 error!("starts with the default settings: {e}");
                 self.switcher.settings_lost();
+                return matches!(e, StoreError::Io { .. });
             }
         }
+        false
     }
 
     pub fn switcher(&self) -> &Switcher {
@@ -65,6 +68,10 @@ impl Desk {
     pub fn step(&mut self, frame: u64) {
         let change = self.switcher.step(frame);
         self.tell(change);
+        if let Some(saves) = &mut self.saves {
+            let change = self.switcher.set_not_stored(saves.do_not_get_there());
+            self.tell(change);
+        }
     }
 
     pub fn set_signal(&mut self, source: &SourceId, signal: Signal) -> Result<(), CommandError> {
@@ -142,10 +149,11 @@ impl Desk {
             }
         };
         self.tell(applied.change);
-        let mut store = false;
         for effect in applied.effects {
             if effect == Effect::Store {
-                store = true;
+                if let Some(saves) = &mut self.saves {
+                    saves.save(self.switcher.stored());
+                }
             } else if let Some((source, signal)) = act(effect)
                 && let Err(e) = self.set_signal(&source, signal)
             {
@@ -157,16 +165,7 @@ impl Desk {
             rev: self.switcher.rev(),
             ..applied.done
         };
-        self.answer(done, store, reply);
-    }
-
-    fn answer(&self, done: Done, store: bool, reply: oneshot::Sender<Outcome>) {
-        match &self.saves {
-            Some(saves) if store => saves.save(self.switcher.stored(), done, reply),
-            _ => {
-                let _ = reply.send(Outcome::Done(done));
-            }
-        }
+        let _ = reply.send(Outcome::Done(done));
     }
 
     fn tell(&self, change: Option<Change>) {

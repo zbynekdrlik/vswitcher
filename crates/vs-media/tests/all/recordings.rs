@@ -191,8 +191,13 @@ fn the_program_and_a_camera_are_recorded_with_the_sound() {
     );
     studio.stop();
     for (source, name) in [("program", &program), ("cam2", &camera)] {
-        let pictures = studio.encoded(&source.into());
-        assert!(pictures.iter().all(|(_, fresh)| *fresh));
+        let source = SourceId::from(source);
+        let pictures = studio.encoded(&source);
+        let came = studio.card.play().came;
+        // Every picture that came is in its slot, and only the others have the one before.
+        for (at, fresh) in &pictures {
+            assert_eq!(*fresh, came.contains(&(source.clone(), *at)), "at {at}");
+        }
         studio.check(name, &pictures);
     }
 }

@@ -362,3 +362,21 @@ async fn the_server_knows_that_the_owner_is_gone() {
     drop(requests);
     link.closed().await;
 }
+
+#[tokio::test]
+async fn a_field_is_made_empty_only_by_somebody_who_says_so() {
+    let s = server().await;
+    let field = async || s.get("/views/shading").await.1["areas"][2]["fields"][0].clone();
+    // A slip of the pen is no order.
+    let slip = json!({"area": 2, "field": 0, "sorce": "cam6"});
+    let (status, answer) = s.post("/views/shading/field", slip).await;
+    assert_eq!(
+        (status, &answer["error"]["code"]),
+        (400, &json!("bad_request"))
+    );
+    assert_eq!(field().await["source"], "cam1");
+    let empty = json!({"area": 2, "field": 0, "source": null});
+    let (status, answer) = s.post("/views/shading/field", empty).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(field().await["source"], Value::Null);
+}

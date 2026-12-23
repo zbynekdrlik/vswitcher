@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
-use schemars::JsonSchema;
+use schemars::{JsonSchema, Schema};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::{CgLayer, Disk, FalseColor, Settings, Show, Signal, SourceId, TransitionKind, ViewId};
 
@@ -158,26 +159,35 @@ pub struct FalseColorBody {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = needs_source)]
 pub struct FieldArgs {
     pub view: ViewId,
     /// The number of the area in the view, from 0.
     pub area: usize,
     /// The number of the field in the area, from 0.
     pub field: usize,
-    /// The id of a source, or one of `preview`, `program`, `grading` and `cg`. Left out, the field is empty.
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    /// The id of a source, or one of `preview`, `program`, `grading` and `cg`. `null` makes the field empty.
+    #[serde(deserialize_with = "Option::deserialize")]
     pub source: Option<SourceId>,
+}
+
+/// It can be `null`, but it has to be there: a field must not be emptied by a mistake in its name.
+fn needs_source(schema: &mut Schema) {
+    if let Some(Value::Array(required)) = schema.ensure_object().get_mut("required") {
+        required.push("source".into());
+    }
 }
 
 /// The body of `POST /views/{view}/field`, where the view is in the address.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = needs_source)]
 pub struct FieldBody {
     /// The number of the area in the view, from 0.
     pub area: usize,
     /// The number of the field in the area, from 0.
     pub field: usize,
-    /// The id of a source, or one of `preview`, `program`, `grading` and `cg`. Left out, the field is empty.
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    /// The id of a source, or one of `preview`, `program`, `grading` and `cg`. `null` makes the field empty.
+    #[serde(deserialize_with = "Option::deserialize")]
     pub source: Option<SourceId>,
 }
 
@@ -395,8 +405,6 @@ pub enum ErrorCode {
     NotFound,
     /// A fade is running and another one cannot start. A cut can.
     TransitionActive,
-    /// The change is in use, but it could not be written to disk and will be gone after a restart.
-    NotStored,
     /// This vswitcher does not have what the command needs. It is of no use to send it again.
     NotSupported,
     /// vswitcher does not answer.

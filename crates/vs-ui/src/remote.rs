@@ -1,6 +1,6 @@
 //! The connection to vswitcher. It comes back by itself.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,6 +16,7 @@ use leptos::task::spawn_local;
 use vs_api::*;
 use web_sys::{AbortSignal, RequestRedirect, ResponseType};
 
+use crate::layouts::change;
 use crate::settings::of_buttons;
 
 /// vswitcher sends something every second.
@@ -36,11 +37,8 @@ pub struct Remote {
     pub is_away: RwSignal<bool>,
     /// How many milliseconds the clock of this computer is ahead of the one of vswitcher.
     pub ahead: RwSignal<f64>,
-    /// The order of the buttons that was made here and that vswitcher does not have yet. The next change is made to
-    /// it, so quick presses on a slow line are all kept.
-    pub buttons: RwSignal<Option<Vec<SourceId>>>,
-    /// How many times it was made.
-    arranged: StoredValue<u32>,
+    pub buttons: Made<Vec<SourceId>>,
+    pub views: Made<BTreeMap<ViewId, Layout>>,
     /// What went wrong with the last thing that was asked for.
     pub notice: RwSignal<Option<&'static str>>,
     /// How many notices there were, so that an old one does not take away a new one.
@@ -59,8 +57,8 @@ impl Remote {
             state: RwSignal::new(None),
             is_away: RwSignal::new(false),
             ahead: RwSignal::new(0.0),
-            buttons: RwSignal::new(None),
-            arranged: StoredValue::new(0),
+            buttons: Made::nothing(),
+            views: Made::nothing(),
             notice: RwSignal::new(None),
             notices: StoredValue::new(0),
             commands: StoredValue::new(commands),
@@ -260,20 +258,61 @@ impl Remote {
         get("/api/v1/settings").await?.json().await.ok()
     }
 
+    /// Asks for a change of a layout.
+    pub fn change(self, command: Command) {
+        let views = self.views.now.get_untracked().or_else(|| {
+            let state = self.state.get_untracked();
+            state.map(|state| state.views.clone())
+        });
+        let Some(mut views) = views else { return };
+        change(&mut views, &command);
+        self.views.keep(views, self.ask(command));
+    }
+
     pub fn set_buttons(self, new: Vec<SourceId>) {
         let settings = self
             .state
             .with_untracked(|state| state.as_deref().map(|state| of_buttons(state, new.clone())));
         let Some(settings) = settings else { return };
-        self.buttons.set(Some(new));
-        self.arranged.update_value(|n| *n += 1);
-        let number = self.arranged.get_value();
-        let done = self.ask(Command::Settings(Box::new(settings)));
+        let answer = self.ask(Command::Settings(Box::new(settings)));
+        self.buttons.keep(new, answer);
+    }
+}
+
+/// What was made here of something in the state and vswitcher does not have yet. The operator sees it at once, and the
+/// next change is made to it, so quick presses on a slow line are all kept.
+pub struct Made<T: Send + Sync + 'static> {
+    pub now: RwSignal<Option<T>>,
+    /// How many times it was made.
+    times: StoredValue<u32>,
+}
+
+impl<T: Send + Sync> Copy for Made<T> {}
+
+impl<T: Send + Sync> Clone for Made<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: Send + Sync> Made<T> {
+    fn nothing() -> Self {
+        Self {
+            now: RwSignal::new(None),
+            times: StoredValue::new(0),
+        }
+    }
+
+    /// Until vswitcher has answered. Then the state shows what came of it.
+    fn keep(self, new: T, answer: impl Future<Output = bool> + 'static) {
+        self.now.set(Some(new));
+        self.times.update_value(|n| *n += 1);
+        let number = self.times.get_value();
         spawn_local(async move {
-            done.await;
-            // A newer order was made from this one, and has an answer of its own.
-            if self.arranged.get_value() == number {
-                self.buttons.set(None);
+            answer.await;
+            // A newer one was made from this one, and has an answer of its own.
+            if self.times.get_value() == number {
+                self.now.set(None);
             }
         });
     }

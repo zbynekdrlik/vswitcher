@@ -24,6 +24,8 @@ pub struct Play {
     pub hangs: Option<&'static str>,
     /// Too many packets wait for the file.
     pub is_behind: bool,
+    /// The times of the pictures that came. On a busy computer a slot can be missed.
+    pub came: Vec<(SourceId, i64)>,
     /// What was encoded for which time, and whether it was a new picture.
     pub encoded: Vec<(SourceId, i64, bool)>,
     /// What was asked for.
@@ -96,8 +98,10 @@ impl Reel for PretendReel {
             sleep(within);
             return Ok(None);
         }
-        let tick = self.ticks.wait();
-        Ok(Some(self.grid.start_ns(tick.slot)))
+        let time = self.grid.start_ns(self.ticks.wait().slot);
+        let came = (self.source.clone(), time);
+        self.card.set(|play| play.came.push(came));
+        Ok(Some(time))
     }
 
     fn begin(&mut self, quality: &Quality) -> anyhow::Result<Encoding> {

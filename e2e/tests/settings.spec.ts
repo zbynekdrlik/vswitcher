@@ -11,7 +11,7 @@ test('settings are written, stored and there after the page is opened again', as
   await press(page.getByText('Časy a kvalita'));
   await page.getByLabel('Prelínačka zdrojov (s)').fill('0,8');
   await press(save);
-  await expect(page.getByRole('status')).toHaveText('Uložené');
+  await expect(page.getByRole('status')).toHaveText('Zmeny platia');
   const state = await vswitcher.state();
   expect(state.fades).toEqual({ sourcesMs: 800, cgMs: 500 });
   expect(state.sources[1].name).toBe('Pódium');
@@ -47,7 +47,7 @@ test('an output over NDI is added, named and taken away', async ({ page, vswitch
   await page.getByLabel('Výstup 1: čo ukazuje').selectOption('Cam 3');
   await press(page.getByRole('button', { name: 'interkom: zmazať' }));
   await press(page.getByRole('button', { name: 'Uložiť' }));
-  await expect(page.getByRole('status')).toHaveText('Uložené');
+  await expect(page.getByRole('status')).toHaveText('Zmeny platia');
   const { ndi } = await vswitcher.state();
   expect(Object.keys(ndi).sort()).toEqual(['grading', 'multiview', 'output-1', 'preview', 'program']);
   expect(ndi['output-1']).toMatchObject({ name: 'Foyer', show: 'cam3', on: false });
@@ -95,7 +95,7 @@ test('an output that somebody else has added meanwhile stays', async ({ page, vs
   await vswitcher.setSettings(settings);
   await name.fill('Zmenené');
   await press(page.getByRole('button', { name: 'Uložiť' }));
-  await expect(page.getByRole('status')).toHaveText('Uložené');
+  await expect(page.getByRole('status')).toHaveText('Zmeny platia');
   const { ndi } = await vswitcher.state();
   expect(ndi['output-1']).toMatchObject({ name: 'Projektor', on: true });
   expect(Object.values(ndi).map((output) => (output as { name: string }).name)).toContain('Zmenené');
@@ -122,7 +122,7 @@ test('nothing is written into settings that are being saved', async ({ page, pre
   });
   await press(page.getByRole('button', { name: 'Uložiť' }));
   await expect(page.getByLabel('cam2', { exact: true })).toBeDisabled();
-  await expect(page.getByRole('status')).toHaveText('Uložené');
+  await expect(page.getByRole('status')).toHaveText('Zmeny platia');
   await press(page.getByText('Názvy zdrojov'));
   await expect(page.getByLabel('cam2', { exact: true })).toBeEnabled();
 });
@@ -141,12 +141,55 @@ test('quick changes of a layout on a slow line are all kept', async ({ page, vsw
   });
 });
 
+test('what is pressed right after a division is for the same field', async ({ page, vswitcher, press }) => {
+  await page.goto(`${vswitcher.address}/#rozlozenie`);
+  await slow(page, () => pause(400));
+  await press(page.getByRole('button', { name: 'Obraz pre shading' }));
+  await press(page.locator('.area').nth(2).getByRole('button').nth(2));
+  const what = page.getByLabel('V poli je');
+  await expect(what).toHaveValue('cam3');
+  const more = page.getByRole('button', { name: 'Stĺpce v tejto časti: viac' });
+  await press(more);
+  await press(more);
+  await press(page.getByRole('button', { name: 'ARRI' }));
+  await what.selectOption('Cam 6');
+  // The operator sees at once what was chosen, long before vswitcher has it.
+  await page.waitForTimeout(50);
+  expect(await what.inputValue()).toBe('cam6');
+  await expect.poll(async () => (await vswitcher.state()).views.shading.areas[2]).toMatchObject({
+    cols: 4,
+    fields: [{ source: 'cam1' }, { source: 'cam2' }, {}, {}, { source: 'cam6', falseColor: 'arri' }, { source: 'program' }, {}, {}],
+  });
+  await expect(what).toHaveValue('cam6');
+});
+
+test('a disk that hangs hides nothing that others change', async ({ page, vswitcher, press }) => {
+  vswitcher.hangDisk();
+  await press(page.getByRole('link', { name: 'Nastavenia' }));
+  await press(page.getByRole('link', { name: /^Rozloženie obrazov/ }));
+  await press(page.getByRole('button', { name: 'Obraz pre shading' }));
+  const area = page.locator('.area').nth(2);
+  await press(area.getByRole('button').nth(2));
+  await press(page.getByRole('button', { name: 'ARRI' }));
+  await expect.poll(async () => (await vswitcher.state()).views.shading.areas[2].fields[2].falseColor).toBe('arri');
+  // Somebody else divides the same area meanwhile.
+  await vswitcher.command('views/shading/divide', { area: 2, cols: 3, rows: 2 });
+  await expect(area.getByRole('button')).toHaveCount(6, { timeout: 1000 });
+  await page.getByLabel('V poli je').selectOption('Cam 6');
+  await expect.poll(async () => (await vswitcher.state()).views.shading.areas[2].fields[3]).toMatchObject({
+    source: 'cam6',
+    falseColor: 'arri',
+  });
+  // And the operator hears that a restart would bring the old layout back.
+  await press(page.getByRole('link', { name: 'Ovládanie' }));
+  await expect(page.getByRole('alert')).toContainText('neukladajú na disk', { timeout: 10_000 });
+});
+
 test('after a refused division the same field is picked', async ({ page, vswitcher, press }) => {
   await page.routeWebSocket(/\/api\/v1\/ws$/, (socket) => {
     const server = socket.connectToServer();
     socket.onMessage((message) => server.send(message.toString().replace('"shading"', '"nothing"')));
   });
-  await page.route('**/api/v1/views/*', (route) => route.abort());
   await page.goto(`${vswitcher.address}/#rozlozenie`);
   await page.reload();
   await press(page.getByRole('button', { name: 'Obraz pre shading' }));
@@ -190,6 +233,19 @@ test('what is written after the changes were thrown away is kept', async ({ page
   await expect(page.getByLabel('cam2', { exact: true })).toHaveValue('Druhá');
 });
 
+test('whoever leaves the settings while they are being saved breaks nothing', async ({ page, vswitcher, press }) => {
+  await page.goto(`${vswitcher.address}/#nastavenia`);
+  await slow(page, () => pause(400));
+  await press(page.getByText('Názvy zdrojov'));
+  await page.getByLabel('cam2', { exact: true }).fill('Bočná');
+  await press(page.getByRole('button', { name: 'Uložiť' }));
+  await press(page.getByRole('link', { name: 'Ovládanie' }));
+  await expect(page.getByRole('button', { name: 'Bočná' })).toBeVisible();
+  await expect(page.getByRole('status')).toHaveText('Zmeny platia');
+  // The page says it in its console when something broke.
+  await page.waitForTimeout(600);
+});
+
 test('the keyboard of a phone changes nothing in an address', async ({ page, vswitcher, press }) => {
   await press(page.getByRole('link', { name: 'Nastavenia' }));
   await press(page.getByText('Stránky a NDI zdroje'));
@@ -199,7 +255,7 @@ test('the keyboard of a phone changes nothing in an address', async ({ page, vsw
   // And who begins it with a capital letter is right too.
   await bible.fill('Http://bible.example/');
   await press(page.getByRole('button', { name: 'Uložiť' }));
-  await expect(page.getByRole('status')).toHaveText('Uložené');
+  await expect(page.getByRole('status')).toHaveText('Zmeny platia');
   const { addresses } = await vswitcher.settings();
   expect(addresses).toContainEqual(expect.objectContaining({ id: 'bible', address: 'Http://bible.example/' }));
 });
