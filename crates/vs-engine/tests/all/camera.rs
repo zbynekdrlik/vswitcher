@@ -142,6 +142,25 @@ fn what_is_lost_or_damaged_on_the_way_is_counted() {
     assert_eq!(traffic.left_out, 0, "{traffic:?}");
 }
 
+/// They came, so the network is well. The computer was busy.
+#[test]
+fn what_nobody_read_in_time_is_not_lost() {
+    let port = free_port();
+    let mut seen = 0;
+    let keep = move |_: &Arrived| {
+        seen += 1;
+        if seen == 10 {
+            thread::sleep(Duration::from_millis(600));
+        }
+        Ok::<_, Refused>(())
+    };
+    let camera = Camera::start("cam1", jxs(port), grid(), keep).unwrap();
+    send_until(&sender(port, 1), |_| camera.traffic().received >= 30);
+    let traffic = camera.traffic();
+    assert!(traffic.left_out >= 5, "{traffic:?}");
+    assert!(traffic.lost < Some(5), "{traffic:?}");
+}
+
 /// The receiver is made anew when nothing comes for so long.
 #[test]
 fn what_is_lost_in_a_long_gap_is_counted_too() {

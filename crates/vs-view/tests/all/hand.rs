@@ -68,6 +68,19 @@ fn the_program_in_grading_is_nothing_to_choose() {
     }
 }
 
+/// Shading can choose another camera just then. Nobody has clicked that one.
+#[test]
+fn another_camera_in_grading_is_not_cut_to() {
+    let (mut state, now) = (state(), Instant::now());
+    let mut hand = Hand::default();
+    let grading = "grading".into();
+    let mut click = |state: &State| json(hand.field(14, &grading, state, now, now));
+    assert_eq!(click(&state), preview("cam1"));
+    state.grading.source = "cam5".into();
+    assert_eq!(click(&state), preview("cam5"));
+    assert_eq!(click(&state), cut_to("cam5"));
+}
+
 /// The window was busy, and then it learns of both at once.
 #[test]
 fn two_clicks_that_waited_are_a_double_click_only_when_they_must_be() {

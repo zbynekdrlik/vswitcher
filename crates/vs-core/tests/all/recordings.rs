@@ -111,7 +111,14 @@ fn recorded(m: &Switcher) -> String {
         .join(" ")
 }
 
+/// The recorder has reported already, as it does within a second.
 fn with_program(cameras: &[&str]) -> (Switcher, Result<(), String>) {
+    let (mut m, set) = chosen(cameras);
+    send(&mut m, 0, "recorder", report(&[]));
+    (m, set)
+}
+
+fn chosen(cameras: &[&str]) -> (Switcher, Result<(), String>) {
     let mut m = switcher();
     let mut settings = m.settings();
     settings.record_with_program = Some(cameras.iter().map(|id| (*id).into()).collect());
@@ -195,6 +202,41 @@ fn what_ends_with_the_program_ends_with_it_after_a_restart_too() {
     // Later reports only repeat what they were told.
     send(&mut m, 6, "recorder", first);
     assert_eq!(recorded(&m), "cam3");
+}
+
+/// Until the first report nobody knows whether the program is recorded already.
+#[test]
+fn the_cameras_wait_for_the_first_report() {
+    let begin = |first: Value| {
+        let (mut m, set) = chosen(&["cam2", "cam3"]);
+        set.unwrap();
+        record(&mut m, 1, "program", true);
+        assert_eq!(recorded(&m), "program");
+        send(&mut m, 5, "recorder", first);
+        recorded(&m)
+    };
+    assert_eq!(begin(report(&[])), "program cam2+ cam3+");
+    // It was recorded, cam2 with it, and somebody had stopped cam3 by hand.
+    let mut first = report(&["program", "cam2"]);
+    first["withProgram"] = json!(["cam2"]);
+    assert_eq!(begin(first), "program cam2+");
+    // Or somebody had begun it by hand.
+    let mut first = report(&["program", "cam2", "cam3"]);
+    first["withProgram"] = json!(["cam2"]);
+    assert_eq!(begin(first), "program cam2+ cam3");
+
+    let (mut m, _) = chosen(&["cam2", "cam3", "cam1"]);
+    record(&mut m, 1, "program", true);
+    record(&mut m, 2, "cam3", true);
+    record(&mut m, 2, "cam1", false);
+    send(&mut m, 5, "recorder", report(&[]));
+    assert_eq!(recorded(&m), "program cam2+ cam3", "as it was asked for");
+
+    let (mut m, _) = chosen(&["cam2"]);
+    record(&mut m, 1, "program", true);
+    record(&mut m, 2, "program", false);
+    send(&mut m, 5, "recorder", report(&[]));
+    assert_eq!(recorded(&m), "");
 }
 
 /// The recorder needs a moment for a file. After three seconds it is not a moment any more.

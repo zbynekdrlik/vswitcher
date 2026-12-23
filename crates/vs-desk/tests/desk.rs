@@ -405,6 +405,38 @@ fn settings_that_could_not_be_read_are_kept_every_time() {
     assert!(!folder.store().with_extension("unread-3").exists());
 }
 
+/// Such as after the way back to an older version. Every cut is stored, and must not take the rest with it.
+#[test]
+fn settings_that_could_be_used_only_in_part_are_kept() {
+    let folder = Folder::new("in-part");
+    let mut first = desk(Some(folder.store()));
+    rename(&mut first, "Years of work");
+    drop(first);
+    let mut stored = Stored::load(&folder.store()).unwrap().unwrap();
+    let outputs = stored.settings.ndi.as_mut().unwrap();
+    outputs[0].name = "My program".into();
+    // A source of the newer version.
+    outputs[1].show = "cam12".into();
+    stored.save(&folder.store()).unwrap();
+    let alerts = |desk: &Desk| -> Vec<_> {
+        let alerts = desk.switcher().state().alerts.into_iter();
+        alerts.map(|alert| alert.code).collect()
+    };
+
+    let mut second = desk(Some(folder.store()));
+    assert_eq!(alerts(&second), [AlertCode::SettingsIncomplete]);
+    for _ in 0..2 {
+        let (request, answer) = command(cut());
+        second.serve(request, 0, nothing);
+        done(answer);
+    }
+    drop(second);
+    let kept = Stored::load(&folder.store().with_extension("unread-1"));
+    assert_eq!(kept.unwrap().unwrap(), stored);
+    assert_eq!(stored_name(&folder), "Years of work");
+    assert!(!folder.store().with_extension("unread-2").exists());
+}
+
 #[test]
 fn settings_that_could_not_be_read_stay_until_the_new_ones_are_there() {
     let folder = Folder::new("stay");

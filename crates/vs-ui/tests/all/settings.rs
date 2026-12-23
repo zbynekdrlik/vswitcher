@@ -161,6 +161,32 @@ fn a_change_made_by_somebody_else_meanwhile_stays() {
 }
 
 #[test]
+fn the_cameras_that_somebody_else_has_chosen_stay() {
+    let mut switcher = switcher();
+    let mut set = |cameras: &[&str]| {
+        let mut settings = switcher.settings();
+        settings.record_with_program = Some(ids(cameras));
+        switcher.set_settings(settings).unwrap();
+        (Form::of(&switcher.settings()), switcher.state())
+    };
+    let (before, _) = set(&["cam1", "cam2", "cam3"]);
+    let (_, state) = set(&["cam3", "cam2", "cam5"]);
+    let changed = |change: &[(&str, bool)]| {
+        let mut now = before.clone();
+        for (camera, is_on) in change {
+            now.record(&(*camera).into(), *is_on);
+        }
+        now.changes(&before, &state).unwrap().record_with_program
+    };
+    assert_eq!(changed(&[]), None);
+    let both = changed(&[("cam2", false), ("cam6", true)]);
+    assert_eq!(both, Some(ids(&["cam3", "cam5", "cam6"])));
+    // The other one had the same thought.
+    let same = changed(&[("cam5", true), ("cam1", false)]);
+    assert_eq!(same, Some(ids(&["cam3", "cam2", "cam5"])));
+}
+
+#[test]
 fn the_outputs_of_somebody_else_stay() {
     let output = |id: &str, name: &str, on: bool| NdiSetting {
         id: id.into(),

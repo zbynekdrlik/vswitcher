@@ -364,4 +364,21 @@ mod tests {
         gaps.came(Slot(9_000_005), 1, 30);
         assert_eq!(gaps.lost, 304, "another receiver, and one of the two came");
     }
+
+    #[test]
+    fn what_came_while_a_picture_was_kept_belongs_to_the_gap_after_it() {
+        let mut gaps = Gaps::default();
+        let mut lost = |slot, unread| {
+            gaps.came(Slot(slot), unread, 30);
+            gaps.lost
+        };
+        assert_eq!([lost(100, 0), lost(101, 5)], [0, 0]);
+        assert_eq!(lost(109, 5), 2, "five of the seven");
+        assert_eq!(lost(111, 5), 3, "they are used up");
+        // Some were for slots that had a picture. They cover no gap that comes later.
+        assert_eq!([lost(112, 9), lost(114, 9)], [3, 3]);
+        assert_eq!(lost(116, 9), 4);
+        // Some of them came before this picture and some after it.
+        assert_eq!([lost(119, 12), lost(121, 12), lost(123, 12)], [4, 4, 5]);
+    }
 }
