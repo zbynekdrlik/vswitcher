@@ -14,5 +14,8 @@ vs-api.workspace = true
 vs-core.workspace = true
 vs-link.workspace = true
 
+[dev-dependencies]
+tracing-subscriber.workspace = true
+
 [lints]
 workspace = true

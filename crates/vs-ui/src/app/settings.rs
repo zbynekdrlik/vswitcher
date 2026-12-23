@@ -76,7 +76,8 @@ fn Fields(
                 is_saving.set(true);
                 spawn_local(async move {
                     if remote.ask(Command::Settings(Box::new(new))).await {
-                        remote.tell("Uložené");
+                        // The alert says when they do not get to the disk.
+                        remote.tell("Zmeny platia");
                         // The screen may be gone by now.
                         let _ = load.try_run(());
                     } else {

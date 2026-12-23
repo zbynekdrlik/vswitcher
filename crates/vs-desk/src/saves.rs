@@ -12,7 +12,8 @@ use vs_core::Stored;
 const PATIENCE: Duration = Duration::from_secs(5);
 /// How soon a write that failed is tried again.
 const AGAIN: Duration = Duration::from_secs(2);
-/// How long the end of vswitcher waits for what is not on the disk yet.
+/// How long the end of vswitcher waits for what is not on the disk yet. There is no program for so long, and it is
+/// started again only then.
 const LAST: Duration = Duration::from_secs(2);
 
 /// Stores settings on a thread of its own: a slow disk must not hold a cut. Only the newest ones count.
@@ -28,6 +29,8 @@ pub(crate) struct Saves {
     seen: u64,
     /// Since when something waits for the disk and nothing gets there.
     waits: Option<Instant>,
+    /// It was told that something does not get there. It holds until the newest settings are there.
+    is_told: bool,
 }
 
 /// Settings on their way to the disk.
@@ -45,14 +48,15 @@ struct OnDisk {
 }
 
 impl Saves {
-    pub(crate) fn start(path: PathBuf) -> std::io::Result<Self> {
+    /// `is_unread`: there are settings which could not be read. They are kept.
+    pub(crate) fn start(path: PathBuf, is_unread: bool) -> std::io::Result<Self> {
         let (to, jobs) = channel();
         let disk = Arc::<OnDisk>::default();
         let (ends, ended) = channel::<()>();
         thread::Builder::new().name("settings".into()).spawn({
             let disk = Arc::clone(&disk);
             move || {
-                run(&path, &jobs, &disk);
+                run(&path, is_unread, &jobs, &disk);
                 drop(ends);
             }
         })?;
@@ -63,6 +67,7 @@ impl Saves {
             newest: 0,
             seen: 0,
             waits: None,
+            is_told: false,
         })
     }
 
@@ -84,7 +89,9 @@ impl Saves {
             self.waits = (there != self.newest).then(Instant::now);
         }
         let is_late = self.waits.is_some_and(|since| since.elapsed() >= PATIENCE);
-        is_late || self.disk.failed.load(Ordering::Relaxed)
+        let holds = self.is_told && self.waits.is_some();
+        self.is_told = is_late || holds || self.disk.failed.load(Ordering::Relaxed);
+        self.is_told
     }
 }
 
@@ -92,25 +99,40 @@ impl Saves {
 impl Drop for Saves {
     fn drop(&mut self) {
         self.to = None;
-        if self.ended.recv_timeout(LAST) == Err(RecvTimeoutError::Timeout) {
+        if let Err(RecvTimeoutError::Timeout) = self.ended.recv_timeout(LAST) {
             warn!("the disk does not answer, the last changes of the settings may be lost");
         }
     }
 }
 
-fn run(path: &Path, jobs: &Receiver<Save>, disk: &OnDisk) {
+fn run(path: &Path, mut is_unread: bool, jobs: &Receiver<Save>, disk: &OnDisk) {
+    let mut store = |stored: &Stored| {
+        if !is_unread {
+            return stored.save(path);
+        }
+        if let Some(kept) = stored.save_beside(path)? {
+            let kept = kept.display();
+            warn!("the settings that could not be read are kept as {kept}");
+        }
+        is_unread = false;
+        Ok(())
+    };
     while let Ok(mut save) = jobs.recv() {
+        let mut is_end = false;
         loop {
             while let Ok(newer) = jobs.try_recv() {
                 save = newer;
             }
-            match save.stored.save(path) {
+            match store(&save.stored) {
                 Ok(()) => {
                     disk.number.store(save.number, Ordering::Relaxed);
                     if disk.failed.swap(false, Ordering::Relaxed) {
                         info!("settings are stored again");
                     }
                     break;
+                }
+                Err(e) if is_end => {
+                    return error!("the last changes of the settings are lost: {e}");
                 }
                 Err(e) => {
                     if !disk.failed.swap(true, Ordering::Relaxed) {
@@ -121,8 +143,34 @@ fn run(path: &Path, jobs: &Receiver<Save>, disk: &OnDisk) {
             match jobs.recv_timeout(AGAIN) {
                 Ok(newer) => save = newer,
                 Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Disconnected) => is_end = true,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn once_told_it_holds_until_the_newest_are_there() {
+        let (_, ended) = channel();
+        let mut saves = Saves {
+            to: None,
+            ended,
+            disk: Arc::default(),
+            newest: 7,
+            seen: 0,
+            waits: Some(Instant::now()),
+            is_told: false,
+        };
+        assert!(!saves.do_not_get_there());
+        saves.waits = Instant::now().checked_sub(PATIENCE);
+        assert!(saves.do_not_get_there());
+        saves.disk.number.store(6, Ordering::Relaxed);
+        assert!(saves.do_not_get_there(), "the newest are not there");
+        saves.disk.number.store(7, Ordering::Relaxed);
+        assert!(!saves.do_not_get_there());
     }
 }

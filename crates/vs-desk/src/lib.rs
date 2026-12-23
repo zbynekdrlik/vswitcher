@@ -12,7 +12,7 @@ use anyhow::Context;
 use tokio::sync::{broadcast, oneshot};
 use tracing::{error, info, warn};
 use vs_api::{Change, Done, Failed, Health, Outcome, Reception, Signal, SourceId};
-use vs_core::{Applied, CommandError, Effect, Setup, Stored, Switcher};
+use vs_core::{Applied, CommandError, Effect, Setup, StoreError, Stored, Switcher};
 use vs_link::{Request, Watch};
 
 use saves::Saves;
@@ -38,13 +38,14 @@ impl Desk {
             cameras: Vec::new(),
         };
         if let Some(path) = store {
-            desk.restore(&path);
-            desk.saves = Some(Saves::start(path)?);
+            let is_unread = desk.restore(&path);
+            desk.saves = Some(Saves::start(path, is_unread)?);
         }
         Ok(desk)
     }
 
-    fn restore(&mut self, path: &Path) {
+    /// Says whether there is something that could not be read.
+    fn restore(&mut self, path: &Path) -> bool {
         match Stored::load(path) {
             Ok(None) => info!("no stored settings yet"),
             Ok(Some(stored)) => {
@@ -55,8 +56,10 @@ impl Desk {
             Err(e) => {
                 error!("starts with the default settings: {e}");
                 self.switcher.settings_lost();
+                return matches!(e, StoreError::Io { .. });
             }
         }
+        false
     }
 
     pub fn switcher(&self) -> &Switcher {

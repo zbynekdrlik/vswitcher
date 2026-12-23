@@ -127,6 +127,19 @@ fn a_place_that_cannot_be_written_or_read_is_named() {
     ));
 }
 
+#[test]
+fn what_cannot_be_read_is_kept_beside_the_new_one_if_it_is_there() {
+    let dir = Dir::new("beside");
+    let stored = Switcher::new(setup()).unwrap().stored();
+    assert_eq!(stored.save_beside(&dir.file()).unwrap(), None);
+    for name in ["unread-1", "unread-2"] {
+        let kept = dir.file().with_extension(name);
+        assert_eq!(stored.save_beside(&dir.file()).unwrap(), Some(kept.clone()));
+        assert!(kept.exists());
+        assert_eq!(Stored::load(&dir.file()).unwrap().as_ref(), Some(&stored));
+    }
+}
+
 /// A vswitcher that does not start is worse than one with a part of the settings.
 #[test]
 fn what_no_longer_fits_is_left_out_and_the_operator_is_told() {
