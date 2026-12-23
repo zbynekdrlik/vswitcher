@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer as createSite } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -12,7 +12,7 @@ export { expect };
 
 /** The simulator: the real server and the real mixing logic, with pretended cameras. */
 export class Vswitcher {
-  constructor(readonly address: string) {}
+  constructor(readonly address: string, private readonly folder: string) {}
 
   async state() {
     const answer = await fetch(`${this.address}/api/v1/state`);
@@ -35,6 +35,12 @@ export class Vswitcher {
 
   async signal(source: string, signal: 'ok' | 'late' | 'lost' | 'off'): Promise<void> {
     await this.ask('PUT', `/sim/sources/${source}/signal`, { signal });
+  }
+
+  /** From now on nothing gets to its disk. */
+  hangDisk(): void {
+    // Whoever opens a pipe for writing waits until somebody reads it.
+    execFileSync('mkfifo', [path.join(this.folder, 'vswitcher.new')]);
   }
 
   private async ask(method: string, where: string, body: object): Promise<void> {
@@ -178,10 +184,11 @@ export const test = base.extend<{ vswitcher: Vswitcher; page: Page; press: Press
         if (found?.[1]) resolve(found[1]);
       });
     });
-    await use(new Vswitcher(address));
+    await use(new Vswitcher(address, folder));
     child.removeAllListeners('exit');
     const ended = new Promise((resolve) => child.on('exit', resolve));
-    child.kill();
+    // One whose disk hangs would wait for it.
+    child.kill('SIGKILL');
     await ended;
     await rm(folder, { recursive: true });
   },
