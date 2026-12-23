@@ -85,6 +85,7 @@ impl Switcher {
                 .map(|(name, show)| (name.clone(), Output { show: *show }))
                 .collect(),
             ndi: self.ndi.state(self.recordings.ndi(self.frame)),
+            health: self.health,
             alerts: self.alerts(),
         }
     }

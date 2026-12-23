@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use vs_api::{Area, Field, Layout, Signal, State, ViewId};
+use vs_api::{Area, FalseColor, Field, Layout, Signal, State, ViewId};
 use vs_core::Switcher;
 use vs_engine::{Came, Drawing, Gallery, Mixing, Moment, Shown, Subject, Taker};
 use vs_gpu::{Choice, Form, Kept, Layer, Plan, Setup, Share, Side, Size};
@@ -575,4 +575,55 @@ fn the_program_for_screens_goes_on_without_the_views() {
         let next = |frame| moment(&mixing, frame, &right);
         until_drawn(&mut gallery, &mut multiview, next);
     }
+}
+
+#[test]
+fn a_field_in_false_colour_shows_how_bright_it_is() {
+    let mixing = mixing(Choice::Software);
+    let mut gallery = Gallery::start(mixing.shelf(), LONG, None).unwrap();
+    let mut taker = gallery.wall().take(ViewId::Multiview);
+    let mut state = state(&["cam1", "cam2", "cam2", "cam1", "cam2"]);
+    let layout = state.views.get_mut(&ViewId::Multiview).unwrap();
+    let types = [
+        FalseColor::RedVideo,
+        FalseColor::RedVideo,
+        FalseColor::Arri,
+        FalseColor::Spectrum,
+        FalseColor::Off,
+    ];
+    for (field, of) in layout.areas[0].fields.iter_mut().zip(types) {
+        field.false_color = of;
+    }
+    let state = Arc::new(state);
+    show(&mut gallery, || moment(&mixing, 1, &state));
+    let drawing = taker.next(LONG).unwrap();
+    let levels = [0, 1, 2, 3, 4].map(|field| level(&drawing, field));
+    // Camera 1 is white, camera 2 is at 50 %, which is grey in both types with bands.
+    let (red, grey) = ([0xe8, 0x26, 0x1c], [128; 3]);
+    let spectrum = vs_look::scale(FalseColor::Spectrum).unwrap()[235];
+    assert_eq!(levels, [red, grey, grey, spectrum, grey]);
+}
+
+#[test]
+fn camera_4_lies_over_ableset_for_the_cameramen() {
+    let mixing = mixing(Choice::Software);
+    let mut gallery = Gallery::start(mixing.shelf(), LONG, None).unwrap();
+    let mut taker = gallery.wall().take(ViewId::Crew);
+    let mut state = state(&["cam1"]);
+    state.views.insert(ViewId::Crew, row(&["ableset", "cam2"]));
+    let mut shown = |cam4: bool| {
+        state.crew.cam4 = cam4;
+        let state = Arc::new(state.clone());
+        let next = |frame| {
+            let mut moment = moment(&mixing, frame, &state);
+            let grey = Some(grey(&mixing, 235));
+            moment.shown.cameras.push(came("cam4", grey));
+            moment
+        };
+        let drawing = until_drawn(&mut gallery, &mut taker, next);
+        [0, 1].map(|field| level(&drawing, field))
+    };
+    let without = shown(false);
+    assert_eq!(without, [level_of_an_empty_field(), [128; 3]]);
+    assert_eq!(shown(true), [[255; 3], [128; 3]]);
 }

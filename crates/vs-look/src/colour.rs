@@ -12,6 +12,8 @@ pub const LIGHT: Colour = [0xea, 0xea, 0xf0, 255];
 pub const DARK: Colour = [0x07, 0x07, 0x0c, 255];
 /// Under a name, so that it can be read on any picture.
 pub const SHADE: Colour = [0, 0, 0, 0x99];
+/// Under a tag that says nothing of the program or the preview.
+pub const VEIL: Colour = [0x07, 0x07, 0x0c, 0xcc];
 pub const WHITE: Colour = [255; 4];
 /// The control bar, what lies on it, and a button.
 pub const BAR: Colour = [0x11, 0x11, 0x1b, 255];

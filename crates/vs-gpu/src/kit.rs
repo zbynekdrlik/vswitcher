@@ -41,6 +41,12 @@ impl Kit {
         std::mem::replace(self, empty)
     }
 
+    /// How many things were made with it.
+    #[cfg(test)]
+    pub(crate) fn count(&self) -> usize {
+        self.objects.len()
+    }
+
     /// Hands over something made on this card, to be destroyed with the kit.
     pub(crate) fn keep(&mut self, object: Object) {
         self.objects.push(object);

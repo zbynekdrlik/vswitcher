@@ -83,7 +83,17 @@ pub struct State {
     /// The pictures that go out over NDI, by their ids. A part of the settings. They came in 0.7.0.
     #[serde(default)]
     pub ndi: BTreeMap<String, NdiOutput>,
+    /// It came in 0.8.0.
+    #[serde(default)]
+    pub health: Health,
     pub alerts: Vec<Alert>,
+}
+
+/// How the program is made since the start of vswitcher.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Health {
+    /// The pictures of the program that were not made in their time, so that the one before stayed.
+    pub missed: u64,
 }
 
 /// The change between two sources in program.

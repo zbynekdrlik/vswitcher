@@ -1,5 +1,5 @@
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::grid::{Grid, Slot};
 
@@ -7,7 +7,8 @@ use crate::grid::{Grid, Slot};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tick {
     pub slot: Slot,
-    /// Slots that passed since the last tick without one of their own.
+    /// Slots that passed since the last tick without one of their own. Those that a clock leaps over when it is
+    /// set forward are not among them.
     pub missed: u64,
 }
 
@@ -17,7 +18,8 @@ pub struct Ticks {
     grid: Grid,
     /// After the start of the slot, in 100 ns.
     delay: u64,
-    last: Option<Slot>,
+    /// The slot of the last tick, and when it was served.
+    last: Option<(Slot, Instant)>,
 }
 
 impl Ticks {
@@ -44,9 +46,9 @@ impl Ticks {
     /// Sleeps until the next slot is to be served.
     pub fn wait(&mut self) -> Tick {
         let now = || Self::now().saturating_sub(self.delay);
-        let tick = self.after(self.grid.slot_at(now()));
+        let tick = self.after(self.grid.slot_at(now()), Instant::now());
         thread::sleep(self.until(tick.slot, now()));
-        self.last = Some(tick.slot);
+        self.last = Some((tick.slot, Instant::now()));
         tick
     }
 
@@ -57,24 +59,31 @@ impl Ticks {
         Duration::from_nanos(left.min(self.grid.slot_length() * 2) * 100)
     }
 
-    /// The tick that follows when the slot `now` lasts.
-    fn after(&self, now: Slot) -> Tick {
+    /// The tick that follows when the slot `now` lasts, at the moment `at`.
+    fn after(&self, now: Slot, at: Instant) -> Tick {
         let next = now.next();
-        match self.last {
-            // A sleep ended a little early, so the slot already served has not started yet.
-            Some(last) if last == next => Tick {
+        let Some((last, served)) = self.last else {
+            return Tick {
+                slot: next,
+                missed: 0,
+            };
+        };
+        // A sleep ended a little early, so the slot already served has not started yet.
+        if last == next {
+            return Tick {
                 slot: next.next(),
                 missed: 0,
-            },
-            Some(last) => Tick {
-                slot: next,
-                // Zero also when the clock was set back.
-                missed: next.0.saturating_sub(last.0 + 1),
-            },
-            None => Tick {
-                slot: next,
-                missed: 0,
-            },
+            };
+        }
+        let slot = Duration::from_nanos(self.grid.slot_length() * 100);
+        let passed = at
+            .duration_since(served)
+            .as_nanos()
+            .div_ceil(slot.as_nanos());
+        Tick {
+            slot: next,
+            // Zero also when the clock was set back.
+            missed: next.0.saturating_sub(last.0 + 1).min(passed as u64),
         }
     }
 }
@@ -85,26 +94,36 @@ mod tests {
 
     use super::*;
 
-    fn after(last: Option<u64>, now: u64) -> (u64, u64) {
+    /// `ms` after the last tick was served.
+    fn after(last: Option<u64>, now: u64, ms: u64) -> (u64, u64) {
+        let served = Instant::now();
         let ticks = Ticks {
-            last: last.map(Slot),
+            last: last.map(|slot| (Slot(slot), served)),
             ..Ticks::new(Grid::new(NonZeroU32::new(30).unwrap()))
         };
-        let tick = ticks.after(Slot(now));
+        let tick = ticks.after(Slot(now), served + Duration::from_millis(ms));
         (tick.slot.0, tick.missed)
     }
 
     #[test]
     fn the_next_slot_follows_the_clock() {
-        assert_eq!(after(None, 100), (101, 0), "the first tick");
-        assert_eq!(after(Some(100), 100), (101, 0));
-        assert_eq!(after(Some(101), 100), (102, 0), "woken a little early");
-        assert_eq!(after(Some(97), 100), (101, 3), "98, 99 and 100 are gone");
+        assert_eq!(after(None, 100, 20), (101, 0), "the first tick");
+        assert_eq!(after(Some(100), 100, 20), (101, 0));
+        assert_eq!(after(Some(101), 100, 20), (102, 0), "woken a little early");
+        // 98, 99 and 100 are gone. The last one can have been served late.
+        assert_eq!(after(Some(97), 100, 110), (101, 3));
+        assert_eq!(after(Some(97), 100, 80), (101, 3));
     }
 
     #[test]
     fn a_clock_set_back_does_not_stop_the_ticks() {
-        assert_eq!(after(Some(100_000), 100), (101, 0));
+        assert_eq!(after(Some(100_000), 100, 20), (101, 0));
+    }
+
+    #[test]
+    fn a_clock_set_forward_misses_only_what_really_passed() {
+        assert_eq!(after(Some(100), 108_100, 20), (108_101, 1));
+        assert_eq!(after(Some(100), 108_100, 90), (108_101, 3));
     }
 
     #[test]

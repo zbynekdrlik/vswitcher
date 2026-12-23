@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use tracing::{info, warn};
 use vs_api::{Layout, Show, State, ViewId};
 use vs_gpu::{Colours, Error, Field, Inputs, Offering, Overlay, Scene, Size, Views, ViewsSetup};
-use vs_look::{Face, Fill, faces, paint, spots};
+use vs_look::{FALSE_COLOURS, Face, Fill, faces, paint, scale, spots_now};
 
 use crate::mixing::Shelf;
 use crate::moment::Moment;
@@ -233,18 +233,16 @@ struct Canvas {
 
 /// A picture and who takes it. All of them are prepared, so that nobody's picture stands still when somebody
 /// begins to take another one.
-struct Wanted<'a> {
+struct Wanted {
     subject: Subject,
     size: Size,
-    /// The program has none.
-    layout: Option<&'a Layout>,
     /// Whether somebody in this process takes it.
     is_read: bool,
     /// Whether another program takes it.
     is_shared: bool,
 }
 
-impl Wanted<'_> {
+impl Wanted {
     fn is_drawn(&self) -> bool {
         self.is_read || self.is_shared
     }
@@ -316,31 +314,25 @@ impl Painting {
     }
 
     /// The program is the first.
-    fn wanted<'a>(&self, views: &'a BTreeMap<ViewId, Layout>, program: Size) -> Vec<Wanted<'a>> {
+    fn wanted(&self, views: &BTreeMap<ViewId, Layout>, program: Size) -> Vec<Wanted> {
         let taken = self.wall.taken();
-        let wanted = |subject, size, layout| Wanted {
+        let wanted = |subject, size| Wanted {
             subject,
             size,
-            layout,
             is_read: taken.contains(&subject),
             is_shared: self.stand.is_taken(subject),
         };
         let views = views
             .iter()
-            .map(|(view, layout)| wanted(Subject::View(*view), size(layout), Some(layout)));
-        iter::once(wanted(Subject::Program, program, None))
+            .map(|(view, layout)| wanted(Subject::View(*view), size(layout)));
+        iter::once(wanted(Subject::Program, program))
             .chain(views)
             .collect()
     }
 
-    fn draw(
-        &mut self,
-        inputs: &Inputs,
-        moment: &Moment,
-        wanted: &[Wanted<'_>],
-    ) -> Result<(), Error> {
+    fn draw(&mut self, inputs: &Inputs, moment: &Moment, wanted: &[Wanted]) -> Result<(), Error> {
         let fits = |open: &Open| {
-            let same = |(canvas, wanted): (&Canvas, &Wanted<'_>)| {
+            let same = |(canvas, wanted): (&Canvas, &Wanted)| {
                 canvas.subject == wanted.subject && canvas.size == wanted.size
             };
             open.views.are_of(inputs)
@@ -386,12 +378,12 @@ impl Painting {
 }
 
 /// Where something is among the views, if it is drawn now.
-fn place_of(wanted: &[Wanted<'_>], subject: Subject) -> Option<usize> {
+fn place_of(wanted: &[Wanted], subject: Subject) -> Option<usize> {
     (wanted.iter()).position(|wanted| wanted.subject == subject && wanted.is_drawn())
 }
 
 impl Open {
-    fn new(inputs: &Inputs, moment: &Moment, wanted: &[Wanted<'_>]) -> Result<Self, Error> {
+    fn new(inputs: &Inputs, moment: &Moment, wanted: &[Wanted]) -> Result<Self, Error> {
         let canvases: Vec<_> = wanted
             .iter()
             .map(|wanted| Canvas {
@@ -404,6 +396,7 @@ impl Open {
             views: canvases.iter().map(|canvas| canvas.size).collect(),
             pictures: moment.shown.cameras.len() + SPARE,
             slots: 1,
+            scales: FALSE_COLOURS.into_iter().filter_map(scale).collect(),
         })?;
         Ok(Self { views, canvases })
     }
@@ -414,14 +407,14 @@ impl Open {
 const SPARE: usize = 3;
 
 impl Canvas {
-    fn scene(&mut self, wanted: &Wanted<'_>, moment: &Moment) -> Result<Option<Scene>, Error> {
+    fn scene(&mut self, wanted: &Wanted, moment: &Moment) -> Result<Option<Scene>, Error> {
         if !wanted.is_drawn() {
             return Ok(None);
         }
-        let Some(layout) = wanted.layout else {
+        let Subject::View(view) = wanted.subject else {
             return Ok(Some(self.program(wanted, moment)));
         };
-        let spots = spots(layout);
+        let spots = spots_now(view, &moment.state);
         let faces = faces(&spots, &moment.state, |source| {
             match moment.picture(source) {
                 Some(_) => Fill::Picture,
@@ -441,6 +434,7 @@ impl Canvas {
                         height: spot.height,
                     },
                     plan: moment.picture(spot.source.as_ref()?)?,
+                    scale: (FALSE_COLOURS.iter()).position(|of| *of == spot.false_color),
                 })
             })
             .collect();
@@ -448,7 +442,7 @@ impl Canvas {
             Some((painted, over)) if painted == faces => over,
             _ => {
                 let Size { width, height } = self.size;
-                let pixels = paint(width, height, &faces);
+                let pixels = paint(view, width, height, &faces);
                 Arc::new(Overlay::new(self.size, pixels)?)
             }
         };
@@ -461,7 +455,7 @@ impl Canvas {
     }
 
     /// Nothing lies over it.
-    fn program(&mut self, wanted: &Wanted<'_>, moment: &Moment) -> Scene {
+    fn program(&mut self, wanted: &Wanted, moment: &Moment) -> Scene {
         let over = match self.over.take() {
             Some((_, over)) => over,
             None => Arc::new(Overlay::clear(self.size)),
@@ -473,6 +467,7 @@ impl Canvas {
                 y: 0,
                 size: self.size,
                 plan: moment.program.clone(),
+                scale: None,
             }],
             over,
             is_read: wanted.is_read,
@@ -538,7 +533,6 @@ mod tests {
         let wanted = |subject, is_shared| Wanted {
             subject,
             size: SIZE,
-            layout: None,
             is_read: false,
             is_shared,
         };
