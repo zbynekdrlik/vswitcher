@@ -5,7 +5,7 @@ members = ["crates/*"]
 exclude = ["crates/vs-tray"]
 
 [workspace.package]
-version = "0.12.3"
+version = "0.12.4"
 edition = "2024"
 publish = false
 license = "LicenseRef-Proprietary"
@@ -28,12 +28,12 @@ vs-words = { path = "crates/vs-words" }
 aide = { version = "0.15.1", features = ["axum", "axum-json", "axum-ws", "scalar"] }
 anyhow = "1"
 ash = "0.38"
-av-capture = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.37" }
-av-ndi = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.37" }
+av-capture = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.39" }
+av-ndi = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.39" }
 axum = { version = "0.8.9", features = ["ws"] }
-burn-geom = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.37", features = ["code"] }
-card-encode = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.37", features = ["vulkan"] }
-card-share = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.37", features = ["vulkan"] }
+burn-geom = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.39", features = ["code"] }
+card-encode = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.39", features = ["vulkan"] }
+card-share = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.39", features = ["vulkan"] }
 # The number is that of Chromium, too. The program and the files of Chromium beside it are of one version.
 cef = { version = "=158.1.1", default-features = false }
 clap = { version = "4.6", features = ["derive", "env"] }
@@ -52,10 +52,10 @@ image = { version = "0.25", default-features = false }
 js-sys = "0.3"
 leptos = { version = "0.8", features = ["csr"] }
 # All crates of vstack move together, by its tag.
-camera-box-jxs = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.37", features = ["jxs"] }
-rig-core = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.37" }
+camera-box-jxs = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.39", features = ["jxs"] }
+rig-core = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.39" }
 swash = "0.2"
-svt-jpegxs-sys = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.37" }
+svt-jpegxs-sys = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.39" }
 naga = { version = "31", features = ["spv-out", "wgsl-in"] }
 nix = { version = "0.32", default-features = false, features = ["user"] }
 oxideav-core = "0.1"
