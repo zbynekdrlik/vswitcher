@@ -1,3 +1,5 @@
+import { createServer } from 'node:http';
+import { connect, type AddressInfo } from 'node:net';
 import { expect, test } from '../vswitcher.ts';
 
 test('without a connection the page says so, and it comes back by itself', async ({ page, context, press }) => {
@@ -138,6 +140,55 @@ test('what vswitcher says about a command is read', async ({ page, vswitcher, pr
   await vswitcher.signal('cam2', 'lost');
   await press(page.getByRole('button', { name: 'Strih' }));
   await expect(status).toHaveText('Zdroj v programe nemá obraz');
+});
+
+test('who has to sign in again gets the page for it', async ({ page, vswitcher }) => {
+  let isSignedIn = true;
+  // As Cloudflare Access does it, and whoever comes to its page is signed in.
+  const access = createServer(async (request, response) => {
+    const go = (location: string) => response.writeHead(302, { location }).end();
+    if (request.url === '/sign-in') {
+      isSignedIn = true;
+      go('/');
+    } else if (!isSignedIn) {
+      go('/sign-in');
+    } else {
+      const answer = await fetch(vswitcher.address + request.url);
+      response.writeHead(answer.status, { 'content-type': answer.headers.get('content-type') ?? '' });
+      response.end(Buffer.from(await answer.arrayBuffer()));
+    }
+  });
+  access.on('upgrade', ({ url, rawHeaders }, socket) => {
+    const { hostname, port } = new URL(vswitcher.address);
+    const there = connect(Number(port), hostname);
+    const headers = rawHeaders.map((word, n) => word + (n % 2 ? '\r\n' : ': ')).join('');
+    there.write(`GET ${url} HTTP/1.1\r\n${headers}\r\n`);
+    there.pipe(socket).pipe(there);
+  });
+  await new Promise<void>((resolve) => access.listen(0, '127.0.0.1', resolve));
+  let leave = () => {};
+  await page.routeWebSocket(/\/api\/v1\/ws$/, (socket) => {
+    if (!isSignedIn) {
+      void socket.close();
+      return;
+    }
+    const there = socket.connectToServer();
+    leave = () => {
+      void there.close();
+      void socket.close();
+    };
+  });
+  await page.goto(`http://127.0.0.1:${(access.address() as AddressInfo).port}`);
+  const program = page.getByLabel('Program', { exact: true });
+  await expect(program).toContainText('Cam 1');
+  isSignedIn = false;
+  leave();
+  await expect(page.getByRole('alert')).toContainText('Bez spojenia');
+  await expect.poll(() => isSignedIn).toBe(true);
+  await expect(program).toContainText('Cam 1');
+  await expect(page.getByRole('alert')).toBeEmpty();
+  access.close();
+  access.closeAllConnections();
 });
 
 test('a page of an older version loads itself again, and only once', async ({ page }) => {
