@@ -22,7 +22,7 @@ use tokio::sync::oneshot;
 use tokio::time::sleep;
 use tracing::{info, warn};
 
-pub use link::{Link, Request, Watch};
+pub use link::{Link, Reply, Request, Watch};
 pub use page::Files;
 
 /// Who the server says it is at `/api/status`.

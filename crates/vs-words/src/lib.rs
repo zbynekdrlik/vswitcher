@@ -7,7 +7,7 @@ pub fn refused(code: ErrorCode) -> &'static str {
     match code {
         ErrorCode::NotSupported => "Táto verzia to ešte nevie",
         ErrorCode::TransitionActive => "Prelínačka ešte beží",
-        ErrorCode::NotStored => "Zmena sa neuložila na disk",
+        ErrorCode::NotStored => "Zmena platí, ale neuložila sa na disk",
         ErrorCode::Unavailable => "vswitcher neodpovedá",
         _ => "Príkaz sa nepodaril",
     }

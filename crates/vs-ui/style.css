@@ -40,8 +40,8 @@ nav a[aria-current] { color: var(--text); border-color: var(--accent); }
 .who { text-align: right; font-size: 13px; line-height: 1.25; }
 .who span { display: block; color: var(--muted); }
 .wait { padding: 48px 0; text-align: center; color: var(--muted); }
-/* What is on the screen may not be true any more. */
-.away main { opacity: 0.45; }
+/* What is on the screen may not be true any more. The alerts are. */
+.away main > :not(.alerts) { opacity: 0.45; }
 
 .alerts li { background: #3a2a10; color: var(--warn); border-radius: 8px; padding: 10px 12px; margin-bottom: 6px; }
 /* Exactly over the menu, which goes on working under it. */

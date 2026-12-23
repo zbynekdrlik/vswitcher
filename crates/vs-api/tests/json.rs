@@ -1,5 +1,6 @@
 //! The JSON the clients see. Changing one of these breaks them.
 
+use schemars::schema_for;
 use serde_json::{from_value, json, to_value};
 use vs_api::*;
 
@@ -320,4 +321,55 @@ fn a_layer_that_fades_counts_as_what_it_will_be() {
 fn the_sound_can_also_be_moved_ahead() {
     let is_right = [-501, -500, 0, 1000, 1001].map(|ms| SOUND_DELAY_MS.contains(&ms));
     assert_eq!(is_right, [false, true, true, true, false]);
+}
+
+#[test]
+fn what_a_field_shows_has_to_be_said() {
+    let read = |json: &str| serde_json::from_str::<FieldBody>(json).map(|body| body.source);
+    let cam6 = read(r#"{"area":2,"field":1,"source":"cam6"}"#).unwrap();
+    assert_eq!(cam6, Some("cam6".into()));
+    assert_eq!(read(r#"{"area":2,"field":1,"source":null}"#).unwrap(), None);
+    // Otherwise a slip of the pen would empty the field.
+    assert!(read(r#"{"area":2,"field":1,"sorce":"cam6"}"#).is_err());
+    for schema in [schema_for!(FieldArgs), schema_for!(FieldBody)] {
+        let required = schema.get("required").unwrap().as_array().unwrap();
+        assert!(required.contains(&json!("source")), "{required:?}");
+    }
+}
+
+#[test]
+fn a_field_stays_in_its_column_and_row_when_its_area_is_divided_again() {
+    let mut area = Area {
+        x: 0,
+        y: 0,
+        width: 1280,
+        height: 720,
+        cols: 2,
+        rows: 2,
+        fields: ["cam1", "cam2", "cam3", "cam4"].map(Field::of).into(),
+    };
+    let names = |area: &Area| {
+        let name = |field: &Field| {
+            field
+                .source
+                .as_ref()
+                .map_or("-", SourceId::as_str)
+                .to_owned()
+        };
+        area.fields.iter().map(name).collect::<Vec<_>>().join(" ")
+    };
+    area.divide(3, 2);
+    assert_eq!((area.cols, area.rows), (3, 2));
+    assert_eq!(names(&area), "cam1 cam2 - cam3 cam4 -");
+    area.divide(1, 3);
+    assert_eq!(names(&area), "cam1 cam3 -");
+    let mut layout = Layout {
+        width: 1280,
+        height: 720,
+        areas: vec![area],
+    };
+    layout.field_mut(0, 2).unwrap().source = Some("bible".into());
+    assert_eq!(names(&layout.areas[0]), "cam1 cam3 bible");
+    assert_eq!(layout.field_mut(0, 3), None);
+    assert_eq!(layout.field_mut(1, 0), None);
 }

@@ -6,9 +6,10 @@ use crate::common::{ask, listen, server};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep, timeout};
-use vs_api::{Signal, SourceId};
-use vs_server::{Identity, Link};
+use vs_api::{Done, ErrorCode, Failed, Outcome, Signal, SourceId};
+use vs_server::{Identity, Link, Reply};
 
 #[tokio::test]
 async fn a_command_changes_the_state_everybody_reads() {
@@ -379,4 +380,35 @@ async fn a_field_is_made_empty_only_by_somebody_who_says_so() {
     let (status, answer) = s.post("/views/shading/field", empty).await;
     assert_eq!(status, 200, "{answer}");
     assert_eq!(field().await["source"], Value::Null);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_disk_that_never_answers_is_given_up() {
+    let done = || {
+        Outcome::Done(Done {
+            ok: true,
+            rev: 7,
+            warning: None,
+        })
+    };
+    let (disk, stored) = oneshot::channel();
+    let reply = |stored| Reply {
+        outcome: done(),
+        stored,
+    };
+    // What is not stored needs no disk.
+    assert_eq!(reply(None).last().await, done());
+    // The disk is held, and then its thread is gone.
+    let started = Instant::now();
+    let slow = reply(Some(stored)).last().await;
+    assert_eq!(started.elapsed().as_secs(), 10);
+    drop(disk);
+    let gone = reply(Some(oneshot::channel().1)).last().await;
+    for outcome in [slow, gone] {
+        let is_right = |f: &Failed| f.error.code == ErrorCode::NotStored;
+        assert!(
+            matches!(&outcome, Outcome::Failed(f) if is_right(f)),
+            "{outcome:?}"
+        );
+    }
 }

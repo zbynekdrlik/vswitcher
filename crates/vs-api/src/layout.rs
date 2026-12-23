@@ -78,6 +78,26 @@ pub struct Field {
     pub false_color: FalseColor,
 }
 
+impl Area {
+    /// Divides it into other columns and rows. A field stays in its column and its row as long as there is one.
+    pub fn divide(&mut self, cols: u32, rows: u32) {
+        let field = |(row, col): (u32, u32)| {
+            let old = self.fields.get((row * self.cols + col) as usize);
+            old.filter(|_| col < self.cols).cloned().unwrap_or_default()
+        };
+        let places = (0..rows).flat_map(|row| (0..cols).map(move |col| (row, col)));
+        self.fields = places.map(field).collect();
+        (self.cols, self.rows) = (cols, rows);
+    }
+}
+
+impl Layout {
+    /// A field of an area, both by their numbers.
+    pub fn field_mut(&mut self, area: usize, field: usize) -> Option<&mut Field> {
+        self.areas.get_mut(area)?.fields.get_mut(field)
+    }
+}
+
 impl Field {
     pub fn of(source: &str) -> Self {
         Self {

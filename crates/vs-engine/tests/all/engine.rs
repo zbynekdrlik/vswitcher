@@ -173,7 +173,7 @@ fn the_multiview_shows_the_cameras_of_the_slot_that_is_in_program() {
         areas: vec![row],
     };
     let set = engine.link.set_view(ViewId::Multiview, layout);
-    assert!(matches!(block_on(set), Outcome::Done(_)));
+    assert!(matches!(block_on(set).outcome, Outcome::Done(_)));
     viewer.until("the first camera in time", |s| {
         s.age == Some(0) && near(s.colour, FIRST)
     });

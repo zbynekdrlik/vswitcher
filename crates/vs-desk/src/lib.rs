@@ -13,7 +13,7 @@ use tokio::sync::{broadcast, oneshot};
 use tracing::{error, info, warn};
 use vs_api::{Change, Done, Failed, Health, Outcome, Signal, SourceId};
 use vs_core::{Applied, CommandError, Effect, Setup, Stored, Switcher};
-use vs_server::{Request, Watch};
+use vs_server::{Reply, Request, Watch};
 
 use saves::Saves;
 
@@ -131,13 +131,13 @@ impl Desk {
     fn finish(
         &mut self,
         applied: Result<Applied, CommandError>,
-        reply: oneshot::Sender<Outcome>,
+        reply: oneshot::Sender<Reply>,
         mut act: impl FnMut(Effect) -> Option<(SourceId, Signal)>,
     ) {
         let applied = match applied {
             Ok(applied) => applied,
             Err(e) => {
-                let _ = reply.send(Outcome::Failed(Failed::from(e)));
+                let _ = reply.send(Outcome::Failed(Failed::from(e)).into());
                 return;
             }
         };
@@ -157,16 +157,10 @@ impl Desk {
             rev: self.switcher.rev(),
             ..applied.done
         };
-        self.answer(done, store, reply);
-    }
-
-    fn answer(&self, done: Done, store: bool, reply: oneshot::Sender<Outcome>) {
-        match &self.saves {
-            Some(saves) if store => saves.save(self.switcher.stored(), done, reply),
-            _ => {
-                let _ = reply.send(Outcome::Done(done));
-            }
-        }
+        let saves = self.saves.as_ref().filter(|_| store);
+        let stored = saves.map(|saves| saves.save(self.switcher.stored(), done.clone()));
+        let outcome = Outcome::Done(done);
+        let _ = reply.send(Reply { outcome, stored });
     }
 
     fn tell(&self, change: Option<Change>) {

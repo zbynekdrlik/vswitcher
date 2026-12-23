@@ -168,7 +168,6 @@ test('after a refused division the same field is picked', async ({ page, vswitch
     const server = socket.connectToServer();
     socket.onMessage((message) => server.send(message.toString().replace('"shading"', '"nothing"')));
   });
-  await page.route('**/api/v1/views/*', (route) => route.abort());
   await page.goto(`${vswitcher.address}/#rozlozenie`);
   await page.reload();
   await press(page.getByRole('button', { name: 'Obraz pre shading' }));
