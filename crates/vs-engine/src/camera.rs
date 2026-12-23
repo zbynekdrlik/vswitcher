@@ -370,6 +370,18 @@ mod tests {
     }
 
     #[test]
+    fn what_came_before_the_receiver_was_made_anew_is_not_lost() {
+        let mut gaps = Gaps::default();
+        gaps.came(Slot(100), 0, 30);
+        gaps.came(Slot(101), 60, 30);
+        gaps.begin();
+        gaps.came(Slot(175), 3, 30);
+        assert_eq!(gaps.lost, 73 - 63);
+        gaps.came(Slot(177), 3, 30);
+        assert_eq!(gaps.lost, 11, "they are used up");
+    }
+
+    #[test]
     fn what_came_while_a_picture_was_kept_belongs_to_the_gap_after_it() {
         let mut gaps = Gaps::default();
         let mut lost = |slot, unread| {

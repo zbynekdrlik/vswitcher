@@ -278,6 +278,42 @@ fn a_camera_that_is_recorded_with_the_program_ends_with_it_also_after_vswitcher_
     studio.check(&before[0].2, &studio.encoded(&"cam2".into()));
 }
 
+/// Presses the button while vswitcher has not heard of the recorder yet, and waits for the chosen camera.
+fn press_early(studio: &Studio) {
+    assert_eq!(studio.vswitcher.state().recorder.disk, None);
+    let mut settings = studio.vswitcher.settings();
+    settings.record_with_program = Some(vec!["cam2".into()]);
+    studio.vswitcher.set(settings);
+    studio.vswitcher.record("program", true);
+}
+
+fn camera_with_program(studio: &Studio) -> String {
+    studio.vswitcher.wait("the camera", |state| {
+        let camera = state.camera_recordings.get(&"cam2".into())?;
+        assert!(camera.with_program);
+        camera.file.clone()
+    })
+}
+
+/// As after the box was switched on.
+#[test]
+fn a_chosen_camera_is_recorded_also_when_the_recorder_comes_after_the_press() {
+    let mut studio = Studio::open();
+    studio.stop();
+    studio.vswitcher.restart();
+    press_early(&studio);
+    studio.start();
+    camera_with_program(&studio);
+}
+
+#[test]
+fn a_chosen_camera_is_recorded_also_right_after_vswitcher_started_again() {
+    let mut studio = Studio::open();
+    studio.vswitcher.restart();
+    press_early(&studio);
+    camera_with_program(&studio);
+}
+
 #[test]
 fn a_recorder_that_starts_again_begins_a_new_file() {
     let mut studio = Studio::open();

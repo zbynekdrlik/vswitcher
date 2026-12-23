@@ -119,3 +119,22 @@ fn keep(path: &Path) -> io::Result<Option<PathBuf>> {
     fs::rename(path, &free)?;
     Ok(Some(free))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The power can go before the new one is in its place.
+    #[test]
+    fn the_file_stays_in_its_place_while_it_is_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("vswitcher.json");
+        assert_eq!(keep(&path).unwrap(), None);
+        fs::write(&path, "old").unwrap();
+        let kept = [keep(&path), keep(&path)].map(|kept| kept.unwrap().unwrap());
+        assert_ne!(kept[0], kept[1]);
+        for file in [&path, &kept[0], &kept[1]] {
+            assert_eq!(fs::read_to_string(file).unwrap(), "old");
+        }
+    }
+}

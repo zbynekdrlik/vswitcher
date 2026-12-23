@@ -4828,6 +4828,7 @@ version = "0.10.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "url",
  "vs-api",
@@ -4838,6 +4839,7 @@ name = "vs-desk"
 version = "0.10.0"
 dependencies = [
  "anyhow",
+ "serde_json",
  "tokio",
  "tracing",
  "tracing-subscriber",
