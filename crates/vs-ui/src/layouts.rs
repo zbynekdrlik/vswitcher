@@ -8,9 +8,8 @@ pub const MOST: u32 = 8;
 /// Divides an area again. A field stays in its column and its row as long as there is one.
 pub fn divide(area: &Area, cols: u32, rows: u32) -> Area {
     let field = |row: u32, col: u32| {
-        let is_old = col < area.cols && row < area.rows;
         let old = area.fields.get((row * area.cols + col) as usize);
-        old.filter(|_| is_old).cloned().unwrap_or_default()
+        old.filter(|_| col < area.cols).cloned().unwrap_or_default()
     };
     let places = (0..rows).flat_map(|row| (0..cols).map(move |col| (row, col)));
     Area {

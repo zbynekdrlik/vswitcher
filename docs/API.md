@@ -103,7 +103,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 | `POST /ndi/program` | `{"on":true}` or `{"on":"toggle"}` | turns an output over NDI on or off |
 | `POST /sources/bible/reload` | | loads a web page again; `reloads` counts it |
 
-`GET` and `PUT /views/{multiview,crew,shading}` read and change a layout, `GET` and `PUT /settings` the settings. Both are HTTP only.
+`GET` and `PUT /views/{multiview,crew,shading}` read and change a layout, `GET` and `PUT /settings` the settings. Both are HTTP only. A layout is replaced as a whole: what is left out of a field is then not there, so a field without `falseColor` is shown as it is.
 
 ```json settings
 {

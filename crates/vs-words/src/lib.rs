@@ -162,4 +162,21 @@ mod tests {
         let expected = ["Multiview", "Obraz pre kameramanov", "Obraz pre shading"];
         assert_eq!(views, expected);
     }
+
+    #[test]
+    fn a_field_has_the_name_of_what_it_shows() {
+        let state = state();
+        for (id, name) in [
+            ("program", "Program"),
+            ("preview", "Náhľad"),
+            ("grading", "Grading"),
+            ("cg", "CG"),
+            ("cam2", "Cam 2"),
+            ("moderatori-page", "Moderatori – stránka"),
+            ("shading", "Obraz pre shading"),
+            ("cam99", "cam99"),
+        ] {
+            assert_eq!(picture(&state, &id.into()), name);
+        }
+    }
 }

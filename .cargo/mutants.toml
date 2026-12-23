@@ -10,6 +10,8 @@ exclude_re = [
     'Packer::take',
     # And an output that shows what the engine offers.
     'vs-out/.* replace (Stage::(sharing|draw)|next) ',
+    # The page is a part of the program only with the feature `ui`, and the job with the browsers has it.
+    'page.rs.* replace built_in ',
     # Only a power failure shows whether a file was made sure of.
     'Target for File>::make_sure',
 ]
