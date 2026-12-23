@@ -248,15 +248,23 @@ impl Desk {
             .build();
         let bus = block_on(bus).unwrap();
 
-        // It writes down what it was started with.
-        let firefox = folder.path().join("firefox");
-        let text = "#!/bin/sh\necho \"$*\" > \"$(dirname \"$0\")/opened\"\n";
-        fs::write(&firefox, text).unwrap();
-        fs::set_permissions(&firefox, Permissions::from_mode(0o755)).unwrap();
+        // They write down what they were started with.
+        let program = |name: &str, does: &str| {
+            let program = folder.path().join(name);
+            let text = format!("#!/bin/sh\ncd \"$(dirname \"$0\")\"\n{does}\n");
+            fs::write(&program, text).unwrap();
+            fs::set_permissions(&program, Permissions::from_mode(0o755)).unwrap();
+        };
+        program("firefox", "echo \"$*\" > opened");
+        let run = "echo \"$*\" > run\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"";
+        program("systemd-run", run);
         let path = format!("{}:/usr/bin:/bin", folder.path().display());
         let says = Arc::new(Mutex::new(Some(says.to_owned())));
-        let mut tray = Command::new(env!("CARGO_BIN_EXE_vswitcher-tray"));
-        tray.args(["--server", &serve(Arc::clone(&says))])
+        let mut tray = Command::new("sh");
+        // As systemd starts it.
+        tray.args(["-c", "SYSTEMD_EXEC_PID=$$ exec \"$0\" \"$@\""])
+            .arg(env!("CARGO_BIN_EXE_vswitcher-tray"))
+            .args(["--server", &serve(Arc::clone(&says))])
             .args(["--url", "https://vswitcher.example/"])
             .env("PATH", path)
             .env("DISPLAY", &screen)
@@ -277,8 +285,8 @@ impl Desk {
         }
     }
 
-    /// The menu of the first icon that came to the bar.
-    fn menu(&self) -> Proxy<'static> {
+    /// The menu of the first icon that came to the bar, and the folder of its pictures.
+    fn menu(&self) -> (Proxy<'static>, String) {
         let icon = self.icons.recv_timeout(LONG).expect("no icon came");
         let (name, path) = icon.split_at(icon.find('/').unwrap());
         let proxy = |path: String, interface| {
@@ -287,7 +295,8 @@ impl Desk {
         };
         let item = proxy(path.into(), "org.kde.StatusNotifierItem");
         let menu: OwnedObjectPath = block_on(item.get_property("Menu")).unwrap();
-        proxy(menu.to_string(), "com.canonical.dbusmenu")
+        let pictures = block_on(item.get_property("IconThemePath")).unwrap();
+        (proxy(menu.to_string(), "com.canonical.dbusmenu"), pictures)
     }
 
     fn opened(&self) -> PathBuf {
@@ -361,7 +370,9 @@ const WELL: &str =
 #[test]
 fn its_menu_says_how_vswitcher_is_and_opens_the_page() {
     let mut desk = Desk::new(WELL);
-    let menu = desk.menu();
+    let (menu, pictures) = desk.menu();
+    let own = desk.folder.path().join("vswitcher-tray");
+    assert_eq!(Path::new(&pictures), own, "other icons have the usual one");
     let first = |wanted: &str| until(wanted, || lines(&menu)[0].1 == wanted);
     first("vswitcher 1.2.3 beží");
     let labels: Vec<_> = lines(&menu).into_iter().map(|line| line.1).collect();
@@ -379,8 +390,16 @@ fn its_menu_says_how_vswitcher_is_and_opens_the_page() {
     first("vswitcher je vypnutý");
     *desk.says.lock().unwrap() = None;
     first("vswitcher neodpovedá");
-    *desk.says.lock().unwrap() = Some(WELL.replace("[],\"state", "[\"Cam 1 mešká\"],\"state"));
-    first("vswitcher: Cam 1 mešká");
+
+    // There is no place for the picture for a while.
+    fs::remove_dir_all(&own).unwrap();
+    fs::write(&own, "").unwrap();
+    *desk.says.lock().unwrap() = Some(WELL.replace("[],\"state", "[\"A & B mešká\"],\"state"));
+    first("vswitcher: A & B mešká");
+    fs::remove_file(&own).unwrap();
+    until("the picture did not come", || {
+        fs::read_dir(&own).is_ok_and(|all| all.count() == 1)
+    });
 
     click(&menu, "Otvoriť vswitcher");
     until("nothing was opened", || {
@@ -388,6 +407,8 @@ fn its_menu_says_how_vswitcher_is_and_opens_the_page() {
     });
     let opened = fs::read_to_string(desk.opened()).unwrap();
     assert_eq!(opened, "--new-window https://vswitcher.example/\n");
+    let run = fs::read_to_string(desk.folder.path().join("run")).unwrap();
+    assert!(run.starts_with("--user --scope "), "it ends with the icon");
 
     click(&menu, "Kopírovať adresu");
     until("nothing was copied", || {

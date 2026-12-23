@@ -12,6 +12,8 @@ ExecStart=%h/.local/lib/vswitcher/bin/vswitcher-tray $OPTIONS
 TimeoutStopSec=5
 # Somebody who hides the icon has it back after the next start of the box.
 Restart=on-failure
+# So it ends when the bus of the desktop goes away.
+RestartForceExitStatus=SIGTERM
 RestartSec=2
 
 [Install]

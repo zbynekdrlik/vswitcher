@@ -74,6 +74,8 @@ impl Tray {
         let icon = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
             .with_icon(picture(&None)?)
+            // The usual one is shared by all icons of this library, and each would write over the others.
+            .with_temp_dir_path(glib::user_runtime_dir().join("vswitcher-tray"))
             .build()
             .context("the icon cannot be shown")?;
         Ok(Self {
@@ -91,8 +93,8 @@ impl Tray {
         let mut last = None;
         glib::timeout_add_local(TICK, move || {
             for seen in news.try_iter() {
-                if last.as_ref() != Some(&seen) {
-                    self.show(&seen);
+                // What could not be shown is tried again with the next answer.
+                if last.as_ref() != Some(&seen) && self.show(&seen) {
                     last = Some(seen);
                 }
             }
@@ -113,15 +115,16 @@ impl Tray {
         gtk::main();
     }
 
-    fn show(&self, seen: &Seen) {
+    /// Whether it is shown now.
+    fn show(&self, seen: &Seen) -> bool {
         let words = words(seen);
         info!("{words}");
-        self.how.set_text(&words);
-        let shown = picture(seen).and_then(|picture| {
-            self.icon.set_icon(Some(picture))?;
-            Ok(self.icon.set_tooltip(Some(&words))?)
-        });
-        shown.unwrap_or_else(|e| warn!("the icon stays as it was: {e:#}"));
+        // One of them alone would underline the letter after it.
+        self.how.set_text(words.replace('&', "&&"));
+        let shown = picture(seen).and_then(|picture| Ok(self.icon.set_icon(Some(picture))?));
+        shown
+            .inspect_err(|e| warn!("the icon stays as it was: {e:#}"))
+            .is_ok()
     }
 }
 
@@ -133,9 +136,23 @@ fn open(url: &str) {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let (program, before) = browser(&path, |program| program.is_file());
     info!("{} opens {url}", program.display());
-    match Command::new(&program).args(before).arg(url).spawn() {
+    let mut command = if is_a_service() {
+        // What a service starts ends with it, and the browser has to outlive the icon.
+        let mut command = Command::new("systemd-run");
+        command.args(["--user", "--scope", "--collect", "--quiet", "--"]);
+        command.arg(&program);
+        command
+    } else {
+        Command::new(&program)
+    };
+    match command.args(before).arg(url).spawn() {
         // Somebody has to hear that it ended.
         Ok(mut child) => drop(thread::spawn(move || child.wait())),
-        Err(e) => warn!("{}: {e}", program.display()),
+        Err(e) => warn!("{}: {e}", command.get_program().display()),
     }
+}
+
+/// Whether systemd has started this very process.
+fn is_a_service() -> bool {
+    std::env::var("SYSTEMD_EXEC_PID").is_ok_and(|id| id == std::process::id().to_string())
 }

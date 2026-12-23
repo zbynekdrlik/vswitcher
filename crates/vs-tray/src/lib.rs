@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use ureq::Agent;
 
-/// How long an answer of the server is waited for.
+/// How long an answer of the server is waited for. It says after half of it that the engine does not answer.
 const PATIENCE: Duration = Duration::from_secs(2);
 /// The width and the height of the icon, in pixels.
 pub const SIZE: u32 = 32;
@@ -49,7 +49,7 @@ pub fn ask(server: &str) -> Result<Status, ureq::Error> {
 /// How vswitcher is. `None` when it does not answer.
 pub type Seen = Option<Status>;
 
-/// One line for the menu and for the hint over the icon.
+/// One line for the menu.
 pub fn words(seen: &Seen) -> String {
     let Some(status) = seen else {
         return "vswitcher neodpovedá".into();
