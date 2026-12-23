@@ -265,12 +265,15 @@ fn what_a_disk_did_not_take_is_stored_when_it_does() {
     rename(&mut desk, "First");
     let told = wait_for_alert(&mut desk, true);
     assert!(told < Duration::from_secs(2), "{told:?}");
+    thread::sleep(Duration::from_millis(500));
+    let is_told = |text: &str| fs::read_to_string(&log).unwrap().contains(text);
+    assert!(is_told("not stored"), "the first time is written down");
     // It is tried a second time.
-    thread::sleep(Duration::from_millis(2500));
+    thread::sleep(Duration::from_millis(2000));
     fs::remove_file(&place).unwrap();
     wait_for_alert(&mut desk, false);
     // One line when it begins and one when it ends.
-    let log = fs::read_to_string(log).unwrap();
+    let log = fs::read_to_string(&log).unwrap();
     let lines: Vec<_> = log.lines().filter(|l| l.contains("stored")).collect();
     assert_eq!(lines.len(), 2, "{log}");
     assert!(
