@@ -80,3 +80,28 @@ fn outputs(state: &State) -> BTreeMap<String, NdiTold> {
     };
     on.map(|(id, _)| (id.clone(), taken)).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use vs_desk::Desk;
+
+    use super::*;
+
+    #[test]
+    fn it_reports_what_began_and_what_ended_and_nothing_else() {
+        let desk = Desk::open(vs_desk::strih("test", "0.0.0"), None).unwrap();
+        let mut state = desk.switcher().state();
+        let mut recorder = Recorder::default();
+        let mut files = |state: &State| {
+            let news = recorder.follow(state, &ZonedDateTime::now());
+            news.map(|report| report.recordings.len())
+        };
+        assert_eq!(files(&state), None);
+        state.recording.active = true;
+        assert_eq!(files(&state), Some(1));
+        assert_eq!(files(&state), None, "it goes on");
+        state.recording.active = false;
+        assert_eq!(files(&state), Some(0));
+        assert_eq!(files(&state), None);
+    }
+}

@@ -192,7 +192,8 @@ impl NdiSender for PretendSender {
             picture.pixels.len() as u32,
             picture.width * picture.height * 2
         );
-        let is_black = picture.pixels.chunks(4).all(|two| two == BLACK);
+        // Pixel after pixel it takes too long without optimisations.
+        let is_black = picture.pixels == BLACK.repeat(picture.pixels.len() / 4);
         let shows = (!is_black).then(|| picture.pixels[0]);
         self.air.set(|sky| {
             let sent = sky.sent.entry(self.name.clone()).or_default();

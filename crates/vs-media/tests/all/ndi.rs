@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use tempfile::{TempDir, tempdir};
-use vs_api::{Command, NdiArgs, NdiOutput, NdiSetting, Signal, State, Switch};
+use vs_api::{Command, NdiArgs, NdiOutput, NdiSetting, RecordingArgs, Signal, State, Switch};
 use vs_grid::{Grid, Slot};
 use vs_media::{Deaf, Media, Setup, place};
 
@@ -19,6 +19,7 @@ const DELAY_MS: i64 = 31;
 /// The outputs, and what is around them.
 struct Studio {
     vswitcher: Vswitcher,
+    card: pretend::Pretend,
     air: Pretend,
     media: Option<Media>,
     ends: Arc<AtomicBool>,
@@ -34,11 +35,13 @@ impl Studio {
             folder: folder.path().into(),
             rate: 30.try_into().unwrap(),
         };
-        let card = Arc::new(pretend::Pretend::default());
-        let media = Media::start(setup, card, air.air(), hum(&ends), Deaf).unwrap();
+        let card = pretend::Pretend::default();
+        let media = Media::start(setup, Arc::new(card.clone()), air.air(), hum(&ends), Deaf);
+        let media = media.unwrap();
         vswitcher.wait("the recorder", |state| state.recorder.disk);
         Self {
             vswitcher,
+            card,
             air,
             media: Some(media),
             ends,
@@ -113,6 +116,14 @@ fn is_whole(sent: &Sent) -> bool {
     sounds.len() > 30 && sounds.windows(2).all(is_next)
 }
 
+/// Whether it is the sound that came so many ms before the picture of its time.
+fn is_delayed((time, planes): &(i64, Vec<f32>), ms: i64) -> bool {
+    let from = place(*time).strict_add_signed(-ms * 48);
+    let left = (from..from + 1600).map(value);
+    let right = (from..from + 1600).map(|place| -value(place));
+    planes.iter().copied().eq(left.chain(right))
+}
+
 fn no_alert(state: &State) -> Option<()> {
     state.alerts.is_empty().then_some(())
 }
@@ -159,12 +170,8 @@ fn the_program_has_its_sound_with_it() {
     studio.turn("program", true);
     let sent = studio.shows("2ME PGM", Some("program"), 40);
     assert!(is_whole(&sent));
-    let delay = (DELAY_MS * 48) as u64;
-    for (time, planes) in &sent.sounds {
-        let from = place(*time) - delay;
-        let left = (from..from + 1600).map(value);
-        let right = (from..from + 1600).map(|place| -value(place));
-        assert!(*planes == left.chain(right).collect::<Vec<_>>(), "{time}");
+    for sound in &sent.sounds {
+        assert!(is_delayed(sound, DELAY_MS), "{}", sound.0);
     }
     studio.media.take().unwrap().stop();
     assert_eq!(studio.air.sky().names.len(), 0, "it ends with the program");
@@ -204,8 +211,14 @@ fn another_delay_leaves_no_sound_out_and_sends_none_twice() {
         let sent = studio.shows("2ME PGM", Some("program"), 30);
         let (picture, _) = sent.pictures.last().unwrap();
         let (sound, _) = sent.sounds.last().unwrap();
-        // Whoever plays what comes hears nothing before its picture.
-        assert!(sound <= picture, "{delay}: {sound} {picture}");
+        // No sound is for a time that is still to come. Two threads send them, so the picture of the last
+        // slot can be on its way.
+        let next = picture + 34_000_000;
+        assert!(*sound <= next, "{delay}: {sound} {picture}");
+        studio.air.wait("the sound of then", |sky| {
+            let last = sky.sent["2ME PGM"].sounds.last().unwrap();
+            is_delayed(last, delay.into())
+        });
     }
     assert!(is_whole(&studio.shows("2ME PGM", Some("program"), 5)));
 }
@@ -220,8 +233,17 @@ fn black_goes_out_when_no_picture_comes_and_the_sound_goes_on() {
     let sent = studio.shows("2ME PGM", None, 30);
     studio.vswitcher.alert("NDI výstup 2ME PGM nejde");
     studio.told("program", Signal::Lost, 1);
-    let black = sent.pictures.iter().filter(|it| it.1.is_none());
-    let black = slots(black.map(|it| it.0));
+    let of = |is_black: bool| {
+        let those = sent.pictures.iter();
+        let those = those.filter(|it| it.1.is_none() == is_black);
+        slots(those.map(|it| it.0))
+    };
+    let (black, shown) = (of(true), of(false));
+    let rest = black[0].0 - shown.last().unwrap().0;
+    assert!(
+        rest >= 29,
+        "black after {rest} slots, and one second is short"
+    );
     let passed = black.last().unwrap().0 - black[0].0;
     // It is a computer with other work, so not every picture is there, but they come as often as others.
     assert!((29..60).contains(&passed), "{passed}");
@@ -364,6 +386,33 @@ fn the_end_waits_for_an_output_that_was_going_already() {
     assert_eq!(sky.names.len(), 2, "the first one is still going");
     studio.media.take().unwrap().stop();
     assert_eq!(studio.air.sky().names.len(), 0);
+}
+
+#[test]
+fn recordings_and_outputs_that_hang_have_one_time_to_end() {
+    let mut studio = Studio::open();
+    studio.air.set(|sky| sky.receivers = 1);
+    studio.turn("program", true);
+    studio.shows("2ME PGM", Some("program"), 5);
+    let hangs = Some(Duration::from_secs(30));
+    studio.air.set(|sky| sky.hangs = hangs);
+    (studio.air).wait("the picture that hangs", |sky| sky.hangs.is_none());
+    // This one ends, but not at once.
+    studio.air.set(|sky| sky.is_slow = Some("MULTIVIEW"));
+    studio.turn("multiview", true);
+    studio.shows("MULTIVIEW", Some("multiview"), 1);
+    studio.card.set(|play| play.hangs = Some("the card hangs"));
+    let record = Command::Recording(RecordingArgs { active: true });
+    studio.vswitcher.command(record);
+    let is_over = |_: &State| studio.card.play().hangs.is_none().then_some(());
+    studio.vswitcher.wait("the recording that hangs", is_over);
+
+    let start = Instant::now();
+    studio.media.take().unwrap().stop();
+    let long = start.elapsed();
+    // The recording needs two of them.
+    assert!(long < Duration::from_millis(9500), "8 s are for all: {long:?}");
+    assert_eq!(studio.air.sky().names, ["2ME PGM"]);
 }
 
 #[test]
