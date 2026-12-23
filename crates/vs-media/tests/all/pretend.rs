@@ -9,7 +9,7 @@ use std::time::Duration;
 use anyhow::bail;
 use vs_api::SourceId;
 use vs_grid::{Grid, Ticks};
-use vs_media::{Card, Encoding, Next, Packet, Packets, Quality, Reel};
+use vs_media::{Behind, Card, Encoding, Next, Packet, Packets, Quality, Reel};
 
 use crate::files::{HEIGHT, WIDTH, unit};
 
@@ -22,6 +22,8 @@ pub struct Play {
     pub fails: Option<&'static str>,
     /// The encoder fails once with this and never ends.
     pub hangs: Option<&'static str>,
+    /// Too many packets wait for the file.
+    pub is_behind: bool,
     /// What was encoded for which time, and whether it was a new picture.
     pub encoded: Vec<(SourceId, i64, bool)>,
     /// What was asked for.
@@ -66,8 +68,12 @@ struct PretendReel {
 
 impl PretendReel {
     fn encode(&mut self, grid_ns: i64, fresh: bool) -> anyhow::Result<()> {
-        if let Some(why) = self.card.play().fails {
+        let play = self.card.play();
+        if let Some(why) = play.fails {
             bail!("{why}");
+        }
+        if play.is_behind {
+            return Err(Behind.into());
         }
         let hangs = self.card.0.lock().unwrap().hangs.take();
         if let Some(why) = hangs {

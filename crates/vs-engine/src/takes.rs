@@ -295,11 +295,20 @@ mod tests {
         let nowhere = Some(Sharing::under("/nowhere"));
         let mut takes = Takes::start(mixing.shelf(), nowhere).unwrap();
         let mut moment = moment(&mixing.shelf().now(), state(&["cam1"]));
-        for has_card in [true, false, true] {
+        // More than can wait, so the thread has to take them.
+        for has_card in [true, false, true, true, false, true] {
             moment.has_card = has_card;
-            takes.add(&moment);
+            let end = Instant::now() + long / 2;
+            loop {
+                let before = takes.left_out();
+                takes.add(&moment);
+                if takes.left_out() == before {
+                    break;
+                }
+                assert!(Instant::now() < end, "nobody takes them");
+                thread::sleep(Duration::from_millis(5));
+            }
         }
-        assert_eq!(takes.left_out(), 0);
         let thread = takes.thread.take().unwrap();
         takes.cuts = None;
         thread.join().expect("the thread goes on");

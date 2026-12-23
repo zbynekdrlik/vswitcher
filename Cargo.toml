@@ -24,10 +24,10 @@ vs-sim = { path = "crates/vs-sim" }
 aide = { version = "0.15.1", features = ["axum", "axum-json", "axum-ws", "scalar"] }
 anyhow = "1"
 ash = "0.38"
-av-ndi = { git = "https://github.com/zbynekdrlik/vstack", rev = "3562022" }
+av-ndi = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.34" }
 axum = { version = "0.8.9", features = ["ws"] }
-card-encode = { git = "https://github.com/zbynekdrlik/vstack", rev = "3562022", features = ["vulkan"] }
-card-share = { git = "https://github.com/zbynekdrlik/vstack", rev = "3562022", features = ["vulkan"] }
+card-encode = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.34", features = ["vulkan"] }
+card-share = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.34", features = ["vulkan"] }
 # The number is that of Chromium, too. The program and the files of Chromium beside it are of one version.
 cef = { version = "=158.1.1", default-features = false }
 clap = { version = "4.6", features = ["derive"] }
@@ -36,10 +36,10 @@ dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.322" }
 futures-util = "0.3"
 jiff = "1.1"
 # All crates of vstack move together, by its tag.
-camera-box-jxs = { git = "https://github.com/zbynekdrlik/vstack", rev = "3562022", features = ["jxs"] }
-rig-core = { git = "https://github.com/zbynekdrlik/vstack", rev = "3562022" }
+camera-box-jxs = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.34", features = ["jxs"] }
+rig-core = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.34" }
 swash = "0.2"
-svt-jpegxs-sys = { git = "https://github.com/zbynekdrlik/vstack", rev = "3562022" }
+svt-jpegxs-sys = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.34" }
 naga = { version = "31", features = ["spv-out", "wgsl-in"] }
 nix = { version = "0.32", default-features = false, features = ["user"] }
 oxideav-core = "0.1"

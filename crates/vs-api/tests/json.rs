@@ -33,7 +33,8 @@ fn a_command_has_a_name_and_args() {
             "recordings": [{"source": "cam2", "since": "2026-12-22T10:00:00+01:00", "file": "a.mkv"}],
             "disk": {"freeGb": 347, "minutesLeft": 380},
             "sound": "ok",
-            "troubles": [{"source": "program", "reason": "disk_full"}]
+            "troubles": [{"source": "program", "reason": "disk_full"}],
+            "cut": [{"source": "cam3", "reason": "cannot_write"}]
         }}),
         json!({"name": "output", "args": {"output": "HDMI-1", "show": "multiview"}}),
         json!({"name": "reload", "args": {"source": "bible"}}),

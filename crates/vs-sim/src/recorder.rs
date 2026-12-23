@@ -47,6 +47,7 @@ impl Recorder {
             disk: Disk::of(FREE, mbps),
             sound: Signal::Ok,
             troubles: Vec::new(),
+            cut: Vec::new(),
         }
     }
 

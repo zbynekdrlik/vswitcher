@@ -30,6 +30,11 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_recorder_finds_the_pictures_by_their_source() {
+        assert_eq!(take("cam2"), "vswitcher/record-cam2");
+    }
+
+    #[test]
     fn a_page_from_elsewhere_has_another_name() {
         let name = |address| page(Path::new("/run/vstack/share"), "bible", address).unwrap();
         // The value of the authors of FNV for "a".

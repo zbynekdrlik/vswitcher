@@ -231,7 +231,7 @@ mod tests {
     fn a_disk_that_stands_for_seconds_stops_nobody() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("film.mkv");
-        let gate = Arc::new(Mutex::new(()));
+        let gate = Arc::new(Mutex::new(false));
         let stands = gate.lock().unwrap();
         let target = Standing {
             on: Box::new(File::create(&path).unwrap()) as Begun,

@@ -176,6 +176,7 @@ mod tests {
             disk: Disk::default(),
             sound: Signal::Ok,
             troubles: Vec::new(),
+            cut: Vec::new(),
         };
         recordings.ask("cam1".into(), false, 200);
         recordings.tell(report, 200, |_| true);

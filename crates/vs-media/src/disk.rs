@@ -281,27 +281,34 @@ impl Seek for Later {
     }
 }
 
-/// A disk that stands still for as long as a test holds its gate.
+/// A disk that stands still for as long as a test holds its gate, and that is broken when the gate says so.
 #[cfg(test)]
 pub(crate) mod standing {
-    use std::sync::Mutex;
-
     use super::*;
-    use crate::held;
 
     pub(crate) struct Standing<T> {
         pub on: T,
-        pub gate: Arc<Mutex<()>>,
+        pub gate: Arc<Mutex<bool>>,
+    }
+
+    impl<T> Standing<T> {
+        fn pass(&self) -> io::Result<()> {
+            let is_broken = *held(&self.gate);
+            match is_broken {
+                true => Err(io::Error::other("the disk is broken")),
+                false => Ok(()),
+            }
+        }
     }
 
     impl Target for Standing<Begun> {
         fn put(&self, bytes: &[u8], at: u64) -> io::Result<()> {
-            drop(held(&self.gate));
+            self.pass()?;
             self.on.put(bytes, at)
         }
 
         fn make_sure(&self) -> io::Result<()> {
-            drop(held(&self.gate));
+            self.pass()?;
             self.on.make_sure()
         }
     }
@@ -312,6 +319,7 @@ pub(crate) mod standing {
         }
 
         fn begin(&self, source: &SourceId, start: &ZonedDateTime) -> io::Result<(Begun, Recorded)> {
+            self.pass()?;
             let (on, recorded) = self.on.begin(source, start)?;
             let gate = Arc::clone(&self.gate);
             Ok((Box::new(Standing { on, gate }), recorded))

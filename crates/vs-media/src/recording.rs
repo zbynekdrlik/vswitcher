@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use thiserror::Error;
 use tracing::info;
 use vs_api::{Recorded, SourceId, TroubleReason};
 use vs_grid::{Grid, Slot, Ticks};
@@ -64,6 +65,11 @@ pub struct Encoding {
     pub height: u32,
     pub packets: Box<dyn Packets>,
 }
+
+/// The encoder takes no more, because too many of its packets wait for the file.
+#[derive(Debug, Error)]
+#[error("too many packets wait for the file")]
+pub struct Behind;
 
 /// The encoded pictures, in their order.
 pub trait Packets: Send {

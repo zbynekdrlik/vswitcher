@@ -333,6 +333,18 @@ fn what_fails_is_tried_again_and_again() {
 }
 
 #[test]
+fn a_disk_that_is_too_slow_is_not_told_as_a_trouble_of_the_card() {
+    let mut studio = Studio::open();
+    studio.vswitcher.record("program", true);
+    studio.vswitcher.file();
+    studio.card.set(|play| play.is_behind = true);
+    studio
+        .vswitcher
+        .alert("Program sa nenahráva, na disk sa nedá zapisovať");
+    studio.stop();
+}
+
+#[test]
 fn a_card_that_hangs_is_told_and_a_new_file_begins() {
     let mut studio = Studio::open();
     studio.vswitcher.record("program", true);

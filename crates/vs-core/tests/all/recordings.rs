@@ -152,6 +152,32 @@ fn the_reason_of_the_recorder_is_told_at_once() {
     }
 }
 
+/// The operator would believe that it is whole.
+#[test]
+fn a_file_without_its_end_is_told() {
+    let mut m = switcher();
+    let mut told = report(&[]);
+    told["cut"] = json!([
+        {"source": "program", "reason": "cannot_write"}, {"source": "cam2", "reason": "cannot_encode"}
+    ]);
+    send(&mut m, 2, "recorder", told);
+    let cut = |source: Option<&str>, text: &str| {
+        let source = source.map(str::to_owned);
+        (AlertCode::RecordingCut, source, text.to_owned())
+    };
+    let program = cut(
+        None,
+        "Program: koniec nahrávky chýba, na disk sa nedá zapisovať",
+    );
+    let camera = cut(
+        Some("cam2"),
+        "Cam 2: koniec nahrávky chýba, grafická karta ho nekóduje",
+    );
+    assert_eq!(alerts(&m), [program, camera]);
+    send(&mut m, 3, "recorder", report(&[]));
+    assert_eq!(alerts(&m), []);
+}
+
 #[test]
 fn a_silent_recorder_is_gone_after_three_seconds() {
     let mut m = switcher();

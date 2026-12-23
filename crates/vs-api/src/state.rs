@@ -356,6 +356,9 @@ pub enum AlertCode {
     ProgramUnheard,
     /// A recording was asked for and is not being written: of the camera in `source`, or of the program.
     NotRecording,
+    /// The end of a recording that was stopped is not in its file: of the camera in `source`, or of the program.
+    /// Told for a minute.
+    RecordingCut,
     /// There is room for less than an hour of what is being recorded. Never while nothing is.
     DiskLow,
     /// The sound of the program does not come.

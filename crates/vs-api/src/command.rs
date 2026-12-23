@@ -147,6 +147,9 @@ pub struct Report {
     /// Why something that was asked for is not being written.
     #[serde(default)]
     pub troubles: Vec<Trouble>,
+    /// What was stopped a moment ago and lost the end of its file.
+    #[serde(default)]
+    pub cut: Vec<Trouble>,
 }
 
 /// A file that is being written.

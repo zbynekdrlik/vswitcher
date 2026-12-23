@@ -196,6 +196,7 @@ impl Recorder {
         Report {
             wanted: self.wanted.keys().cloned().collect(),
             troubles: troubles.collect(),
+            cut: Vec::new(),
             recordings: files.collect(),
             disk: Disk::of(self.room.left(), self.mbps()),
             sound,
@@ -335,6 +336,13 @@ mod tests {
         })
     }
 
+    fn standing(folder: &Path, gate: &Arc<Mutex<bool>>) -> Standing<Folder> {
+        Standing {
+            on: Folder::new(folder),
+            gate: Arc::clone(gate),
+        }
+    }
+
     fn wait(what: &str, is_so: impl Fn() -> bool) {
         let end = Instant::now() + Duration::from_secs(20);
         while !is_so() {
@@ -418,12 +426,8 @@ mod tests {
     #[test]
     fn a_disk_that_stands_is_told_until_it_goes_on() {
         let dir = tempdir().unwrap();
-        let gate = Arc::new(Mutex::new(()));
-        let folder = Standing {
-            on: Folder::new(dir.path()),
-            gate: Arc::clone(&gate),
-        };
-        let mut recorder = recorder_to(folder, &Arc::default());
+        let gate = Arc::default();
+        let mut recorder = recorder_to(standing(dir.path(), &gate), &Arc::default());
         recorder.follow(&state(true));
         let files = |recorder: &Recorder| recorder.report(Signal::Off).recordings;
         wait("the file", || !files(&recorder).is_empty());
@@ -435,6 +439,68 @@ mod tests {
         wait("the file", || !files(&recorder).is_empty());
         assert_eq!(reasons(&recorder), []);
         recorder.end(Duration::from_secs(20));
+    }
+
+    #[test]
+    fn a_disk_that_stands_before_there_is_a_file_is_told() {
+        let dir = tempdir().unwrap();
+        let gate = Arc::default();
+        let mut recorder = recorder_to(standing(dir.path(), &gate), &Arc::default());
+        let stands = gate.lock().unwrap();
+        recorder.follow(&state(true));
+        wait("the trouble", || !reasons(&recorder).is_empty());
+        assert_eq!(reasons(&recorder), [TroubleReason::CannotWrite]);
+        drop(stands);
+        wait("the file", || {
+            !recorder.report(Signal::Off).recordings.is_empty()
+        });
+        assert_eq!(reasons(&recorder), []);
+        recorder.end(Duration::from_secs(20));
+    }
+
+    #[test]
+    fn new_settings_leave_a_file_alone_also_while_the_disk_stands() {
+        let dir = tempdir().unwrap();
+        let (gate, card) = (Arc::default(), Arc::<Slow>::default());
+        let mut recorder = recorder_to(standing(dir.path(), &gate), &card);
+        recorder.follow(&state(true));
+        let files = |recorder: &Recorder| recorder.report(Signal::Off).recordings;
+        wait("the file", || !files(&recorder).is_empty());
+        let file = files(&recorder);
+        let stands = gate.lock().unwrap();
+        wait("the trouble", || !reasons(&recorder).is_empty());
+        let mut changed = state(true);
+        changed.recorder.program_mbps += 1;
+        recorder.follow(&changed);
+        drop(stands);
+        wait("the file", || !files(&recorder).is_empty());
+        assert_eq!(files(&recorder), file);
+        assert_eq!(card.reels.load(Relaxed), 1);
+        recorder.end(Duration::from_secs(20));
+    }
+
+    #[test]
+    fn a_file_that_loses_its_end_is_told_for_a_while() {
+        let dir = tempdir().unwrap();
+        let gate = Arc::default();
+        let mut recorder = recorder_to(standing(dir.path(), &gate), &Arc::default());
+        recorder.follow(&state(true));
+        wait("the file", || {
+            !recorder.report(Signal::Off).recordings.is_empty()
+        });
+        recorder.follow(&state(false));
+        assert_eq!(recorder.report(Signal::Off).cut, []);
+        // It still has to write what came last.
+        *gate.lock().unwrap() = true;
+        let end = Instant::now() + Duration::from_secs(20);
+        while recorder.report(Signal::Off).cut.is_empty() {
+            assert!(Instant::now() < end, "nothing is told");
+            sleep(Duration::from_millis(5));
+            recorder.tend();
+        }
+        let cut = recorder.report(Signal::Off).cut.remove(0);
+        assert_eq!(cut.source.as_str(), SourceId::PROGRAM);
+        assert_eq!(cut.reason, TroubleReason::CannotWrite);
     }
 
     #[test]
