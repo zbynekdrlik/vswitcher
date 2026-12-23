@@ -308,3 +308,16 @@ fn a_client_hears_answers_and_what_is_no_news() {
     assert_eq!(hear(json!({"type": "newer"})).unwrap(), Heard::Nothing);
     assert!(hear(json!({"kind": "of another API"})).is_err());
 }
+
+#[test]
+fn a_layer_that_fades_counts_as_what_it_will_be() {
+    use CgPhase::*;
+    let is_on = [On, FadingIn, FadingOut, Off, Unknown].map(CgPhase::is_on);
+    assert_eq!(is_on, [true, true, false, false, false]);
+}
+
+#[test]
+fn the_sound_can_also_be_moved_ahead() {
+    let is_right = [-501, -500, 0, 1000, 1001].map(|ms| SOUND_DELAY_MS.contains(&ms));
+    assert_eq!(is_right, [false, true, true, true, false]);
+}
