@@ -382,6 +382,57 @@ fn what_was_stopped_before_the_first_report_stays_stopped() {
     assert_eq!(cameras, ["cam2".into(), "cam3".into()]);
 }
 
+/// The recorder was down when somebody stopped the program, so after a start of the whole strih it still says that
+/// the program is recorded.
+#[test]
+fn what_was_stopped_without_a_recorder_does_not_begin_after_a_start() {
+    let mut m = switcher();
+    send(&mut m, 1, "recorder", report(&[]));
+    record(&mut m, 2, "program", true);
+    record(&mut m, 2, "cam2", true);
+    record(&mut m, 500, "program", false);
+    let stored = m.stored();
+    let start = |stored: &Stored| {
+        let mut again = switcher();
+        assert_eq!(again.restore(stored.clone()), []);
+        again
+    };
+    let mut from_before = report(&[]);
+    from_before["wanted"] = json!(["program", "cam2"]);
+
+    let mut again = start(&stored);
+    assert_eq!(
+        again.stored(),
+        stored,
+        "it is not forgotten until the recorder says something"
+    );
+    send(&mut again, 1, "recorder", from_before.clone());
+    assert_eq!(recorded(&again), "cam2");
+    assert_eq!(again.stored(), stored);
+
+    // The same when it is stopped after the start.
+    let mut again = start(&stored);
+    record(&mut again, 1, "cam2", false);
+    let mut third = start(&again.stored());
+    send(&mut third, 1, "recorder", from_before.clone());
+    assert_eq!(recorded(&third), "");
+
+    // A recording that runs is never stopped by what is stored.
+    let mut again = start(&stored);
+    send(&mut again, 1, "recorder", report(&["program", "cam2"]));
+    assert_eq!(recorded(&again), "program cam2");
+
+    // A file from before it says nothing of recordings.
+    let mut old = serde_json::to_value(&stored).unwrap();
+    let chosen = old["chosen"].as_object_mut().unwrap();
+    chosen.remove("recorded");
+    let old: Stored = serde_json::from_value(old).unwrap();
+    let mut again = start(&old);
+    assert_eq!(again.stored(), old);
+    send(&mut again, 1, "recorder", from_before);
+    assert_eq!(recorded(&again), "program cam2");
+}
+
 #[test]
 fn little_room_is_told_only_while_something_is_recorded() {
     let mut m = switcher();
