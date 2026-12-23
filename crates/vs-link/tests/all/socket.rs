@@ -261,6 +261,36 @@ async fn a_client_that_has_gone_leaves_no_connection() {
 }
 
 #[tokio::test]
+async fn the_level_of_the_sound_is_answered_when_it_was_taken() {
+    let mut owner = nobody();
+    let (link, mut requests) = Link::new();
+    owner
+        .work
+        .push(tokio::spawn(serve(bind(&owner.path()).unwrap(), link)));
+    let channel = ChannelLevel {
+        peak_db: -18.4,
+        held_db: -12.0,
+    };
+    let level = Level {
+        channels: [channel; 2],
+        lufs: Some(-23.1),
+    };
+    let far = Link::to(owner.path());
+    let telling = tokio::spawn({
+        let level = level.clone();
+        async move { far.level(level).await }
+    });
+    let request = requests.recv().await;
+    let Some(Request::Level { level: came, reply }) = request else {
+        panic!("{request:?}");
+    };
+    assert_eq!(came, level);
+    assert!(!telling.is_finished());
+    reply.send(()).unwrap();
+    assert!(telling.await.unwrap().is_ok());
+}
+
+#[tokio::test]
 async fn a_newer_server_is_told_what_this_vswitcher_does_not_know() {
     let owner = owner();
     let connection = UnixStream::connect(owner.path()).await.unwrap();

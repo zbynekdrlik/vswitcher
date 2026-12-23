@@ -44,6 +44,36 @@ fn command(command: Command) -> (Request, Receiver<Outcome>) {
     (Request::Command { command, reply }, answer)
 }
 
+#[test]
+fn the_level_of_the_sound_is_taken_and_answered() {
+    let mut desk = desk(None);
+    let channel = ChannelLevel {
+        peak_db: -18.4,
+        held_db: -12.0,
+    };
+    let level = Level {
+        channels: [channel; 2],
+        lufs: None,
+    };
+    let (reply, answer) = oneshot::channel();
+    let request = Request::Level {
+        level: level.clone(),
+        reply,
+    };
+    desk.serve(request, 0, nothing);
+    assert_eq!(answer.blocking_recv(), Ok(()));
+    assert_eq!(desk.switcher().level(), Some(&level));
+
+    // Nobody waits for this one any more.
+    let (reply, _) = oneshot::channel();
+    let old = Level {
+        lufs: Some(-9.0),
+        ..level.clone()
+    };
+    desk.serve(Request::Level { level: old, reply }, 0, nothing);
+    assert_eq!(desk.switcher().level(), Some(&level));
+}
+
 fn cut() -> Command {
     Command::Take(TakeArgs {
         kind: TransitionKind::Cut,

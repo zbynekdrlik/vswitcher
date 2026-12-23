@@ -182,6 +182,7 @@ client: { "type": "command", "id": "22", "name": "false-color", "args": { "view"
 client: { "type": "command", "id": "23", "name": "field", "args": { "view": "shading", "area": 2, "field": 1, "source": "cam6" } }
 client: { "type": "command", "id": "24", "name": "divide", "args": { "view": "shading", "area": 2, "cols": 3, "rows": 2 } }
 client: { "type": "command", "id": "25", "name": "settings", "args": { "fadeMs": 800, "cgFadeMs": 500, "names": [], "addresses": [] } }
+client: { "type": "level", "channels": [ { "peakDb": -14.2, "heldDb": -9.8 }, { "peakDb": -15.0, "heldDb": -10.1 } ], "lufs": -18.4 }
 client: { "type": "state" }
 server: { "type": "alive", "rev": 1844 }
 ```
@@ -192,7 +193,7 @@ server: { "type": "alive", "rev": 1844 }
 - `alive` comes every second. Nothing for 3 seconds means the connection is dead: connect again and take the new whole state.
 - The server sends a WebSocket ping with it, which the libraries answer by themselves. A client that has not been heard for 3 seconds is disconnected: what it sent into a network that stands still must not be done later, when nobody expects it any more.
 - After `unavailable`, vswitcher does not answer and the server ends the connection: the commands behind that one would only wait. Connect again.
-- The command `recorder` is only for the part of vswitcher that writes the recordings and sends over NDI: it says every second what it does.
+- The command `recorder` and the message `level` are only for the part of vswitcher that writes the recordings and sends over NDI. `recorder` says every second what it does. `level` says about thirty times a second how loud the program is, for the meter in the multiview: `peakDb` is the bar of a channel and `heldDb` its highest peak of the last moments, both in dBTP, and `lufs` the loudness of the last three seconds, which silence does not have. It has no answer, and the state does not have it.
 - All clients see the same changes, whoever caused them: the Stream Deck, the mouse on the multiview, the phone.
 
 ## For the Map of dcontroller

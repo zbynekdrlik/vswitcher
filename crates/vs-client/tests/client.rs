@@ -10,7 +10,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Runtime;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{WebSocketStream, accept_async};
-use vs_api::{Command, ErrorCode, Signal, State, Warning};
+use vs_api::{ChannelLevel, Command, ErrorCode, Level, Signal, State, Warning};
 use vs_client::{News, Remote};
 use vs_sim::Strih;
 
@@ -185,6 +185,32 @@ fn it_asks_for_the_state_when_it_missed_a_change() {
         let state = client.state();
         assert_eq!((state.rev, state.program.as_str()), (rev, program));
     }
+}
+
+#[test]
+fn the_level_of_the_sound_goes_as_a_message_of_its_own() {
+    let (heard, hears) = channel();
+    let address = pretend(move |mut server| {
+        let heard = heard.clone();
+        async move {
+            hear(&mut server).await;
+            say(&mut server, state(1, "cam1")).await;
+            heard.send(hear(&mut server).await).unwrap();
+        }
+    });
+    let client = Client::of(&address);
+    client.state();
+    let channel = ChannelLevel {
+        peak_db: -20.5,
+        held_db: -9.0,
+    };
+    client.remote.clone().send_level(Level {
+        channels: [channel; 2],
+        lufs: Some(-16.0),
+    });
+    let channel = json!({"peakDb": -20.5, "heldDb": -9.0});
+    let level = json!({"type": "level", "channels": [channel, channel], "lufs": -16.0});
+    assert_eq!(hears.recv_timeout(LONG).unwrap(), level);
 }
 
 /// The operator tries it harder and harder when nothing happens.

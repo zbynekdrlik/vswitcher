@@ -280,6 +280,23 @@ fn a_camera_that_is_recorded_with_the_program_ends_with_it_also_after_vswitcher_
 }
 
 #[test]
+fn vswitcher_knows_how_loud_the_program_is_as_long_as_sound_comes() {
+    let studio = Studio::open();
+    let level = |wanted: bool| {
+        studio.vswitcher.wait("the level", |_| {
+            let level = studio.vswitcher.level();
+            (level.is_some() == wanted).then_some(level)
+        })
+    };
+    let [left, right] = level(true).unwrap().channels;
+    // Both sides are the same but for the sign.
+    assert_eq!(left, right);
+    assert!((-60.0..0.0).contains(&left.peak_db), "{left:?}");
+    studio.ends.store(true, Ordering::Relaxed);
+    level(false);
+}
+
+#[test]
 fn after_a_start_of_the_whole_strih_it_goes_on_in_new_files() {
     let mut studio = Studio::open();
     let mut settings = studio.vswitcher.settings();

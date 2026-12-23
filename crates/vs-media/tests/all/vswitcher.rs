@@ -1,10 +1,11 @@
 //! The server and the logic of vswitcher, without anything else.
 
 use std::net::{SocketAddr, TcpListener};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tokio::runtime::Runtime;
-use vs_api::{CameraRecordingArgs, Command, Outcome, RecordingArgs, Settings, State};
+use vs_api::{CameraRecordingArgs, Command, Level, Outcome, RecordingArgs, Settings, State};
 use vs_desk::Desk;
 use vs_link::Link;
 use vs_server::About;
@@ -14,6 +15,8 @@ pub const LIMIT: Duration = Duration::from_secs(20);
 
 pub struct Vswitcher {
     pub address: SocketAddr,
+    /// How loud the program was in the last frame.
+    level: Arc<Mutex<Option<Level>>>,
     link: Link,
     runtime: Runtime,
 }
@@ -35,13 +38,18 @@ impl Vswitcher {
         let runtime = Runtime::new().unwrap();
         let mut desk = Desk::open(vs_desk::strih("test", "0.0.0"), None).unwrap();
         let (link, mut requests) = Link::new();
+        let level = Arc::<Mutex<_>>::default();
+        let newest = Arc::clone(&level);
         runtime.spawn(async move {
             let start = Instant::now();
             let mut frames = tokio::time::interval(Duration::from_millis(33));
             loop {
                 let frame = start.elapsed().as_millis() as u64 * 30 / 1000;
                 tokio::select! {
-                    _ = frames.tick() => desk.step(frame),
+                    _ = frames.tick() => {
+                        desk.step(frame);
+                        *newest.lock().unwrap() = desk.switcher().level().cloned();
+                    }
                     request = requests.recv() => match request {
                         Some(request) => desk.serve(request, frame, |_| None),
                         None => return,
@@ -67,6 +75,7 @@ impl Vswitcher {
         });
         Self {
             address,
+            level,
             link,
             runtime,
         }
@@ -74,6 +83,10 @@ impl Vswitcher {
 
     pub fn state(&self) -> State {
         self.runtime.block_on(self.link.watch()).unwrap().state
+    }
+
+    pub fn level(&self) -> Option<Level> {
+        self.level.lock().unwrap().clone()
     }
 
     pub fn settings(&self) -> Settings {

@@ -12,7 +12,7 @@ use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 use tracing::{debug, info, warn};
-use vs_api::{ClientMessage, Command, ErrorCode, Follower, Heard, Outcome, State, Warning};
+use vs_api::{ClientMessage, Command, ErrorCode, Follower, Heard, Level, Outcome, State, Warning};
 
 /// vswitcher sends something every second.
 const SILENCE: Duration = Duration::from_secs(3);
@@ -31,8 +31,15 @@ pub enum News {
     Warned(Warning),
 }
 
-/// The connection to vswitcher, on a thread of its own. It comes back by itself.
-pub struct Remote(UnboundedSender<Command>);
+/// The connection to vswitcher, on a thread of its own. It comes back by itself. Clones have the same one.
+#[derive(Clone)]
+pub struct Remote(UnboundedSender<Word>);
+
+/// What goes to vswitcher.
+enum Word {
+    Command(Command),
+    Level(Level),
+}
 
 impl Remote {
     /// `client` is the name under which vswitcher has it in its log. `address` is a host with a port. `news`
@@ -43,20 +50,25 @@ impl Remote {
         news: impl Fn(News) -> bool + Send + 'static,
     ) -> std::io::Result<Self> {
         let client = format!("{client} {}", env!("CARGO_PKG_VERSION"));
-        let (sender, commands) = unbounded_channel();
+        let (sender, mut words) = unbounded_channel();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
         thread::Builder::new()
             .name("remote".into())
-            .spawn(move || runtime.block_on(keep(client, address, commands, news)))?;
+            .spawn(move || runtime.block_on(keep(client, address, &mut words, news)))?;
         Ok(Self(sender))
     }
 
     /// Without a connection a command is dropped. It must not be done later, when nobody expects it.
     pub fn send(&self, command: Command) {
         // The thread ends only after the last news.
-        let _ = self.0.send(command);
+        let _ = self.0.send(Word::Command(command));
+    }
+
+    /// Says how loud the program is. There is no answer, and without a connection it is dropped.
+    pub fn send_level(&self, level: Level) {
+        let _ = self.0.send(Word::Level(level));
     }
 
     /// Whether its thread is gone, so that nothing comes any more.
@@ -69,13 +81,13 @@ impl Remote {
 async fn keep(
     client: String,
     address: String,
-    mut commands: UnboundedReceiver<Command>,
+    words: &mut UnboundedReceiver<Word>,
     news: impl Fn(News) -> bool,
 ) {
     let url = format!("ws://{address}/api/v1/ws");
     let mut last = String::new();
     loop {
-        let why = match talk(&client, &url, &mut commands, &news).await {
+        let why = match talk(&client, &url, words, &news).await {
             Ok(()) => return,
             Err(why) => format!("{why:#}"),
         };
@@ -83,6 +95,8 @@ async fn keep(
             warn!("no connection to vswitcher at {address}: {why}");
             last = why;
         }
+        // vswitcher can be off for days, and somebody goes on sending.
+        while words.try_recv().is_ok() {}
         if !news(News::Away) {
             return;
         }
@@ -96,7 +110,7 @@ type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 async fn talk(
     client: &str,
     url: &str,
-    commands: &mut UnboundedReceiver<Command>,
+    words: &mut UnboundedReceiver<Word>,
     news: &impl Fn(News) -> bool,
 ) -> anyhow::Result<()> {
     let (mut socket, _) = timeout(SILENCE, connect_async(url))
@@ -104,7 +118,7 @@ async fn talk(
         .context("no answer")??;
     let client = client.to_owned();
     say(&mut socket, &ClientMessage::Hello { client }).await?;
-    while commands.try_recv().is_ok() {}
+    while words.try_recv().is_ok() {}
     info!("connected to {url}");
 
     let mut follower = Follower::default();
@@ -115,9 +129,16 @@ async fn talk(
             message = timeout_at(heard + SILENCE, socket.next()) => {
                 message.context("nothing comes")?
             }
-            command = commands.recv() => {
-                // The program does not want it any more.
-                let Some(command) = command else { return Ok(()) };
+            word = words.recv() => {
+                let command = match word {
+                    Some(Word::Command(command)) => command,
+                    Some(Word::Level(level)) => {
+                        say(&mut socket, &ClientMessage::Level(level)).await?;
+                        continue;
+                    }
+                    // The program does not want it any more.
+                    None => return Ok(()),
+                };
                 number += 1;
                 // The recorder reports every second.
                 match command {
@@ -165,7 +186,31 @@ async fn say(socket: &mut Socket, message: &ClientMessage) -> anyhow::Result<()>
 mod tests {
     use std::time::Instant;
 
+    use vs_api::ChannelLevel;
+
     use super::*;
+
+    /// What waits there for days would take all memory.
+    #[tokio::test]
+    async fn nothing_waits_for_a_vswitcher_that_is_away() {
+        let (sender, mut words) = unbounded_channel();
+        let remote = Remote(sender);
+        let level = Level {
+            channels: [ChannelLevel {
+                peak_db: -9.0,
+                held_db: -9.0,
+            }; 2],
+            lufs: None,
+        };
+        remote.send_level(level);
+        let away = std::cell::Cell::new(0);
+        let news = |_| {
+            away.set(away.get() + 1);
+            false
+        };
+        keep("test".into(), "127.0.0.1:9".into(), &mut words, news).await;
+        assert_eq!((away.get(), words.len()), (1, 0));
+    }
 
     #[test]
     fn it_is_known_when_nothing_comes_any_more() {

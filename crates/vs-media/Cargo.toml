@@ -20,6 +20,7 @@ card-share.workspace = true
 clap.workspace = true
 dlink.workspace = true
 dstack-resample.workspace = true
+ebur128.workspace = true
 jiff.workspace = true
 oxideav-core.workspace = true
 oxideav-mkv.workspace = true

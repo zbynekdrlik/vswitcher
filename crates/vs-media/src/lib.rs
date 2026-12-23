@@ -14,6 +14,7 @@ mod files;
 mod film;
 mod h265;
 mod memory;
+mod meter;
 mod ndi;
 mod recorder;
 mod recording;
@@ -43,6 +44,7 @@ pub use tape::{Frame, SAMPLES, Tape, place};
 
 use disk::Folder;
 use memory::Memory;
+use meter::Watching;
 use ndi::{Outputs, Studio};
 use recorder::Recorder;
 use recording::Place;
@@ -102,6 +104,7 @@ enum Wake {
 pub struct Media {
     wakes: Sender<Wake>,
     thread: JoinHandle<()>,
+    _meter: Watching,
 }
 
 impl Media {
@@ -117,6 +120,10 @@ impl Media {
         let news = wakes.clone();
         let news = move |news_of| news.send(Wake::News(news_of)).is_ok();
         let remote = Remote::start("vswitcher-media", setup.vswitcher, news)?;
+        let meter = Watching::start(Arc::clone(&tape), {
+            let remote = remote.clone();
+            move |level| remote.send_level(level)
+        })?;
         let Air { feeds, network } = air;
         let outputs = Outputs::new(Studio::new(feeds, network, Arc::clone(&tape), setup.rate));
         let place = Place {
@@ -135,7 +142,11 @@ impl Media {
         let thread = thread::Builder::new()
             .name("recorder".into())
             .spawn(move || run(recorder, outputs, &remote, ears, &waiting))?;
-        Ok(Self { wakes, thread })
+        Ok(Self {
+            wakes,
+            thread,
+            _meter: meter,
+        })
     }
 
     /// Ends the recordings, so that their files are complete.

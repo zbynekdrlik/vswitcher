@@ -2,7 +2,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{Command, ErrorInfo, Outcome, State};
+use crate::{Command, ErrorInfo, Level, Outcome, State};
 
 /// What a client sends over the WebSocket.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -18,6 +18,9 @@ pub enum ClientMessage {
         #[serde(flatten)]
         command: Command,
     },
+    /// How loud the program is. Only the part of vswitcher that takes its sound sends this, many times a second.
+    /// There is no answer, and only the newest one counts.
+    Level(Level),
 }
 
 /// What vswitcher sends over the WebSocket.
