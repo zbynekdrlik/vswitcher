@@ -29,6 +29,7 @@ fn a_command_has_a_name_and_args() {
         json!({"name": "recording", "args": {"active": false}}),
         json!({"name": "camera-recording", "args": {"source": "cam2", "active": true}}),
         json!({"name": "recorder", "args": {
+            "wanted": ["cam2"],
             "recordings": [{"source": "cam2", "since": "2026-12-22T10:00:00+01:00", "file": "a.mkv"}],
             "disk": {"freeGb": 347, "minutesLeft": 380},
             "sound": "ok",
@@ -167,10 +168,12 @@ fn a_disk_has_room_for_so_many_minutes() {
         let disk = Disk::of(free, mbps);
         (disk.free_gb, disk.minutes_left)
     };
-    assert_eq!(disk(347_999_999_999, 120), (347, 386));
-    assert_eq!(disk(899_999_999, 120), (0, 0));
-    assert_eq!(disk(900_000_000, 120), (0, 1));
-    assert_eq!(disk(7_500_000, 0), (0, 1));
+    assert_eq!(disk(347_999_999_999, 120), (347, 384));
+    // The last 2 GB are not for the recordings.
+    assert_eq!(disk(2_899_999_999, 120), (2, 0));
+    assert_eq!(disk(2_900_000_000, 120), (2, 1));
+    assert_eq!(disk(2_007_500_000, 0), (2, 1));
+    assert_eq!(disk(1_999_999_999, 1), (1, 0));
 }
 
 /// The settings on disk and those from an older client know no addresses.

@@ -87,7 +87,7 @@ async fn every_command_is_there_with_its_client() {
         c.next().await;
     }
     // This comes every second, and what it changes is in the state.
-    let report = json!({"recordings": [], "disk": {"freeGb": 1, "minutesLeft": 7}, "sound": "ok"});
+    let report = json!({"wanted": [], "recordings": [], "disk": {"freeGb": 1, "minutesLeft": 7}, "sound": "ok"});
     c.command("3", "recorder", report).await;
     while c.next().await["id"] != "3" {}
     assert!(!log.text().contains("minutes_left: 7"), "{}", log.text());

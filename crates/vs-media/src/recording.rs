@@ -379,7 +379,8 @@ mod tests {
         assert_eq!(wait(1000, 990), 60);
         assert_eq!(wait(1000, 1049), 1);
         assert_eq!(wait(1000, 1051), 0);
-        assert_eq!(wait(90_000, 1000), 2000, "a wrong clock holds up nothing");
+        assert_eq!(wait(1900, 1000), 950);
+        assert_eq!(wait(1951, 1000), 0, "a clock that was set holds up nothing");
         assert_eq!(until_heard(ms(1000), i64::MAX), Duration::ZERO);
     }
 }

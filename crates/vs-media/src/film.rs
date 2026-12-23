@@ -125,11 +125,17 @@ impl Film {
 mod tests {
     use std::fs::File;
     use std::path::Path;
+    use std::sync::mpsc::channel;
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+    use std::time::Duration;
 
     use serde_json::json;
     use tempfile::tempdir;
 
     use super::*;
+    use crate::disk::standing::Standing;
+    use crate::disk::{Begun, Later};
     use crate::files::{self, HEIGHT, WIDTH, decode, look, probe, unit};
 
     const FRAMES: usize = SAMPLES as usize / 30;
@@ -222,6 +228,40 @@ mod tests {
         let sent = (0..75 * FRAMES as i32).flat_map(|n| [n, -n]);
         let sent: Vec<u8> = sent.flat_map(|n| n.to_le_bytes()[..3].to_vec()).collect();
         assert!(heard == sent, "another sound");
+    }
+
+    #[test]
+    fn a_disk_that_stands_for_seconds_stops_nobody() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("film.mkv");
+        let gate = Arc::new(Mutex::new(()));
+        let stands = gate.lock().unwrap();
+        let target = Standing {
+            on: Box::new(File::create(&path).unwrap()) as Begun,
+            gate: Arc::clone(&gate),
+        };
+        let (later, writing) = Later::new(target).unwrap();
+        let (done, is_done) = channel();
+        let thread = thread::spawn(move || {
+            let mut film = Film::begin(later, &head(), &unit(0).0).unwrap();
+            // Three seconds of a camera, which has 100 Mb/s.
+            let mut data = vec![0xAA; 100_000_000 / 8 / 30];
+            data[..6].copy_from_slice(&[0, 0, 0, 1, 2, 1]);
+            for n in 0..90 {
+                let at = n * 1_000_000_000 / 30;
+                film.picture(at, n % 30 == 0, &data).unwrap();
+                film.sound(at, &[[0.0; 2]; FRAMES]).unwrap();
+            }
+            done.send(()).unwrap();
+            film.end().unwrap();
+        });
+        let waited = is_done.recv_timeout(Duration::from_secs(20));
+        drop(stands);
+        waited.expect("it waits for the disk");
+        thread.join().unwrap();
+        writing.end().unwrap();
+        let packets = probe(&path)["packets"].as_array().unwrap().len();
+        assert_eq!(packets, 2 * 90);
     }
 
     #[test]

@@ -15,7 +15,7 @@ fn file(source: &str) -> Value {
 fn report(sources: &[&str]) -> Value {
     let files: Vec<Value> = sources.iter().map(|source| file(source)).collect();
     json!({
-        "recordings": files, "disk": {"freeGb": 500, "minutesLeft": 600}, "sound": "ok",
+        "wanted": sources, "recordings": files, "disk": {"freeGb": 500, "minutesLeft": 600}, "sound": "ok",
     })
 }
 
@@ -186,6 +186,20 @@ fn what_is_being_recorded_at_the_start_goes_on() {
     record(&mut m, 2, "program", false);
     send(&mut m, 3, "recorder", report(&["program", "cam2"]));
     assert!(!m.state().recording.active);
+}
+
+/// The encoder may be failing just then, or a picture may not have come yet.
+#[test]
+fn what_has_no_file_at_the_start_is_wanted_too() {
+    let mut m = switcher();
+    let mut first = report(&[]);
+    first["wanted"] = json!(["program", "cam2", "cam9"]);
+    send(&mut m, 5, "recorder", first);
+    let state = m.state();
+    assert!(state.recording.active);
+    let cameras = state.camera_recordings.iter();
+    let cameras: Vec<_> = cameras.map(|(id, r)| (id.as_str(), r.active)).collect();
+    assert_eq!(cameras, [("cam2", true)]);
 }
 
 #[test]

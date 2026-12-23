@@ -226,7 +226,8 @@ fn is_ahead(moment: Instant) -> bool {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
     use std::sync::mpsc::{Receiver, Sender, channel};
     use std::thread::sleep;
 
@@ -235,7 +236,8 @@ mod tests {
     use vs_grid::Ticks;
 
     use super::*;
-    use crate::disk::Folder;
+    use crate::disk::standing::Standing;
+    use crate::disk::{Folder, Store};
     use crate::files::{HEIGHT, WIDTH, probe, unit};
     use crate::recording::{Card, Encoding, Packet, Packets, Reel};
     use crate::tape::Tape;
@@ -244,12 +246,15 @@ mod tests {
     #[derive(Default)]
     struct Slow {
         reels: AtomicU32,
-        is_dark: bool,
+        is_dark: Arc<AtomicBool>,
+        /// The rate that was asked for last.
+        mbps: Arc<AtomicU32>,
         news: Arc<AtomicU32>,
     }
 
     struct SlowReel {
-        is_dark: bool,
+        is_dark: Arc<AtomicBool>,
+        mbps: Arc<AtomicU32>,
         to: Option<Sender<Packet>>,
     }
 
@@ -258,18 +263,22 @@ mod tests {
     impl Card for Slow {
         fn reel(&self, _: &SourceId) -> anyhow::Result<Box<dyn Reel>> {
             self.reels.fetch_add(1, Relaxed);
-            let is_dark = self.is_dark;
-            Ok(Box::new(SlowReel { is_dark, to: None }))
+            Ok(Box::new(SlowReel {
+                is_dark: Arc::clone(&self.is_dark),
+                mbps: Arc::clone(&self.mbps),
+                to: None,
+            }))
         }
     }
 
     impl Reel for SlowReel {
         fn next(&mut self, within: Duration) -> anyhow::Result<Option<i64>> {
             sleep(within / 10);
-            Ok((!self.is_dark).then(|| (Ticks::now() * 100) as i64))
+            Ok((!self.is_dark.load(Relaxed)).then(|| (Ticks::now() * 100) as i64))
         }
 
-        fn begin(&mut self, _: &Quality) -> anyhow::Result<Encoding> {
+        fn begin(&mut self, quality: &Quality) -> anyhow::Result<Encoding> {
+            self.mbps.store(quality.mbps, Relaxed);
             let (to, from) = channel();
             self.to = Some(to);
             Ok(Encoding {
@@ -301,9 +310,13 @@ mod tests {
     }
 
     fn recorder(folder: &Path, card: &Arc<Slow>) -> Recorder {
+        recorder_to(Folder::new(folder), card)
+    }
+
+    fn recorder_to(folder: impl Store + 'static, card: &Arc<Slow>) -> Recorder {
         let place = Place {
             card: Arc::<Slow>::clone(card),
-            folder: Arc::new(Folder::new(folder)),
+            folder: Arc::new(folder),
             tape: Arc::new(Tape::default()),
         };
         let news = Arc::clone(&card.news);
@@ -381,16 +394,62 @@ mod tests {
     #[test]
     fn a_picture_may_take_a_moment_to_come() {
         let dir = tempdir().unwrap();
-        let card = Arc::new(Slow {
-            is_dark: true,
-            ..Slow::default()
-        });
+        let card = Arc::<Slow>::default();
+        card.is_dark.store(true, Relaxed);
         let mut recorder = recorder(dir.path(), &card);
         let start = Instant::now();
         recorder.follow(&state(true));
         wait("the trouble", || !reasons(&recorder).is_empty());
         assert_eq!(reasons(&recorder), [TroubleReason::NoPicture]);
         assert!(start.elapsed() >= Duration::from_secs(2));
+        recorder.end(Duration::from_secs(20));
+    }
+
+    #[test]
+    fn a_disk_that_stands_is_told_until_it_goes_on() {
+        let dir = tempdir().unwrap();
+        let gate = Arc::new(Mutex::new(()));
+        let folder = Standing {
+            on: Folder::new(dir.path()),
+            gate: Arc::clone(&gate),
+        };
+        let mut recorder = recorder_to(folder, &Arc::default());
+        recorder.follow(&state(true));
+        let files = |recorder: &Recorder| recorder.report(Signal::Off).recordings;
+        wait("the file", || !files(&recorder).is_empty());
+        let stands = gate.lock().unwrap();
+        wait("the trouble", || !reasons(&recorder).is_empty());
+        assert_eq!(reasons(&recorder), [TroubleReason::CannotWrite]);
+        assert_eq!(files(&recorder), [], "nothing is written");
+        drop(stands);
+        wait("the file", || !files(&recorder).is_empty());
+        assert_eq!(reasons(&recorder), []);
+        recorder.end(Duration::from_secs(20));
+    }
+
+    #[test]
+    fn new_settings_are_for_what_has_no_file_yet() {
+        let dir = tempdir().unwrap();
+        let card = Arc::<Slow>::default();
+        card.is_dark.store(true, Relaxed);
+        let mut recorder = recorder(dir.path(), &card);
+        let with = |mbps| {
+            let mut state = state(true);
+            state.recorder.program_mbps = mbps;
+            state
+        };
+        recorder.follow(&with(20));
+        wait("the reel", || card.reels.load(Relaxed) == 1);
+        recorder.follow(&with(30));
+        card.is_dark.store(false, Relaxed);
+        let files = |recorder: &Recorder| recorder.report(Signal::Off).recordings;
+        wait("the file", || !files(&recorder).is_empty());
+        assert_eq!(card.mbps.load(Relaxed), 30);
+
+        let file = files(&recorder);
+        recorder.follow(&with(40));
+        assert_eq!(files(&recorder), file, "it goes on");
+        assert_eq!(card.reels.load(Relaxed), 2);
         recorder.end(Duration::from_secs(20));
     }
 

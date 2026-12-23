@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use tempfile::{TempDir, tempdir};
-use vs_api::{Signal, SourceId};
+use vs_api::{Signal, SourceId, State};
 use vs_grid::Ticks;
 use vs_media::{Colour, Ears, Media, Setup, Tape, place};
 
@@ -333,6 +333,69 @@ fn what_fails_is_tried_again_and_again() {
 }
 
 #[test]
+fn a_card_that_hangs_is_told_and_a_new_file_begins() {
+    let mut studio = Studio::open();
+    studio.vswitcher.record("program", true);
+    let first = studio.vswitcher.file();
+    studio.pictures("program", 20);
+    studio.card.set(|play| play.hangs = Some("the card hung"));
+    studio.vswitcher.wait("the trouble", |state| {
+        let recording = &state.recording;
+        (recording.active && recording.file.is_none()).then_some(())
+    });
+    let count = studio.encoded(&"program".into()).len();
+    let second = studio.vswitcher.wait("another file", |state| {
+        state.recording.file.clone().filter(|file| *file != first)
+    });
+    studio.pictures("program", count + 5);
+    studio.stop();
+    let pictures = studio.encoded(&"program".into());
+    studio.check(&first, &pictures[..count]);
+    studio.check(&second, &pictures[count..]);
+}
+
+#[test]
+fn what_has_no_file_is_still_wanted_when_vswitcher_starts_again() {
+    let mut studio = Studio::open();
+    studio.card.set(|play| {
+        play.is_dark = true;
+        play.fails = Some("the card is full");
+    });
+    studio.vswitcher.record("program", true);
+    studio.vswitcher.record("cam2", true);
+    let is_wanted = |state: &State| {
+        let cameras = state.camera_recordings.keys().map(SourceId::as_str);
+        state.recording.active && cameras.eq(["cam2"])
+    };
+    // Now nothing is said of them yet, then no picture comes, and at last the encoder fails.
+    for text in [
+        None,
+        Some("neprichádza obraz"),
+        Some("grafická karta ho nekóduje"),
+    ] {
+        if let Some(why) = text {
+            studio
+                .vswitcher
+                .alert(&format!("Program sa nenahráva, {why}"));
+            studio
+                .vswitcher
+                .alert(&format!("Cam 2 sa nenahráva, {why}"));
+        }
+        studio.vswitcher.restart();
+        studio
+            .vswitcher
+            .wait("the recorder", |state| state.recorder.disk);
+        let state = studio.vswitcher.state();
+        assert!(is_wanted(&state), "after {text:?}: {state:#?}");
+        let is_dark = text.is_none();
+        studio.card.set(|play| play.is_dark = is_dark);
+    }
+    studio.card.set(|play| play.fails = None);
+    studio.vswitcher.file();
+    studio.stop();
+}
+
+#[test]
 fn the_time_that_is_left_counts_what_is_wanted() {
     let studio = Studio::open();
     studio
@@ -345,7 +408,8 @@ fn the_time_that_is_left_counts_what_is_wanted() {
     // Meanwhile it is tried again and rests again.
     for _ in 0..30 {
         let disk = studio.vswitcher.state().recorder.disk.unwrap();
-        let meant = disk.free_gb * 8000 / (100 + 3) / 60;
+        // The last 2 GB are for the box.
+        let meant = (disk.free_gb - 2) * 8000 / (100 + 3) / 60;
         let off = disk.minutes_left.abs_diff(meant);
         assert!(off <= 1 + meant / 50, "{disk:?}, not {meant} minutes");
         thread::sleep(Duration::from_millis(100));

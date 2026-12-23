@@ -252,6 +252,44 @@ impl Seek for Later {
     }
 }
 
+/// A disk that stands still for as long as a test holds its gate.
+#[cfg(test)]
+pub(crate) mod standing {
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::held;
+
+    pub(crate) struct Standing<T> {
+        pub on: T,
+        pub gate: Arc<Mutex<()>>,
+    }
+
+    impl Target for Standing<Begun> {
+        fn put(&self, bytes: &[u8], at: u64) -> io::Result<()> {
+            drop(held(&self.gate));
+            self.on.put(bytes, at)
+        }
+
+        fn make_sure(&self) -> io::Result<()> {
+            drop(held(&self.gate));
+            self.on.make_sure()
+        }
+    }
+
+    impl Store for Standing<Folder> {
+        fn room(&self, before: Room) -> io::Result<Room> {
+            self.on.room(before)
+        }
+
+        fn begin(&self, source: &SourceId, start: &ZonedDateTime) -> io::Result<(Begun, Recorded)> {
+            let (on, recorded) = self.on.begin(source, start)?;
+            let gate = Arc::clone(&self.gate);
+            Ok((Box::new(Standing { on, gate }), recorded))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;

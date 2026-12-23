@@ -323,7 +323,7 @@ mod tests {
         assert_eq!(places(7, 2), 7 * 6 + 4 + 1 + 2 * 10 + 4 * 7 + 4 * 2);
         assert_eq!(places(0, 5), SLOTS * 2 + 1 + 2 * 3 + 4 * 2);
         // The same six of each guest, and one for each of the slots of the program and of the views.
-        assert_eq!(rooms(6, 2), 6 * 6 + 6 * 4);
+        assert_eq!(rooms(6, 2), 6 * 6 + 6 * 4 + 6 * 8);
         assert_eq!(rooms(0, 2), 0);
     }
 

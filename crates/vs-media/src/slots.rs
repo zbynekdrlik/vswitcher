@@ -115,11 +115,11 @@ mod tests {
     #[test]
     fn a_clock_that_was_set_ends_the_file() {
         let slots = slots();
-        for far in [699, 1301] {
+        for far in [969, 1301] {
             assert_eq!(slots.picture(Slot(far)), Err(ClockWasSet), "{far}");
             assert_eq!(slots.nothing(Slot(far)), Err(ClockWasSet), "{far}");
         }
-        assert_eq!(slots.picture(Slot(700)), Ok(due(0, false)));
+        assert_eq!(slots.picture(Slot(970)), Ok(due(0, false)));
         assert_eq!(slots.picture(Slot(1300)), Ok(due(300, true)));
     }
 }
