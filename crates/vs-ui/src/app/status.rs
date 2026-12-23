@@ -12,7 +12,10 @@ pub fn Status() -> impl IntoView {
         let server = remote.server.get();
         remote.state.with(|state| {
             let state = state.as_deref()?;
-            Some(status::whole(state, server.as_deref()))
+            Some(status::whole(
+                state,
+                server.as_ref().map(|it| it.version.as_str()),
+            ))
         })
     });
     let count = whole.get_untracked().unwrap_or_default().len();

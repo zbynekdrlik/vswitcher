@@ -4,6 +4,7 @@
 //! [`settings`], [`layouts`]). `app` only draws them, and `remote` is the connection.
 
 mod app;
+pub mod away;
 pub mod control;
 pub mod layouts;
 mod remote;

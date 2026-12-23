@@ -13,16 +13,18 @@ use gloo_net::websocket::{Message, State as SocketState};
 use gloo_timers::future::sleep;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use serde::Deserialize;
 use vs_api::*;
 use web_sys::{AbortSignal, RequestRedirect, ResponseType};
 
+use crate::away::Server;
 use crate::layouts::change;
 use crate::settings::of_buttons;
 
 /// vswitcher sends something every second.
 const SILENCE: Duration = Duration::from_secs(3);
 pub const AGAIN: Duration = Duration::from_millis(500);
+/// The same while vswitcher is switched off. The page may stay open for days then.
+const LATER: Duration = Duration::from_secs(2);
 /// How long the operator reads what went wrong.
 const NOTICE: Duration = Duration::from_secs(6);
 
@@ -34,8 +36,10 @@ type Wanted = (Command, oneshot::Sender<bool>);
 pub struct Remote {
     /// The last state that came. `None` until the first one.
     pub state: RwSignal<Option<Arc<State>>>,
-    /// The version of the server, which the page came with. The engine can have another one.
-    pub server: RwSignal<Option<String>>,
+    /// What the server said of itself the last time.
+    pub server: RwSignal<Option<Server>>,
+    /// vswitcher is switched off, and only the server is there.
+    pub is_off: RwSignal<bool>,
     /// There is no connection, and the state may not be true any more.
     pub is_away: RwSignal<bool>,
     /// How many milliseconds the clock of this computer is ahead of the one of vswitcher.
@@ -59,6 +63,7 @@ impl Remote {
         let remote = Self {
             state: RwSignal::new(None),
             server: RwSignal::new(None),
+            is_off: RwSignal::new(false),
             is_away: RwSignal::new(false),
             ahead: RwSignal::new(0.0),
             buttons: Made::nothing(),
@@ -133,7 +138,7 @@ impl Remote {
 
     async fn keep(self, mut wanted: mpsc::UnboundedReceiver<Wanted>) {
         loop {
-            let was_open = self.talk(&mut wanted).await;
+            let was_there = self.talk(&mut wanted).await;
             self.is_away.set(true);
             // Nobody expects any more what was not sent.
             while wanted.try_recv().is_ok() {}
@@ -142,15 +147,17 @@ impl Remote {
                 self.open.set_value(0);
                 self.tell(vs_words::refused(ErrorCode::Unavailable));
             }
-            sleep(AGAIN).await;
-            if !was_open {
-                // It says when the operator has to sign in again. A connection only fails then.
-                get("/api/status").await;
+            if !was_there {
+                // It says when vswitcher is switched off, and when the operator has to sign in again. A connection
+                // only ends or fails then.
+                self.look_at_server().await;
             }
+            let is_off = self.is_off.get_untracked();
+            sleep(if is_off { LATER } else { AGAIN }).await;
         }
     }
 
-    /// One connection, until it ends. Says whether there was one at all.
+    /// One connection, until it ends. Says whether vswitcher was there, and not only its server.
     async fn talk(self, wanted: &mut mpsc::UnboundedReceiver<Wanted>) -> bool {
         let Ok(mut socket) = WebSocket::open(&address()) else {
             return false;
@@ -170,6 +177,7 @@ impl Remote {
             return false;
         }
         self.heard.set_value(now());
+        let mut was_there = false;
         let mut follower = Follower::default();
         let mut number: u64 = 0;
         // Those who wait hear of the end, too: then nobody holds their answers any more.
@@ -194,31 +202,33 @@ impl Remote {
                     let id = number.to_string();
                     waiting.insert(id.clone(), done);
                     if !say(&mut socket, &ClientMessage::Command { id, command }).await {
-                        return true;
+                        return was_there;
                     }
                     continue;
                 }
                 // It was closed, or nothing comes any more.
-                _ => return true,
+                _ => return was_there,
             };
             // On a phone that slept it may come before the end of the wait. vswitcher has given this connection up.
             if self.is_silent() {
-                return true;
+                return was_there;
             }
             silence = Box::pin(sleep(SILENCE));
             self.heard.set_value(now());
             match follower.hear(&text) {
                 Ok(Heard::State(state)) => {
+                    was_there = true;
                     // It may have been away because a new one was installed.
                     if self.state.with_untracked(Option::is_none) || self.is_away.get_untracked() {
                         spawn_local(self.look_at_server());
                     }
                     self.state.set(Some(state));
                     self.is_away.set(false);
+                    self.is_off.set(false);
                 }
                 Ok(Heard::Gap) => {
                     if !say(&mut socket, &ClientMessage::State).await {
-                        return true;
+                        return was_there;
                     }
                 }
                 Ok(Heard::Answer { id, outcome }) => {
@@ -231,7 +241,7 @@ impl Remote {
                     }
                 }
                 Ok(Heard::Nothing) => {}
-                Ok(Heard::Error(_)) | Err(_) => return true,
+                Ok(Heard::Error(_)) | Err(_) => return was_there,
             }
         }
     }
@@ -246,13 +256,12 @@ impl Remote {
         }
     }
 
-    /// Which version the server has, and how far the clock is from its own. The clock of a phone can be minutes away.
+    /// Which version the server has, whether vswitcher is switched off, and how far the clock is from its own. The
+    /// clock of a phone can be minutes away.
     async fn look_at_server(self) {
-        #[derive(Deserialize)]
-        struct Status {
-            version: String,
-        }
         let Some(answer) = get("/api/status").await else {
+            // Without the network nobody knows.
+            self.is_off.set(false);
             return;
         };
         let date = answer.headers().get("date");
@@ -261,8 +270,11 @@ impl Remote {
             // It has only whole seconds.
             self.ahead.set(now() - there - 500.0);
         }
-        if let Ok(Status { version }) = answer.json().await {
-            self.server.set(Some(version));
+        if let Ok(server) = answer.json::<Server>().await {
+            // vswitcher may have come meanwhile.
+            self.is_off
+                .set(server.is_off() && self.is_away.get_untracked());
+            self.server.set(Some(server));
         }
     }
 

@@ -50,7 +50,7 @@ test('the page says that vswitcher is switched off, and shows it when it is on a
   });
   await page.reload();
   await expect(page.getByText('vswitcher je vypnutý')).toBeVisible();
-  await expect(page.locator('.who')).toContainText('strih-sim');
+  await expect(page.locator('.who')).toContainText('strih-test');
   await expect(page.locator('#version')).toContainText('v');
   // It does not ask all the time: the page may stay open for days.
   tries = 0;
