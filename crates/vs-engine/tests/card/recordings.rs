@@ -1,5 +1,6 @@
 //! The way of the program and of a camera into files, and of pictures to NDI, as `vswitcher-media` makes them.
 
+use std::fs;
 use std::num::NonZeroU32;
 use std::path::Path;
 use std::process::Command as Program;
@@ -299,4 +300,29 @@ fn the_measurement_code_is_read_from_the_recording() {
         let slot = two[1].gen_ts_ns - two[0].gen_ts_ns;
         assert!((33_333_300..=33_333_400).contains(&slot), "{slot} ns");
     }
+}
+
+/// A recorder runs for weeks, and a process may have 1024 files open.
+#[test]
+fn a_recording_leaves_no_file_of_the_card_open() {
+    let rig = Rig::start(config(&[], free_port(), Choice::Best));
+    let open = || {
+        let files = fs::read_dir("/proc/self/fd").unwrap().flatten();
+        let names = files.filter_map(|file| fs::read_link(file.path()).ok());
+        let of_card = |name: &Path| name.to_string_lossy().starts_with("/dev/nvidia");
+        names.filter(|name| of_card(name)).count()
+    };
+    let after = [(); 5].map(|()| {
+        rig.ask(Command::Recording(RecordingArgs { active: true }));
+        rig.wait("the file", &|state| state.recording.file.is_some());
+        rig.ask(Command::Recording(RecordingArgs { active: false }));
+        rig.wait("its end", &|state| state.recording.file.is_none());
+        // Its threads end a little later.
+        thread::sleep(Duration::from_secs(1));
+        open()
+    });
+    rig.stop();
+    // The first one also opens what stays, and now and then the driver has one more for a moment.
+    assert!(after[0] > 0, "it is no card of NVIDIA");
+    assert!(after[4] <= after[1] + 1, "{after:?}");
 }
