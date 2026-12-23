@@ -92,7 +92,7 @@ impl Saves {
 impl Drop for Saves {
     fn drop(&mut self) {
         self.to = None;
-        if self.ended.recv_timeout(LAST) == Err(RecvTimeoutError::Timeout) {
+        if let Err(RecvTimeoutError::Timeout) = self.ended.recv_timeout(LAST) {
             warn!("the disk does not answer, the last changes of the settings may be lost");
         }
     }

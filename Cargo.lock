@@ -4840,6 +4840,7 @@ dependencies = [
  "anyhow",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "vs-api",
  "vs-core",
  "vs-server",

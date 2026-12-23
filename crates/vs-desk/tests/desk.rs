@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command as Process;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -257,14 +258,42 @@ fn what_a_disk_did_not_take_is_stored_when_it_does() {
     let place = folder.0.join("place");
     fs::write(&place, "").unwrap();
     let store = place.join("vswitcher.json");
+    let log = folder.0.join("log");
+    let to_log = Arc::new(fs::File::create(&log).unwrap());
+    tracing_subscriber::fmt().with_writer(to_log).init();
     let mut desk = desk(Some(store.clone()));
     rename(&mut desk, "First");
     let told = wait_for_alert(&mut desk, true);
     assert!(told < Duration::from_secs(2), "{told:?}");
+    // It is tried a second time.
+    thread::sleep(Duration::from_millis(2500));
     fs::remove_file(&place).unwrap();
     wait_for_alert(&mut desk, false);
+    // One line when it begins and one when it ends.
+    let log = fs::read_to_string(log).unwrap();
+    let lines: Vec<_> = log.lines().filter(|l| l.contains("stored")).collect();
+    assert_eq!(lines.len(), 3, "{log}");
+    assert!(
+        lines[1].contains("not stored") && lines[2].contains("again"),
+        "{log}"
+    );
     let stored = Stored::load(&store).unwrap().unwrap();
     assert_eq!(stored.settings.names[0].name, "First");
+}
+
+#[test]
+fn what_is_on_the_disk_is_nothing_to_tell_of() {
+    let folder = Folder::new("good");
+    let mut desk = desk(Some(folder.store()));
+    rename(&mut desk, "First");
+    // Longer than a disk may take.
+    let end = Instant::now() + Duration::from_secs(6);
+    while Instant::now() < end {
+        desk.step(1);
+        assert_eq!(desk.switcher().state().alerts, []);
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(stored_name(&folder), "First");
 }
 
 #[test]
