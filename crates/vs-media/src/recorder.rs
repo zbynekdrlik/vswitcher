@@ -573,6 +573,8 @@ mod tests {
         let cut = recorder.report(Signal::Off).cut.remove(0);
         assert_eq!(cut.source.as_str(), SourceId::PROGRAM);
         assert_eq!(cut.reason, TroubleReason::CannotWrite);
+        recorder.tend();
+        assert_eq!(recorder.report(Signal::Off).cut, [cut], "it stays");
         let cut = recorder.cut.values_mut().next().unwrap();
         cut.until = Instant::now();
         recorder.tend();

@@ -492,7 +492,7 @@ fn zoned(ns: i64) -> anyhow::Result<jiff::ZonedDateTime> {
 mod tests {
     use super::*;
 
-    /// The card takes so many turns for each packet. After the last one it hangs.
+    /// The card waits so many turns before each packet. After the last one it hangs.
     struct Late {
         turns: usize,
         packets: usize,
@@ -520,15 +520,18 @@ mod tests {
     fn the_last_packets_get_their_time_and_a_card_that_hangs_no_more() {
         let pace = Pace::default();
         let mut late = Late {
-            turns: 3,
+            // Longer than the last ones may take, and it is not over yet.
+            turns: 22,
             packets: 3,
             waited: 0,
         };
-        let mut next = || {
-            let packet = pace.next(&mut late).unwrap();
+        let next = |late: &mut Late| {
+            let packet = pace.next(late).unwrap();
             packet.map(|packet| packet.grid_ns)
         };
-        assert_eq!(next(), Some(2));
+        assert_eq!(next(&mut late), Some(2));
+        late.turns = 3;
+        let mut next = || next(&mut late);
         pace.is_over.store(true, Ordering::Relaxed);
         assert_eq!([next(), next()], [Some(1), Some(0)]);
         let start = Instant::now();
