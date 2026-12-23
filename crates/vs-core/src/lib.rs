@@ -17,5 +17,5 @@ mod switcher;
 pub use looks::{Look, Over};
 pub use outcome::{Applied, CommandError, Effect, Fading, OnAir};
 pub use setup::{Setup, SourceDef};
-pub use store::{StoreError, Stored};
+pub use store::{Chosen, StoreError, Stored};
 pub use switcher::Switcher;

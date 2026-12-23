@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use vs_api::{Layout, Settings, Show, ViewId};
+use vs_api::{CgLayer, Layout, Settings, Show, SourceId, ViewId};
 
 /// What vswitcher keeps on disk between two starts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -14,6 +14,24 @@ pub struct Stored {
     /// What each output shows. A file from before the outputs has none.
     #[serde(default)]
     pub outputs: BTreeMap<String, Show>,
+    /// What was on air. A file from before it has none, and vswitcher starts with what the box begins with.
+    #[serde(default)]
+    pub chosen: Option<Chosen>,
+}
+
+/// What the operator chose last. After a restart in the middle of a service everything goes on as it was.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Chosen {
+    pub program: SourceId,
+    pub preview: SourceId,
+    /// The layers that are on.
+    pub cg: Vec<CgLayer>,
+    /// The camera in Moderatori.
+    pub moderatori: SourceId,
+    pub grading: SourceId,
+    /// The cameramen see camera 4.
+    pub crew_cam4: bool,
 }
 
 #[derive(Debug, thiserror::Error)]

@@ -89,7 +89,7 @@ impl Switcher {
             kind: TransitionKind::Cut,
             duration_ms: None,
             fade: None,
-            cg: CgLayer::ALL.map(|l| (l, Layer::off())).into(),
+            cg: CgLayer::ALL.map(|l| (l, Layer::still(false))).into(),
             moderatori: Moderatori {
                 camera: setup.moderatori,
                 over: Some(setup.moderatori_over),
@@ -158,6 +158,7 @@ impl Switcher {
     /// Does a command in this frame.
     pub fn apply(&mut self, command: Command, frame: u64) -> Result<Applied, CommandError> {
         self.move_to(frame);
+        let before = self.chosen();
         let mut effects = Vec::new();
         let mut on_air = None;
         match command {
@@ -277,6 +278,9 @@ impl Switcher {
                 page.reloads += 1;
                 effects.push(Effect::ReloadPage(a.source));
             }
+        }
+        if self.chosen() != before {
+            effects.push(Effect::Store);
         }
         Ok(self.applied(on_air, effects))
     }

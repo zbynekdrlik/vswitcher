@@ -16,10 +16,11 @@ pub(crate) struct Layer {
 }
 
 impl Layer {
-    pub fn off() -> Self {
+    /// On or off since ever.
+    pub fn still(on: bool) -> Self {
         Self {
-            on: false,
-            level: 0.0,
+            on,
+            level: if on { 1.0 } else { 0.0 },
             start: 0,
             frames: 0,
             fade_ms: None,

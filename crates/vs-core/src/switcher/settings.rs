@@ -3,9 +3,10 @@
 use vs_api::*;
 
 use super::{Switcher, check_delay, check_fade, check_mbps};
+use crate::cg::Layer;
 use crate::layouts;
 use crate::ndi::Outputs;
-use crate::{Applied, CommandError, Effect, Stored};
+use crate::{Applied, Chosen, CommandError, Effect, Stored};
 
 impl Switcher {
     /// Takes over what was stored before the last stop. What does not fit any more, for example the
@@ -108,12 +109,56 @@ impl Switcher {
                 *shown = show;
             }
         }
+        if let Some(chosen) = stored.chosen {
+            left_out.extend(self.choose(chosen));
+        }
         if left_out.is_empty() {
             self.commit();
         } else {
             self.settings_lost();
         }
         left_out
+    }
+
+    /// Everything is there at once, without a fade. Gives what does not fit.
+    fn choose(&mut self, chosen: Chosen) -> Vec<CommandError> {
+        let (program, preview) = (self.find(&chosen.program), self.find(&chosen.preview));
+        let camera = self.camera(&chosen.moderatori);
+        let checks = [
+            program.map(drop),
+            preview.map(drop),
+            camera.map(drop),
+            self.check_grading(&chosen.grading),
+        ];
+        let [program, preview, camera, grading] = checks.each_ref().map(Result::is_ok);
+        for (is_right, own, wanted) in [
+            (program, &mut self.program, chosen.program),
+            (preview, &mut self.preview, chosen.preview),
+            (camera, &mut self.moderatori.camera, chosen.moderatori),
+            (grading, &mut self.grading, chosen.grading),
+        ] {
+            if is_right {
+                *own = wanted;
+            }
+        }
+        for (id, layer) in &mut self.cg {
+            *layer = Layer::still(chosen.cg.contains(id));
+        }
+        self.crew.cam4 = chosen.crew_cam4;
+        checks.into_iter().filter_map(Result::err).collect()
+    }
+
+    /// The program is the one where a fade that runs is going.
+    pub(super) fn chosen(&self) -> Chosen {
+        let on = self.cg.iter().filter(|(_, layer)| layer.is_on());
+        Chosen {
+            program: self.program.clone(),
+            preview: self.preview.clone(),
+            cg: on.map(|(id, _)| *id).collect(),
+            moderatori: self.moderatori.camera.clone(),
+            grading: self.grading.clone(),
+            crew_cam4: self.crew.cam4,
+        }
     }
 
     /// Tells the operator that a part of the stored settings could not be used.
@@ -127,6 +172,7 @@ impl Switcher {
             settings: self.settings(),
             views: self.views.clone(),
             outputs: self.outputs.clone(),
+            chosen: Some(self.chosen()),
         }
     }
 

@@ -97,6 +97,91 @@ fn what_was_set_comes_back() {
     assert!(!dir.file().with_extension("new").exists());
 }
 
+/// A vswitcher that starts again in the middle of a service goes on with what was on air.
+#[test]
+fn what_was_on_air_comes_back() {
+    let mut m = Switcher::new(setup()).unwrap();
+    let start = m.stored().chosen.unwrap();
+    let mut store = |name: &str, args: serde_json::Value| {
+        let command = serde_json::from_value(json!({"name": name, "args": args})).unwrap();
+        let effects = m.apply(command, 10).unwrap().effects;
+        assert!(effects.len() <= 1, "{effects:?}");
+        effects.contains(&Effect::Store)
+    };
+    for (name, args) in [
+        ("preview", json!({"source": "moderatori"})),
+        ("take", json!({"kind": "fade", "durationMs": 1000})),
+        ("cg", json!({"layer": "presenter", "on": true})),
+        ("moderatori", json!({"camera": "cam2"})),
+        ("grading", json!({"source": "cam3"})),
+        ("crew", json!({"cam4": true})),
+    ] {
+        assert!(store(name, args.clone()), "{name} is stored");
+        // The same again is no news for the disk, and a cut in a fade only ends it.
+        let args = if name == "take" {
+            json!({"kind": "cut"})
+        } else {
+            args
+        };
+        assert!(!store(name, args), "{name} again");
+    }
+    let stored = m.stored();
+    let stored: Stored = serde_json::from_value(serde_json::to_value(stored).unwrap()).unwrap();
+
+    let mut again = Switcher::new(setup()).unwrap();
+    assert_eq!(again.restore(stored.clone()), []);
+    let state = again.state();
+    assert_eq!(state.program, "moderatori".into());
+    assert_eq!(state.preview, start.program);
+    let cg = |layer| state.cg[&layer].state;
+    // There is no fade from nothing.
+    assert_eq!(cg(CgLayer::Presenter), CgPhase::On);
+    assert_eq!(cg(CgLayer::SpProgram), CgPhase::Off);
+    assert_eq!(state.moderatori.camera, "cam2".into());
+    assert_eq!(state.grading.source, "cam3".into());
+    assert!(state.crew.cam4);
+    assert_eq!(again.stored(), stored);
+
+    // Each of them that does not fit any more is left out alone.
+    let mut wrong = stored.clone();
+    let chosen = wrong.chosen.as_mut().unwrap();
+    (chosen.program, chosen.moderatori) = ("cam9".into(), "bible".into());
+    let mut third = Switcher::new(setup()).unwrap();
+    assert_eq!(third.restore(wrong).len(), 2);
+    let kept = third.stored().chosen.unwrap();
+    assert_eq!(
+        (kept.program, kept.moderatori),
+        (start.program.clone(), start.moderatori.clone())
+    );
+    assert_eq!(
+        (kept.preview, kept.grading),
+        (start.program.clone(), "cam3".into())
+    );
+    let mut wrong = stored.clone();
+    let chosen = wrong.chosen.as_mut().unwrap();
+    (chosen.preview, chosen.grading) = ("cam9".into(), "bible".into());
+    let mut fourth = Switcher::new(setup()).unwrap();
+    assert_eq!(fourth.restore(wrong).len(), 2);
+    let kept = fourth.stored().chosen.unwrap();
+    assert_eq!(
+        (kept.program, kept.moderatori),
+        ("moderatori".into(), "cam2".into())
+    );
+    assert_eq!(
+        (kept.preview, kept.grading),
+        (start.preview.clone(), start.grading.clone())
+    );
+
+    // A file from before it had none.
+    let old = Stored {
+        chosen: None,
+        ..stored
+    };
+    let mut fifth = Switcher::new(setup()).unwrap();
+    assert_eq!(fifth.restore(old), []);
+    assert_eq!(fifth.stored().chosen, Some(start));
+}
+
 #[test]
 fn nothing_stored_is_no_error() {
     assert_eq!(Stored::load(&Dir::new("none").file()).unwrap(), None);
