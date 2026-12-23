@@ -5,9 +5,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
-use camera_box_jxs::jxs_recv::ReceiverConfig;
 use camera_box_jxs::jxs_send::LinkConfig;
-use svt_jpegxs_sys::YuvPlanes;
 use tracing::{info, warn};
 use vs_api::{Signal, SourceId, SourceKind, State};
 use vs_desk::Desk;
@@ -15,7 +13,7 @@ use vs_gpu::{Choice, Error, Kept, Picture, Size};
 use vs_grid::{Grid, Slot, Ticks};
 use vs_server::Link;
 
-use crate::camera::{Camera, Refused};
+use crate::camera::{Arrived, Camera, Origin, Refused};
 use crate::gallery::{Gallery, Wall};
 use crate::guest::{Feeds, Guest};
 use crate::mixing::{Mixing, Shelf};
@@ -34,8 +32,8 @@ const OPEN_AGAIN: Duration = Duration::from_secs(5);
 
 pub struct Config {
     pub setup: vs_core::Setup,
-    /// The receivers of the cameras among the sources.
-    pub cameras: Vec<(SourceId, ReceiverConfig)>,
+    /// Where the pictures of the cameras among the sources come from.
+    pub cameras: Vec<(SourceId, Origin)>,
     pub size: Size,
     pub card: Choice,
     /// How long a slot waits for the card before the processor makes it.
@@ -98,7 +96,7 @@ impl Engine {
         let cameras = config
             .cameras
             .into_iter()
-            .map(|(id, receiver)| Input::start(id, receiver, grid, mixing.shelf()))
+            .map(|(id, origin)| Input::start(id, origin, grid, mixing.shelf()))
             .collect::<anyhow::Result<Vec<_>>>()?;
         let guests = guests
             .into_iter()
@@ -183,23 +181,13 @@ struct Input {
 }
 
 impl Input {
-    fn start(
-        id: SourceId,
-        receiver: ReceiverConfig,
-        grid: Grid,
-        shelf: Shelf,
-    ) -> anyhow::Result<Self> {
-        let keep = move |planes: &YuvPlanes| {
-            let picture = Picture {
-                y: planes.y(),
-                u: planes.u(),
-                v: planes.v(),
-            };
-            let (width, height) = (planes.width(), planes.height());
-            shelf.keep(&picture).map_err(|e| refused(&e, width, height))
+    fn start(id: SourceId, origin: Origin, grid: Grid, shelf: Shelf) -> anyhow::Result<Self> {
+        let keep = move |arrived: &Arrived| {
+            let kept = shelf.keep(&arrived.picture);
+            kept.map_err(|e| refused(&e, arrived.size))
         };
         Ok(Self {
-            camera: Camera::start(id.as_str(), receiver, grid, keep)?,
+            camera: Camera::start(id.as_str(), origin, grid, keep)?,
             id,
             signal: Signal::Off,
         })
@@ -221,10 +209,10 @@ impl Input {
 }
 
 /// Why the mix did not keep a picture of this size.
-fn refused(error: &Error, width: u32, height: u32) -> Refused {
+fn refused(error: &Error, size: Size) -> Refused {
     match error {
         Error::Full => Refused::Full,
-        _ => Refused::Unfit { width, height },
+        _ => Refused::Unfit(size),
     }
 }
 
@@ -330,9 +318,12 @@ mod tests {
 
     #[test]
     fn no_place_is_something_else_than_a_wrong_size() {
-        assert_eq!(refused(&Error::Full, 8, 2), Refused::Full);
-        let (width, height) = (8, 2);
+        let size = Size {
+            width: 8,
+            height: 2,
+        };
+        assert_eq!(refused(&Error::Full, size), Refused::Full);
         let wrong = Error::WrongPlanes(Size::FULL_HD);
-        assert_eq!(refused(&wrong, 8, 2), Refused::Unfit { width, height });
+        assert_eq!(refused(&wrong, size), Refused::Unfit(size));
     }
 }

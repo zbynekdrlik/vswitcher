@@ -130,7 +130,6 @@ impl Outputs {
             };
             match self.running.get_mut(id) {
                 Some(running) => running.wish(wanted),
-                None if !wanted.on => {}
                 None => match Running::start(&self.studio, wanted) {
                     Ok(running) => drop(self.running.insert(id.clone(), running)),
                     Err(why) => warn!("the NDI output {id} does not start: {why}"),

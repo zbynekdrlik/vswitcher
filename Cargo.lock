@@ -3887,7 +3887,7 @@ dependencies = [
 
 [[package]]
 name = "vs-api"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "schemars",
  "serde",
@@ -3896,7 +3896,7 @@ dependencies = [
 
 [[package]]
 name = "vs-client"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -3912,7 +3912,7 @@ dependencies = [
 
 [[package]]
 name = "vs-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3923,7 +3923,7 @@ dependencies = [
 
 [[package]]
 name = "vs-desk"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "tokio",
@@ -3935,7 +3935,7 @@ dependencies = [
 
 [[package]]
 name = "vs-engine"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "av-ndi",
@@ -3967,7 +3967,7 @@ dependencies = [
 
 [[package]]
 name = "vs-feed"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "card-share",
@@ -3977,7 +3977,7 @@ dependencies = [
 
 [[package]]
 name = "vs-gpu"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -3990,14 +3990,14 @@ dependencies = [
 
 [[package]]
 name = "vs-grid"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "rig-core",
 ]
 
 [[package]]
 name = "vs-look"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "swash",
  "vs-api",
@@ -4007,7 +4007,7 @@ dependencies = [
 
 [[package]]
 name = "vs-media"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -4044,7 +4044,7 @@ dependencies = [
 
 [[package]]
 name = "vs-out"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -4067,7 +4067,7 @@ dependencies = [
 
 [[package]]
 name = "vs-pages"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -4092,7 +4092,7 @@ dependencies = [
 
 [[package]]
 name = "vs-server"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aide",
  "axum",
@@ -4111,7 +4111,7 @@ dependencies = [
 
 [[package]]
 name = "vs-sim"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -4131,7 +4131,7 @@ dependencies = [
 
 [[package]]
 name = "vs-view"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "card-share",

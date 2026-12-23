@@ -323,6 +323,21 @@ mod tests {
         assert!(packed(&mut packer, &bytes).is_ok());
     }
 
+    #[test]
+    fn it_goes_only_when_the_card_is_done() {
+        let home = home();
+        let short = Duration::from_millis(30);
+        let mut packer = Packer::new(&home.card, SIZE, Colours::Cameras, short).unwrap();
+        let gate = Gate::close(&home, Work::Takes);
+        assert!(matches!(packed_late(&mut packer), Err(Error::Late)));
+        let going = std::thread::spawn(move || drop(packer));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!going.is_finished(), "the card still writes there");
+        drop(gate);
+        going.join().unwrap();
+        assert!(home.card.finished(Work::Takes, Duration::ZERO));
+    }
+
     /// Without a buffer that would have to outlive the late card.
     fn packed_late(packer: &mut Packer) -> Result<(), Error> {
         packer.pack(|_, _, _| {})

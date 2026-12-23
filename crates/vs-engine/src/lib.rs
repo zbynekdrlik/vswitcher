@@ -14,7 +14,7 @@ mod stand;
 mod takes;
 mod track;
 
-pub use camera::{Camera, Refused};
+pub use camera::{Arrived, Camera, Origin, Refused};
 pub use engine::{Config, Engine};
 pub use gallery::{Drawing, Gallery, Subject, Taker, Wall};
 pub use guest::{Feed, Feeds, Guest, feeds};

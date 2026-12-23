@@ -1,29 +1,33 @@
 //! A real sender and a real receiver of vstack over the loopback.
 
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use camera_box_jxs::jxs_recv::ReceiverConfig;
 use camera_box_jxs::jxs_send::JxsHandoff;
-use svt_jpegxs_sys::YuvPlanes;
 use vs_api::Signal;
-use vs_engine::{Camera, Refused};
+use vs_engine::{Arrived, Camera, Origin, Refused};
 use vs_grid::{Slot, Ticks};
 
 use crate::common::*;
 
-fn first_byte(planes: &YuvPlanes) -> Result<u8, Refused> {
-    Ok(planes.y()[0])
+fn jxs(at: SocketAddr) -> Origin {
+    Origin::JpegXs(ReceiverConfig::new(at))
+}
+
+fn first_byte(arrived: &Arrived) -> Result<u8, Refused> {
+    Ok(arrived.picture.y[0])
 }
 
 #[test]
 fn the_program_shows_what_the_camera_captured_in_the_wanted_slot() {
     let at = free_port();
     // The grey returns after 50 slots, so the colour counts how often it did.
-    let keep = |planes: &YuvPlanes| Ok([planes.y()[0], planes.u()[0]]);
+    let keep = |arrived: &Arrived| Ok([arrived.picture.y[0], arrived.picture.u[0]]);
     let rounds = |slot: Slot| Slot(slot.0 / 50);
-    let camera = Camera::start("cam1", ReceiverConfig::new(at), grid(), keep).unwrap();
+    let camera = Camera::start("cam1", jxs(at), grid(), keep).unwrap();
     assert_eq!(camera.signal(), Signal::Off);
     let sender = sender(at, 1);
     let mut ticks = Ticks::new(grid());
@@ -66,9 +70,9 @@ fn a_picture_that_finds_no_place_is_left_out_until_there_is_one() {
     let answer = Arc::new(Mutex::new(Err(Refused::Full)));
     let keep = {
         let answer = Arc::clone(&answer);
-        move |_: &YuvPlanes| answer.lock().unwrap().clone()
+        move |_: &Arrived| answer.lock().unwrap().clone()
     };
-    let camera = Camera::start("cam1", ReceiverConfig::new(at), grid(), keep).unwrap();
+    let camera = Camera::start("cam1", jxs(at), grid(), keep).unwrap();
     let sender = sender(at, 1);
     let mut ticks = Ticks::new(grid());
     for _ in 0..10 {
@@ -90,20 +94,18 @@ fn a_picture_that_finds_no_place_is_left_out_until_there_is_one() {
 #[test]
 fn a_port_in_use_is_told_with_the_camera_and_the_port() {
     let at = free_port();
-    let first = Camera::start("cam1", ReceiverConfig::new(at), grid(), first_byte).unwrap();
-    let error = Camera::start("cam2", ReceiverConfig::new(at), grid(), first_byte)
-        .unwrap_err()
-        .to_string();
-    assert!(error.starts_with(&format!("cam2 at {at}: ")), "{error}");
+    let first = Camera::start("cam1", jxs(at), grid(), first_byte).unwrap();
+    let error = Camera::start("cam2", jxs(at), grid(), first_byte).unwrap_err();
+    let error = format!("{error:#}");
+    assert!(error.starts_with(&format!("cam2: {at}: ")), "{error}");
     drop(first);
     // The port is free as soon as the camera is gone.
-    Camera::start("cam2", ReceiverConfig::new(at), grid(), first_byte).unwrap();
+    Camera::start("cam2", jxs(at), grid(), first_byte).unwrap();
 }
 
 #[test]
 fn a_camera_stops_soon() {
-    let camera =
-        Camera::start("cam1", ReceiverConfig::new(free_port()), grid(), first_byte).unwrap();
+    let camera = Camera::start("cam1", jxs(free_port()), grid(), first_byte).unwrap();
     thread::sleep(Duration::from_millis(20));
     let start = Instant::now();
     drop(camera);
@@ -127,8 +129,8 @@ fn send_until(sender: &JxsHandoff, mut done: impl FnMut(Slot) -> bool) {
 #[test]
 fn a_spare_camera_with_another_number_is_taken() {
     let port = free_port();
-    let keep = |_: &YuvPlanes| Ok(());
-    let camera = Camera::start("cam1", ReceiverConfig::new(port), grid(), keep).unwrap();
+    let keep = |_: &Arrived| Ok(());
+    let camera = Camera::start("cam1", jxs(port), grid(), keep).unwrap();
     let works = |slot: Slot| {
         camera.take(slot.back(DELAY));
         matches!(camera.signal(), Signal::Ok | Signal::Late)
@@ -144,12 +146,12 @@ fn a_spare_camera_with_another_number_is_taken() {
 fn a_picture_that_breaks_the_receiver_costs_only_a_moment() {
     let port = free_port();
     let mut seen = 0;
-    let keep = move |_: &YuvPlanes| {
+    let keep = move |_: &Arrived| {
         seen += 1;
         assert_ne!(seen, 5, "this one breaks it");
         Ok(seen)
     };
-    let camera = Camera::start("cam1", ReceiverConfig::new(port), grid(), keep).unwrap();
+    let camera = Camera::start("cam1", jxs(port), grid(), keep).unwrap();
     send_until(&sender(port, 1), |slot| {
         camera.take(slot.back(DELAY)).is_some_and(|seen| seen > 10)
     });

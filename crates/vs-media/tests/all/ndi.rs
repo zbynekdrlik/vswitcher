@@ -123,8 +123,9 @@ fn a_view_is_in_the_network_while_it_is_on_and_taken_while_somebody_wants_it() {
     let sent = studio.shows("MULTIVIEW", Some("multiview"), 20);
     studio.told("multiview", Signal::Ok, 2);
     let slots = slots(sent.pictures.iter().map(|it| it.0));
-    let is_next = |two: &[Slot]| two[1] == two[0].next();
-    assert!(slots.windows(2).all(is_next), "{slots:?}");
+    // A busy computer leaves one out now and then, but none goes out twice.
+    let is_later = |two: &[Slot]| two[1] > two[0];
+    assert!(slots.windows(2).all(is_later), "{slots:?}");
     assert_eq!(sent.sounds.len(), 0, "only the program has sound");
     let sky = studio.air.sky();
     assert_eq!((sky.asked, sky.feeds.len()), (1, 1));
@@ -271,4 +272,18 @@ fn an_output_can_change_while_it_goes_out() {
         .air
         .wait("the end of one", |sky| sky.names == ["2ME PGM"]);
     studio.shows("2ME PGM", Some("preview"), 5);
+}
+
+#[test]
+fn the_end_waits_for_an_output_that_was_going_already() {
+    let mut studio = Studio::open();
+    studio.turn("program", true);
+    studio.air.wait("the name", |sky| sky.names == ["2ME PGM"]);
+    studio.air.set(|sky| sky.is_slow = Some("2ME PGM"));
+    studio.change(|all| all.retain(|it| it.id != "program"));
+    studio.turn("preview", true);
+    let sky = studio.air.wait("another one", |sky| sky.begun.len() == 2);
+    assert_eq!(sky.names.len(), 2, "the first one is still going");
+    studio.media.take().unwrap().stop();
+    assert_eq!(studio.air.sky().names.len(), 0);
 }

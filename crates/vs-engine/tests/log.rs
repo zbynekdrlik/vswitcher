@@ -111,7 +111,7 @@ fn the_log_says_how_the_cameras_the_guests_and_the_program_do() {
     assert_eq!(log.lines_with("cam1: Ok, was Off").len(), 1);
     assert!(log.lines_with("cam2: Off, was").is_empty());
     assert!(log.lines_with("cam1: no free place").is_empty());
-    assert!(log.lines_with("starts anew").is_empty());
+    assert!(log.lines_with("it is tried again").is_empty());
     assert_eq!(log.lines_with("bible: nobody is there").len(), 1);
     assert_eq!(log.lines_with("bible: its pictures come again").len(), 1);
     let program = log.lines_with("program: ").pop().unwrap();
