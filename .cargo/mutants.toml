@@ -6,8 +6,11 @@ exclude_re = [
     'Views::fits',
     'Instance::sharing',
     'Takes::make',
+    'Taking::(take|give_up)',
     # And an output that shows what the engine offers.
     'vs-out/.* replace (Stage::(sharing|draw)|next) ',
+    # Only a power failure shows whether a file was made sure of.
+    'Target for File>::make_sure',
 ]
 # Pictures for other programs need a real card, and CI has none. The tests called `card` of vs-engine, vs-view
 # and vs-out cover them; they run by hand (CLAUDE.md). A connector of a card (`screen.rs`) needs a strih, and so

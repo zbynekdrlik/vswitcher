@@ -556,9 +556,14 @@ pub(crate) fn counted(semaphore: vk::Semaphore, value: u64) -> vk::SemaphoreSubm
         .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
 }
 
-/// The number of work groups for a picture: every item does four bytes.
+/// The number of work groups for a picture.
 pub(crate) fn groups(size: Size) -> u32 {
-    (size.bytes() as u64).div_ceil(4 * u64::from(GROUP)) as u32
+    groups_for(size.bytes())
+}
+
+/// The same for so many bytes: every item does four.
+pub(crate) fn groups_for(bytes: usize) -> u32 {
+    (bytes as u64).div_ceil(4 * u64::from(GROUP)) as u32
 }
 
 fn usable(size: Size, limits: &vk::PhysicalDeviceLimits) -> bool {

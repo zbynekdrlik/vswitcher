@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use ash::vk;
 
-use crate::card::Work;
+use crate::card::{Work, groups_for};
 use crate::in_use::InUse;
 use crate::job::{DOWNLOADING, DRAWING, DRAWN, Job};
 use crate::kept::Home;
@@ -18,15 +18,14 @@ use crate::{Error, Inputs, Offer, Plan, Size};
 
 const WEAVE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/weave.spv"));
 
-/// Items of one group, as written in the shader. Each makes four bytes.
-const GROUP: u32 = 64;
-
 /// Makes the pictures of plans once more, each into the next place of an [`Offer`] in the colours of the
 /// cameras. It belongs to one thread, and the program and the views do not wait for it.
 pub struct Takes {
     home: Arc<Home>,
     kit: Kit,
     size: Size,
+    /// The bytes of the colours of a picture, and as many are its brightness.
+    half: usize,
     places: Vec<Place>,
     /// The place whose turn it is.
     next: usize,
@@ -58,7 +57,8 @@ impl Inputs {
         }
         let size = self.size();
         // The shader writes the colours of two pairs of pixels at once.
-        if !(size.bytes() / 2).is_multiple_of(4) {
+        let half = size.bytes() / 2;
+        if !half.is_multiple_of(4) {
             return Err(Error::UnusableSize(size));
         }
         let mut kit = Kit::new(&home.card);
@@ -72,7 +72,7 @@ impl Inputs {
                     plan: None,
                     submission: 0,
                     commands,
-                    woven: kit.card_buffer(size.bytes() / 2, usage)?,
+                    woven: kit.card_buffer(half, usage)?,
                 })
             })
             .collect::<Result<Vec<_>, Error>>()?;
@@ -86,6 +86,7 @@ impl Inputs {
             home: Arc::clone(home),
             kit,
             size,
+            half,
             places,
             next: 0,
             mixer,
@@ -148,9 +149,9 @@ impl Takes {
             commands: place.commands,
             stamps: None,
         };
-        let start = (self.size.bytes() / 2) as u32;
+        let start = self.half as u32;
         let settings = [start, start / 2].map(u32::to_ne_bytes);
-        let groups = [start.div_ceil(GROUP * 4), 1];
+        let groups = [groups_for(self.half), 1];
         let planes = [(self.mixer.mixed(room), 0), (place.woven, 0)];
         // SAFETY: the card is done with this place, so its commands and buffers are free. All handles are of
         // this card, and `recipe` checked the pictures. The place holds them until the submission is done. The
@@ -183,7 +184,7 @@ impl Drop for Takes {
     }
 }
 
-/// Another program can take a picture only from a real card (`tests/card.rs` of `vs-engine`). Here is what it would
+/// Another program can take a picture only from a real card (`tests/card` of `vs-engine`). Here is what it would
 /// get, on the Vulkan of the processor.
 #[cfg(test)]
 mod tests {
@@ -356,6 +357,28 @@ mod tests {
         assert!(matches!(inputs.takes(1), Err(Error::Hanging)));
         drop(gate);
         assert!(inputs.takes(1).is_ok());
+    }
+
+    #[test]
+    fn a_picture_that_the_card_reads_is_not_given_away() {
+        let (inputs, _renderer) = opened(SIZE, 1);
+        let landing = Landing::new(&inputs);
+        let mut takes = inputs.takes(1).unwrap();
+        let gate = Gate::close(inputs.home().unwrap(), Work::Takes);
+        let plan = Plan::cut(camera(&inputs, 1));
+        landing.take(&mut takes, plan, PATIENCE).unwrap();
+        // The card is still at work on it.
+        drop(takes);
+        let size = inputs.size();
+        let bytes = vec![0; size.bytes()];
+        let another = || inputs.keep(&size.split(&bytes).unwrap());
+        assert!(matches!(another(), Err(Error::Full)));
+        drop(gate);
+        let started = Instant::now();
+        while another().is_err() {
+            assert!(started.elapsed() < PATIENCE, "the picture is lost for ever");
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]

@@ -167,6 +167,7 @@ impl Taking {
 mod tests {
     use std::collections::BTreeMap;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use vs_api::{Recording, Signal, SourceId, State};
     use vs_core::Switcher;
@@ -258,6 +259,26 @@ mod tests {
         waiting.recv().unwrap();
         takes.add(&moment);
         assert_eq!(takes.left_out(), 1);
+    }
+
+    #[test]
+    fn it_ends_only_after_its_thread() {
+        let (cuts, waiting) = sync_channel::<Cut>(WAITING);
+        let over = Arc::new(AtomicBool::new(false));
+        let thread = thread::spawn({
+            let over = Arc::clone(&over);
+            move || {
+                assert!(waiting.recv().is_err());
+                thread::sleep(Duration::from_millis(50));
+                over.store(true, Ordering::Relaxed);
+            }
+        });
+        drop(Takes {
+            cuts: Some(cuts),
+            thread: Some(thread),
+            left_out: 0,
+        });
+        assert!(over.load(Ordering::Relaxed));
     }
 
     #[test]

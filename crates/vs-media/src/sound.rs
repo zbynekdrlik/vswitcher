@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use dlink::{Block, Config, Kept, Link, Map, Process, slots};
 use rtrb::{Consumer, Producer, RingBuffer};
-use rustix::time::{ClockId, clock_gettime};
+use rustix::time::{ClockId, Timespec, clock_gettime};
 use tracing::{info, warn};
 use vs_api::Signal;
 
@@ -201,11 +201,11 @@ impl Needle {
 
 /// How much the time of the day is ahead of the clock that is never set, in ns.
 fn since_1970() -> i64 {
-    let ns = |clock| {
-        let time = clock_gettime(clock);
-        time.tv_sec * 1_000_000_000 + time.tv_nsec
-    };
-    ns(ClockId::Realtime) - ns(ClockId::Monotonic)
+    ns(clock_gettime(ClockId::Realtime)) - ns(clock_gettime(ClockId::Monotonic))
+}
+
+fn ns(time: Timespec) -> i64 {
+    time.tv_sec * 1_000_000_000 + time.tv_nsec
 }
 
 #[cfg(test)]
@@ -216,8 +216,12 @@ mod tests {
 
     #[test]
     fn the_time_of_the_device_becomes_the_time_of_the_day() {
-        let heard = clock_gettime(ClockId::Monotonic);
-        let heard = heard.tv_sec * SECOND + heard.tv_nsec + since_1970();
+        let time = Timespec {
+            tv_sec: 2,
+            tv_nsec: 5,
+        };
+        assert_eq!(ns(time), 2 * SECOND + 5);
+        let heard = ns(clock_gettime(ClockId::Monotonic)) + since_1970();
         let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos() as i64;
         assert!((now - heard).abs() < SECOND, "{heard} is not {now}");
     }
@@ -238,8 +242,7 @@ mod tests {
         let left = (0..frames).map(|n| n as f64 / 1000.0);
         let input: Vec<f64> = left.clone().chain(left.map(|value| -value)).collect();
         // Now, by the clock of the device.
-        let start = clock_gettime(ClockId::Monotonic);
-        let start = start.tv_sec * SECOND + start.tv_nsec;
+        let start = ns(clock_gettime(ClockId::Monotonic));
         let mut ear = Ear(to);
         ear.process(&mut Block::new(frames, &input, &mut []));
         ear.process(&mut Block::new(frames, &input, &mut []).played_at(start));

@@ -376,12 +376,9 @@ impl Painting {
             .zip(wanted)
             .map(|(canvas, wanted)| canvas.scene(wanted, moment, &pictures));
         let scenes = scenes.collect::<Result<Vec<_>, _>>()?;
-        let drawn: Vec<_> = (wanted.iter())
-            .map(|wanted| wanted.is_drawn().then_some(wanted.subject))
-            .collect();
         let offers = self.stand.taken().filter_map(|(subject, offer)| {
             Some(Offering {
-                view: drawn.iter().position(|drawn| *drawn == Some(subject))?,
+                view: place_of(wanted, subject)?,
                 offer,
                 grid_ns: moment.grid_ns,
             })
@@ -403,6 +400,11 @@ impl Painting {
         }
         Ok(())
     }
+}
+
+/// Where something is among the views, if it is drawn now.
+fn place_of(wanted: &[Wanted<'_>], subject: Subject) -> Option<usize> {
+    (wanted.iter()).position(|wanted| wanted.subject == subject && wanted.is_drawn())
 }
 
 impl Open {
@@ -607,6 +609,25 @@ mod tests {
         height: 8,
     };
     const LONG: Duration = Duration::from_secs(20);
+
+    #[test]
+    fn a_view_is_offered_from_its_own_place() {
+        let wanted = |subject, is_shared| Wanted {
+            subject,
+            size: SIZE,
+            layout: None,
+            is_read: false,
+            is_shared,
+        };
+        let [crew, multiview] = [ViewId::Crew, ViewId::Multiview].map(Subject::View);
+        let all = [
+            wanted(Subject::Program, false),
+            wanted(crew, true),
+            wanted(multiview, true),
+        ];
+        let places = [Subject::Program, crew, multiview].map(|subject| place_of(&all, subject));
+        assert_eq!(places, [None, Some(1), Some(2)]);
+    }
 
     /// What is over the picture for the cameramen, after a moment was drawn for these takers.
     fn over(painting: &mut Painting, frame: u64, state: &State, takers: &[ViewId]) -> Arc<Overlay> {

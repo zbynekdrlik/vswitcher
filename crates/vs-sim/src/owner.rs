@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use jiff::ZonedDateTime;
 use tokio::sync::{mpsc, oneshot};
-use tokio::time::{Instant, MissedTickBehavior, interval, interval_at};
+use tokio::time::{Instant, MissedTickBehavior, interval};
 use vs_api::{Command, Failed, Report, Signal, SourceId, SourceKind};
 use vs_core::{Effect, Setup};
 use vs_desk::Desk;
@@ -56,8 +56,7 @@ async fn run(
     let mut frames = interval(Duration::from_secs(1) / rate);
     frames.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut recorder = Recorder::default();
-    let second = Duration::from_secs(1);
-    let mut reports = interval_at(started + second, second);
+    let mut reports = interval(Duration::from_secs(1));
     loop {
         tokio::select! {
             _ = frames.tick() => desk.step(frame()),
