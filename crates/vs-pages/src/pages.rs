@@ -118,7 +118,9 @@ mod tests {
 
     fn opened(orders: Vec<Order>) -> Vec<(u64, String, u32)> {
         let one = |order| match order {
-            Order::Open { tab, address, zoom } => (tab.0, address, zoom),
+            Order::Open {
+                tab, address, zoom, ..
+            } => (tab.0, address, zoom),
             Order::DrawAgain(tab) => panic!("{tab:?}"),
         };
         orders.into_iter().map(one).collect()

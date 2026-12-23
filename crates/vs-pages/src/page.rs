@@ -44,6 +44,8 @@ pub enum Order {
         address: String,
         /// How large the page is drawn, in percent.
         zoom: u32,
+        /// What the browser has stored may be older than what the server has now.
+        anew: bool,
     },
     /// It has to draw the whole page again, although nothing in it changed.
     DrawAgain(Tab),
@@ -59,6 +61,9 @@ pub(crate) struct Page {
     failures: u32,
     /// Before this time no new tab is opened.
     not_before: Option<Instant>,
+    /// The server did not answer the last time, so nothing new of it is stored.
+    unanswered: bool,
+    /// So many tabs in a row drew nothing after a while.
     silent: u32,
 }
 
@@ -88,6 +93,7 @@ impl Page {
             next: None,
             failures: 0,
             not_before: None,
+            unanswered: false,
             silent: 0,
         }
     }
@@ -106,6 +112,7 @@ impl Page {
         self.next = None;
         self.failures = 0;
         self.not_before = None;
+        self.unanswered = false;
     }
 
     pub(crate) fn is_wanted(&self) -> bool {
@@ -161,13 +168,16 @@ impl Page {
     pub(crate) fn drawn(&mut self, tab: Tab, now: Instant) -> Option<&str> {
         let shown = self.shown.as_mut().filter(|it| it.tab == tab)?;
         shown.drawn = now;
-        self.silent = 0;
+        if now - shown.since >= WORKS {
+            self.silent = 0;
+        }
         Some(&shown.of.address)
     }
 
     /// The tab cannot be used, or not any more.
     pub(crate) fn failed(&mut self, tab: Tab, why: &str, now: Instant) {
-        if self.next.take_if(|it| it.tab == tab).is_some() {
+        if let Some(next) = self.next.take_if(|it| it.tab == tab) {
+            self.unanswered = !next.answered;
             self.try_later(why, now);
         } else if let Some(shown) = self.shown.take_if(|it| it.tab == tab) {
             if now - shown.since < WORKS {
@@ -224,6 +234,7 @@ impl Page {
             tab,
             address: wanted.address.clone(),
             zoom: wanted.zoom,
+            anew: !self.unanswered,
         })
     }
 
@@ -244,6 +255,7 @@ impl Page {
             return None;
         }
         let Next { tab, of, .. } = self.next.take()?;
+        self.unanswered = false;
         info!("{} is shown from tab {}", self.name, tab.0);
         self.shown = Some(Shown {
             tab,
@@ -357,7 +369,8 @@ mod tests {
             Some(Order::Open {
                 tab: Tab(1),
                 address: "http://a/".into(),
-                zoom: 100
+                zoom: 100,
+                anew: true
             })
         );
         assert!(t.page.has(Tab(1)) && !t.page.has(Tab(2)));
@@ -463,6 +476,31 @@ mod tests {
         t.page.failed(Tab(3), "no way there", t.now);
         t.wait(SOON);
         assert_eq!(t.opens().0, Tab(4));
+    }
+
+    #[test]
+    fn what_is_stored_goes_only_when_the_server_may_have_something_new() {
+        let mut t = Test::new();
+        let opens_anew = |t: &mut Test| match t.step() {
+            Some(Order::Open { anew, .. }) => anew,
+            other => panic!("{other:?}"),
+        };
+        t.want("http://a/", 0);
+        assert!(opens_anew(&mut t));
+        // It is off. All other pages would have to load again what they have, every few seconds.
+        for (tab, wait) in [(1, SOON), (2, LATER)] {
+            t.page.failed(Tab(tab), "no way there", t.now);
+            t.wait(wait);
+            assert!(!opens_anew(&mut t));
+        }
+        t.page.answered(Tab(3), 200, t.now);
+        t.page.failed(Tab(3), "it crashed", t.now);
+        t.wait(LATER);
+        assert!(opens_anew(&mut t));
+        t.page.failed(Tab(4), "no way there", t.now);
+        // Somebody wants it as it is now.
+        t.want("http://a/", 1);
+        assert!(opens_anew(&mut t));
     }
 
     #[test]

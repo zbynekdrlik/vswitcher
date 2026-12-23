@@ -6,6 +6,8 @@ use tracing::warn;
 
 /// Pictures that are of use for so long are the proof. A card can fail also with the first one.
 const PROOF: Duration = Duration::from_secs(10);
+/// After a longer time without one the proof begins again. A page gives several every second.
+const PAUSE: Duration = Duration::from_secs(1);
 
 /// Whether Chromium can draw on the graphics card. When it cannot, it can take the whole program with it, so a
 /// file says so: it is there from the first page until the pictures were of use for a while. A start that
@@ -19,8 +21,8 @@ pub(crate) struct Trial {
 enum State {
     /// There was no page yet.
     New,
-    /// The time of the first picture that was of use.
-    InDoubt(Option<Instant>),
+    /// The time of the first picture that was of use, and of the last one.
+    InDoubt(Option<(Instant, Instant)>),
     Passed,
     Failed,
 }
@@ -53,11 +55,14 @@ impl Trial {
     /// A picture of the card was of use.
     pub(crate) fn works(&self, now: Instant) {
         self.change(|state| match state {
-            State::InDoubt(None) => State::InDoubt(Some(now)),
-            State::InDoubt(Some(since)) if now - since >= PROOF => {
+            State::InDoubt(Some((first, last))) if now - last < PAUSE => {
+                if now - first < PROOF {
+                    return State::InDoubt(Some((first, now)));
+                }
                 self.failed_last_time();
                 State::Passed
             }
+            State::InDoubt(_) => State::InDoubt(Some((now, now))),
             other => other,
         });
     }
@@ -128,10 +133,10 @@ mod tests {
         assert!(!fails_after(&mut (0..=10_000).step_by(200)));
         // It is not the same when it gives a picture now and then, for every new tab one.
         assert!(fails_after(&mut (0..60_000).step_by(7_000)));
-        // After a pause it begins again.
-        let late = (0..5_000).chain(6_000..16_000);
+        // After a pause of a second it begins again.
+        let late = (0..5_000).chain(5_800..15_800);
         assert!(fails_after(&mut late.step_by(200)));
-        let later = (0..5_000).chain(6_000..=16_200);
+        let later = (0..5_000).chain(5_800..=15_800);
         assert!(!fails_after(&mut later.step_by(200)));
     }
 

@@ -3,8 +3,9 @@ use std::time::{Duration, Instant};
 
 use vs_api::SourceId;
 
-/// A page gives several pictures every second. After a longer time its trouble is a new one.
-const ANOTHER: Duration = Duration::from_secs(1);
+/// After a longer time the trouble of a page is a new one. A card can take half a second to fail, and all pages
+/// take turns.
+const ANOTHER: Duration = Duration::from_secs(5);
 
 /// The pages whose pictures cannot be passed on, with the first and the last time in a row.
 #[derive(Default)]

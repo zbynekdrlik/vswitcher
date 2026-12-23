@@ -1,5 +1,5 @@
 //! Chromium, through CEF. Everything here runs on its main thread, but for the clock, the news of vswitcher
-//! and what a page asks its server for.
+//! and the wait for the end.
 
 mod handlers;
 
@@ -67,7 +67,7 @@ pub struct Setup {
     pub store: PathBuf,
     /// The directory with the files of Chromium. Without it, it is the one of the program.
     pub files: Option<PathBuf>,
-    /// Chromium draws on the processor. Otherwise it does so only after a start in which the card gave nothing.
+    /// Chromium draws on the processor. Otherwise it does so only after a start in which the card failed.
     pub on_processor: bool,
     pub size: vs_gpu::Size,
 }
@@ -236,7 +236,18 @@ impl Shared {
         let slot = self.slots.fetch_add(1, Ordering::Relaxed);
         for order in self.orders() {
             match order {
-                Order::Open { tab, address, zoom } => self.open_new(tab, address, zoom),
+                Order::Open {
+                    tab,
+                    address,
+                    zoom,
+                    anew,
+                } => {
+                    if anew {
+                        self.open_new(tab, address, zoom);
+                    } else {
+                        self.open(tab, &address, zoom);
+                    }
+                }
                 Order::DrawAgain(tab) => {
                     if let Some(host) = self.host(tab) {
                         host.invalidate(PaintElementType::VIEW);

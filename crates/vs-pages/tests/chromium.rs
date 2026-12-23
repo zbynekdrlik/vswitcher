@@ -426,7 +426,8 @@ fn pages_do_what_vswitcher_wants(strih: &Strih, wall: &Kept) {
     println!("Pages whose processes are killed come back.");
     wall.start_again("bible");
     wall.start_again("camera-info");
-    let shown = ["endless", "broken", "box", "keeps", "sturdy"].map(|page| web.asked(page));
+    // The server refuses the fifth one, so that one is asked for again and again anyway.
+    let shown = ["endless", "broken", "box", "keeps"].map(|page| web.asked(page));
     let asked = || shown.each_ref().map(|page| page.load(Ordering::Relaxed));
     let before = asked();
     for id in renderers() {
