@@ -6,7 +6,8 @@ use vs_api::{Command, NdiArgs, NdiOutput, NdiSetting, Signal, State, Switch};
 use vs_grid::{Grid, Slot};
 use vs_media::{Deaf, Media, Setup, place};
 
-use crate::air::{Pretend, Sent, look};
+use crate::air::{Pretend, Sent, Sky, look};
+use crate::log::Log;
 use crate::pretend;
 use crate::sound::{hum, value};
 use crate::vswitcher::Vswitcher;
@@ -267,11 +268,21 @@ fn an_output_can_change_while_it_goes_out() {
     assert_eq!(sky.names, ["2ME PGM", "2ME PVW"]);
     assert!(!sky.is_mixed_up);
 
+    // Another delay does not begin the pictures anew.
+    let asked = studio.air.sky().asked;
+    let mut settings = studio.vswitcher.settings();
+    settings.sound_delay_ms = Some(40);
+    studio.vswitcher.set(settings);
+    studio.shows("2ME PGM", Some("preview"), 5);
+    assert_eq!(studio.air.sky().asked, asked);
     studio.change(|all| all.retain(|it| it.id != "program"));
     studio
         .air
         .wait("the end of one", |sky| sky.names == ["2ME PGM"]);
     studio.shows("2ME PGM", Some("preview"), 5);
+    studio.turn("preview", false);
+    let is_over = |sky: &Sky| sky.names.is_empty() && sky.feeds.is_empty();
+    studio.air.wait("the end of all", is_over);
 }
 
 #[test]
@@ -286,4 +297,36 @@ fn the_end_waits_for_an_output_that_was_going_already() {
     assert_eq!(sky.names.len(), 2, "the first one is still going");
     studio.media.take().unwrap().stop();
     assert_eq!(studio.air.sky().names.len(), 0);
+}
+
+#[test]
+fn the_log_says_every_change_once() {
+    let log = Log::start();
+    let studio = Studio::open();
+    studio.air.set(|sky| sky.receivers = 3);
+    studio.turn("program", true);
+    studio.shows("2ME PGM", Some("program"), 5);
+    studio.air.set(|sky| sky.is_dark = true);
+    studio.shows("2ME PGM", None, 5);
+    studio.air.set(|sky| sky.fails = Some("the card is away"));
+    let asked = studio.air.sky().asked;
+    studio
+        .air
+        .wait("two more tries", |sky| sky.asked >= asked + 2);
+    studio
+        .air
+        .set(|sky| (sky.is_dark, sky.fails) = (false, None));
+    studio.shows("2ME PGM", Some("program"), 5);
+    let told = log.lines_with("2ME PGM");
+    let expected = [
+        "2ME PGM is in the network over NDI",
+        "2ME PGM: 3 take it over NDI",
+        "2ME PGM does not go out over NDI: no picture comes",
+        "2ME PGM does not go out over NDI: the card is away",
+        "2ME PGM goes out over NDI again",
+    ];
+    assert_eq!(told.len(), expected.len(), "{told:#?}");
+    for (told, expected) in told.iter().zip(expected) {
+        assert!(told.ends_with(expected), "{told}");
+    }
 }

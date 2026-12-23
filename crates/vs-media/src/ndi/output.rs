@@ -62,14 +62,14 @@ struct Source {
     feeds: Arc<dyn Feeds>,
     /// Only while somebody takes the output: nobody draws what nobody wants.
     feed: Option<Box<dyn Feed>>,
-    /// Until when nothing is tried after a failure.
+    /// After a failure: until when nothing is tried. It stays until something works again.
     rest: Option<Instant>,
 }
 
 impl Source {
     /// Waits for the next picture. After a failure it rests.
     fn next(&mut self, show: &SourceId, within: Duration) -> anyhow::Result<Option<Packed<'_>>> {
-        if self.rests() {
+        if self.rest.is_some_and(is_ahead) {
             sleep(within);
             return Ok(None);
         }
@@ -84,10 +84,6 @@ impl Source {
         let picture = self.feed.insert(feed).next(within)?;
         self.rest = None;
         Ok(picture)
-    }
-
-    fn rests(&self) -> bool {
-        self.rest.is_some_and(is_ahead)
     }
 
     /// Takes nothing any more, until the next picture is wanted.
@@ -235,7 +231,10 @@ impl Output {
                 let now = grid.slot_at(u64::try_from(now_ns() / 100)?);
                 sender.picture(&self.black.at(grid.start_ns(now)))?;
                 // Why the source rests was said already.
-                (!self.source.rests()).then(|| "no picture comes".into())
+                self.source
+                    .rest
+                    .is_none()
+                    .then(|| "no picture comes".into())
             }
             Ok(None) => None,
             Err(why) => Some(format!("{why:#}")),
@@ -301,6 +300,8 @@ fn planes(frames: &[Frame]) -> Vec<f32> {
 struct Black {
     /// The width and the height of the last picture.
     size: (u32, u32),
+    /// Those of `pixels`.
+    made: (u32, u32),
     pixels: Vec<u8>,
 }
 
@@ -308,6 +309,7 @@ impl Default for Black {
     fn default() -> Self {
         Self {
             size: FULL_HD,
+            made: (0, 0),
             pixels: Vec::new(),
         }
     }
@@ -316,9 +318,9 @@ impl Default for Black {
 impl Black {
     fn at(&mut self, grid_ns: i64) -> Packed<'_> {
         let (width, height) = self.size;
-        let pairs = width as usize * height as usize / 2;
-        if self.pixels.len() != pairs * 4 {
-            self.pixels = [128, 16, 128, 16].repeat(pairs);
+        if self.made != self.size {
+            self.made = self.size;
+            self.pixels = [128, 16].repeat(width as usize * height as usize);
         }
         Packed {
             width,
