@@ -4,9 +4,10 @@
 use thiserror::Error;
 use vs_grid::Slot;
 
-/// The clock of the box was set. One file cannot hold two times, so a new one has to begin.
+/// The clock of the box was set, or the recording stood still for so long that it looks the same: the graphics card
+/// can hold everybody up while another program opens it. One file cannot hold such a step, so a new one has to begin.
 #[derive(Debug, Error, PartialEq, Eq)]
-#[error("the clock of the box was set to another time")]
+#[error("the clock of the box was set, or nothing went on for ten seconds")]
 pub(crate) struct ClockWasSet;
 
 /// What goes into the file next.
