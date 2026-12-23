@@ -294,10 +294,12 @@ fn record(
     let mut reel = place.card.reel(&source).because(CannotEncode)?;
     let asked = Instant::now();
     let first = loop {
+        let came = reel.next(TURN).because(CannotEncode)?;
+        // It may have been asked to end meanwhile. Nobody wants a file with one picture.
         if stop.load(Ordering::Relaxed) {
             return Ok(());
         }
-        if let Some(time) = reel.next(TURN).because(CannotEncode)? {
+        if let Some(time) = came {
             break time;
         }
         if asked.elapsed() >= PATIENCE {
