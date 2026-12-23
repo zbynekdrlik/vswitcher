@@ -48,7 +48,7 @@ struct OnDisk {
 }
 
 impl Saves {
-    /// `is_unread`: there are settings which could not be read. They are put aside first.
+    /// `is_unread`: there are settings which could not be read. They are kept.
     pub(crate) fn start(path: PathBuf, is_unread: bool) -> std::io::Result<Self> {
         let (to, jobs) = channel();
         let disk = Arc::<OnDisk>::default();
@@ -107,11 +107,15 @@ impl Drop for Saves {
 
 fn run(path: &Path, mut is_unread: bool, jobs: &Receiver<Save>, disk: &OnDisk) {
     let mut store = |stored: &Stored| {
-        if is_unread {
-            Stored::put_aside(path)?;
-            is_unread = false;
+        if !is_unread {
+            return stored.save(path);
         }
-        stored.save(path)
+        if let Some(kept) = stored.save_beside(path)? {
+            let kept = kept.display();
+            warn!("the settings that could not be read are kept as {kept}");
+        }
+        is_unread = false;
+        Ok(())
     };
     while let Ok(mut save) = jobs.recv() {
         let mut is_end = false;

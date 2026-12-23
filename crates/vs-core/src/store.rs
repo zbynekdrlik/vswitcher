@@ -52,21 +52,24 @@ impl Stored {
         })
     }
 
-    /// Keeps a file that is there but could not be read as `*.unread`, so the next save does not write over it.
-    pub fn put_aside(path: &Path) -> Result<(), StoreError> {
-        match fs::rename(path, path.with_extension("unread")) {
-            Err(source) if source.kind() != io::ErrorKind::NotFound => Err(StoreError::Io {
-                path: path.into(),
-                source,
-            }),
-            _ => Ok(()),
-        }
-    }
-
     /// Writes a new file and puts it in place of the old one, so a power cut leaves one of the two
     /// whole.
     pub fn save(&self, path: &Path) -> Result<(), StoreError> {
-        let write = || -> io::Result<()> {
+        self.write(path, || Ok(()))
+    }
+
+    /// The same where a file is that could not be read. It is kept as `*.unread-1`, or with the next number that
+    /// is free, once the new one is on the disk. Gives its name.
+    pub fn save_beside(&self, path: &Path) -> Result<Option<PathBuf>, StoreError> {
+        self.write(path, || keep(path))
+    }
+
+    fn write<T>(
+        &self,
+        path: &Path,
+        before: impl FnOnce() -> io::Result<T>,
+    ) -> Result<T, StoreError> {
+        let write = || {
             if let Some(dir) = path.parent() {
                 fs::create_dir_all(dir)?;
             }
@@ -74,11 +77,27 @@ impl Stored {
             let mut file = fs::File::create(&new)?;
             file.write_all(&serde_json::to_vec_pretty(self)?)?;
             file.sync_all()?;
-            fs::rename(&new, path)
+            let done = before()?;
+            fs::rename(&new, path)?;
+            Ok(done)
         };
         write().map_err(|source| StoreError::Io {
             path: path.into(),
             source,
         })
     }
+}
+
+fn keep(path: &Path) -> io::Result<Option<PathBuf>> {
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let mut number = 1;
+    let mut free = path.with_extension("unread-1");
+    while free.try_exists()? {
+        number += 1;
+        free = path.with_extension(format!("unread-{number}"));
+    }
+    fs::rename(path, &free)?;
+    Ok(Some(free))
 }
