@@ -146,18 +146,18 @@ impl Pace {
     /// Waits for the next packet. `None` when there are no more.
     fn next(&self, packets: &mut dyn Packets) -> anyhow::Result<Option<Packet>> {
         let mut since = Instant::now();
-        loop {
+        let next = loop {
             match packets.next(TURN)? {
-                Next::Packet(packet) => {
-                    *held(&self.came) = Some(Instant::now());
-                    return Ok(Some(packet));
-                }
-                Next::End => return Ok(None),
+                Next::Packet(packet) => break Some(packet),
+                Next::End => break None,
                 Next::Nothing if !self.is_over.load(Ordering::Relaxed) => since = Instant::now(),
-                Next::Nothing if since.elapsed() >= LAST => return Ok(None),
+                Next::Nothing if since.elapsed() >= LAST => break None,
                 Next::Nothing => {}
             }
-        }
+        };
+        // After the last one nothing waits for the encoder any more.
+        *held(&self.came) = next.is_some().then(Instant::now);
+        Ok(next)
     }
 }
 
