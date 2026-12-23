@@ -47,10 +47,51 @@ pub(crate) fn code(program: Size, due: Due) -> Result<Code, Error> {
 mod tests {
     use super::*;
 
+    const DUE: Due = Due {
+        missed: 0,
+        slot: 5,
+        grid_ns: 1_798_041_600_000_000_000,
+    };
+
+    fn of(width: u32, height: u32) -> Result<Code, Error> {
+        code(Size { width, height }, DUE)
+    }
+
+    fn square() -> image::GrayImage {
+        let says = Payload {
+            run_id: RUN,
+            frame_id: 5,
+            gen_ts_ns: DUE.grid_ns,
+        };
+        render_payload_qr(&says, 302)
+    }
+
+    #[test]
+    fn it_is_black_and_white_as_a_camera_sends_them_and_in_the_corner_of_the_strih() {
+        let square = square();
+        let bright = |grey: &u8| match grey {
+            0 => 16,
+            255 => 235,
+            _ => panic!("{grey} is neither black nor white"),
+        };
+        let (width, height) = square.dimensions();
+        assert_eq!(width, 287, "it is odd, so a white column follows");
+        let lines = square.as_raw().chunks_exact(width as usize);
+        let luma = lines.flat_map(|line| line.iter().map(bright).chain([235]));
+        let size = Size {
+            width: width + 1,
+            height,
+        };
+        let wanted = Code::new(40, 738, size, luma.collect()).unwrap();
+        assert!(of(1920, 1080).unwrap() == wanted);
+    }
+
     #[test]
     fn a_program_too_small_for_it_has_none() {
-        let of = |width, height| code(Size { width, height }, Due::default());
-        assert!(of(1920, 1080).is_ok() && of(1280, 720).is_ok());
+        assert!(of(1280, 720).is_ok());
         assert!(of(16, 16).is_err());
+        let room = |height| slot_rect(BurnSlot::BottomLeft, 1920, height).unwrap().h;
+        let just = (720..1080).find(|height| room(*height) == square().height());
+        assert!(of(1920, just.unwrap()).is_ok());
     }
 }
