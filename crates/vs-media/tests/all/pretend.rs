@@ -1,7 +1,7 @@
 //! A graphics card that only pretends.
 
 use std::mem::forget;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::Duration;
@@ -9,7 +9,7 @@ use std::time::Duration;
 use anyhow::bail;
 use vs_api::SourceId;
 use vs_grid::{Grid, Ticks};
-use vs_media::{Card, Encoding, Packet, Packets, Quality, Reel};
+use vs_media::{Card, Encoding, Next, Packet, Packets, Quality, Reel};
 
 use crate::files::{HEIGHT, WIDTH, unit};
 
@@ -118,7 +118,11 @@ impl Reel for PretendReel {
 struct PretendPackets(Receiver<Packet>);
 
 impl Packets for PretendPackets {
-    fn next(&mut self) -> anyhow::Result<Option<Packet>> {
-        Ok(self.0.recv().ok())
+    fn next(&mut self, within: Duration) -> anyhow::Result<Next> {
+        Ok(match self.0.recv_timeout(within) {
+            Ok(packet) => Next::Packet(packet),
+            Err(RecvTimeoutError::Timeout) => Next::Nothing,
+            Err(RecvTimeoutError::Disconnected) => Next::End,
+        })
     }
 }

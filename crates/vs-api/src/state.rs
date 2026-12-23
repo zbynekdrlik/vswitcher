@@ -15,6 +15,9 @@ use crate::{Layout, ViewId};
 pub struct SourceId(pub String);
 
 impl SourceId {
+    /// The program picture itself, where it stands among the sources.
+    pub const PROGRAM: &str = "program";
+
     pub fn new(id: impl Into<String>) -> Self {
         Self(id.into())
     }
@@ -243,12 +246,19 @@ pub struct Disk {
 }
 
 impl Disk {
+    /// So many bytes the recordings leave free, for the box itself.
+    pub const KEPT: u64 = 2_000_000_000;
+    /// The rate of the sound in a recording, which is not compressed, a little rounded up.
+    pub const SOUND_MBPS: u32 = 3;
+
     /// Of a disk with so many bytes free, for what is recorded with `mbps` together.
     pub fn of(free: u64, mbps: u32) -> Self {
         let whole = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
         Self {
             free_gb: whole(free / 1_000_000_000),
-            minutes_left: whole(free / (u64::from(mbps.max(1)) * 125_000 * 60)),
+            minutes_left: whole(
+                free.saturating_sub(Self::KEPT) / (u64::from(mbps.max(1)) * 125_000 * 60),
+            ),
         }
     }
 }
@@ -346,7 +356,7 @@ pub enum AlertCode {
     ProgramUnheard,
     /// A recording was asked for and is not being written: of the camera in `source`, or of the program.
     NotRecording,
-    /// There is room for less than an hour of what is being recorded.
+    /// There is room for less than an hour of what is being recorded. Never while nothing is.
     DiskLow,
     /// The sound of the program does not come.
     SoundLost,

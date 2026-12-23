@@ -100,6 +100,12 @@ impl Instance {
 }
 
 impl Device {
+    /// Whether the card still does something for it. Nobody may use it at the moment.
+    pub fn works(&self) -> bool {
+        // SAFETY: the queue is this device's, and nobody else has it now.
+        unsafe { self.vulkan.device.queue_wait_idle(self.queue) }.is_ok()
+    }
+
     pub fn open(name: Option<&str>) -> anyhow::Result<Self> {
         let instance = Instance::load()?;
         let (physical, needs) = instance.choose(name)?;

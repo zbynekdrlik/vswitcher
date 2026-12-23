@@ -14,21 +14,23 @@ use tracing::info;
 use vs_api::{Recorded, SourceId, TroubleReason};
 use vs_grid::{Grid, Slot, Ticks};
 
-use crate::disk::{Later, Store};
+use crate::disk::{Busy, Later, Store};
 use crate::film::{Film, Head};
 use crate::h265::Colour;
 use crate::held;
 use crate::slots::{Due, Slots};
 use crate::tape::{self, Tape};
 
-/// How long one wait for a picture is.
+/// How long one wait for a picture or a packet is.
 const TURN: Duration = Duration::from_millis(100);
-/// Without a picture for so long the operator is told.
+/// Without a picture for so long, or with nothing that gets to the file, the operator is told.
 const PATIENCE: Duration = Duration::from_secs(2);
+/// How long the last packets may take. It is for a card that hangs.
+const LAST: Duration = Duration::from_secs(2);
 /// Sound is on the tape no later than this after it was to be heard.
 const SETTLED: i64 = 50_000_000;
-/// The longest wait for sound. A wrong clock must not stop a file.
-const LONGEST: i64 = 2_000_000_000;
+/// The longest wait for sound. Whoever waited longer would wait for a clock that was set.
+const LONGEST: i64 = 1_000_000_000;
 
 /// The graphics card, as far as a recording needs it.
 pub trait Card: Send + Sync {
@@ -37,7 +39,7 @@ pub trait Card: Send + Sync {
 }
 
 /// The pictures of one source on the card, one after another, and what encodes them. When it goes, its packets
-/// end.
+/// end, unless the card hangs.
 pub trait Reel: Send {
     /// Waits for the picture after the last one and keeps it. Gives its time in ns since 1970.
     fn next(&mut self, within: Duration) -> anyhow::Result<Option<i64>>;
@@ -65,8 +67,16 @@ pub struct Encoding {
 
 /// The encoded pictures, in their order.
 pub trait Packets: Send {
-    /// Waits for the next one. `None` when the reel is gone and this was all.
-    fn next(&mut self) -> anyhow::Result<Option<Packet>>;
+    /// Waits for the next one.
+    fn next(&mut self, within: Duration) -> anyhow::Result<Next>;
+}
+
+pub enum Next {
+    Packet(Packet),
+    /// None came in this time.
+    Nothing,
+    /// The reel is gone, and this was all.
+    End,
 }
 
 pub struct Packet {
@@ -102,6 +112,45 @@ pub(crate) struct Told {
     pub trouble: Option<TroubleReason>,
 }
 
+/// Whether anything gets to the file.
+#[derive(Default)]
+struct Pace {
+    /// When the last packet came from the encoder.
+    came: Mutex<Option<Instant>>,
+    disk: Arc<Busy>,
+    /// There will be no more pictures.
+    is_over: AtomicBool,
+}
+
+impl Pace {
+    /// Why nothing has got there for a while. `None` when it goes on.
+    fn stands(&self) -> Option<TroubleReason> {
+        if self.disk.is_for(PATIENCE) {
+            return Some(CannotWrite);
+        }
+        let came = *held(&self.came);
+        let is_long_ago = came.is_some_and(|came| came.elapsed() >= PATIENCE);
+        is_long_ago.then_some(CannotEncode)
+    }
+
+    /// Waits for the next packet. `None` when there are no more.
+    fn next(&self, packets: &mut dyn Packets) -> anyhow::Result<Option<Packet>> {
+        let mut since = Instant::now();
+        loop {
+            match packets.next(TURN)? {
+                Next::Packet(packet) => {
+                    *held(&self.came) = Some(Instant::now());
+                    return Ok(Some(packet));
+                }
+                Next::End => return Ok(None),
+                Next::Nothing if !self.is_over.load(Ordering::Relaxed) => since = Instant::now(),
+                Next::Nothing if since.elapsed() < LAST => {}
+                Next::Nothing => return Ok(None),
+            }
+        }
+    }
+}
+
 /// Whom it tells, and `news` for whoever waits for a change.
 #[derive(Clone)]
 struct Teller {
@@ -121,12 +170,23 @@ impl Teller {
             (self.news)();
         }
     }
+
+    /// Nothing more is written.
+    fn failed(&self, reason: TroubleReason) {
+        self.tell(|told| {
+            *told = Told {
+                file: None,
+                trouble: Some(reason),
+            };
+        });
+    }
 }
 
 /// Runs until it is stopped or something fails.
 pub(crate) struct Recording {
     stop: Arc<AtomicBool>,
     told: Arc<Mutex<Told>>,
+    pace: Arc<Pace>,
     thread: JoinHandle<Result<(), Failure>>,
 }
 
@@ -139,25 +199,39 @@ impl Recording {
     ) -> std::io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let told = Arc::default();
+        let pace = Arc::<Pace>::default();
         let teller = Teller {
             told: Arc::clone(&told),
             news: Arc::new(news),
         };
         let thread = thread::Builder::new().name("pictures".into()).spawn({
-            let stop = Arc::clone(&stop);
+            let (stop, pace) = (Arc::clone(&stop), Arc::clone(&pace));
             move || {
-                let ended = record(order, &place, &stop, &teller);
+                let ended = record(order, &place, &stop, &teller, &pace);
                 if let Err(failure) = &ended {
-                    teller.tell(|told| told.trouble = Some(failure.reason));
+                    teller.failed(failure.reason);
                 }
                 ended
             }
         })?;
-        Ok(Self { stop, told, thread })
+        Ok(Self {
+            stop,
+            told,
+            pace,
+            thread,
+        })
     }
 
     pub fn told(&self) -> Told {
-        held(&self.told).clone()
+        let told = held(&self.told).clone();
+        match told.file.as_ref().and_then(|_| self.pace.stands()) {
+            None => told,
+            // It has a file, but nothing is being written to it.
+            trouble => Told {
+                file: None,
+                trouble,
+            },
+        }
     }
 
     /// Asks it to end. What is taken already still gets into the file.
@@ -197,7 +271,13 @@ impl<T, E: Into<anyhow::Error>> Because<T> for Result<T, E> {
 
 use TroubleReason::{CannotEncode, CannotWrite, NoPicture};
 
-fn record(order: Order, place: &Place, stop: &AtomicBool, teller: &Teller) -> Result<(), Failure> {
+fn record(
+    order: Order,
+    place: &Place,
+    stop: &AtomicBool,
+    teller: &Teller,
+    pace: &Arc<Pace>,
+) -> Result<(), Failure> {
     let source = order.source.clone();
     let mut reel = place.card.reel(&source).because(CannotEncode)?;
     let asked = Instant::now();
@@ -222,17 +302,25 @@ fn record(order: Order, place: &Place, stop: &AtomicBool, teller: &Teller) -> Re
         folder: Arc::clone(&place.folder),
         tape: Arc::clone(&place.tape),
         teller: teller.clone(),
+        pace: Arc::clone(pace),
     };
     let binder = thread::Builder::new().name("file".into());
     let binder = binder.spawn(move || binding.bind(encoding));
     let binder = binder.because(CannotWrite)?;
     let taken = take(&mut *reel, first, &grid, stop, teller);
+    // The encoder refuses pictures also when the disk does not take the ones before.
+    let taken = taken.because(pace.stands().unwrap_or(CannotEncode));
+    if let Err(failure) = &taken {
+        // It is said before anything here waits for the card or the disk.
+        teller.failed(failure.reason);
+    }
     // Only now its packets end, and with them the file.
+    pace.is_over.store(true, Ordering::Relaxed);
     drop(reel);
     let bound = binder.join();
     // Without a file nobody takes the packets, so the reel fails, too. The first reason is the right one.
     bound.unwrap_or_else(|_| Err(anyhow::anyhow!("a thread is gone")).because(CannotWrite))?;
-    taken.because(CannotEncode)
+    taken
 }
 
 fn slot_of(grid: &Grid, ns: i64) -> Slot {
@@ -293,6 +381,7 @@ struct Binding {
     folder: Arc<dyn Store>,
     tape: Arc<Tape>,
     teller: Teller,
+    pace: Arc<Pace>,
 }
 
 impl Binding {
@@ -302,7 +391,8 @@ impl Binding {
             height,
             mut packets,
         } = encoding;
-        let Some(mut packet) = packets.next().because(CannotEncode)? else {
+        let mut next = || self.pace.next(&mut *packets).because(CannotEncode);
+        let Some(mut packet) = next()? else {
             return Ok(());
         };
         let start = self.grid.start_ns(self.first);
@@ -320,7 +410,8 @@ impl Binding {
         let (file, recorded) = self.folder.begin(source, &begun).because(CannotWrite)?;
         let name = recorded.file.clone();
         info!("{source} is recorded to {name}, {:?}", self.order.quality);
-        let (later, writing) = Later::new(file).because(CannotWrite)?;
+        let (later, writing) =
+            Later::new(file, Arc::clone(&self.pace.disk)).because(CannotWrite)?;
         let mut film = Film::begin(later, &head, &packet.data).because(CannotWrite)?;
         self.teller.tell(|told| told.file = Some(recorded));
 
@@ -330,7 +421,7 @@ impl Binding {
                 .because(CannotWrite)?;
             film.sound(at, &self.sound(packet.grid_ns))
                 .because(CannotWrite)?;
-            packet = match packets.next().because(CannotEncode)? {
+            packet = match next()? {
                 Some(next) => next,
                 None => break,
             };
@@ -358,8 +449,11 @@ impl Binding {
 
 /// How long to wait until the sound up to the time `end` is on the tape.
 fn until_heard(end: i64, now: i64) -> Duration {
-    let wait = (end + SETTLED).saturating_sub(now).clamp(0, LONGEST);
-    Duration::from_nanos(wait.unsigned_abs())
+    let wait = (end + SETTLED).saturating_sub(now);
+    match wait {
+        0..=LONGEST => Duration::from_nanos(wait.unsigned_abs()),
+        _ => Duration::ZERO,
+    }
 }
 
 fn zoned(ns: i64) -> anyhow::Result<jiff::ZonedDateTime> {

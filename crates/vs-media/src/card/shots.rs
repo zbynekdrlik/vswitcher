@@ -29,6 +29,8 @@ pub(super) struct Shots {
     commands: vk::CommandBuffer,
     pool: vk::CommandPool,
     done: vk::Fence,
+    /// The card has a copy that was not waited for to its end.
+    is_handed: bool,
     memory: Vec<vk::DeviceMemory>,
     device: Arc<Device>,
 }
@@ -60,6 +62,7 @@ impl Shots {
             commands: vk::CommandBuffer::null(),
             pool,
             done,
+            is_handed: false,
             memory: Vec::new(),
             device: Arc::clone(device),
         };
@@ -146,6 +149,20 @@ impl Shots {
         &self.shots[(self.current + 1) % SHOTS]
     }
 
+    /// What the time line of the encoder says when it has read all of them.
+    pub fn last_read(&self) -> u64 {
+        self.shots.iter().map(|shot| shot.read).max().unwrap_or(0)
+    }
+
+    /// Whether the card still works on the last copy.
+    pub fn is_copying(&self) -> bool {
+        self.is_handed && {
+            // SAFETY: the fence is this device's and lives as long as this.
+            let state = unsafe { self.device.vulkan.device.get_fence_status(self.done) };
+            matches!(state, Ok(false))
+        }
+    }
+
     /// Makes the picture that was copied last the current one.
     pub fn turn(&mut self) {
         self.current = (self.current + 1) % SHOTS;
@@ -157,7 +174,7 @@ impl Shots {
         let on = &self.device.vulkan.device;
         let commands = self.commands;
         let from = pictures.planes(picture);
-        let to = &self.next().planes;
+        let to = &self.shots[(self.current + 1) % SHOTS].planes;
         let new: Vec<_> = to.iter().map(|plane| fill(plane.image)).collect();
         let once = vk::CommandBufferBeginInfo::default()
             .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
@@ -197,10 +214,12 @@ impl Shots {
             let commands = [commands];
             let work = vk::SubmitInfo::default().command_buffers(&commands);
             on.queue_submit(self.device.queue, &[work], self.done)?;
+            self.is_handed = true;
             on.wait_for_fences(&[self.done], true, PATIENCE.as_nanos() as u64)
                 .context("the card does not copy")?;
             on.reset_fences(&[self.done])?;
         }
+        self.is_handed = false;
         Ok(())
     }
 }

@@ -137,6 +137,8 @@ pub struct CameraRecordingArgs {
 /// What the recorder of vswitcher does now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Report {
+    /// Everything it was asked to record, also what has no file yet: a camera, or `program`.
+    pub wanted: Vec<SourceId>,
     /// The files that are being written.
     pub recordings: Vec<Recorded>,
     pub disk: Disk,

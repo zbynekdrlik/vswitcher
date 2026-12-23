@@ -1,17 +1,16 @@
 //! The pictures of the engine on the graphics card, and its encoder. Each recording has a device of its own, so
 //! that a failure of one ends no other.
 //!
-//! No test of the CI covers this: it needs a real card (`tests/card.rs`).
+//! No test of the CI covers this: it needs a real card (`tests/card` of `vs-engine`).
 
 mod device;
 mod shots;
 
-use std::mem::forget;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, ensure};
+use anyhow::{Context, anyhow, ensure};
 use card_encode::vulkan::{CardEncoder, EncodeError, OwnPicture};
 use card_encode::{FrameRate, Profile, Settings, Use};
 use card_share::vulkan::CardPictures;
@@ -19,31 +18,65 @@ use card_share::{Event, PixelFormat, Reconnecting, ShareName};
 use tracing::{info, warn};
 use vs_api::SourceId;
 
-use crate::Said;
 use crate::h265::Colour;
-use crate::recording::{Card, Encoding, Packet, Packets, Quality, Reel};
+use crate::recording::{Card, Encoding, Next, Packet, Packets, Quality, Reel};
+use crate::{Said, held};
 use device::Device;
 use shots::{Shots, Size};
 
+/// So many devices are open from the start: for the program and one camera.
+const READY: usize = 2;
 /// The time between two attempts to connect to the engine.
 const AGAIN: Duration = Duration::from_millis(100);
 /// How long the card may still work on a picture of the engine before it is asked for again.
 const UNFINISHED: Duration = Duration::from_millis(100);
 /// How long the encoder may keep a picture. It is for a card that hangs.
 const PATIENCE: Duration = Duration::from_secs(2);
-/// How long one wait for a packet is.
-const TURN: Duration = Duration::from_secs(1);
 
 /// Which card, and where the engine offers its pictures.
 pub struct GraphicsCard {
     /// A part of its name. Without it, it is the fastest one that encodes.
     name: Option<String>,
     share: PathBuf,
+    /// A recording that runs loses pictures while a device is opened. So they are opened before they are needed
+    /// and used again and again.
+    devices: Mutex<Vec<Arc<Device>>>,
+    hung: Hung,
 }
+
+/// What the card may still work on after it hung.
+type Hung = Arc<Mutex<Vec<Works>>>;
 
 impl GraphicsCard {
     pub fn new(name: Option<String>, share: PathBuf) -> Self {
-        Self { name, share }
+        let card = Self {
+            name,
+            share,
+            devices: Mutex::default(),
+            hung: Hung::default(),
+        };
+        let ready: anyhow::Result<Vec<_>> = (0..READY).map(|_| card.device()).collect();
+        if let Err(why) = ready {
+            // A recording tries it again.
+            warn!("the card for the recordings does not open: {why:#}");
+        }
+        card
+    }
+
+    /// A device that nobody else uses.
+    fn device(&self) -> anyhow::Result<Arc<Device>> {
+        let mut hung = held(&self.hung);
+        hung.retain(|works| !works.is_over());
+        ensure!(hung.is_empty(), "the card still hangs");
+        let mut devices = held(&self.devices);
+        let is_free = |device: &Arc<Device>| Arc::strong_count(device) == 1;
+        devices.retain(|device| !is_free(device) || device.works());
+        if let Some(free) = devices.iter().find(|device| is_free(device)) {
+            return Ok(Arc::clone(free));
+        }
+        let new = Arc::new(Device::open(self.name.as_deref())?);
+        devices.push(Arc::clone(&new));
+        Ok(new)
     }
 }
 
@@ -59,8 +92,9 @@ impl Card for GraphicsCard {
                 encoder: None,
                 pictures: None,
                 shots: None,
-                device: Arc::new(Device::open(self.name.as_deref())?),
+                device: self.device()?,
             }),
+            hung: Arc::clone(&self.hung),
         }))
     }
 }
@@ -84,6 +118,21 @@ struct CardReel {
     trouble: Said,
     /// None after the card hung.
     works: Option<Works>,
+    hung: Hung,
+}
+
+impl Works {
+    /// Whether the card is done with everything here, or lost it.
+    fn is_over(&self) -> bool {
+        let Some(shots) = &self.shots else {
+            return true;
+        };
+        let reads = |encoder: &CardEncoder| {
+            let last = shots.last_read();
+            matches!(encoder.wait_read(last, Duration::ZERO), Ok(false))
+        };
+        !shots.is_copying() && !self.encoder.as_ref().is_some_and(reads)
+    }
 }
 
 impl Reel for CardReel {
@@ -215,13 +264,16 @@ impl CardReel {
             let missed = picture.number - self.last - 1;
             self.last = picture.number;
             // The encoder may still read what was there.
-            if let Some(encoder) = &works.encoder {
-                let is_free = encoder.wait_read(shots.next().read, PATIENCE)?;
-                ensure!(is_free, "the card does not encode any more");
-            }
-            if let Err(why) = shots.copy(pictures, &picture) {
-                // The card may still work with everything that is here.
-                forget(self.works.take());
+            let is_free = match &works.encoder {
+                Some(encoder) => encoder.wait_read(shots.next().read, PATIENCE)?,
+                None => true,
+            };
+            let copied = match is_free {
+                true => shots.copy(pictures, &picture),
+                false => Err(anyhow!("the card does not encode any more")),
+            };
+            if let Err(why) = copied {
+                held(&self.hung).extend(self.works.take());
                 return Err(why);
             }
             if missed > 0 {
@@ -246,18 +298,16 @@ struct CardPackets {
 }
 
 impl Packets for CardPackets {
-    fn next(&mut self) -> anyhow::Result<Option<Packet>> {
-        loop {
-            return match self.packets.next_packet(TURN) {
-                Ok(Some(packet)) => Ok(Some(Packet {
-                    grid_ns: packet.grid_ns,
-                    key: packet.key,
-                    data: packet.data,
-                })),
-                Ok(None) => continue,
-                Err(EncodeError::Ended) => Ok(None),
-                Err(why) => Err(why.into()),
-            };
+    fn next(&mut self, within: Duration) -> anyhow::Result<Next> {
+        match self.packets.next_packet(within) {
+            Ok(Some(packet)) => Ok(Next::Packet(Packet {
+                grid_ns: packet.grid_ns,
+                key: packet.key,
+                data: packet.data,
+            })),
+            Ok(None) => Ok(Next::Nothing),
+            Err(EncodeError::Ended) => Ok(Next::End),
+            Err(why) => Err(why.into()),
         }
     }
 }

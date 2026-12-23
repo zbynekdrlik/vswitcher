@@ -1,33 +1,34 @@
 //! The folder of the recordings: names that nobody has yet, the room, and a thread that writes.
 
 use std::fs::{File, OpenOptions};
-use std::io::{self, ErrorKind, Seek, SeekFrom, Write};
+use std::io::{self, BufWriter, ErrorKind, Seek, SeekFrom, Write};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use jiff::{SignedDuration, ZonedDateTime};
 use rustix::fs::statvfs;
 use tracing::warn;
-use vs_api::{Recorded, SourceId};
+use vs_api::{Disk, Recorded, SourceId};
 
-/// The recording of the program has a name without a source.
-const PROGRAM: &str = "program";
+use crate::held;
+
 /// How many names are tried, each a second later than the one before.
 const NAMES: i64 = 60;
-/// How many pieces of a file can wait for the disk. A piece has about 1 MB, so it is some seconds at the highest
-/// rate.
+/// How much is written to the disk at once.
+const PIECE: usize = 1_000_000;
+/// How many pieces of a file can wait for the disk. It is some seconds at the highest rate.
 const WAITING: usize = 64;
-/// How often what was written is made sure of. A power failure takes no more than that.
+/// How often what was written is made sure of. A power failure takes no more than that and a piece.
 const SURE: Duration = Duration::from_secs(1);
 /// A disk that takes longer for that is worth a line in the log.
 const SLOW: Duration = Duration::from_millis(500);
 
-/// A disk with less room gets nothing more. The rest is for the box itself.
-const FULL: u64 = 2_000_000_000;
+/// A disk with less room gets nothing more.
+const FULL: u64 = Disk::KEPT;
 /// After it was full there has to be this much before a recording begins.
 const ROOM: u64 = 3_000_000_000;
 
@@ -122,7 +123,8 @@ impl Store for Folder {
 fn name(source: &SourceId, start: &ZonedDateTime) -> String {
     let start = start.strftime("%Y-%m-%d %H-%M-%S");
     match source.as_str() {
-        PROGRAM => format!("{start}.mkv"),
+        // It has a name without a source.
+        SourceId::PROGRAM => format!("{start}.mkv"),
         camera => format!("{start} {}.mkv", camera.replace('/', "-")),
     }
 }
@@ -167,17 +169,39 @@ pub(crate) struct Later {
     end: u64,
 }
 
+/// Since when the disk works on one and the same thing. `None` while it has nothing to do.
+#[derive(Default)]
+pub(crate) struct Busy(Mutex<Option<Instant>>);
+
+impl Busy {
+    /// Whether the disk has worked on it for so long.
+    pub fn is_for(&self, long: Duration) -> bool {
+        held(&self.0).is_some_and(|since| since.elapsed() >= long)
+    }
+
+    fn with<T>(&self, work: impl FnOnce() -> T) -> T {
+        *held(&self.0) = Some(Instant::now());
+        let done = work();
+        *held(&self.0) = None;
+        done
+    }
+}
+
 /// The thread that writes. It ends when the [`Later`] is gone and everything is on the disk.
 pub(crate) struct Writing(JoinHandle<io::Result<()>>);
 
 impl Later {
-    pub fn new(file: impl Target + Send + 'static) -> io::Result<(Self, Writing)> {
+    /// Tells `busy` what the disk does.
+    pub fn new(
+        file: impl Target + Send + 'static,
+        busy: Arc<Busy>,
+    ) -> io::Result<(BufWriter<Self>, Writing)> {
         let (pieces, waiting) = sync_channel(WAITING);
         let failed = Arc::new(OnceLock::new());
         let thread = thread::Builder::new().name("disk".into()).spawn({
             let failed = Arc::clone(&failed);
             move || {
-                let written = write(&file, &waiting, SURE);
+                let written = write(&file, &waiting, SURE, &busy);
                 if let Err(why) = &written {
                     // Before the queue goes, so that whoever finds it gone finds the reason, too.
                     let _ = failed.set(why.to_string());
@@ -191,7 +215,7 @@ impl Later {
             at: 0,
             end: 0,
         };
-        Ok((later, Writing(thread)))
+        Ok((BufWriter::with_capacity(PIECE, later), Writing(thread)))
     }
 }
 
@@ -203,13 +227,18 @@ impl Writing {
 }
 
 /// Writes what comes, and makes sure of it at the end and `every` so often.
-fn write(file: &impl Target, pieces: &Receiver<Piece>, every: Duration) -> io::Result<()> {
+fn write(
+    file: &impl Target,
+    pieces: &Receiver<Piece>,
+    every: Duration,
+    busy: &Busy,
+) -> io::Result<()> {
     let mut sure = Instant::now();
     for Piece { at, bytes } in pieces {
-        file.put(&bytes, at)?;
+        busy.with(|| file.put(&bytes, at))?;
         if sure.elapsed() >= every {
             let start = Instant::now();
-            file.make_sure()?;
+            busy.with(|| file.make_sure())?;
             let took = start.elapsed();
             if (SLOW..).contains(&took) {
                 warn!("the disk took {} ms", took.as_millis());
@@ -217,7 +246,7 @@ fn write(file: &impl Target, pieces: &Receiver<Piece>, every: Duration) -> io::R
             sure = Instant::now();
         }
     }
-    file.make_sure()
+    busy.with(|| file.make_sure())
 }
 
 impl Write for Later {
@@ -373,7 +402,8 @@ mod tests {
     fn what_is_written_later_is_the_same_file() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("file");
-        let (mut later, writing) = Later::new(File::create(&path).unwrap()).unwrap();
+        let (mut later, writing) =
+            Later::new(File::create(&path).unwrap(), Arc::default()).unwrap();
         later.write_all(b"0123456789").unwrap();
         assert_eq!(later.seek(SeekFrom::Start(2)).unwrap(), 2);
         later.write_all(b"ab").unwrap();
@@ -414,7 +444,7 @@ mod tests {
             }
             drop(to);
             let target = Counting::default();
-            write(&target, &pieces, every).unwrap();
+            write(&target, &pieces, every, &Busy::default()).unwrap();
             target.0.get()
         };
         assert_eq!(times(Duration::ZERO), 5 + 1);
@@ -422,10 +452,21 @@ mod tests {
     }
 
     #[test]
+    fn the_disk_is_busy_as_long_as_it_works_on_one_thing() {
+        let busy = Busy::default();
+        assert!(!busy.is_for(Duration::ZERO));
+        busy.with(|| {
+            assert!(busy.is_for(Duration::ZERO));
+            assert!(!busy.is_for(Duration::from_secs(60)));
+        });
+        assert!(!busy.is_for(Duration::ZERO));
+    }
+
+    #[test]
     fn the_one_who_writes_learns_why_it_failed() {
         // Every write to it says that the disk is full.
         let full = OpenOptions::new().write(true).open("/dev/full").unwrap();
-        let (mut later, writing) = Later::new(full).unwrap();
+        let (mut later, writing) = Later::new(full, Arc::default()).unwrap();
         let end = Instant::now() + Duration::from_secs(20);
         let why = loop {
             if let Err(why) = later.write_all(b"x") {

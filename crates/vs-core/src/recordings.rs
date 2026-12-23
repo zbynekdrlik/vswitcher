@@ -4,8 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use vs_api::{Alert, AlertCode, Disk, Recording, Report, Signal, SourceId, TroubleReason};
 
-/// The id that means the program picture itself.
-pub(crate) const PROGRAM: &str = "program";
+pub(crate) const PROGRAM: &str = SourceId::PROGRAM;
 
 /// The recorder reports every second. After so many seconds without a word it is gone, and a recording
 /// without a file so long is told.
@@ -50,13 +49,13 @@ impl Recordings {
     /// The recorder goes on while vswitcher is away. So what it does when vswitcher comes back is what was
     /// asked for, as far as the sources are `known`.
     pub fn tell(&mut self, report: Report, frame: u64, known: impl Fn(&SourceId) -> bool) {
-        let written = || report.recordings.iter().map(|r| &r.source);
         if let Some(early) = self.early.take() {
-            let kept = written().filter(|source| !early.contains(*source) && known(source));
+            let wanted = report.wanted.iter();
+            let kept = wanted.filter(|source| !early.contains(*source) && known(source));
             self.wanted
                 .extend(kept.map(|source| (source.clone(), frame)));
         }
-        for source in written() {
+        for source in report.recordings.iter().map(|r| &r.source) {
             if let Some(well) = self.wanted.get_mut(source) {
                 *well = frame;
             }
@@ -172,6 +171,7 @@ mod tests {
         }
 
         let report = Report {
+            wanted: Vec::new(),
             recordings: Vec::new(),
             disk: Disk::default(),
             sound: Signal::Ok,

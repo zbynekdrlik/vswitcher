@@ -20,8 +20,6 @@ const SOUND: u32 = 1;
 const BLOCK_MS: u32 = 1000;
 /// A block with more bytes is closed sooner. A second has 15 MB at the highest rate.
 const BLOCK_BYTES: u64 = 64_000_000;
-/// How much is written to the disk at once.
-const PIECE: usize = 1_000_000;
 /// Matroska counts its dates from the year 2001, in ns.
 const SINCE_2001: i64 = 978_307_200 * 1_000_000_000;
 const NS: TimeBase = TimeBase::new(1, 1_000_000_000);
@@ -74,7 +72,6 @@ impl Film {
         let streams = [(PICTURE, picture), (SOUND, sound)].map(stream);
 
         let mut muxer = MkvMuxer::new_matroska(Box::new(to), &streams)?;
-        muxer.with_output_buffer(PIECE)?;
         muxer.with_cluster_limits(BLOCK_MS, BLOCK_BYTES)?;
         let timing = MkvTrackTiming::from_frame_rate(f64::from(rate)).context("no rate")?;
         muxer.set_track_timing(PICTURE as usize, timing)?;
@@ -240,7 +237,7 @@ mod tests {
             on: Box::new(File::create(&path).unwrap()) as Begun,
             gate: Arc::clone(&gate),
         };
-        let (later, writing) = Later::new(target).unwrap();
+        let (later, writing) = Later::new(target, Arc::default()).unwrap();
         let (done, is_done) = channel();
         let thread = thread::spawn(move || {
             let mut film = Film::begin(later, &head(), &unit(0).0).unwrap();

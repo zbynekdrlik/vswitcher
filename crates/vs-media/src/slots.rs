@@ -23,7 +23,8 @@ pub(crate) struct Slots {
     next: Slot,
     /// So many slots a picture may be late before the one before it takes its place.
     patience: u64,
-    /// A step of so many slots is no delay any more.
+    /// A step forward of so many slots is no delay any more. One back is never a delay, but a picture may come a
+    /// little late.
     jump: u64,
 }
 
@@ -65,9 +66,10 @@ impl Slots {
     }
 
     fn check(&self, slot: Slot) -> Result<(), ClockWasSet> {
-        match slot.0.abs_diff(self.next.0) > self.jump {
-            true => Err(ClockWasSet),
-            false => Ok(()),
+        let usual = self.next.back(self.patience).0..=self.next.0 + self.jump;
+        match usual.contains(&slot.0) {
+            true => Ok(()),
+            false => Err(ClockWasSet),
         }
     }
 }

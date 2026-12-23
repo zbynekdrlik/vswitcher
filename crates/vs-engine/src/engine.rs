@@ -166,10 +166,11 @@ fn places(cameras: usize, delay: u64) -> usize {
     waiting + MIXED + viewed + taken
 }
 
-/// The same for the pages and the NDI sources. The slots on the card and those of the views can each hold
-/// one that is not shown any more.
+/// The same for the pages and the NDI sources. The slots on the card, those of the views and those of the takes
+/// can each hold one that is not shown any more.
 fn rooms(guests: usize, delay: u64) -> usize {
-    let of_each: usize = [delay as usize, 4, SLOTS, VIEWED].iter().sum();
+    let taken = takes::WAITING + 1 + takes::PLACES;
+    let of_each: usize = [delay as usize, 4, SLOTS, VIEWED, taken].iter().sum();
     guests * of_each
 }
 

@@ -13,12 +13,8 @@ use crate::disk::Room;
 use crate::h265::Colour;
 use crate::recording::{Failure, Order, Place, Quality, Recording};
 
-/// The id that means the program picture itself.
-const PROGRAM: &str = "program";
 /// The time after a failure before it is tried again.
 const REST: Duration = Duration::from_secs(2);
-/// The sound without compression, a little rounded up.
-const SOUND_MBPS: u32 = 3;
 
 pub(crate) struct Recorder {
     place: Place,
@@ -72,8 +68,17 @@ impl Recorder {
             self.wanted.retain(|source, _| orders.contains_key(source));
         }
         for (source, order) in orders {
-            // One that runs keeps the rate it began with.
-            self.wanted.entry(source).or_insert(order);
+            let running = self.running.get(&source);
+            if running.is_some_and(|running| running.told().file.is_some()) {
+                // It keeps what it began with.
+                self.wanted.entry(source).or_insert(order);
+            } else if self.wanted.insert(source.clone(), order.clone()) != Some(order)
+                && let Some(running) = self.running.remove(&source)
+            {
+                // It waits for its first picture with what was asked for before.
+                running.stop();
+                self.ending.push(running);
+            }
         }
         self.program_mbps = state.recorder.program_mbps;
         self.tend();
@@ -93,8 +98,9 @@ impl Recorder {
             (source, order)
         };
         let rates = &state.recorder;
-        let program = state.recording.active;
-        let program = program.then(|| order(PROGRAM.into(), Colour::Quarter, rates.program_mbps));
+        let program = SourceId::from(SourceId::PROGRAM);
+        let program = order(program, Colour::Quarter, rates.program_mbps);
+        let program = state.recording.active.then_some(program);
         let cameras = state.camera_recordings.iter();
         let cameras = cameras.filter(|(_, recording)| recording.active);
         let cameras = cameras.map(|(id, _)| order(id.clone(), Colour::Full, rates.camera_mbps));
@@ -188,6 +194,7 @@ impl Recorder {
         });
         let files = told.values().filter_map(|told| told.file.clone());
         Report {
+            wanted: self.wanted.keys().cloned().collect(),
             troubles: troubles.collect(),
             recordings: files.collect(),
             disk: Disk::of(self.room.left(), self.mbps()),
@@ -197,9 +204,9 @@ impl Recorder {
 
     /// The rate of all that is to be recorded, or of the program alone when nothing is.
     fn mbps(&self) -> u32 {
-        let orders = self.wanted.values();
-        match orders.map(|order| order.quality.mbps + SOUND_MBPS).sum() {
-            0 => self.program_mbps + SOUND_MBPS,
+        let rates = self.wanted.values().map(|order| order.quality.mbps);
+        match rates.map(|mbps| mbps + Disk::SOUND_MBPS).sum() {
+            0 => self.program_mbps + Disk::SOUND_MBPS,
             mbps => mbps,
         }
     }
@@ -228,7 +235,7 @@ mod tests {
     use std::path::Path;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
-    use std::sync::mpsc::{Receiver, Sender, channel};
+    use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
     use std::thread::sleep;
 
     use tempfile::tempdir;
@@ -239,7 +246,7 @@ mod tests {
     use crate::disk::standing::Standing;
     use crate::disk::{Folder, Store};
     use crate::files::{HEIGHT, WIDTH, probe, unit};
-    use crate::recording::{Card, Encoding, Packet, Packets, Reel};
+    use crate::recording::{Card, Encoding, Next, Packet, Packets, Reel};
     use crate::tape::Tape;
 
     /// Its packets end long after everything was asked to end.
@@ -300,12 +307,15 @@ mod tests {
     }
 
     impl Packets for SlowPackets {
-        fn next(&mut self) -> anyhow::Result<Option<Packet>> {
-            let next = self.0.recv().ok();
-            if next.is_none() {
-                sleep(Duration::from_millis(300));
-            }
-            Ok(next)
+        fn next(&mut self, within: Duration) -> anyhow::Result<Next> {
+            Ok(match self.0.recv_timeout(within) {
+                Ok(packet) => Next::Packet(packet),
+                Err(RecvTimeoutError::Timeout) => Next::Nothing,
+                Err(RecvTimeoutError::Disconnected) => {
+                    sleep(Duration::from_millis(300));
+                    Next::End
+                }
+            })
         }
     }
 
