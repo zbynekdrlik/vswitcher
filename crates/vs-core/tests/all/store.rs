@@ -228,6 +228,19 @@ fn what_cannot_be_read_is_kept_beside_the_new_one_if_it_is_there() {
     }
 }
 
+#[test]
+fn it_is_known_when_something_in_the_file_would_be_lost() {
+    let dir = Dir::new("lose");
+    let stored = Switcher::new(setup()).unwrap().stored();
+    assert!(stored.would_lose(&dir.file()), "nobody knows what is there");
+    stored.save(&dir.file()).unwrap();
+    assert!(!stored.would_lose(&dir.file()));
+    let mut newer = serde_json::to_value(&stored).unwrap();
+    newer["settings"]["newThing"] = 7.into();
+    fs::write(dir.file(), newer.to_string()).unwrap();
+    assert!(stored.would_lose(&dir.file()));
+}
+
 /// A vswitcher that does not start is worse than one with a part of the settings.
 #[test]
 fn what_no_longer_fits_is_left_out_and_the_operator_is_told() {

@@ -53,7 +53,7 @@ impl Desk {
                 for e in &left_out {
                     warn!("left out of the stored settings: {e}");
                 }
-                return !left_out.is_empty();
+                return self.switcher.stored().would_lose(path);
             }
             Err(e) => {
                 error!("starts with the default settings: {e}");

@@ -142,23 +142,36 @@ fn what_is_lost_or_damaged_on_the_way_is_counted() {
     assert_eq!(traffic.left_out, 0, "{traffic:?}");
 }
 
-/// They came, so the network is well. The computer was busy.
-#[test]
-fn what_nobody_read_in_time_is_not_lost() {
+/// What comes from a camera while the computer is so busy that nobody reads its pictures for a while.
+fn traffic_after(pause: Duration) -> Traffic {
     let port = free_port();
     let mut seen = 0;
     let keep = move |_: &Arrived| {
         seen += 1;
         if seen == 10 {
-            thread::sleep(Duration::from_millis(600));
+            thread::sleep(pause);
         }
         Ok::<_, Refused>(())
     };
     let camera = Camera::start("cam1", jxs(port), grid(), keep).unwrap();
     send_until(&sender(port, 1), |_| camera.traffic().received >= 30);
-    let traffic = camera.traffic();
+    camera.traffic()
+}
+
+/// They came, so the network is well.
+#[test]
+fn what_nobody_read_in_time_is_not_lost() {
+    let traffic = traffic_after(Duration::from_millis(600));
     assert!(traffic.left_out >= 5, "{traffic:?}");
     assert!(traffic.lost < Some(5), "{traffic:?}");
+}
+
+/// After two seconds the receiver is made anew.
+#[test]
+fn what_nobody_read_for_long_is_not_lost_either() {
+    let traffic = traffic_after(Duration::from_millis(2500));
+    assert!(traffic.left_out >= 40, "{traffic:?}");
+    assert!(traffic.lost < Some(20), "{traffic:?}");
 }
 
 /// The receiver is made anew when nothing comes for so long.

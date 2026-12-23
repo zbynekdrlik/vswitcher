@@ -86,8 +86,10 @@ impl Traffic {
 struct Gaps {
     /// The slot of the last picture.
     last: Option<Slot>,
-    /// What the receiver had counted then of those that came and nobody read.
+    /// How many had come until then and nobody read them.
     unread: u64,
+    /// So many of them were counted by the receivers before this one.
+    before: u64,
     /// So many of them were in the gaps until now.
     used: u64,
     lost: u64,
@@ -96,11 +98,12 @@ struct Gaps {
 impl Gaps {
     /// Another receiver counts from the beginning.
     fn begin(&mut self) {
-        (self.unread, self.used) = (0, 0);
+        self.before = self.unread;
     }
 
-    /// A picture of this slot came. So many came until now and nobody read them.
+    /// A picture of this slot came. So many came to this receiver until now and nobody read them.
     fn came(&mut self, slot: Slot, unread: u64, rate: u64) {
+        let unread = self.before + unread;
         let last = self.last.replace(slot).unwrap_or(slot);
         let missing = slot.0.saturating_sub(last.0 + 1);
         let came = missing.min(unread.saturating_sub(self.used));
@@ -367,6 +370,18 @@ mod tests {
         gaps.begin();
         gaps.came(Slot(9_000_005), 1, 30);
         assert_eq!(gaps.lost, 304, "another receiver, and one of the two came");
+    }
+
+    #[test]
+    fn what_came_before_the_receiver_was_made_anew_is_not_lost() {
+        let mut gaps = Gaps::default();
+        gaps.came(Slot(100), 0, 30);
+        gaps.came(Slot(101), 60, 30);
+        gaps.begin();
+        gaps.came(Slot(175), 3, 30);
+        assert_eq!(gaps.lost, 73 - 63);
+        gaps.came(Slot(177), 3, 30);
+        assert_eq!(gaps.lost, 11, "they are used up");
     }
 
     #[test]

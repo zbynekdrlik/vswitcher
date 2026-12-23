@@ -107,22 +107,17 @@ impl Recorder {
         self.before = before;
     }
 
-    /// Takes over what vswitcher wants.
-    ///
-    /// A vswitcher that has just started knows nothing of the recordings that run. It learns of them from the
-    /// first report, and from then on the state has the disk in it. Until then nothing is stopped.
+    /// Takes over what vswitcher wants. It must have heard a report before: one that has just started knows
+    /// nothing of the recordings that run, and they would be stopped.
     pub fn follow(&mut self, state: &State) {
         let orders = self.orders(state);
-        if state.recorder.disk.is_some() {
-            self.wanted.retain(|source, _| orders.contains_key(source));
-            self.with_program.clear();
-            // One that has just started took it over, and it is asked for now. One that was here all the time knows
-            // better.
-            self.before = None;
-        }
+        self.wanted.retain(|source, _| orders.contains_key(source));
+        // One that has just started took it over, and it is asked for now. One that was here all the time knows
+        // better.
+        self.before = None;
         let cameras = state.camera_recordings.iter();
         let ends = cameras.filter(|(_, recording)| recording.with_program);
-        self.with_program.extend(ends.map(|(id, _)| id.clone()));
+        self.with_program = ends.map(|(id, _)| id.clone()).collect();
         for (source, order) in orders {
             let running = self.running.get(&source);
             if running.is_some_and(Recording::has_file) {

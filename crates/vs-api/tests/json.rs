@@ -5,6 +5,13 @@ use serde_json::{from_value, json, to_value};
 use vs_api::*;
 
 #[test]
+fn cg_lies_over_everything_but_a_composition() {
+    use SourceKind::{Camera, Composition, Ndi, Page};
+    let has = [Camera, Page, Ndi, Composition].map(SourceKind::has_cg);
+    assert_eq!(has, [true, true, true, false]);
+}
+
+#[test]
 fn a_switch_is_on_off_or_toggle() {
     let resolved = |v: serde_json::Value| {
         let s: Switch = from_value(v).unwrap();

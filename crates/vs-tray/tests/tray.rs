@@ -232,7 +232,13 @@ fn serve(says: Arc<Mutex<Option<String>>>) -> String {
 }
 
 impl Desk {
+    /// The icon as systemd starts it.
     fn new(says: &str) -> Self {
+        Self::with(says, "$$")
+    }
+
+    /// `started` is the process that systemd has started.
+    fn with(says: &str, started: &str) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let mut screen = Command::new("Xvfb");
         screen.args(["-displayfd", "1", "-noreset", "-nolisten", "tcp"]);
@@ -261,8 +267,8 @@ impl Desk {
         let path = format!("{}:/usr/bin:/bin", folder.path().display());
         let says = Arc::new(Mutex::new(Some(says.to_owned())));
         let mut tray = Command::new("sh");
-        // As systemd starts it.
-        tray.args(["-c", "SYSTEMD_EXEC_PID=$$ exec \"$0\" \"$@\""])
+        let start = format!("SYSTEMD_EXEC_PID={started} exec \"$0\" \"$@\"");
+        tray.args(["-c", &start])
             .arg(env!("CARGO_BIN_EXE_vswitcher-tray"))
             .args(["--server", &serve(Arc::clone(&says))])
             .args(["--url", "https://vswitcher.example/"])
@@ -299,8 +305,18 @@ impl Desk {
         (proxy(menu.to_string(), "com.canonical.dbusmenu"), pictures)
     }
 
-    fn opened(&self) -> PathBuf {
-        self.folder.path().join("opened")
+    /// What the browser was started with.
+    fn opened(&self) -> String {
+        let opened = self.folder.path().join("opened");
+        until("nothing was opened", || {
+            fs::read_to_string(&opened).is_ok_and(|with| with.ends_with('\n'))
+        });
+        fs::read_to_string(opened).unwrap()
+    }
+
+    /// What wrote down how it started the browser, if it did.
+    fn run(&self) -> PathBuf {
+        self.folder.path().join("run")
     }
 }
 
@@ -402,12 +418,8 @@ fn its_menu_says_how_vswitcher_is_and_opens_the_page() {
     });
 
     click(&menu, "Otvoriť vswitcher");
-    until("nothing was opened", || {
-        fs::read_to_string(desk.opened()).is_ok_and(|with| with.ends_with('\n'))
-    });
-    let opened = fs::read_to_string(desk.opened()).unwrap();
-    assert_eq!(opened, "--new-window https://vswitcher.example/\n");
-    let run = fs::read_to_string(desk.folder.path().join("run")).unwrap();
+    assert_eq!(desk.opened(), "--new-window https://vswitcher.example/\n");
+    let run = fs::read_to_string(desk.run()).unwrap();
     assert!(run.starts_with("--user --scope "), "it ends with the icon");
 
     click(&menu, "Kopírovať adresu");
@@ -420,4 +432,14 @@ fn its_menu_says_how_vswitcher_is_and_opens_the_page() {
         desk.tray.0.try_wait().unwrap().is_some()
     });
     assert!(desk.tray.0.wait().unwrap().success());
+}
+
+/// Whoever starts it in a terminal has the number of the terminal's process there.
+#[test]
+fn started_by_hand_it_opens_the_page_itself() {
+    let desk = Desk::with(WELL, "1");
+    let (menu, _) = desk.menu();
+    click(&menu, "Otvoriť vswitcher");
+    assert_eq!(desk.opened(), "--new-window https://vswitcher.example/\n");
+    assert!(!desk.run().exists());
 }

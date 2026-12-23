@@ -4,6 +4,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use vs_api::{CgLayer, Layout, Settings, Show, SourceId, ViewId};
 
 /// What vswitcher keeps on disk between two starts.
@@ -70,6 +71,16 @@ impl Stored {
         })
     }
 
+    /// Whether the file has something that would be gone when these are written there: from a newer vswitcher, or
+    /// for something that this start does not have.
+    pub fn would_lose(&self, path: &Path) -> bool {
+        let read = || {
+            let file: Value = serde_json::from_slice(&fs::read(path)?)?;
+            Ok::<_, io::Error>(!holds(&serde_json::to_value(self)?, &file))
+        };
+        read().unwrap_or(true)
+    }
+
     /// Writes a new file and puts it in place of the old one, so a power cut leaves one of the two
     /// whole.
     pub fn save(&self, path: &Path) -> Result<(), StoreError> {
@@ -106,6 +117,23 @@ impl Stored {
     }
 }
 
+/// Whether everything that is in `other` is here too. The order of a list does not matter.
+fn holds(here: &Value, other: &Value) -> bool {
+    match (here, other) {
+        (Value::Object(here), Value::Object(other)) => {
+            let is_here = |(name, value): (&String, &Value)| {
+                value.is_null() || here.get(name).is_some_and(|here| holds(here, value))
+            };
+            other.iter().all(is_here)
+        }
+        (Value::Array(here), Value::Array(other)) => {
+            let is_here = |value| here.iter().any(|here| holds(here, value));
+            other.iter().all(is_here)
+        }
+        _ => here == other,
+    }
+}
+
 fn keep(path: &Path) -> io::Result<Option<PathBuf>> {
     if !path.try_exists()? {
         return Ok(None);
@@ -116,6 +144,50 @@ fn keep(path: &Path) -> io::Result<Option<PathBuf>> {
         number += 1;
         free = path.with_extension(format!("unread-{number}"));
     }
-    fs::rename(path, &free)?;
+    // Under both names: a power cut must not leave the place empty.
+    fs::hard_link(path, &free)?;
     Ok(Some(free))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn what_is_missing_is_found_wherever_it_is() {
+        let here = json!({"a": 1, "b": [{"c": 2, "d": 3}, 4], "e": {"f": 5}});
+        for other in [
+            json!({}),
+            json!({"a": 1, "x": null}),
+            json!({"b": [4, {"d": 3}], "e": {}}),
+        ] {
+            assert!(holds(&here, &other), "{other}");
+        }
+        for other in [
+            json!({"a": 2}),
+            json!({"x": 1}),
+            json!({"b": [{"c": 3}]}),
+            json!({"b": [4, 5]}),
+            json!({"e": {"f": 5, "x": 1}}),
+            json!({"e": [5]}),
+        ] {
+            assert!(!holds(&here, &other), "{other}");
+        }
+    }
+
+    /// The power can go before the new one is in its place.
+    #[test]
+    fn the_file_stays_in_its_place_while_it_is_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("vswitcher.json");
+        assert_eq!(keep(&path).unwrap(), None);
+        fs::write(&path, "old").unwrap();
+        let kept = [keep(&path), keep(&path)].map(|kept| kept.unwrap().unwrap());
+        assert_ne!(kept[0], kept[1]);
+        for file in [&path, &kept[0], &kept[1]] {
+            assert_eq!(fs::read_to_string(file).unwrap(), "old");
+        }
+    }
 }

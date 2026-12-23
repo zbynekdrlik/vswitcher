@@ -547,3 +547,45 @@ fn who_asks_for_the_cameras_hears_how_their_pictures_come() {
     desk.serve(Request::Cameras { reply }, 0, nothing);
     assert_eq!(answer.blocking_recv().unwrap(), [camera]);
 }
+
+/// Starts with a stored file that somebody has changed, and stores something. Whether the changed one is kept.
+fn is_kept(name: &str, change: impl FnOnce(&mut serde_json::Value)) -> bool {
+    let folder = Folder::new(name);
+    let mut first = desk(Some(folder.store()));
+    rename(&mut first, "Years of work");
+    drop(first);
+    let mut json = serde_json::from_slice(&fs::read(folder.store()).unwrap()).unwrap();
+    change(&mut json);
+    fs::write(folder.store(), json.to_string()).unwrap();
+    let mut second = desk(Some(folder.store()));
+    assert_eq!(second.switcher().state().alerts, []);
+    rename(&mut second, "Another");
+    drop(second);
+    assert_eq!(stored_name(&folder), "Another");
+    let kept = fs::read(folder.store().with_extension("unread-1"));
+    kept.is_ok_and(|kept| {
+        assert_eq!(kept, json.to_string().into_bytes());
+        true
+    })
+}
+
+#[test]
+fn what_only_a_newer_vswitcher_knows_is_kept() {
+    assert!(!is_kept("the-same", |_| {}));
+    // From before the outputs.
+    assert!(!is_kept("older", |json| {
+        json.as_object_mut().unwrap().remove("outputs");
+    }));
+    assert!(is_kept("newer", |json| json["settings"]["newThing"] = 7.into()));
+    assert!(is_kept("newer-name", |json| {
+        json["settings"]["names"][0]["colour"] = "red".into();
+    }));
+}
+
+/// A connector can be left out of the options for one start.
+#[test]
+fn what_an_output_showed_that_this_start_does_not_have_is_kept() {
+    assert!(is_kept("output", |json| {
+        json["outputs"]["HDMI-9"] = "multiview".into();
+    }));
+}
