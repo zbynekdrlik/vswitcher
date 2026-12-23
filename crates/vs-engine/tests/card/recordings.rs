@@ -293,9 +293,9 @@ fn the_measurement_code_is_read_from_the_recording() {
         })
         .collect();
     assert!(codes.len() > 20, "{} pictures", codes.len());
-    for two in codes.windows(2) {
+    for (n, two) in codes.windows(2).enumerate() {
         assert_eq!(two[0].run_id, RUN);
-        assert_eq!(two[1].frame_id, two[0].frame_id + 1);
+        assert_eq!(two[1].frame_id, two[0].frame_id + 1, "at {n}");
         let slot = two[1].gen_ts_ns - two[0].gen_ts_ns;
         assert!((33_333_300..=33_333_400).contains(&slot), "{slot} ns");
     }
