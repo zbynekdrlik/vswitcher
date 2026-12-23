@@ -30,6 +30,18 @@ test('without a connection the page says so, and it comes back by itself', async
   expect(context.pages()).toHaveLength(1);
 });
 
+test('a connection that never opens is given up', async ({ page }) => {
+  let tries = 0;
+  await page.routeWebSocket(/\/api\/v1\/ws$/, async (socket) => {
+    tries += 1;
+    if (tries === 1) await new Promise(() => {});
+    socket.connectToServer();
+  });
+  await page.reload();
+  await expect(page.getByLabel('Program', { exact: true })).toContainText('Cam 1', { timeout: 10_000 });
+  expect(tries).toBe(2);
+});
+
 test('a page of an older version loads itself again, and only once', async ({ page }) => {
   let loads = 0;
   page.on('load', () => loads++);

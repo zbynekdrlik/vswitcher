@@ -102,7 +102,13 @@ impl Remote {
             return;
         };
         let client = format!("page {}", env!("CARGO_PKG_VERSION"));
-        if !say(&mut socket, &ClientMessage::Hello { client }).await {
+        // It is said when the connection is open. The browser would wait for that for minutes.
+        let hello = ClientMessage::Hello { client };
+        let said = Box::pin(say(&mut socket, &hello));
+        if !matches!(
+            select(said, Box::pin(sleep(SILENCE))).await,
+            Either::Left((true, _))
+        ) {
             return;
         }
         while wanted.try_recv().is_ok() {}
