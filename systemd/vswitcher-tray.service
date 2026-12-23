@@ -1,6 +1,4 @@
-# The icon of vswitcher in the bar of the strih (vswitcher#7). A user service:
-#   cp systemd/vswitcher-tray.service ~/.config/systemd/user/
-#   systemctl --user daemon-reload && systemctl --user enable --now vswitcher-tray
+# The icon of vswitcher in the bar of the strih (vswitcher#7). How it is installed: docs/INSTALL.md.
 # It is there also while the other parts are switched off, and says so.
 [Unit]
 Description=vswitcher: the icon in the bar
@@ -10,7 +8,7 @@ StartLimitIntervalSec=0
 Environment=DISPLAY=:0
 # For example OPTIONS=--url https://vswitchersnv.newlevel.media so that a copied address works on a phone too.
 EnvironmentFile=-%h/.config/vswitcher/tray.env
-ExecStart=%h/.local/bin/vswitcher-tray $OPTIONS
+ExecStart=%h/.local/lib/vswitcher/bin/vswitcher-tray $OPTIONS
 TimeoutStopSec=5
 # Somebody who hides the icon has it back after the next start of the box.
 Restart=on-failure

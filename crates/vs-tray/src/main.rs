@@ -21,7 +21,7 @@ const TICK: Duration = Duration::from_millis(100);
 
 /// The icon of vswitcher in the bar: how it is, and a way to its page
 #[derive(Parser)]
-#[command(version)]
+#[command(name = env!("CARGO_BIN_NAME"), version)]
 struct Args {
     /// The host and port of vswitcher.
     #[arg(long, default_value = "127.0.0.1:8780")]

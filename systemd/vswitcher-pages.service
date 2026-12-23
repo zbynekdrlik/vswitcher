@@ -1,9 +1,5 @@
-# The web pages for vswitcher (vswitcher#5). A user service. The program lives in one folder with the files of
-# Chromium, which `scripts/pack-pages.sh` fills:
-#   scripts/pack-pages.sh ~/.local/lib/vswitcher-pages
-#   cp systemd/vswitcher-pages.service ~/.config/systemd/user/
-#   systemctl --user daemon-reload && systemctl --user enable --now vswitcher-pages
-# Which pages it draws is set in vswitcher.
+# The web pages for vswitcher (vswitcher#5). How it is installed: docs/INSTALL.md.
+# The program lives in one folder with the files of Chromium. Which pages it draws is set in vswitcher.
 [Unit]
 Description=vswitcher: the web pages
 PartOf=vswitcher.target
@@ -12,7 +8,7 @@ StartLimitIntervalSec=0
 [Service]
 Type=notify
 Environment=DISPLAY=:0
-ExecStart=%h/.local/lib/vswitcher-pages/vswitcher-pages --store %h/.local/state/vswitcher-pages
+ExecStart=%h/.local/lib/vswitcher/pages/vswitcher-pages --store %h/.local/state/vswitcher-pages
 WatchdogSec=10
 TimeoutStopSec=5
 # Chromium ends itself when what it draws with fails several times in a row. When that comes before the card has

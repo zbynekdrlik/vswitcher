@@ -1,7 +1,5 @@
 # The parts of vswitcher that make the picture and use it (vswitcher#7), so that they can be switched off and on
-# together. A user target:
-#   cp systemd/vswitcher.target ~/.config/systemd/user/
-#   systemctl --user daemon-reload && systemctl --user enable --now vswitcher.target
+# together. How it is installed: docs/INSTALL.md.
 # The server is not one of them. It switches them (`PUT /api/state`), and says that they are off.
 [Unit]
 Description=vswitcher: everything but the server

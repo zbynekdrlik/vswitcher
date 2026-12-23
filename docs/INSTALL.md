@@ -1,0 +1,43 @@
+# How vswitcher is installed on a strih
+
+Every version on `main` is a release on GitHub with two files: `vswitcher-vX.Y.Z-linux-amd64.tar.zst` and `SHA256SUMS` of it. The archive is the whole installation, for Ubuntu 24.04 and newer:
+
+| In the archive | What |
+|---|---|
+| `bin/` | `vswitcher-engine`, `-server`, `-view`, `-output`, `-media`, `-tray` |
+| `pages/` | `vswitcher-pages` with the files of Chromium. It runs only from this folder |
+| `systemd/` | The units, all of them for the user who has the desktop |
+| `SHA256SUMS` | Of every file in it |
+
+## Putting it there
+
+As the user of the desktop, without root:
+
+1. Unpack it in `~/.local/lib`. It makes `~/.local/lib/vswitcher-vX.Y.Z`.
+2. `ln -sfn vswitcher-vX.Y.Z ~/.local/lib/vswitcher`. The units name their programs behind this link, so all of them change at once and back again in the same way.
+3. Copy `systemd/*` to `~/.config/systemd/user/`, then `systemctl --user daemon-reload`.
+4. The first time: `systemctl --user enable` each unit that this box needs, `vswitcher-output@CONNECTOR` for each connector, and then `systemctl --user enable --now vswitcher-server vswitcher-tray vswitcher.target`.
+5. Later: `systemctl --user restart vswitcher-server vswitcher-tray vswitcher.target`. The picture is gone for as long as the engine starts.
+
+`vswitcher.target` holds the parts that make the picture and use it. It is what `PUT /api/state` turns off and on. The server and the icon are not in it and always run.
+
+## What belongs to the box and is not in the archive
+
+- **`~/.config/vswitcher/engine.env`**, needed: `OPTIONS=--box strih-snv --camera cam2=0.0.0.0:7002 ... --program HOST:PORT`, and `--output HDMI-1=program` for each connector. `vswitcher-engine --help` has the rest, for example how long the program is held for sending again.
+- **`~/.config/vswitcher/media.env`**, needed: `FOLDER=` where the recordings go, and in `OPTIONS=` the Dante device that receives the sound. Its name and channels are dcontroller's, its slot is dstack's.
+- **`view.env`, `tray.env`, `output-CONNECTOR.env`** in the same folder, when they need an option: the screen of the operator, the address of the page for a phone, another mode of a screen.
+- **`/run/vstack/share`**, the folder in which programs pass pictures to each other on the graphics card. It has to be there after each boot and belong to the user of vswitcher, so it is made by `tmpfiles.d`. Programs of another user read them when `--share-group` of the engine names a group that they share.
+- **`/etc/mediabox/machine.json`** says which machine it is. Without it the status says so.
+- **The cores.** Nothing here chooses any. A box that keeps some for others says so in a drop-in (`CPUAffinity=`).
+- **`dleg.slice`.** `vswitcher-media` runs in it, because the network of Dante takes nothing from outside of it. Which programs may be in it on which box is dstack's to say.
+- The sound card, NDI (`libndi`, found as OBS finds it) and the driver of the card are used as they are there.
+
+What vswitcher keeps itself is in `~/.local/state/vswitcher` (names, layouts, settings) and `~/.local/state/vswitcher-pages`. A new version leaves both.
+
+The ports: 8780 for the API and the page, on every address of the box, and the ports of the cameras from `engine.env`. OBS uses the same ones for the cameras, so only one of the two can run.
+
+## Seeing that it runs
+
+`curl http://127.0.0.1:8780/api/status` says the version, `health` and `problems`; `GET /api/v1/cameras` says what comes from each camera.
+
+`scripts/pack.sh` makes the archive and `scripts/check-pack.sh` installs it in an empty home folder and looks at it. CI does both for every pull request.

@@ -19,7 +19,7 @@ use vs_gpu::{Choice, Size};
 
 /// vswitcher: takes the cameras, mixes them and sends the program.
 #[derive(Parser)]
-#[command(version)]
+#[command(name = env!("CARGO_BIN_NAME"), version)]
 struct Args {
     /// The unix socket where `vswitcher-server` finds it.
     #[arg(long)]

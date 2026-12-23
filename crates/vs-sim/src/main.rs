@@ -8,7 +8,7 @@ use vs_server::About;
 
 /// vswitcher without pictures: its real API and mixing logic, for making clients.
 #[derive(Parser)]
-#[command(version)]
+#[command(name = env!("CARGO_BIN_NAME"), version)]
 struct Args {
     /// The address to listen at.
     #[arg(long, default_value = "0.0.0.0:8780")]

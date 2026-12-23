@@ -7,7 +7,7 @@ use vs_view::Setup;
 
 /// The operator's screen of vswitcher: the multiview and the control bar.
 #[derive(Parser)]
-#[command(version)]
+#[command(name = env!("CARGO_BIN_NAME"), version)]
 struct Args {
     /// The host and port of vswitcher.
     #[arg(long, default_value = "127.0.0.1:8780")]

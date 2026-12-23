@@ -11,7 +11,7 @@ use vs_server::{About, Machine, Parts};
 /// The API of vswitcher and its page for a browser. The engine makes the pictures in a process of its own, so a new
 /// start of either does not stop the other.
 #[derive(Parser)]
-#[command(version)]
+#[command(name = env!("CARGO_BIN_NAME"), version)]
 struct Args {
     /// The address to listen at.
     #[arg(long, default_value = "0.0.0.0:8780")]

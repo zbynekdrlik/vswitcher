@@ -1,6 +1,4 @@
-# The operator's screen of vswitcher (vswitcher#4). A user service:
-#   cp systemd/vswitcher-view.service ~/.config/systemd/user/
-#   systemctl --user daemon-reload && systemctl --user enable --now vswitcher-view
+# The operator's screen of vswitcher (vswitcher#4). How it is installed: docs/INSTALL.md.
 [Unit]
 Description=vswitcher: the operator's screen
 PartOf=vswitcher.target
@@ -10,7 +8,7 @@ StartLimitIntervalSec=0
 Environment=DISPLAY=:0
 # For example OPTIONS=--screen DP-1 when it is not for the first screen.
 EnvironmentFile=-%h/.config/vswitcher/view.env
-ExecStart=%h/.local/bin/vswitcher-view $OPTIONS
+ExecStart=%h/.local/lib/vswitcher/bin/vswitcher-view $OPTIONS
 TimeoutStopSec=5
 Restart=always
 RestartSec=1
