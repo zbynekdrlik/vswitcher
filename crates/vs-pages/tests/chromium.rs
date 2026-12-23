@@ -510,6 +510,11 @@ fn main() -> ExitCode {
     std::fs::create_dir(&store).unwrap();
     // The last start had nothing from the card, so this one draws on the processor.
     std::fs::write(store.join("card-in-doubt"), "").unwrap();
+    // What Chromium counted in an earlier start: 4 MB each time, and it leaves them there for ever.
+    let counted = store.join("BrowserMetrics");
+    std::fs::create_dir(&counted).unwrap();
+    let left_over = counted.join("BrowserMetrics-6B2BEEAA-371952.pma");
+    std::fs::write(&left_over, "").unwrap();
     let strih = Strih::start("127.0.0.1:0");
     // They are where the program is, and the tests are somewhere deeper.
     let own = std::env::current_exe().unwrap();
@@ -524,7 +529,10 @@ fn main() -> ExitCode {
     let wall = Kept::default();
     let kept = wall.clone();
     thread::spawn(move || {
-        let test = || pages_do_what_vswitcher_wants(&strih, &kept);
+        let test = || {
+            pages_do_what_vswitcher_wants(&strih, &kept);
+            assert!(!left_over.exists(), "every start takes more of the disk");
+        };
         let test = std::panic::catch_unwind(std::panic::AssertUnwindSafe(test));
         drop(dir);
         println!(
