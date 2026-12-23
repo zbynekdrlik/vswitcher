@@ -7,9 +7,13 @@ mod address;
 mod cg;
 mod layouts;
 mod looks;
+mod outcome;
+mod setup;
 mod store;
 mod switcher;
 
 pub use looks::{Look, Over};
+pub use outcome::{Applied, CommandError, Effect, Fading, Now, OnAir};
+pub use setup::{Setup, SourceDef};
 pub use store::{StoreError, Stored};
-pub use switcher::{Applied, CommandError, Effect, Fading, Now, OnAir, Setup, SourceDef, Switcher};
+pub use switcher::Switcher;
