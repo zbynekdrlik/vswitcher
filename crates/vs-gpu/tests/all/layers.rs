@@ -398,3 +398,35 @@ fn without_places_there_are_no_layers() {
     let made = layers.make(SIZE, Form::Rgba, 24, &[0; 96]);
     assert!(matches!(made, Err(Error::Full)));
 }
+
+#[test]
+fn a_plan_is_taken_over_to_another_card_without_its_layers() {
+    let (before, _old) = open(SIZE, 1);
+    let (inputs, _renderer) = open(SIZE, 1);
+    let of = |inputs: &Inputs| {
+        let mut layers = inputs.layers(PATIENCE).unwrap();
+        even(&mut layers, SIZE, Form::Rgba, [9, 9, 9, 90])
+    };
+    let (old, new) = (of(&before), of(&inputs));
+    let from = over(
+        camera(&before, SIZE, 1),
+        &[(&old, whole()), (&new, whole())],
+    );
+    let here = camera(&inputs, SIZE, 2);
+    let plan = Plan::fade(from.clone(), here.clone(), Share::of(1, 3));
+
+    let mut own = inputs.with_own(&plan).unwrap();
+    assert_eq!(own.fade.as_ref().unwrap().1, Share::of(1, 3));
+    let sides: Vec<_> = own.sides_mut().collect();
+    let was = [&from.picture, &here];
+    for (side, was) in sides.iter().zip(was) {
+        assert!(inputs.has(&side.picture));
+        assert_eq!(side.picture.picture(), was.picture());
+    }
+    let over: Vec<_> = sides[0].over.iter().collect();
+    assert_eq!(over.len(), 1);
+    assert!(inputs.has_layer(&over[0].0));
+    // What is here already does not need a second place: three of the four are taken, with the one below.
+    let _last = [camera(&inputs, SIZE, 3), inputs.own(&here).unwrap()];
+    assert!(inputs.own(&from.picture).is_ok());
+}

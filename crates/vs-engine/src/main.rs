@@ -8,9 +8,10 @@ use anyhow::{Context, bail};
 use camera_box_jxs::jxs_recv::ReceiverConfig;
 use camera_box_jxs::jxs_send::{BppMode, LinkConfig, SenderOptions};
 use clap::Parser;
+use nix::unistd::{Gid, Group};
 use tracing_subscriber::EnvFilter;
 use vs_api::{Show, SourceId};
-use vs_engine::{Config, Engine};
+use vs_engine::{Config, Engine, Sharing};
 use vs_gpu::{Choice, Size};
 use vs_server::Identity;
 
@@ -51,9 +52,12 @@ struct Args {
     /// How long the one who takes the program waits for datagrams that are sent again, in ms.
     #[arg(long, default_value_t = 800)]
     program_hold_ms: u32,
-    /// The directory in which other programs on this computer find the pictures for people.
+    /// The directory in which other programs on this computer find the views and the pictures to record.
     #[arg(long, default_value = "/run/vstack/share")]
     share: PathBuf,
+    /// A group whose users may take them too. Without it only the user of this program may.
+    #[arg(long, value_parser = group)]
+    share_group: Option<Gid>,
     /// A part of the graphics card's name, or `software` for the Vulkan on the processor. Without it
     /// the best card.
     #[arg(long)]
@@ -105,6 +109,15 @@ impl FromStr for OutputOf {
     }
 }
 
+/// The number of a group by its name.
+fn group(name: &str) -> Result<Gid, String> {
+    match Group::from_name(name) {
+        Ok(Some(group)) => Ok(group.gid),
+        Ok(None) => Err("there is no such group on this computer".into()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 impl Args {
     fn config(self) -> Config {
         let mut setup = vs_desk::strih(&self.box_name, env!("CARGO_PKG_VERSION"));
@@ -147,7 +160,10 @@ impl Args {
             },
             store: self.store,
             feeds: vs_engine::feeds(Some(self.share.clone())),
-            share: Some(self.share),
+            sharing: Some(Sharing {
+                base: self.share,
+                group: self.share_group.map(Gid::as_raw),
+            }),
             report: Duration::from_secs(10),
         }
     }
@@ -232,6 +248,14 @@ mod tests {
         for wrong in ["HDMI-1", "HDMI-1=clock"] {
             assert!(OutputOf::from_str(wrong).is_err());
         }
+    }
+
+    #[test]
+    fn a_group_may_take_the_pictures_too() {
+        let group = |more: &[&str]| config(more).sharing.unwrap().group;
+        assert_eq!(group(&[]), None);
+        assert_eq!(group(&["--share-group=root"]), Some(0));
+        assert!(super::group("nobody-has-this-one").is_err());
     }
 
     #[test]

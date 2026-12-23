@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use vs_api::{Area, Field, Layout, Signal, State, ViewId};
 use vs_core::Switcher;
-use vs_engine::{Came, Gallery, Mixing, Moment, Shown};
+use vs_engine::{Came, Gallery, Mixing, Moment, Sharing, Shown};
 use vs_gpu::{
     Choice, Colours, Kept, Offer, Offering, Overlay, Plan, Scene, Setup, ShareName, Size,
     ViewsSetup,
@@ -42,7 +42,7 @@ impl Engine {
         };
         let mixing = Mixing::start(setup, LONG, LONG).unwrap();
         assert!(mixing.has_card(), "these tests need a card");
-        let gallery = Gallery::start(mixing.shelf(), LONG, Some(share.into())).unwrap();
+        let gallery = Gallery::start(mixing.shelf(), LONG, Some(Sharing::under(share))).unwrap();
         Self {
             mixing,
             gallery,

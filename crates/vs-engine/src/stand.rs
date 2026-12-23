@@ -1,29 +1,48 @@
 use std::collections::BTreeMap;
 use std::mem::take;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use tracing::{info, warn};
-use vs_gpu::{Colours, Inputs, Offer, Offering, ShareName, Size};
+use vs_gpu::{Colours, Inputs, Offer, ShareName, Size};
 
-use crate::gallery::{Subject, is_ahead};
+use crate::gallery::is_ahead;
 
 /// The time after a failure before a picture is offered again.
 const AGAIN: Duration = Duration::from_secs(5);
 
-/// The pictures that other programs on this computer can take from the card.
-pub(crate) struct Stand {
-    /// The directory in which the programs look for them.
-    base: Option<PathBuf>,
+/// Where other programs on this computer find the pictures, and who may take them.
+#[derive(Clone, Debug)]
+pub struct Sharing {
+    /// The directory in which they look for them.
+    pub base: PathBuf,
+    /// The number of a group whose users may take them too. Without it only the user of the engine may.
+    pub group: Option<u32>,
+}
+
+impl Sharing {
+    /// Only for the user of the engine.
+    pub fn under(base: impl Into<PathBuf>) -> Self {
+        Self {
+            base: base.into(),
+            group: None,
+        }
+    }
+}
+
+/// The pictures that other programs on this computer can take from the card. Each shows a `T`.
+pub(crate) struct Stand<T> {
+    sharing: Option<Sharing>,
+    colours: Colours,
     /// By their names.
-    offers: BTreeMap<String, (Subject, Stall)>,
+    offers: BTreeMap<String, (T, Stall)>,
 }
 
 /// A picture for other programs.
-pub(crate) struct Goods {
+pub(crate) struct Goods<T> {
     /// Under which they find it.
     pub(crate) name: String,
-    pub(crate) subject: Subject,
+    pub(crate) what: T,
     pub(crate) size: Size,
 }
 
@@ -33,10 +52,12 @@ enum Stall {
     Closed(String, Instant),
 }
 
-impl Stand {
-    pub(crate) fn new(base: Option<PathBuf>) -> Self {
+impl<T: Copy + PartialEq> Stand<T> {
+    /// `None` offers them nothing.
+    pub(crate) fn new(sharing: Option<Sharing>, colours: Colours) -> Self {
         Self {
-            base,
+            sharing,
+            colours,
             offers: BTreeMap::new(),
         }
     }
@@ -47,65 +68,53 @@ impl Stand {
     }
 
     /// Offers these pictures and no others.
-    pub(crate) fn set_up(&mut self, inputs: &Inputs, goods: &[Goods]) {
+    pub(crate) fn set_up(&mut self, inputs: &Inputs, goods: &[Goods<T>]) {
         let mut before = take(&mut self.offers);
-        let Some(base) = &self.base else {
+        let Some(sharing) = &self.sharing else {
             return;
         };
-        for Goods {
-            name,
-            subject,
-            size,
-        } in goods
-        {
-            let stall = match before.remove(name) {
-                Some((_, stall)) => stall.renew(inputs, base, name, *size),
-                None => Stall::new(inputs, base, name, *size, ""),
+        for Goods { name, what, size } in goods {
+            let new = |trouble: &str| {
+                let offer = ShareName::under(&sharing.base, name)
+                    .map_err(|e| e.to_string())
+                    .and_then(|name| {
+                        let offer = inputs.offer(&name, *size, self.colours, sharing.group);
+                        offer.map_err(|e| e.to_string())
+                    });
+                Stall::new(offer, name, trouble)
             };
-            self.offers.insert(name.clone(), (*subject, stall));
+            let stall = match before.remove(name) {
+                Some((_, stall)) => stall.renew(inputs, *size, new),
+                None => new(""),
+            };
+            self.offers.insert(name.clone(), (*what, stall));
         }
     }
 
     /// Whether another program takes it.
-    pub(crate) fn is_taken(&self, subject: Subject) -> bool {
+    pub(crate) fn is_taken(&self, what: T) -> bool {
         let mut offers = self.offers.values();
-        offers.any(|(offered, stall)| *offered == subject && stall.is_taken())
+        offers.any(|(offered, stall)| *offered == what && stall.is_taken())
     }
 
-    /// The offers that somebody takes, of what is drawn now. `drawn` has it in the order of its numbers.
-    pub(crate) fn offerings(
-        &mut self,
-        drawn: &[Option<Subject>],
-        grid_ns: i64,
-    ) -> Vec<Offering<'_>> {
-        let offers = self.offers.values_mut().filter_map(|(subject, stall)| {
-            let view = drawn.iter().position(|drawn| *drawn == Some(*subject))?;
+    /// The offers that somebody takes.
+    pub(crate) fn taken(&mut self) -> impl Iterator<Item = (T, &mut Offer)> {
+        self.offers.values_mut().filter_map(|(what, stall)| {
+            let is_taken = stall.is_taken();
             match stall {
-                Stall::Open(offer) if offer.takers() > 0 => Some(Offering {
-                    view,
-                    offer,
-                    grid_ns,
-                }),
+                Stall::Open(offer) if is_taken => Some((*what, &mut **offer)),
                 _ => None,
             }
-        });
-        offers.collect()
+        })
     }
 }
 
 impl Stall {
     /// `trouble` is why it did not work before.
-    fn new(inputs: &Inputs, base: &Path, name: &str, size: Size, trouble: &str) -> Self {
-        let offer = ShareName::under(base, name)
-            .map_err(|e| e.to_string())
-            .and_then(|name| {
-                inputs
-                    .offer(&name, size, Colours::Screen, None)
-                    .map_err(|e| e.to_string())
-            });
+    fn new(offer: Result<Offer, String>, name: &str, trouble: &str) -> Self {
         match offer {
             Ok(offer) => {
-                info!("other programs can take {name}, {size}");
+                info!("other programs can take {name}, {}", offer.size());
                 Self::Open(Box::new(offer))
             }
             Err(why) => {
@@ -118,20 +127,17 @@ impl Stall {
     }
 
     /// The same one, for as long as it can be used.
-    fn renew(self, inputs: &Inputs, base: &Path, name: &str, size: Size) -> Self {
-        let trouble = match self {
-            Self::Open(offer) if offer.is_of(inputs) && offer.size() == size => {
-                return Self::Open(offer);
-            }
-            Self::Closed(why, until) if is_ahead(until) => return Self::Closed(why, until),
+    fn renew(self, inputs: &Inputs, size: Size, new: impl FnOnce(&str) -> Self) -> Self {
+        match self {
+            Self::Open(offer) if offer.is_of(inputs) && offer.size() == size => Self::Open(offer),
+            Self::Closed(why, until) if is_ahead(until) => Self::Closed(why, until),
             // It has to go before the new one, which gets its name.
             Self::Open(offer) => {
                 drop(offer);
-                String::new()
+                new("")
             }
-            Self::Closed(why, _) => why,
-        };
-        Self::new(inputs, base, name, size, &trouble)
+            Self::Closed(why, _) => new(&why),
+        }
     }
 
     fn is_taken(&self) -> bool {

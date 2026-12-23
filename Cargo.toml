@@ -37,6 +37,7 @@ rig-core = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.29" }
 swash = "0.2"
 svt-jpegxs-sys = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.29" }
 naga = { version = "31", features = ["spv-out", "wgsl-in"] }
+nix = { version = "0.32", default-features = false, features = ["user"] }
 pollster = "0.4"
 quinn-udp = { version = "0.6.3", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
