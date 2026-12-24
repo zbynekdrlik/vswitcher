@@ -126,6 +126,26 @@ fn a_smaller_grid_keeps_what_the_larger_one_had() {
 }
 
 #[test]
+fn a_grid_that_is_refused_takes_nothing_from_what_was_kept() {
+    let mut m = switcher();
+    let mut layout = m.state().views[&ViewId::Shading].clone();
+    layout.areas.push(layout.areas[3].clone());
+    m.set_view(ViewId::Shading, layout).unwrap();
+    send(&mut m, 1, "divide", divide(2, 8, 8));
+    let bible = json!({ "view": "shading", "area": 2, "field": 63, "source": "bible" });
+    send(&mut m, 1, "field", bible);
+    send(&mut m, 1, "divide", divide(2, 2, 2));
+    for area in [0, 1, 3] {
+        send(&mut m, 1, "divide", divide(area, 8, 8));
+    }
+    let refused = try_send(&mut m, 2, "divide", divide(2, 8, 8)).unwrap_err();
+    assert!(refused.to_string().contains("more than 256"), "{refused}");
+    send(&mut m, 2, "divide", divide(3, 1, 1));
+    send(&mut m, 2, "divide", divide(2, 8, 8));
+    assert_eq!(names(&m)[63], "bible");
+}
+
+#[test]
 fn a_smaller_grid_keeps_nothing_for_another_area_or_a_new_layout() {
     let mut m = switcher();
     let grid = |m: &Switcher, area: usize| m.state().views[&ViewId::Shading].areas[area].clone();

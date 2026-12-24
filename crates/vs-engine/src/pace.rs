@@ -255,6 +255,9 @@ mod tests {
     fn everything_that_was_not_seen_whole_is_lost() {
         assert_eq!(not_whole(&reception(Some(1), Some(20), 300)), 321);
         assert_eq!(not_whole(&reception(None, None, 4)), 4);
+        let mut faster = reception(Some(1), Some(2), 300);
+        faster.way = Way::Ndi;
+        assert_eq!(not_whole(&faster), 3, "more than the program has slots for");
     }
 
     /// The camera after seconds in which it came, or not, with what was counted at the end of each.

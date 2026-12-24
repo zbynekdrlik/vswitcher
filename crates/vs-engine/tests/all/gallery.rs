@@ -805,23 +805,29 @@ fn whether_vswitcher_keeps_up_is_seen_in_every_view_with_a_field_for_it() {
     };
     /// Whether the panel is in the view as it is painted for this place.
     fn is_there(drawing: &Drawing, state: &State, performance: &Performance, x: u32) -> bool {
+        is_in([x, 0, 700, 100], drawing, state, performance)
+    }
+
+    fn is_in(place: [u32; 4], drawing: &Drawing, state: &State, told: &Performance) -> bool {
+        let [x, y, width, height] = place;
         let spot = vs_look::Spot {
             x,
-            y: 0,
-            width: 700,
-            height: drawing.height,
+            y,
+            width,
+            height,
             source: Some(SourceId::STATUS.into()),
             false_color: FalseColor::Off,
             is_alone: false,
         };
-        let panel = vs_look::Panel::of(state, performance);
+        let panel = vs_look::Panel::of(state, told);
         let plate = panel.paint(drawing.width, &spot).unwrap();
-        let row = |bytes: &[u8], width: u32, x: u32, y: u32| {
-            let start = ((y * width + x) * 4) as usize;
-            bytes[start..start + 700 * 4].to_vec()
+        let row = |bytes: &[u8], whole: u32, x: u32, y: u32| {
+            let start = ((y * whole + x) * 4) as usize;
+            bytes[start..][..width as usize * 4].to_vec()
         };
-        (0..plate.height).all(|y| {
-            row(&drawing.pixels, drawing.width, x, y) == row(&plate.pixels, plate.width, 0, y)
+        let mut lines = 0..height;
+        lines.all(|n| {
+            row(&drawing.pixels, drawing.width, x, y + n) == row(&plate.pixels, width, 0, n)
         })
     }
 
@@ -847,10 +853,17 @@ fn whether_vswitcher_keeps_up_is_seen_in_every_view_with_a_field_for_it() {
     let drawing = seen(&mut multiview, &state, &slow);
     assert!(is_there(&drawing, &state, &slow, 0));
 
-    // The card has no room for one as large as a whole big view. All others go on.
-    state
-        .views
-        .insert(ViewId::Multiview, with_status(700, 0..10));
+    // The first field with it is too small.
+    let mut layout = with_status(100, 3..10);
+    layout.areas[0].fields[1] = Field::of(SourceId::STATUS);
+    state.views.insert(ViewId::Multiview, layout);
     let drawing = seen(&mut multiview, &state, &slow);
-    assert_eq!(pixel(&drawing, 500, 300), [5, 5, 8]);
+    assert!(is_there(&drawing, &state, &slow, 300));
+
+    // The card has no room for one as large as a whole big view, so it is in the middle of it.
+    let big = with_status(700, 0..10);
+    state.views.insert(ViewId::Multiview, big);
+    let drawing = seen(&mut multiview, &state, &slow);
+    assert!(is_in([0, 22, 1000, 655], &drawing, &state, &slow));
+    assert_eq!(pixel(&drawing, 500, 10), [5, 5, 8]);
 }
