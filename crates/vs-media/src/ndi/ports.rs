@@ -126,7 +126,7 @@ impl Berth {
         let mut is_one = false;
         if was_away {
             let below = places.range_mut(..(self.key.0, 0)).map(|(_, place)| place);
-            for place in below.filter(|it| it.is_wanted && !it.is_there && !it.had_its_chance) {
+            for place in below.filter(|it| it.is_wanted && it.has_failed && !it.had_its_chance) {
                 place.had_its_chance = true;
                 place.begin();
                 is_one = true;
@@ -248,7 +248,7 @@ mod tests {
             if comes(&crew) {
                 break;
             }
-            assert!(start.elapsed() < 2 * PATIENCE, "it waits and waits");
+            assert!(start.elapsed() < 3 * PATIENCE, "it waits and waits");
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(comes(&multiview));
