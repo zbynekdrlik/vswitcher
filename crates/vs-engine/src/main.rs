@@ -61,7 +61,7 @@ struct Args {
         long,
         env = "VSWITCHER_PROGRAM_WAITS",
         default_value_t = 0,
-        value_parser = clap::value_parser!(u8).range(..=30)
+        value_parser = slots
     )]
     program_waits: u8,
     /// The directory in which other programs on this computer find the views and the pictures to record.
@@ -128,6 +128,15 @@ impl FromStr for OutputOf {
             connector: connector.into(),
             show,
         })
+    }
+}
+
+/// At most a second. Nothing at all is none, because a line in the settings of the box can be emptied.
+fn slots(text: &str) -> Result<u8, String> {
+    match text.parse() {
+        _ if text.is_empty() => Ok(0),
+        Ok(slots @ 0..=30) => Ok(slots),
+        _ => Err("not a number from 0 to 30".into()),
     }
 }
 
@@ -230,6 +239,10 @@ mod tests {
     use super::*;
 
     fn config(more: &[&str]) -> Config {
+        args(more).unwrap().config()
+    }
+
+    fn args(more: &[&str]) -> Result<Args, clap::Error> {
         let needed = [
             "vswitcher-engine",
             "--link=/nowhere/engine.sock",
@@ -239,7 +252,7 @@ mod tests {
             "--camera=cam6=ndi:CAM 6 (camera=1)",
             "--program=stream:7100",
         ];
-        Args::parse_from(needed.iter().chain(more)).config()
+        Args::try_parse_from(needed.iter().chain(more))
     }
 
     #[test]
@@ -289,7 +302,14 @@ mod tests {
 
     #[test]
     fn the_program_can_wait_before_it_goes_out() {
-        assert_eq!(config(&["--program-waits=2"]).program_waits, 2);
+        let waits = |given: &str| config(&[&format!("--program-waits={given}")]).program_waits;
+        assert_eq!([waits("0"), waits("2"), waits("30")], [0, 2, 30]);
+        // The line in the settings of the box was emptied.
+        assert_eq!(waits(""), 0);
+        for wrong in ["31", "-1", "two"] {
+            let given = format!("--program-waits={wrong}");
+            assert!(args(&[&given]).is_err(), "{wrong}");
+        }
     }
 
     /// The settings of a box stay when an older version comes back, and that one stops at an option it does not know.
