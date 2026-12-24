@@ -17,6 +17,7 @@ use vs_grid::{Grid, Slot, Ticks};
 
 use self::jxs::Jxs;
 use self::ndi::Ndi;
+use crate::ndi::Library;
 use crate::report::Times;
 use crate::track::{Counts, Track};
 
@@ -33,15 +34,15 @@ const OFF: u64 = 10;
 #[derive(Clone, Debug)]
 pub enum Origin {
     JpegXs(ReceiverConfig),
-    /// The name of an NDI source or a part of it.
-    Ndi(String),
+    /// The name of an NDI source or a part of it, and what takes it.
+    Ndi(String, Library),
 }
 
 impl Origin {
     fn open(&self, name: &str) -> anyhow::Result<Box<dyn Arrivals>> {
         Ok(match self {
             Self::JpegXs(config) => Box::new(Jxs::open(name, *config)?),
-            Self::Ndi(source) => Box::new(Ndi::open(name, source)?),
+            Self::Ndi(source, library) => Box::new(Ndi::open(name, source, library)?),
         })
     }
 }
@@ -183,7 +184,7 @@ impl<P: Clone + Send + 'static> Camera<P> {
         // An address in use is a wrong setting, and it is told at once. A source of NDI may come later.
         let first = match origin {
             Origin::JpegXs(_) => Some(origin.open(name).with_context(|| name.to_owned())?),
-            Origin::Ndi(_) => None,
+            Origin::Ndi(..) => None,
         };
         let reception = Reception {
             name: name.to_owned(),
@@ -318,7 +319,7 @@ impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
             // Not every camera over NDI sends as many pictures as the program has.
             traffic.lost = match self.origin {
                 Origin::JpegXs(_) => Some(self.gaps.lost),
-                Origin::Ndi(_) => None,
+                Origin::Ndi(..) => None,
             };
             lock(&self.held).traffic = traffic;
         }

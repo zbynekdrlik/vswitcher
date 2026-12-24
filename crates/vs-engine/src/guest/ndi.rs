@@ -5,22 +5,34 @@ use av_ndi::ndi::{HeldVideo, RecvColor};
 use vs_gpu::{Error, Form, Layer, Layers};
 
 use super::{Feed, TURN};
-use crate::ndi::{Source, size, stamp};
+use crate::ndi::{Library, Source, size, stamp};
 
-/// The source with the address it was looked for with.
-#[derive(Default)]
-pub(crate) struct Ndi(Option<(String, Source)>);
+pub(crate) struct Ndi {
+    library: Library,
+    /// With the address it was looked for with.
+    open: Option<(String, Source)>,
+}
+
+impl Ndi {
+    pub fn new(library: Library) -> Self {
+        Self {
+            library,
+            open: None,
+        }
+    }
+}
 
 impl Feed for Ndi {
     /// The address is the name of the source or a part of it.
     fn next(&mut self, address: &str, layers: &mut Layers) -> anyhow::Result<Option<(Layer, u64)>> {
-        if (self.0.as_ref()).is_none_or(|(sought, _)| sought != address) {
+        if (self.open.as_ref()).is_none_or(|(sought, _)| sought != address) {
             // The old one goes first.
-            self.0 = None;
-            let source = Source::find("over the cameras", address, RecvColor::BgrxBgra)?;
-            self.0 = Some((address.to_owned(), source));
+            self.open = None;
+            let whose = "over the cameras";
+            let source = Source::find(self.library, whose, address, RecvColor::BgrxBgra)?;
+            self.open = Some((address.to_owned(), source));
         }
-        let Some((_, source)) = &mut self.0 else {
+        let Some((_, source)) = &mut self.open else {
             return Ok(None);
         };
         let Some(video) = source.next(TURN)? else {
@@ -31,7 +43,7 @@ impl Feed for Ndi {
     }
 
     fn leave(&mut self) {
-        self.0 = None;
+        self.open = None;
     }
 }
 

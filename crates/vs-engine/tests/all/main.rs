@@ -6,6 +6,7 @@ mod engine;
 mod gallery;
 mod guest;
 mod mixing;
+mod ndi;
 mod output;
 mod process;
 mod program;

@@ -1,13 +1,14 @@
 //! Takes a source of NDI as a screen does, and says how old it is, what is missing and what its sound is like.
 //!
-//! `cargo run --release -p vs-engine --example ndi -- "STRIH-SNV (2ME PGM)" --seconds 30`
+//! `cargo run --release -p vs-engine --example ndi -- "STRIH-SNV (2ME PGM)" --seconds 30`, and with `--nstack` it
+//! does so through our own library (`NSTACK_DIR`).
 
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use av_ndi::ndi::{Held, NdiReceiver, RecvBandwidth, RecvColor, RecvOptions};
+use av_ndi::ndi::{Held, NdiLibrary, NdiReceiver, RecvBandwidth, RecvColor, RecvOptions};
 use clap::Parser;
 use vs_engine::Times;
 use vs_grid::{Grid, Ticks};
@@ -18,6 +19,8 @@ struct Args {
     source: String,
     #[arg(long, default_value_t = 30)]
     seconds: u64,
+    #[arg(long)]
+    nstack: bool,
     /// Writes the last picture here, with U, Y, V and Y for two pixels side by side.
     #[arg(long)]
     save: Option<PathBuf>,
@@ -67,7 +70,10 @@ fn main() -> anyhow::Result<()> {
     let options = RecvOptions {
         color: RecvColor::UyvyBgra,
         bandwidth: RecvBandwidth::Highest,
-        ..RecvOptions::default()
+        library: match args.nstack {
+            true => NdiLibrary::Nstack,
+            false => NdiLibrary::Sdk,
+        },
     };
     let mut receiver = NdiReceiver::connect_with_options(5, &args.source, options, |all, _| {
         let mut names = all.iter().map(|it| &it.name);

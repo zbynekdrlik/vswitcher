@@ -21,6 +21,7 @@ use vs_grid::{Grid, Slot, Ticks};
 use self::ndi::Ndi;
 use self::page::Page;
 use crate::mixing::Shelf;
+use crate::ndi::Library;
 use crate::program::Came;
 use crate::track::Track;
 
@@ -42,11 +43,12 @@ pub trait Feed: Send {
 /// Gives a source its feed, when it is a page or an NDI source.
 pub type Feeds = Box<dyn Fn(&SourceDef) -> Option<Box<dyn Feed>>>;
 
-/// The real ones. `share` is where `vswitcher-pages` offers its pictures; without it there are no pages.
-pub fn feeds(share: Option<PathBuf>) -> Feeds {
+/// The real ones. `share` is where `vswitcher-pages` offers its pictures; without it there are no pages. `library`
+/// takes the sources of NDI.
+pub fn feeds(share: Option<PathBuf>, library: Library) -> Feeds {
     Box::new(move |source| match (source.kind, &share) {
         (SourceKind::Page, Some(share)) => Some(Box::new(Page::new(share, &source.id))),
-        (SourceKind::Ndi, _) => Some(Box::new(Ndi::default())),
+        (SourceKind::Ndi, _) => Some(Box::new(Ndi::new(library))),
         _ => None,
     })
 }
@@ -251,11 +253,14 @@ impl Reception {
 
 #[cfg(test)]
 mod tests {
+    use av_ndi::library::NdiLibrary;
+
     use super::*;
 
     #[test]
     fn pages_need_a_place_where_they_are_offered() {
         let setup = vs_desk::strih("test", "0.0.0");
+        let library = crate::library(NdiLibrary::Sdk, "/nowhere/mark".into());
         let ids = |feeds: Feeds| -> Vec<&str> {
             let with = setup.sources.iter().filter(|it| feeds(it).is_some());
             with.map(|it| it.id.as_str()).collect()
@@ -268,7 +273,7 @@ mod tests {
             "moderatori-page",
         ];
         let all = [&pages[..], &["moderatori-ndi", "sp-program"]].concat();
-        assert_eq!(ids(feeds(Some("/run/vstack/share".into()))), all);
-        assert_eq!(ids(feeds(None)), ["moderatori-ndi", "sp-program"]);
+        assert_eq!(ids(feeds(Some("/run/vstack/share".into()), library)), all);
+        assert_eq!(ids(feeds(None, library)), ["moderatori-ndi", "sp-program"]);
     }
 }

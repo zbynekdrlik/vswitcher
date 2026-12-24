@@ -1,0 +1,176 @@
+//! The library that takes NDI. CI has neither of the two, so a stand-in with their functions gives one source.
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use tempfile::TempDir;
+use tokio::runtime::Runtime;
+use vs_api::{Reception, Signal, Way};
+use vs_link::Link;
+
+use crate::common::*;
+use crate::process::{LONG, Process};
+
+/// As the one who made it tells it (`av-ndi`).
+const MARK: &str = "ndi-library-starts";
+
+/// Both libraries in one folder, with the source `TEST (camera)`. The file `crash` beside them ends the process at
+/// the first receiver of nstack, and `hang` holds each of its searches.
+fn libraries() -> TempDir {
+    let folder = tempfile::tempdir().unwrap();
+    let mut code = String::from(
+        r#"
+        #include <signal.h>
+        #include <stdint.h>
+        #include <string.h>
+        #include <time.h>
+        #include <unistd.h>
+        #define IS(name) (OURS && access(HERE "/" name, F_OK) == 0)
+        typedef struct { const char *name, *url; } source;
+        typedef struct {
+            int width, height; uint32_t fourcc; int rate_n, rate_d; float aspect; int format;
+            int64_t timecode; uint8_t *data; int stride; const char *metadata; int64_t time;
+        } picture;
+        static source SOURCE = { "TEST (camera)", 0 };
+        static uint8_t DATA[1920 * 1080 * 2];
+        void *NDIlib_find_create_v2(void *settings) { return DATA; }
+        int NDIlib_find_wait_for_sources(void *f, uint32_t ms) {
+            do usleep(5000); while (IS("hang"));
+            return 1;
+        }
+        const source *NDIlib_find_get_current_sources(void *f, uint32_t *n) {
+            *n = 1;
+            return &SOURCE;
+        }
+        void *NDIlib_recv_create_v3(void *settings) {
+            if (IS("crash")) kill(getpid(), SIGKILL);
+            return DATA;
+        }
+        int NDIlib_recv_capture_v3(void *r, picture *p, void *a, void *m, uint32_t ms) {
+            struct timespec now;
+            usleep(33333);
+            clock_gettime(CLOCK_REALTIME, &now);
+            memset(p, 0, sizeof *p);
+            p->width = 1920; p->height = 1080; p->stride = 1920 * 2; p->data = DATA;
+            memcpy(&p->fourcc, "UYVY", 4);
+            p->rate_n = 30; p->rate_d = 1; p->format = 1;
+            p->timecode = now.tv_sec * 10000000LL + now.tv_nsec / 100;
+            return 1;
+        }
+        "#,
+    );
+    for name in [
+        "initialize",
+        "destroy",
+        "send_create",
+        "send_destroy",
+        "send_send_video_v2",
+        "send_send_video_async_v2",
+        "send_send_audio_v3",
+        "send_get_no_connections",
+        "find_destroy",
+        "recv_destroy",
+        "recv_free_video_v2",
+        "recv_free_audio_v3",
+        "recv_send_metadata",
+        "recv_get_performance",
+    ] {
+        code += &format!("long NDIlib_{name}(void) {{ return 1; }}\n");
+    }
+    let source = folder.path().join("both.c");
+    fs::write(&source, code).unwrap();
+    for (file, ours) in [("libnstack.so", 1), ("libndi.so.6", 0)] {
+        let made = Command::new("cc")
+            .args(["-w", "-shared", "-fPIC"])
+            .arg(format!("-DOURS={ours}"))
+            .arg(format!("-DHERE=\"{}\"", folder.path().display()))
+            .arg("-o")
+            .args([&folder.path().join(file), &source])
+            .status();
+        assert!(made.expect("cc, which cargo needs too").success());
+    }
+    folder
+}
+
+/// An engine that finds them there and keeps its settings there. `wanted` is the line in the settings of the box.
+fn start(folder: &Path, camera: &str, wanted: &str) -> Process {
+    Process::begin(camera, "127.0.0.1:9", |command| {
+        command
+            .env("NSTACK_DIR", folder)
+            .env("NDI_RUNTIME_DIR_V6", folder)
+            .env("VSWITCHER_NDI", wanted)
+            .arg("--store")
+            .arg(folder.join("vswitcher.json"));
+    })
+}
+
+/// Waits for the pictures of the only camera, which comes over NDI. How fast they are is not asked: this is no
+/// release build.
+fn sees_the_camera(process: &Process) {
+    Runtime::new().unwrap().block_on(async {
+        let link = Link::to(process.socket());
+        let start = Instant::now();
+        loop {
+            let cameras = link.cameras().await.unwrap();
+            let there = |cam: &Reception| {
+                cam.way == Way::Ndi && matches!(cam.signal, Signal::Ok | Signal::Late)
+            };
+            if cameras.first().is_some_and(there) {
+                break;
+            }
+            assert!(start.elapsed() < LONG, "{cameras:?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+}
+
+#[test]
+fn a_library_that_ends_the_engine_is_left_alone_until_the_other_was_chosen() {
+    let folder = libraries();
+    let there = folder.path();
+    let camera = "cam1=ndi:TEST";
+    let mark = there.join(MARK);
+
+    let mut ours = start(there, camera, "nstack");
+    let said = ours.said_until_ready();
+    assert!(said.contains("NDI comes through nstack"), "{said}");
+    sees_the_camera(&ours);
+    assert!(ours.stopped().success());
+    assert!(!mark.exists(), "a stop is not its fault");
+
+    fs::write(there.join("crash"), "").unwrap();
+    assert!(!start(there, camera, "nstack").ended().success());
+    assert!(mark.exists());
+
+    let mut other = start(there, camera, "nstack");
+    let said = other.said_until_ready();
+    assert!(said.contains("NDI comes through the NDI SDK"), "{said}");
+    assert!(said.contains("its last start ended the program"), "{said}");
+    sees_the_camera(&other);
+    assert!(other.stopped().success());
+    assert!(mark.exists(), "nobody chose anything else");
+
+    let mut closed = start(there, camera, "");
+    closed.said_until_ready();
+    assert!(!mark.exists());
+    sees_the_camera(&closed);
+}
+
+#[test]
+fn a_stop_while_the_library_is_on_trial_is_not_its_fault() {
+    let folder = libraries();
+    fs::write(folder.path().join("hang"), "").unwrap();
+    let camera = format!("cam1={}", free_port());
+    let mut process = start(folder.path(), &camera, "nstack");
+    process.said_until_ready();
+    let mark = folder.path().join(MARK);
+    let start = Instant::now();
+    while !mark.exists() {
+        assert!(start.elapsed() < LONG, "it searches for nothing");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(process.stopped().success());
+    assert!(!mark.exists());
+}

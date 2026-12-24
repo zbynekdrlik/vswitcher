@@ -266,7 +266,7 @@ impl Input {
     ) -> anyhow::Result<Self> {
         let (way, address) = match &origin {
             Origin::JpegXs(config) => (Way::JpegXs, config.listen.to_string()),
-            Origin::Ndi(source) => (Way::Ndi, source.clone()),
+            Origin::Ndi(source, _) => (Way::Ndi, source.clone()),
         };
         let (percent, mut enlarger) = (Arc::clone(&zoom), Enlarger::new(LARGER));
         let uncut = Uncut::default();

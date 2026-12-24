@@ -3,7 +3,7 @@
 use std::io::{BufRead, BufReader, Lines, Read, Write};
 use std::os::unix::net::{UnixDatagram, UnixStream};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
@@ -14,9 +14,9 @@ use vs_link::Link;
 
 use crate::common::*;
 
-const LONG: Duration = Duration::from_secs(20);
+pub const LONG: Duration = Duration::from_secs(20);
 
-struct Process {
+pub struct Process {
     child: Child,
     /// Where its socket is.
     folder: TempDir,
@@ -32,34 +32,78 @@ impl Drop for Process {
 }
 
 fn start(camera: &str, program: &str) -> Process {
-    let folder = tempfile::tempdir().unwrap();
-    let to_systemd = folder.path().join("systemd");
-    let systemd = UnixDatagram::bind(&to_systemd).unwrap();
-    systemd.set_read_timeout(Some(LONG)).unwrap();
-    let child = Command::new(env!("CARGO_BIN_EXE_vswitcher-engine"))
-        .env("NOTIFY_SOCKET", to_systemd)
-        .arg("--link")
-        .arg(folder.path().join("engine.sock"))
-        .args([
-            "--box",
-            "test-box",
-            "--card",
-            "software",
-            "--patience-ms",
-            "20000",
-        ])
-        .args(["--camera", camera, "--program", program])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn();
-    Process {
-        child: child.unwrap(),
-        folder,
-        systemd,
-    }
+    Process::begin(camera, program, |_| {})
 }
 
 impl Process {
+    /// `more` adds what only this one has.
+    pub fn begin(camera: &str, program: &str, more: impl FnOnce(&mut Command)) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let to_systemd = folder.path().join("systemd");
+        let systemd = UnixDatagram::bind(&to_systemd).unwrap();
+        systemd.set_read_timeout(Some(LONG)).unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_vswitcher-engine"));
+        command
+            .env("NOTIFY_SOCKET", to_systemd)
+            .arg("--link")
+            .arg(folder.path().join("engine.sock"))
+            .args([
+                "--box",
+                "test-box",
+                "--card",
+                "software",
+                "--patience-ms",
+                "20000",
+            ])
+            .args(["--camera", camera, "--program", program])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        more(&mut command);
+        Self {
+            child: command.spawn().unwrap(),
+            folder,
+            systemd,
+        }
+    }
+
+    /// The log until it says that the server finds it. What comes later is thrown away.
+    pub fn said_until_ready(&mut self) -> String {
+        let mut said = String::new();
+        let mut lines = BufReader::new(self.child.stdout.take().unwrap()).lines();
+        for line in lines.by_ref().map(Result::unwrap) {
+            said += &line;
+            said.push('\n');
+            if line.contains("the server finds it at") {
+                std::thread::spawn(move || lines.for_each(drop));
+                return said;
+            }
+        }
+        panic!("it ended: {said}");
+    }
+
+    /// Waits until it ends by itself.
+    pub fn ended(mut self) -> ExitStatus {
+        self.ends_within(LONG)
+    }
+
+    /// Stops it as systemd does.
+    pub fn stopped(mut self) -> ExitStatus {
+        let id = self.child.id().to_string();
+        assert!(Command::new("kill").arg(id).status().unwrap().success());
+        self.ends_within(Duration::from_secs(5))
+    }
+
+    fn ends_within(&mut self, long: Duration) -> ExitStatus {
+        let start = Instant::now();
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                return status;
+            }
+            assert!(start.elapsed() < long, "it does not end");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// Reads the log until it says that the server finds it.
     fn ready(&mut self) -> Lines<BufReader<ChildStdout>> {
         let mut lines = BufReader::new(self.child.stdout.take().unwrap()).lines();
@@ -77,7 +121,7 @@ impl Process {
         String::from_utf8_lossy(&bytes[..count]).trim().into()
     }
 
-    fn socket(&self) -> PathBuf {
+    pub fn socket(&self) -> PathBuf {
         self.folder.path().join("engine.sock")
     }
 }
@@ -160,16 +204,7 @@ fn it_serves_and_sends_the_program_until_it_is_stopped() {
     assert_eq!((frame.planes.width(), frame.planes.height()), (1920, 1080));
     assert!(frame.planes.y()[0].abs_diff(16) <= 2);
 
-    let id = process.child.id().to_string();
-    assert!(Command::new("kill").arg(id).status().unwrap().success());
-    let start = Instant::now();
-    let status = loop {
-        if let Some(status) = process.child.try_wait().unwrap() {
-            break status;
-        }
-        assert!(start.elapsed() < Duration::from_secs(5), "it does not stop");
-        std::thread::sleep(Duration::from_millis(20));
-    };
+    let status = process.stopped();
     assert!(status.success(), "{status}");
 }
 

@@ -4,7 +4,9 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Duration;
 
-use anyhow::{Context, bail};
+use anyhow::{Context, anyhow};
+use av_ndi::library::NdiLibrary;
+use av_ndi::start_mark;
 use camera_box_jxs::jxs_recv::ReceiverConfig;
 use camera_box_jxs::jxs_send::{BppMode, LinkConfig, SenderOptions};
 use clap::Parser;
@@ -14,7 +16,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use tracing::info;
 use tracing_subscriber::EnvFilter;
 use vs_api::{Show, SourceId};
-use vs_engine::{Config, Engine, Origin, Sharing};
+use vs_engine::{Config, Engine, Library, Origin, Sharing};
 use vs_gpu::{Choice, Size};
 
 /// vswitcher: takes the cameras, mixes them and sends the program.
@@ -30,6 +32,17 @@ struct Args {
     /// The file for settings and layouts. Without it they are gone after a stop.
     #[arg(long)]
     store: Option<PathBuf>,
+    /// What takes NDI: `sdk`, the closed library, or `nstack`, our own. When that one cannot be used, the closed one
+    /// takes its place. A file beside the store says that it ended the last start, and then it is left alone
+    /// until a start with `sdk`.
+    #[arg(
+        long,
+        env = "VSWITCHER_NDI",
+        default_value = "sdk",
+        value_parser = library,
+        requires_if("nstack", "store")
+    )]
+    ndi: NdiLibrary,
     /// A camera and the address where its JPEG XS comes, as `cam1=0.0.0.0:7001`, or the name of its NDI source
     /// or a part of it, as `cam1=ndi:CAM1`. Once for each.
     #[arg(long = "camera", required = true)]
@@ -143,6 +156,15 @@ fn slots(text: &str) -> Result<u8, String> {
     }
 }
 
+/// Nothing at all is the closed one, as with [`slots`].
+fn library(text: &str) -> Result<NdiLibrary, String> {
+    match text {
+        "" | "sdk" => Ok(NdiLibrary::Sdk),
+        "nstack" => Ok(NdiLibrary::Nstack),
+        _ => Err("not sdk or nstack".into()),
+    }
+}
+
 /// The number of a group by its name.
 fn group(name: &str) -> Result<Gid, String> {
     match Group::from_name(name) {
@@ -153,7 +175,13 @@ fn group(name: &str) -> Result<Gid, String> {
 }
 
 impl Args {
-    fn config(self) -> Config {
+    /// Opens the library of NDI.
+    fn library(&self) -> Library {
+        let store = self.store.clone().unwrap_or_default();
+        vs_engine::library(self.ndi, store.with_file_name("ndi-library-starts"))
+    }
+
+    fn config(self, library: Library) -> Config {
         let mut setup = vs_desk::strih(&self.box_name, env!("CARGO_PKG_VERSION"));
         let outputs = self.outputs.into_iter();
         setup.outputs = outputs
@@ -167,7 +195,7 @@ impl Args {
                     hold_ms,
                     ..ReceiverConfig::new(listen)
                 }),
-                Way::Ndi(source) => Origin::Ndi(source),
+                Way::Ndi(source) => Origin::Ndi(source, library),
             };
             (camera.id, origin)
         };
@@ -197,7 +225,7 @@ impl Args {
             },
             program_waits: self.program_waits.into(),
             store: self.store,
-            feeds: vs_engine::feeds(Some(self.share.clone())),
+            feeds: vs_engine::feeds(Some(self.share.clone()), library),
             sharing: Some(Sharing {
                 base: self.share,
                 group: self.share_group.map(Gid::as_raw),
@@ -224,18 +252,24 @@ async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     let socket = vs_link::bind(&args.link).context("the server cannot be let in")?;
     let path = args.link.clone();
-    let engine = Engine::start(args.config()).context("the engine does not start")?;
+    // Before the library of NDI: where nobody listens yet, it ends the process at once by itself.
+    let mut stop = signal(SignalKind::terminate())?;
+    let library = args.library();
+    let engine = Engine::start(args.config(library))
+        // What ends the process from here on is not the fault of a library that is on trial.
+        .inspect_err(|_| start_mark::take_back())
+        .context("the engine does not start")?;
     info!("the server finds it at {}", path.display());
     let _ = sd_notify::notify(&[NotifyState::Ready]);
-    let mut stop = signal(SignalKind::terminate())?;
-    tokio::select! {
+    let ended = tokio::select! {
         // Whoever started this process starts it again.
-        () = vs_link::serve(socket, engine.link.clone()) => bail!("the thread that makes the program ended"),
-        _ = stop.recv() => {}
-        _ = tokio::signal::ctrl_c() => {}
-    }
+        () = vs_link::serve(socket, engine.link.clone()) => Err(anyhow!("the thread that makes the program ended")),
+        _ = stop.recv() => Ok(()),
+        _ = tokio::signal::ctrl_c() => Ok(()),
+    };
+    start_mark::take_back();
     info!("stopping");
-    Ok(())
+    ended
 }
 
 #[cfg(test)]
@@ -243,7 +277,9 @@ mod tests {
     use super::*;
 
     fn config(more: &[&str]) -> Config {
-        args(more).unwrap().config()
+        let args = args(more).unwrap();
+        let library = args.library();
+        args.config(library)
     }
 
     fn args(more: &[&str]) -> Result<Args, clap::Error> {
@@ -270,7 +306,7 @@ mod tests {
         assert_eq!(receiver.listen, "127.0.0.1:7000".parse().unwrap());
         assert_eq!(receiver.hold_ms, 27);
         let is_named = |source: &str| source == "CAM 6 (camera=1)";
-        assert!(matches!(&config.cameras[2].1, Origin::Ndi(source) if is_named(source)));
+        assert!(matches!(&config.cameras[2].1, Origin::Ndi(source, _) if is_named(source)));
         for wrong in ["cam1", "cam1=7001", "cam1=ndi:"] {
             assert!(CameraAt::from_str(wrong).is_err(), "{wrong}");
         }
@@ -316,13 +352,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn our_own_library_for_ndi_needs_a_place_for_its_mark() {
+        let ndi = |more: &[&str]| args(more).unwrap().ndi;
+        assert_eq!(ndi(&[]), NdiLibrary::Sdk);
+        // The line in the settings of the box was emptied.
+        assert_eq!(ndi(&["--ndi="]), NdiLibrary::Sdk);
+        assert_eq!(ndi(&["--ndi=sdk"]), NdiLibrary::Sdk);
+        let with = ["--ndi=nstack", "--store=/nowhere/vswitcher.json"];
+        assert_eq!(ndi(&with), NdiLibrary::Nstack);
+        for wrong in ["--ndi=nstack", "--ndi=ours"] {
+            assert!(args(&[wrong]).is_err(), "{wrong}");
+        }
+    }
+
     /// The settings of a box stay when an older version comes back, and that one stops at an option it does not know.
     #[test]
-    fn an_older_version_overlooks_what_a_box_says_about_that() {
+    fn an_older_version_overlooks_what_a_box_says_about_these() {
         let command = <Args as clap::CommandFactory>::command();
-        let mut arguments = command.get_arguments();
-        let waits = arguments.find(|it| it.get_id() == "program_waits").unwrap();
-        assert_eq!(waits.get_env().unwrap(), "VSWITCHER_PROGRAM_WAITS");
+        let line = |id: &str| {
+            let argument = command.get_arguments().find(|it| it.get_id() == id);
+            argument.unwrap().get_env().unwrap().to_owned()
+        };
+        assert_eq!(line("program_waits"), "VSWITCHER_PROGRAM_WAITS");
+        assert_eq!(line("ndi"), "VSWITCHER_NDI");
     }
 
     #[test]
