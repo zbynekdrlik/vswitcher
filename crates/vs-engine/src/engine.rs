@@ -514,8 +514,8 @@ mod tests {
         // early, the one on air and the one being written. Two plans of two pictures on the card. Black.
         // Two slots of the views, each with all cameras and the three that it can have taken over. Four slots
         // for the recorder, and four plans of two pictures on the card. Of each camera as it came: the newest, the
-        // one being written, and one in each slot of the views.
-        let as_they_came = 4 * 7;
+        // one being written, the one in the slot whose program is made now, and one in each slot of the views.
+        let as_they_came = 5 * 7;
         assert_eq!(
             places(7, 2),
             7 * 7 + 4 + 1 + 2 * 10 + 4 * 7 + 4 * 2 + as_they_came
