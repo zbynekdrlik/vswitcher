@@ -287,6 +287,15 @@ mod tests {
         assert_eq!(config(&["--program-waits=2"]).program_waits, 2);
     }
 
+    /// The settings of a box stay when an older version comes back, and that one stops at an option it does not know.
+    #[test]
+    fn an_older_version_overlooks_what_a_box_says_about_that() {
+        let command = <Args as clap::CommandFactory>::command();
+        let mut arguments = command.get_arguments();
+        let waits = arguments.find(|it| it.get_id() == "program_waits").unwrap();
+        assert_eq!(waits.get_env().unwrap(), "VSWITCHER_PROGRAM_WAITS");
+    }
+
     #[test]
     fn a_group_may_take_the_pictures_too() {
         let group = |more: &[&str]| config(more).sharing.unwrap().group;

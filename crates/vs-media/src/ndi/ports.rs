@@ -220,6 +220,43 @@ mod tests {
     }
 
     #[test]
+    fn after_a_long_failure_of_all_those_below_come_first() {
+        let [program, crew] = two();
+        for berth in [&program, &crew] {
+            berth.want(true);
+            berth.fail();
+        }
+        std::thread::sleep(PATIENCE);
+        // The network works again, and this one finds it out.
+        assert!(!comes(&crew));
+        assert!(comes(&program) && comes(&crew));
+    }
+
+    #[test]
+    fn one_that_fails_alone_is_waited_for_only_once_more() {
+        let [program, crew] = two();
+        program.want(true);
+        crew.want(true);
+        program.fail();
+        std::thread::sleep(PATIENCE);
+        assert!(!comes(&crew));
+        program.fail();
+        std::thread::sleep(PATIENCE);
+        assert!(comes(&crew));
+    }
+
+    #[test]
+    fn one_that_is_there_stays_there() {
+        let [program, crew] = two();
+        crew.want(true);
+        assert!(comes(&crew));
+        program.want(true);
+        program.fail();
+        std::thread::sleep(PATIENCE);
+        assert!(comes(&crew), "it only looks for another network");
+    }
+
+    #[test]
     fn one_that_is_gone_leaves_no_place() {
         let [program, crew] = two();
         program.want(true);

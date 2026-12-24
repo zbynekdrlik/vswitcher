@@ -24,6 +24,12 @@ pub struct Play {
     pub hangs: Option<&'static str>,
     /// Too many packets wait for the file.
     pub is_behind: bool,
+    /// The encoder needs so long to open, and no picture comes meanwhile.
+    pub opens_in: Duration,
+    /// When the encoder that was opened last was ready, in ns since 1970.
+    pub opened: i64,
+    /// The pictures say that they are so old.
+    pub is_old_by: Duration,
     /// The times of the pictures that came. On a busy computer a slot can be missed.
     pub came: Vec<(SourceId, i64)>,
     /// What was encoded for which time, and whether it was a new picture.
@@ -98,7 +104,8 @@ impl Reel for PretendReel {
             sleep(within);
             return Ok(None);
         }
-        let time = self.grid.start_ns(self.ticks.wait().slot);
+        let age = self.card.play().is_old_by.as_nanos() as i64;
+        let time = self.grid.start_ns(self.ticks.wait().slot) - age;
         let came = (self.source.clone(), time);
         self.card.set(|play| play.came.push(came));
         Ok(Some(time))
@@ -107,6 +114,9 @@ impl Reel for PretendReel {
     fn begin(&mut self, quality: &Quality) -> anyhow::Result<Encoding> {
         let begun = (self.source.clone(), *quality);
         self.card.set(|play| play.begun.push(begun));
+        sleep(self.card.play().opens_in);
+        let opened = Ticks::now() as i64 * 100;
+        self.card.set(|play| play.opened = opened);
         let (to, from) = channel();
         self.to = Some(to);
         Ok(Encoding {
