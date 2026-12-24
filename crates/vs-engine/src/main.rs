@@ -289,7 +289,15 @@ mod tests {
 
     #[test]
     fn the_program_can_wait_before_it_goes_out() {
-        assert_eq!(config(&["--program-waits=2"]).program_waits, 2);
+        let waits = |given: &str| config(&[&format!("--program-waits={given}")]).program_waits;
+        assert_eq!([waits("0"), waits("2"), waits("30")], [0, 2, 30]);
+        // The line in the settings of the box was emptied.
+        assert_eq!(waits(""), 0);
+        for wrong in ["31", "-1", "two"] {
+            let given = format!("--program-waits={wrong}");
+            let args = ["vswitcher-engine", "--program=stream:7100", &given];
+            assert!(Args::try_parse_from(args).is_err(), "{wrong}");
+        }
     }
 
     /// The settings of a box stay when an older version comes back, and that one stops at an option it does not know.
