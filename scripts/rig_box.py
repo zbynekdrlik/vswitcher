@@ -32,6 +32,8 @@ PROC = Path(os.environ.get("VSW_RIG_PROC", "/proc"))
 STATUS = {"vswitcher": os.environ.get("VSW_RIG_VSWITCHER", "http://127.0.0.1:8780"),
           "obs": os.environ.get("VSW_RIG_OBS", "http://127.0.0.1:8899")}
 UNWOUND_S = float(os.environ.get("VSW_RIG_UNWOUND_S", "90"))
+# So long after the last heartbeat the strih is still ours. After 180 s somebody else may have it.
+OURS_S = float(os.environ.get("VSW_RIG_OURS_S", "170"))
 # `end` ends with this when what cut before cuts again, and something else is wrong.
 BACK = 4
 # `begin` ends with this when it left everything alone.
@@ -263,17 +265,25 @@ def wind() -> int:
     return 0
 
 
+def unwound() -> float:
+    """For how many seconds nobody has wound the guard up."""
+    return time.time() - (HOME / "wound").stat().st_mtime
+
+
 def guard() -> None:
-    while time.time() - (HOME / "wound").stat().st_mtime < UNWOUND_S:
+    while unwound() < UNWOUND_S:
         time.sleep(LOOK_S)
     print(f"nobody wound it up for {UNWOUND_S:.0f} s", flush=True)
-    while True:
+    while unwound() < OURS_S:
         try:
             put_back()
             return clear()
         except Exception as error:  # noqa: BLE001 -- whatever it is: after this program nobody puts anything back
             print(f"not put back yet: {error!r}", flush=True)
             time.sleep(LOOK_S)
+    # The note stays, and the next `begin` says it.
+    print("not put back, and the strih may be somebody else's now", flush=True)
+    clear()
 
 
 def spare() -> bool:

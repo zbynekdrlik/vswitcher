@@ -204,6 +204,7 @@ class Rig(unittest.TestCase):
             "RIG_LEASE_AT": self.at, "RIG_RESTREAMER_AT": f"{self.at}/restreamer", "VSW_RIG": f"{self.rig}/shm",
             "VSW_RIG_PROC": f"{self.rig}/proc", "VSW_RIG_VSWITCHER": f"{self.at}/vswitcher",
             "VSW_RIG_OBS": f"{self.at}/obs", "VSW_RIG_UNWOUND_S": "4", "VSW_RIG_STREAM": "127.0.0.1", "VSW_RIG_SPARE_S": "3",
+            "VSW_RIG_OURS_S": "60",
             "HOME": f"{self.rig}/home", "XDG_RUNTIME_DIR": f"{self.rig}/run"} | env
         begin = (f"import os, pathlib, sys; sys.path.insert(0, {str(HERE)!r}); import rig_test as r\n"
                  "r.ASK_S = 0.1; r.BEAT_S = 0.3; r.GRACE_S = 1; r.GIVE_BACK_S = 1; r.service = lambda at: ''\n")
@@ -354,8 +355,21 @@ class Rig(unittest.TestCase):
         code, said = self.run_it("r.HOLD_S = 5")
         self.assertEqual(code, 1, said)
         self.assertIn("What cut before was not put back", said)
+        # While the guard may switch, nobody else is to have the strih.
+        self.assertNotIn("release", self.names())
         (self.rig / "stuck").unlink()
         self.obs_comes_back()
+
+    def test_the_guard_does_not_touch_a_strih_that_may_be_somebody_elses(self):
+        (self.rig / "stuck").touch()
+        code, said = self.run_it("r.HOLD_S = 5", VSW_RIG_OURS_S="6")
+        self.assertEqual(code, 1, said)
+        log, until = self.rig / "vsw-rig-guard.service.log", time.monotonic() + 20
+        while "somebody else's" not in log.read_text() and time.monotonic() < until:
+            time.sleep(0.1)
+        (self.rig / "stuck").unlink()
+        time.sleep(2)
+        self.assertEqual((self.cuts(), self.note.read_text(), self.left_there()), ("vswitcher", "obs", ["rig_box.py"]), said)
 
     def release(self):
         """An archive as pack.sh makes it, with nothing but the units in it, and a box with settings."""
@@ -561,6 +575,14 @@ class Rig(unittest.TestCase):
         self.assertIn("no time is left", said)
         self.assertNotIn("vswitcher.target", (self.rig / "asked").read_text())
 
+    def test_what_the_operator_switches_before_the_release_stays(self):
+        late = ("real = r.release\ndef late(*what):\n"
+                "    pathlib.Path(os.environ['RIG'], 'cuts').write_text('vswitcher')\n"
+                "    return real(*what)\nr.release = late")
+        code, said = self.run_it(late, "release", self.release())
+        self.assertEqual((code, self.cuts(), self.note.exists()), (1, "vswitcher", False), said)
+        self.assertIn("somebody else has switched meanwhile: obs cut, and now vswitcher", said)
+
     def test_a_release_with_other_bytes_does_not_cut(self):
         name = self.release()
         (self.rig / "vswitcher-v9.9.9/SHA256SUMS").write_text(f"{'0' * 64}  systemd/vswitcher.target\n")
@@ -634,6 +656,11 @@ class Looks(unittest.TestCase):
                  "sound": {"signal": "lost"}, "alerts": [{"text": "Cam 6 nemá obraz"}]}
         self.assertEqual(rig_release.said(state, [{"camera": "cam2", "signal": "ok"}, {"camera": "cam3", "signal": "late"}]),
                          ["cam3 is late", "bible is lost", "NDI 2ME PGM is off", "the sound is lost", "Cam 6 nemá obraz"])
+
+    def test_what_the_engine_says_without_a_card_is_known(self):
+        engine = (HERE.parent / "crates/vs-engine/src/mixing.rs").read_text()
+        for line in rig_release.BY_PROCESSOR:
+            self.assertIn(line, engine)
 
     def test_nothing_is_cut_without_all_of_it(self):
         with tempfile.NamedTemporaryFile() as note, mock.patch.multiple(

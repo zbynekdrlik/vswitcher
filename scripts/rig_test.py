@@ -298,14 +298,14 @@ def back(lease: Lease, strih: Strih, until: float) -> int:
         with contextlib.suppress(RuntimeError):
             strih.ready()
     if ended not in (0, BACK):
-        say("What cut before was not put back. The guard on the strih goes on trying.")
+        say("What cut before was not put back. The guard on the strih goes on trying as long as the strih is ours.")
     return ended
 
 
 def hold(lease: Lease, strih: Strih, test) -> int:
     """Everything between taking the lease and giving it back. The lease goes last."""
     lease.take(strih)
-    began = time.monotonic()
+    began, ended = time.monotonic(), 0
     try:
         quiet(now())
         strih.ready()
@@ -326,7 +326,12 @@ def hold(lease: Lease, strih: Strih, test) -> int:
             say(lease.lost)
         return 1 if result or ended or lease.lost else 0
     finally:
-        lease.give_back()
+        if ended in (0, BACK):
+            lease.give_back()
+        else:
+            # Nobody else is to have the strih while its guard may switch it.
+            lease.over.set()
+            say("The lease is not given back. It ends by itself 180 s after its last heartbeat.")
 
 
 def main() -> int:

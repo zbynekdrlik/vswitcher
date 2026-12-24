@@ -17,13 +17,15 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from rig_box import HOME, NOTE, STATUS, ask, switch, takes_over, units, use
+from rig_box import HOME, NOTE, STATUS, ask, cuts, switch, takes_over, units, use
 
 AT = STATUS["vswitcher"]
 PARTS = ("vswitcher-media", "vswitcher-pages", "vswitcher-view", "vswitcher-server", "vswitcher-engine")
 FOLDERS = {"%h/.local/lib/vswitcher/": f"{HOME}/release/", "%h/.local/state/vswitcher-pages": f"{HOME}/pages",
            "%h/.local/state/vswitcher/": f"{HOME}/state/", "${FOLDER}": f"{HOME}/recordings"}
 COMES_S = 30
+# What the engine writes for a slot that the card did not make, and when it has no card at all.
+BY_PROCESSOR = ("is made by the processor", "the processor makes the program")
 SLOT_S = 1 / 30
 
 
@@ -158,9 +160,11 @@ def over(archive: Path) -> None:
     # The people may have chosen their own buttons for the page. The test presses the usual ones.
     stored["settings"]["buttons"] = []
     (HOME / "state/vswitcher.json").write_text(json.dumps(stored))
-    # Read again right before the switch: somebody may have begun to record since `begin`.
+    # Read again right before the switch: somebody may have begun to record since `begin`, or have switched.
     if busy := use():
         raise RuntimeError("; ".join(busy))
+    if (now := cuts()) != (before := (HOME / "before").read_text()):
+        raise RuntimeError(f"somebody else has switched meanwhile: {before} cut, and now {now}")
     takes_over()
     for part in (*PARTS, "vswitcher-output@"):
         (units() / f"{part}.service").write_text(moved((release / f"systemd/{part}.service").read_text()))
@@ -224,7 +228,7 @@ def look() -> int:
         report(f"{part} was killed and everything is there again", kill(part, as_before))
 
     engine, pages = journal("vswitcher-engine", began), journal("vswitcher-pages", began)
-    report("the card made every picture", [line for line in engine.splitlines() if "is made by the processor" in line])
+    report("the card made every picture", [line for line in engine.splitlines() if any(one in line for one in BY_PROCESSOR)])
     report("the pages are drawn on the card", [line for line in pages.splitlines() if "the processor draws" in line])
     print(f"{report.failed} of the looks were bad" if report.failed else "all of it is good", flush=True)
     return 1 if report.failed else 0
