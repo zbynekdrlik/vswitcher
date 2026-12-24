@@ -28,6 +28,7 @@ nvml-wrapper.workspace = true
 sd-notify.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+signal-hook.workspace = true
 svt-jpegxs-sys.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

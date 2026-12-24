@@ -2,6 +2,8 @@ use std::io::IsTerminal;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, anyhow};
@@ -12,9 +14,10 @@ use camera_box_jxs::jxs_send::{BppMode, LinkConfig, SenderOptions};
 use clap::Parser;
 use nix::unistd::{Gid, Group};
 use sd_notify::NotifyState;
+use signal_hook::low_level;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::oneshot;
-use tracing::info;
+use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 use vs_api::{Show, SourceId};
 use vs_engine::{Config, Engine, Library, Origin, Sharing};
@@ -237,6 +240,9 @@ impl Args {
     }
 }
 
+/// systemd ends it after five, and calls that a failure.
+const ENDS_WITHIN: Duration = Duration::from_secs(4);
+
 #[tokio::main(worker_threads = 2)]
 async fn main() -> anyhow::Result<()> {
     // `av_ndi` tells of each search, and a source that is off is searched for all the time.
@@ -253,13 +259,22 @@ async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     let socket = vs_link::bind(&args.link).context("the server cannot be let in")?;
     let path = args.link.clone();
-    // Before the library of NDI is opened: where nobody listens yet, it ends the process at once by itself. And
-    // while the engine starts, too: systemd does not wait for long, and what is on trial then is not to blame.
+    // Before the library of NDI is opened: what is on trial when somebody stops this process is not to blame.
     let mut asked = signal(SignalKind::terminate())?;
+    let mut by_hand = signal(SignalKind::interrupt())?;
     let (stop, stopped) = oneshot::channel();
+    let runs = Arc::new(AtomicBool::new(false));
+    let started = runs.clone();
     tokio::spawn(async move {
-        asked.recv().await;
+        tokio::select! {
+            _ = asked.recv() => {}
+            _ = by_hand.recv() => {}
+        }
         start_mark::take_back();
+        if !started.load(Ordering::SeqCst) {
+            // Nothing is there yet that has to end in order, and what it waits for may never come.
+            low_level::exit(0);
+        }
         let _ = stop.send(());
     });
     let library = args.library();
@@ -267,16 +282,24 @@ async fn main() -> anyhow::Result<()> {
         // What ends the process from here on is not the fault of a library that is on trial.
         .inspect_err(|_| start_mark::take_back())
         .context("the engine does not start")?;
+    runs.store(true, Ordering::SeqCst);
     info!("the server finds it at {}", path.display());
     let _ = sd_notify::notify(&[NotifyState::Ready]);
     let ended = tokio::select! {
         // Whoever started this process starts it again.
         () = vs_link::serve(socket, engine.link.clone()) => Err(anyhow!("the thread that makes the program ended")),
         _ = stopped => Ok(()),
-        _ = tokio::signal::ctrl_c() => Ok(()),
     };
     start_mark::take_back();
     info!("stopping");
+    let code = i32::from(ended.is_err());
+    tokio::spawn(async move {
+        tokio::time::sleep(ENDS_WITHIN).await;
+        warn!("a part of the engine does not end, so the process ends without it");
+        // The log is written beside this.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        low_level::exit(code);
+    });
     ended
 }
 

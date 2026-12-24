@@ -5147,6 +5147,7 @@ dependencies = [
  "sd-notify",
  "serde",
  "serde_json",
+ "signal-hook",
  "svt-jpegxs-sys",
  "tempfile",
  "thiserror 2.0.21",
