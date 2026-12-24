@@ -53,6 +53,8 @@ SYSTEMCTL = """#!/usr/bin/env bash
 echo "$*" >> "$RIG/asked"
 case $2 in daemon-reload) [ ! -e "$RIG/no-reload" ]; exit;; disable) [ ! -e "$RIG/no-disable" ]; exit;; start)
     [ "$3" = vswitcher-tray.service ] && [ -e "$RIG/no-tray" ] && exit 1
+    # The installed one, when that of a release is gone.
+    [ "$3" = vswitcher-server.service ] && [ -e "$RIG/never-a-server" ] && [ ! -e "$RIG/run/systemd/user.control/$3" ] && exit 1
     [ "$3" = vswitcher-server.service ] && [ -e "$RIG/no-server" ] && mv "$RIG/no-server" "$RIG/no-server-once" && exit 1
     exit 0;; esac
 unit=$RIG/${!#}; pid=$(cat "$unit" 2>/dev/null); 
@@ -613,6 +615,21 @@ class Rig(unittest.TestCase):
         while (self.rig / "shm/before").exists() and time.monotonic() < until:
             time.sleep(0.1)
         self.assertIn("start vswitcher-server.service", (self.rig / "asked").read_text())
+
+    def test_obs_does_not_wait_for_the_installed_vswitcher(self):
+        """It may never answer, and the guard has only so long until the strih may be somebody else's."""
+        release = self.release()
+        self.assertEqual(self.run_it("r.LOOK = 'true'", "release", release)[0], 0)
+        # The last ones first: the release under test starts its own server too.
+        asked = (self.rig / "asked").read_text().splitlines()[::-1]
+        self.assertGreater(asked.index("strih-cutter obs"), asked.index("--user start vswitcher-server.service"))
+        (self.rig / "asked").write_text("")
+        (self.rig / "never-a-server").touch()
+        code, said = self.run_it("r.LOOK = 'true'; r.HOLD_S = 5", "release", release)
+        self.assertEqual((code, self.cuts()), (1, "obs"), said)
+        self.assertIn("the installed vswitcher is not back", said)
+        # It cuts, so nobody switches it again and again.
+        self.assertEqual((self.rig / "asked").read_text().count("strih-cutter obs"), 1)
 
     def test_a_page_that_does_not_work_is_a_failure(self):
         code, said = self.run_it("r.LOOK = 'true'", "release", self.release(), PAGE="1")
