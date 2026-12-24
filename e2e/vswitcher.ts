@@ -172,6 +172,8 @@ export const test = base.extend<{ vswitcher: Vswitcher; page: Page; press: Press
   press: async ({ hasTouch }, use) => use((what) => (hasTouch ? what.tap() : what.click())),
 
   vswitcher: async ({}, use) => {
+    // On the strih it runs already (rig.config.ts).
+    if (process.env.VSWITCHER_AT) return use(new Vswitcher(process.env.VSWITCHER_AT, ''));
     const folder = await mkdtemp(path.join(tmpdir(), 'vswitcher-e2e-'));
     const store = path.join(folder, 'vswitcher.json');
     const args = ['--listen', '127.0.0.1:0', '--box', 'strih-test', '--store', store];

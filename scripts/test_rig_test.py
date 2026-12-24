@@ -61,7 +61,10 @@ sys.exit(int(os.environ.get("RESULT", "0")))
 SS = """#!/usr/bin/env bash
 echo "0 0 10.0.0.1:5961 ${SPARE_PEER:-127.0.0.1}:50000"
 """
-PROGRAMS = {"remoteos-call": GATEWAY, "systemd-run": SYSTEMD_RUN, "systemctl": SYSTEMCTL, "taskset": TASKSET,
+NPX = """#!/usr/bin/env bash
+echo "the page at $VSWITCHER_AT: $*"; exit "${PAGE:-0}"
+"""
+PROGRAMS = {"remoteos-call": GATEWAY, "npx": NPX, "systemd-run": SYSTEMD_RUN, "systemctl": SYSTEMCTL, "taskset": TASKSET,
             "strih-cutter": CUTTER, "ss": SS, "cargo-nextest": NEXTEST}
 
 
@@ -224,6 +227,12 @@ class Rig(unittest.TestCase):
         self.assertRegex(said, r"ExecStart=\S+/shm/release/bin/vswitcher-engine .*/shm/state/vswitcher.json")
         self.assertEqual((self.cuts(), list((self.rig / "run/systemd/user.control").iterdir())), ("obs", []))
         self.assertIn("start vswitcher-server.service", (self.rig / "asked").read_text())
+
+    def test_a_page_that_does_not_work_is_a_failure(self):
+        code, said = self.run_it("r.LOOK = 'true'", "release", self.release(), PAGE="1")
+        self.assertEqual(code, 1, said)
+        self.assertIn("the page at http://strih.lan:8780: playwright test --config rig.config.ts", said)
+        self.assertEqual(self.cuts(), "obs")
 
     def test_a_spare_picture_on_another_port_is_said(self):
         code, said = self.run_it("r.LOOK = 'true'", "release", self.release(), SPARE_PEER="10.0.0.9")

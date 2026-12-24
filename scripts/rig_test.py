@@ -40,6 +40,8 @@ TEST_S = 600
 BEAT_S = 25
 # So much later than the gateway itself a call is given up.
 GRACE_S = 15
+E2E = Path(__file__).resolve().parent.parent / "e2e"
+PAGE = "http://strih.lan:8780"
 LOOK = f"python3 -I {THERE}/rig_release.py look"
 
 
@@ -188,7 +190,11 @@ def release(strih: Strih, archive: Path, left: float) -> int:
     if strih.run(f"python3 -I {THERE}/rig_release.py over {THERE}/{archive.name}", 200):
         print("the release did not begin to cut", flush=True)
         return 1
-    return strih.test(LOOK, left - (time.monotonic() - began))
+    looked = strih.test(LOOK, left - (time.monotonic() - began))
+    # The browsers are here, as a phone is somewhere in the network of the strih.
+    pressed = subprocess.run(["npx", "playwright", "test", "--config", "rig.config.ts"], cwd=E2E, check=False,
+                             env=os.environ | {"VSWITCHER_AT": PAGE}, timeout=100).returncode
+    return looked or pressed
 
 
 def hold(lease: Lease, strih: Strih, test) -> int:
