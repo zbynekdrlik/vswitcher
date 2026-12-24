@@ -543,6 +543,7 @@ fn who_asks_for_the_cameras_hears_how_their_pictures_come() {
         shown: 40,
         repeated: 3,
         dropped: 2,
+        surplus: Some(1),
         off_clock: 1,
         latency_ms: Some(80),
         resends: None,

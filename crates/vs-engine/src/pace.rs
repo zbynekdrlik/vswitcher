@@ -54,17 +54,10 @@ impl Pace {
     }
 
     /// What came from a camera in this second: the age of its oldest picture when it was ready, and what is counted
-    /// since the start, also how many pictures the camera sent over the slots of the program. The cameras are numbered
-    /// as they were given.
-    pub fn camera(
-        &mut self,
-        number: usize,
-        oldest: Option<Duration>,
-        reception: &Reception,
-        surplus: u64,
-    ) {
+    /// since the start. The cameras are numbered as they were given.
+    pub fn camera(&mut self, number: usize, oldest: Option<Duration>, reception: &Reception) {
         if let Some(camera) = self.cameras.get_mut(number) {
-            camera.second(oldest, not_whole(reception, surplus));
+            camera.second(oldest, not_whole(reception));
         }
     }
 
@@ -95,9 +88,9 @@ fn ms(time: Duration) -> f64 {
 
 /// The pictures that were not seen as they were captured. What a camera sends over the slots of the program is no
 /// loss.
-fn not_whole(reception: &Reception, surplus: u64) -> u64 {
+fn not_whole(reception: &Reception) -> u64 {
     let unsaid = |count: Option<u64>| count.unwrap_or(0);
-    let dropped = reception.dropped.saturating_sub(surplus);
+    let dropped = reception.dropped.saturating_sub(unsaid(reception.surplus));
     unsaid(reception.lost) + unsaid(reception.damaged) + dropped
 }
 
@@ -187,6 +180,7 @@ mod tests {
             shown: 1000,
             repeated: 1000,
             dropped,
+            surplus: Some(0),
             off_clock: 1000,
             latency_ms: Some(80),
             resends: None,
@@ -251,22 +245,25 @@ mod tests {
         assert_eq!(reserve(&mut pace), None);
         let whole = reception(Some(0), Some(0), 0);
         for (oldest, expected) in [(61, 19), (75, 5), (60, 5), (83, -3)] {
-            pace.camera(0, after(oldest), &whole, 0);
+            pace.camera(0, after(oldest), &whole);
             assert_eq!(reserve(&mut pace), Some(expected));
         }
         for left in (0..10).rev() {
-            pace.camera(0, None, &whole, 0);
+            pace.camera(0, None, &whole);
             assert_eq!(reserve(&mut pace).is_some(), left > 0, "{left}");
         }
-        pace.camera(2, after(1), &whole, 0);
+        pace.camera(2, after(1), &whole);
     }
 
     #[test]
     fn everything_that_was_not_seen_whole_is_lost() {
-        assert_eq!(not_whole(&reception(Some(1), Some(20), 300), 0), 321);
-        assert_eq!(not_whole(&reception(None, None, 4), 0), 4);
-        let faster = reception(None, None, 300);
-        assert_eq!(not_whole(&faster, 298), 2, "a slot can take only one");
+        assert_eq!(not_whole(&reception(Some(1), Some(20), 300)), 321);
+        assert_eq!(not_whole(&reception(None, None, 4)), 4);
+        let faster = Reception {
+            surplus: Some(298),
+            ..reception(None, None, 300)
+        };
+        assert_eq!(not_whole(&faster), 2, "a slot can take only one");
     }
 
     /// The camera after seconds in which it came, or not, with what was counted at the end of each.

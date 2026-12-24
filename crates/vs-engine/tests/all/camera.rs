@@ -28,7 +28,7 @@ fn the_program_shows_what_the_camera_captured_in_the_wanted_slot() {
     // The grey returns after 50 slots, so the colour counts how often it did.
     let keep = |arrived: &Arrived| Ok([arrived.picture.y[0], arrived.picture.u[0]]);
     let rounds = |slot: Slot| Slot(slot.0 / 50);
-    let camera = Camera::start("cam1", jxs(at), grid(), keep).unwrap();
+    let camera = Camera::start("cam1", jxs(at), grid(), keep, Arc::default()).unwrap();
     assert_eq!(camera.signal(), Signal::Off);
     let sender = sender(at, 1);
     let mut ticks = Ticks::new(grid());
@@ -73,7 +73,7 @@ fn a_picture_that_finds_no_place_is_left_out_until_there_is_one() {
         let answer = Arc::clone(&answer);
         move |_: &Arrived| answer.lock().unwrap().clone()
     };
-    let camera = Camera::start("cam1", jxs(at), grid(), keep).unwrap();
+    let camera = Camera::start("cam1", jxs(at), grid(), keep, Arc::default()).unwrap();
     let sender = sender(at, 1);
     let mut ticks = Ticks::new(grid());
     for _ in 0..10 {
@@ -137,7 +137,7 @@ fn network(
 #[test]
 fn what_is_lost_or_damaged_on_the_way_is_counted() {
     let port = free_port();
-    let camera = Camera::start("cam1", jxs(port), grid(), first_byte).unwrap();
+    let camera = Camera::start("cam1", jxs(port), grid(), first_byte, Arc::default()).unwrap();
     let way = network(port, |picture, part| match picture {
         // The first part says what is in the others, and it is as in the picture before.
         10 | 11 => part == 0,
@@ -161,7 +161,14 @@ fn what_is_missing_is_asked_for_again() {
         hold_ms: 27,
         ..ReceiverConfig::new(port)
     };
-    let camera = Camera::start("cam1", Origin::JpegXs(config), grid(), first_byte).unwrap();
+    let camera = Camera::start(
+        "cam1",
+        Origin::JpegXs(config),
+        grid(),
+        first_byte,
+        Arc::default(),
+    )
+    .unwrap();
     let mut packets = [0; 50];
     let way = network(port, move |picture, part| {
         let packet = packets.get_mut(picture as usize).filter(|_| part == 2);
@@ -202,7 +209,7 @@ fn traffic_after(pause: Duration) -> Traffic {
         }
         Ok::<_, Refused>(())
     };
-    let camera = Camera::start("cam1", jxs(port), grid(), keep).unwrap();
+    let camera = Camera::start("cam1", jxs(port), grid(), keep, Arc::default()).unwrap();
     send_until(&sender(port, 1), |_| camera.traffic().received >= 30);
     camera.traffic()
 }
@@ -227,7 +234,7 @@ fn what_nobody_read_for_long_is_not_lost_either() {
 #[test]
 fn what_is_lost_in_a_long_gap_is_counted_too() {
     let port = free_port();
-    let camera = Camera::start("cam1", jxs(port), grid(), first_byte).unwrap();
+    let camera = Camera::start("cam1", jxs(port), grid(), first_byte, Arc::default()).unwrap();
     let gap = 10..100;
     let way = network(port, move |picture, _| gap.contains(&picture));
     send_until(&sender(way, 1), |_| camera.traffic().received >= 20);
@@ -242,7 +249,7 @@ fn a_picture_that_comes_while_another_one_is_kept_slowly_is_left_out_too() {
         thread::sleep(Duration::from_millis(100));
         Err::<(), _>(Refused::Full)
     };
-    let camera = Camera::start("cam1", jxs(port), grid(), keep).unwrap();
+    let camera = Camera::start("cam1", jxs(port), grid(), keep, Arc::default()).unwrap();
     let mut sent = 0;
     send_until(&sender(port, 1), |_| {
         sent += 1;
@@ -257,18 +264,19 @@ fn a_picture_that_comes_while_another_one_is_kept_slowly_is_left_out_too() {
 #[test]
 fn a_port_in_use_is_told_with_the_camera_and_the_port() {
     let at = free_port();
-    let first = Camera::start("cam1", jxs(at), grid(), first_byte).unwrap();
-    let error = Camera::start("cam2", jxs(at), grid(), first_byte).unwrap_err();
+    let first = Camera::start("cam1", jxs(at), grid(), first_byte, Arc::default()).unwrap();
+    let error = Camera::start("cam2", jxs(at), grid(), first_byte, Arc::default()).unwrap_err();
     let error = format!("{error:#}");
     assert!(error.starts_with(&format!("cam2: {at}: ")), "{error}");
     drop(first);
     // The port is free as soon as the camera is gone.
-    Camera::start("cam2", jxs(at), grid(), first_byte).unwrap();
+    Camera::start("cam2", jxs(at), grid(), first_byte, Arc::default()).unwrap();
 }
 
 #[test]
 fn a_camera_stops_soon() {
-    let camera = Camera::start("cam1", jxs(free_port()), grid(), first_byte).unwrap();
+    let camera =
+        Camera::start("cam1", jxs(free_port()), grid(), first_byte, Arc::default()).unwrap();
     thread::sleep(Duration::from_millis(20));
     let start = Instant::now();
     drop(camera);
@@ -293,7 +301,7 @@ fn send_until(sender: &JxsHandoff, mut done: impl FnMut(Slot) -> bool) {
 fn a_spare_camera_with_another_number_is_taken() {
     let port = free_port();
     let keep = |_: &Arrived| Ok(());
-    let camera = Camera::start("cam1", jxs(port), grid(), keep).unwrap();
+    let camera = Camera::start("cam1", jxs(port), grid(), keep, Arc::default()).unwrap();
     let works = |slot: Slot| {
         camera.take(slot.back(DELAY));
         matches!(camera.signal(), Signal::Ok | Signal::Late)
@@ -314,7 +322,7 @@ fn a_picture_that_breaks_the_receiver_costs_only_a_moment() {
         assert_ne!(seen, 5, "this one breaks it");
         Ok(seen)
     };
-    let camera = Camera::start("cam1", jxs(port), grid(), keep).unwrap();
+    let camera = Camera::start("cam1", jxs(port), grid(), keep, Arc::default()).unwrap();
     let mut shown = 0;
     send_until(&sender(port, 1), |slot| {
         shown = camera.take(slot.back(DELAY)).unwrap_or(0);
@@ -339,7 +347,7 @@ fn a_receiver_that_always_breaks_is_opened_once_a_second() {
             panic!("every one breaks it")
         }
     };
-    let camera = Camera::start("cam1", jxs(port), grid(), keep).unwrap();
+    let camera = Camera::start("cam1", jxs(port), grid(), keep, Arc::default()).unwrap();
     let start = Instant::now();
     send_until(&sender(port, 1), |_| broken.load(Ordering::Relaxed) == 4);
     // The first of them came at once.

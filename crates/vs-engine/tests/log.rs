@@ -85,7 +85,7 @@ fn the_log_says_how_the_cameras_the_guests_and_the_program_do() {
         _ => None,
     });
     // Not in this network, and in CI there is not even the library of NDI.
-    let away = Origin::Ndi("nobody has this name".into());
+    let away = Origin::Ndi("nobody has this name".into(), closed());
     config.cameras.push(("cam3".into(), away));
     let engine = Engine::start(config).unwrap();
     let senders = [sender(ports[0], 1), sender(ports[1], 2)];

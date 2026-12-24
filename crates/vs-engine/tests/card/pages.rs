@@ -60,7 +60,7 @@ fn a_page_lies_over_the_camera_and_never_the_one_from_before() {
     let mut viewer = JxsReceiver::bind(ReceiverConfig::new(target)).unwrap();
     let mut config = config(&[camera], target, Choice::Best);
     config.sharing = Some(Sharing::under(share.path()));
-    config.feeds = vs_engine::feeds(Some(share.path().into()));
+    config.feeds = vs_engine::feeds(Some(share.path().into()), closed());
     let engine = Engine::start(config).unwrap();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();

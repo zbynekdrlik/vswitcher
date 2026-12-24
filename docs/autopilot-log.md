@@ -31,3 +31,4 @@ One line for each ticket: when it was live, the ticket, the pull request, the ve
 - 24.12.2026 #44 whether vswitcher keeps up, in the multiview and in `GET /performance`: 0.14.0
 - 24.12.2026 #46 the program does not stand any more when the recorder is killed: 1.0.0
 - 24.12.2026 #8 `vswitcher-output` without a screen does not grow any more: 1.0.0
+- 24.12.2026 #42 the new version numbers: 1.0.0 is pinned by camera-box and runs on strih-snv

@@ -139,6 +139,8 @@ class Rig(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.rig = Path(folder.name)
+        # A guard that sleeps while its folder goes would look for it for ever.
+        self.addCleanup(subprocess.run, ["pkill", "-KILL", "-f", f"{self.rig}/shm/rig_box.py guard"], check=False)
         (self.rig / "bin").mkdir()
         for name, text in PROGRAMS.items():
             (self.rig / "bin" / name).write_text(text)

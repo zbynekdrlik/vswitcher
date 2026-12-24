@@ -6,7 +6,6 @@ mod page;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -20,7 +19,9 @@ use vs_grid::{Grid, Slot, Ticks};
 
 use self::ndi::Ndi;
 use self::page::Page;
+use crate::ending::{Ending, RECEIVES};
 use crate::mixing::Shelf;
+use crate::ndi::Library;
 use crate::program::Came;
 use crate::track::Track;
 
@@ -42,11 +43,12 @@ pub trait Feed: Send {
 /// Gives a source its feed, when it is a page or an NDI source.
 pub type Feeds = Box<dyn Fn(&SourceDef) -> Option<Box<dyn Feed>>>;
 
-/// The real ones. `share` is where `vswitcher-pages` offers its pictures; without it there are no pages.
-pub fn feeds(share: Option<PathBuf>) -> Feeds {
+/// The real ones. `share` is where `vswitcher-pages` offers its pictures; without it there are no pages. `library`
+/// takes the sources of NDI.
+pub fn feeds(share: Option<PathBuf>, library: Library) -> Feeds {
     Box::new(move |source| match (source.kind, &share) {
         (SourceKind::Page, Some(share)) => Some(Box::new(Page::new(share, &source.id))),
-        (SourceKind::Ndi, _) => Some(Box::new(Ndi::default())),
+        (SourceKind::Ndi, _) => Some(Box::new(Ndi::new(library))),
         _ => None,
     })
 }
@@ -58,7 +60,7 @@ pub struct Guest {
     /// The slots in a second.
     rate: u64,
     held: Arc<Mutex<Held>>,
-    stop: Arc<AtomicBool>,
+    ending: Arc<Ending>,
     thread: Option<JoinHandle<()>>,
     /// The last one told in the log.
     signal: Signal,
@@ -76,7 +78,7 @@ struct Reception {
     shelf: Shelf,
     grid: Grid,
     held: Arc<Mutex<Held>>,
-    stop: Arc<AtomicBool>,
+    ending: Arc<Ending>,
     feed: Box<dyn Feed>,
     patience: Duration,
     /// Why nothing came the last time, so that the log tells it once.
@@ -91,18 +93,18 @@ impl Guest {
         shelf: Shelf,
         feed: Box<dyn Feed>,
         patience: Duration,
+        ending: Arc<Ending>,
     ) -> std::io::Result<Self> {
         let held = Arc::new(Mutex::new(Held {
             address: String::new(),
             track: Track::new(grid.rate()),
         }));
-        let stop = Arc::new(AtomicBool::new(false));
         let reception = Reception {
             id: id.clone(),
             shelf: shelf.clone(),
             grid,
             held: Arc::clone(&held),
-            stop: Arc::clone(&stop),
+            ending: Arc::clone(&ending),
             feed,
             patience,
             trouble: String::new(),
@@ -115,7 +117,7 @@ impl Guest {
             shelf,
             rate: grid.rate(),
             held,
-            stop,
+            ending,
             thread: Some(thread),
             signal: Signal::Off,
         })
@@ -166,10 +168,8 @@ impl Guest {
 
 impl Drop for Guest {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
         if let Some(thread) = self.thread.take() {
-            // A panic of the thread is already in the log, and here nothing is left to save.
-            let _ = thread.join();
+            self.ending.wait(thread, RECEIVES);
         }
     }
 }
@@ -182,7 +182,7 @@ fn lock(held: &Mutex<Held>) -> MutexGuard<'_, Held> {
 impl Reception {
     fn run(mut self) {
         let mut layers = None;
-        while !self.stop.load(Ordering::Relaxed) {
+        while !self.ending.is_told() {
             let address = lock(&self.held).address.clone();
             if address.is_empty() {
                 self.feed.leave();
@@ -230,7 +230,7 @@ impl Reception {
     fn rest(&self, address: &str) {
         let turns = AGAIN.as_millis() / TURN.as_millis();
         for _ in 0..turns {
-            if self.stop.load(Ordering::Relaxed) || lock(&self.held).address != address {
+            if self.ending.is_told() || lock(&self.held).address != address {
                 return;
             }
             thread::sleep(TURN);
@@ -251,11 +251,14 @@ impl Reception {
 
 #[cfg(test)]
 mod tests {
+    use av_ndi::library::NdiLibrary;
+
     use super::*;
 
     #[test]
     fn pages_need_a_place_where_they_are_offered() {
         let setup = vs_desk::strih("test", "0.0.0");
+        let library = crate::library(NdiLibrary::Sdk, "/nowhere/mark".into());
         let ids = |feeds: Feeds| -> Vec<&str> {
             let with = setup.sources.iter().filter(|it| feeds(it).is_some());
             with.map(|it| it.id.as_str()).collect()
@@ -268,7 +271,7 @@ mod tests {
             "moderatori-page",
         ];
         let all = [&pages[..], &["moderatori-ndi", "sp-program"]].concat();
-        assert_eq!(ids(feeds(Some("/run/vstack/share".into()))), all);
-        assert_eq!(ids(feeds(None)), ["moderatori-ndi", "sp-program"]);
+        assert_eq!(ids(feeds(Some("/run/vstack/share".into()), library)), all);
+        assert_eq!(ids(feeds(None, library)), ["moderatori-ndi", "sp-program"]);
     }
 }

@@ -18,6 +18,7 @@ use vs_link::Link;
 
 use crate::camera::{Arrived, Camera, Origin, Refused, Traffic};
 use crate::computer::Watch;
+use crate::ending::Ending;
 use crate::gallery::{Gallery, Wall};
 use crate::guest::{Feeds, Guest};
 use crate::mixing::{Mixing, Shelf};
@@ -105,17 +106,35 @@ impl Engine {
             ensure!(!twice, "camera {id} is given twice");
         }
         let latency = u32::try_from(config.delay.as_millis()).context("the delay is too long")?;
+        let ending = Arc::new(Ending::default());
         let cameras = config
             .cameras
             .into_iter()
             .map(|(id, origin)| {
                 let zoom = Arc::new(AtomicU32::new(zoom(&sources, &id)));
-                Input::start(id, origin, grid, latency, mixing.shelf(), zoom)
+                Input::start(
+                    id,
+                    origin,
+                    grid,
+                    latency,
+                    mixing.shelf(),
+                    zoom,
+                    ending.clone(),
+                )
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
         let guests = guests
             .into_iter()
-            .map(|(id, feed)| Guest::start(id, grid, mixing.shelf(), feed, GUESTS_PATIENCE))
+            .map(|(id, feed)| {
+                Guest::start(
+                    id,
+                    grid,
+                    mixing.shelf(),
+                    feed,
+                    GUESTS_PATIENCE,
+                    ending.clone(),
+                )
+            })
             .collect::<Result<_, _>>()?;
         let output = Output::start(config.program, grid, config.size, config.program_waits)?;
         let gallery = Gallery::start(mixing.shelf(), VIEWS_PATIENCE, config.sharing.clone())?;
@@ -263,10 +282,11 @@ impl Input {
         latency: u32,
         shelf: Shelf,
         zoom: Arc<AtomicU32>,
+        ending: Arc<Ending>,
     ) -> anyhow::Result<Self> {
         let (way, address) = match &origin {
             Origin::JpegXs(config) => (Way::JpegXs, config.listen.to_string()),
-            Origin::Ndi(source) => (Way::Ndi, source.clone()),
+            Origin::Ndi(source, _) => (Way::Ndi, source.clone()),
         };
         let (percent, mut enlarger) = (Arc::clone(&zoom), Enlarger::new(LARGER));
         let uncut = Uncut::default();
@@ -286,7 +306,7 @@ impl Input {
             Ok(Shot { picture, is_larger })
         };
         Ok(Self {
-            camera: Camera::start(id.as_str(), origin, grid, keep)?,
+            camera: Camera::start(id.as_str(), origin, grid, keep, ending)?,
             id,
             way,
             address,
@@ -309,6 +329,7 @@ impl Input {
             shown: 0,
             repeated: 0,
             dropped: 0,
+            surplus: Some(0),
             off_clock: 0,
             latency_ms: Some(self.latency),
             resends: None,
@@ -415,8 +436,7 @@ impl Line {
         let cameras: Vec<_> = self.cameras.iter().map(Input::reception).collect();
         for (number, (input, reception)) in self.cameras.iter().zip(&cameras).enumerate() {
             let oldest = input.camera.take_oldest();
-            let surplus = input.camera.counts().surplus;
-            self.pace.camera(number, oldest, reception, surplus);
+            self.pace.camera(number, oldest, reception);
         }
         self.program.set_cameras(cameras);
         let performance = self.pace.told(self.computer.now());
@@ -470,6 +490,7 @@ fn counted(reception: Reception, counts: Counts, traffic: Traffic) -> Reception 
         shown: counts.new,
         repeated: counts.repeated,
         dropped: counts.dropped + traffic.left_out,
+        surplus: Some(counts.surplus),
         off_clock: counts.off_clock,
         resends: traffic.resends,
         ..reception
@@ -495,6 +516,7 @@ mod tests {
             shown: 0,
             repeated: 0,
             dropped: 0,
+            surplus: Some(0),
             off_clock: 0,
             latency_ms: Some(80),
             resends: None,
@@ -527,6 +549,7 @@ mod tests {
             shown: 90,
             repeated: 4,
             dropped: 7,
+            surplus: Some(1),
             off_clock: 1,
             resends,
             ..reception.clone()

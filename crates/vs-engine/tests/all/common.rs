@@ -6,11 +6,12 @@ use std::num::NonZeroU32;
 use std::thread::{panicking, sleep};
 use std::time::{Duration, Instant};
 
+use av_ndi::library::NdiLibrary;
 use camera_box_jxs::jxs_recv::ReceiverConfig;
 use camera_box_jxs::jxs_send::{
     BppMode, JxsHandoff, JxsSender, LinkConfig, Offered, RawFrame, RawLayout, SenderOptions,
 };
-use vs_engine::{Config, Origin, cards_on_the_way};
+use vs_engine::{Config, Library, Origin, cards_on_the_way};
 use vs_gpu::{Choice, Size};
 use vs_grid::{Grid, Slot};
 
@@ -114,6 +115,11 @@ pub fn send_planes(
     })
 }
 
+/// The closed library takes NDI. It leaves no mark.
+pub fn closed() -> Library {
+    vs_engine::library(NdiLibrary::Sdk, "/nowhere/mark".into())
+}
+
 /// A strih with small pictures and with as many cameras as there are addresses.
 pub fn config(cameras: &[SocketAddr], program: SocketAddr, card: Choice) -> Config {
     let camera = |(n, at): (usize, &SocketAddr)| {
@@ -134,7 +140,7 @@ pub fn config(cameras: &[SocketAddr], program: SocketAddr, card: Choice) -> Conf
         program: link(program, 100),
         program_waits: 0,
         store: None,
-        feeds: vs_engine::feeds(None),
+        feeds: vs_engine::feeds(None, closed()),
         sharing: None,
         // Nobody answers there.
         clock: "http://127.0.0.1:1/status".into(),
