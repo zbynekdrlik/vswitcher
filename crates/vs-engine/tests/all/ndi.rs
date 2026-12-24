@@ -17,7 +17,8 @@ use crate::process::{LONG, Process};
 const MARK: &str = "ndi-library-starts";
 
 /// Both libraries in one folder, with the source `TEST (camera)`. The file `crash` beside them ends the process at
-/// the first receiver of nstack, `hang` holds each of its searches, and `closed` holds it while it is opened.
+/// the first receiver of nstack, `hang` holds each of its searches, and `closed` holds it while it is opened. With
+/// `useless` the closed one finds nothing.
 fn libraries() -> TempDir {
     let folder = tempfile::tempdir().unwrap();
     let mut code = String::from(
@@ -27,7 +28,8 @@ fn libraries() -> TempDir {
         #include <string.h>
         #include <time.h>
         #include <unistd.h>
-        #define IS(name) (OURS && access(HERE "/" name, F_OK) == 0)
+        #define THERE(name) (access(HERE "/" name, F_OK) == 0)
+        #define IS(name) (OURS && THERE(name))
         typedef struct { const char *name, *url; } source;
         typedef struct {
             int width, height; uint32_t fourcc; int rate_n, rate_d; float aspect; int format;
@@ -37,7 +39,7 @@ fn libraries() -> TempDir {
         static uint8_t DATA[1920 * 1080 * 2];
         void *NDIlib_find_create_v2(void *settings) {
             while (IS("closed")) usleep(5000);
-            return DATA;
+            return !OURS && THERE("useless") ? 0 : DATA;
         }
         int NDIlib_find_wait_for_sources(void *f, uint32_t ms) {
             do usleep(5000); while (IS("hang"));
@@ -179,20 +181,16 @@ fn a_stop_while_the_library_is_on_trial_is_not_its_fault() {
     assert!(!mark.exists());
 }
 
-/// systemd waits five seconds and then ends it for good, so the mark cannot wait until the engine has started.
+/// Nothing runs yet that has to end in order, and OBS may wait for the end.
 #[test]
 fn a_stop_while_the_library_is_opened_is_not_its_fault() {
     let folder = libraries();
-    let holds = folder.path().join("closed");
-    fs::write(&holds, "").unwrap();
+    fs::write(folder.path().join("closed"), "").unwrap();
     let camera = format!("cam1={}", free_port());
     let process = start(folder.path(), &camera, "nstack");
     let mark = state(folder.path()).join(MARK);
     until(|| mark.exists());
-    process.stop();
-    until(|| !mark.exists());
-    fs::remove_file(holds).unwrap();
-    assert!(process.ended().success());
+    assert!(process.stopped().success());
     assert!(!mark.exists());
 }
 
@@ -203,7 +201,7 @@ fn a_library_that_hangs_does_not_hold_up_the_stop() {
     fs::write(folder.path().join("hang"), "").unwrap();
     let mut process = start(folder.path(), "cam1=ndi:TEST", "nstack");
     process.said_until_ready();
-    process.stopped();
+    assert!(process.stopped().success());
 }
 
 /// Whoever starts it in a terminal ends it so.
@@ -212,13 +210,28 @@ fn an_interrupt_is_a_stop_too() {
     let folder = libraries();
     fs::write(folder.path().join("hang"), "").unwrap();
     let camera = format!("cam1={}", free_port());
-    let mut process = start(folder.path(), &camera, "nstack");
+    let process = start(folder.path(), &camera, "nstack");
     let mark = state(folder.path()).join(MARK);
     until(|| mark.exists());
     process.signal("INT");
-    until(|| !mark.exists());
-    process.said_until_ready();
     assert!(process.ended().success());
+    assert!(!mark.exists());
+}
+
+/// Its trial could end the program.
+#[test]
+fn a_library_that_comes_later_waits_for_the_next_start() {
+    let folder = libraries();
+    let there = folder.path();
+    let (ours, later) = (there.join("libnstack.so"), there.join("later"));
+    fs::rename(&ours, &later).unwrap();
+    fs::write(there.join("useless"), "").unwrap();
+    fs::write(there.join("crash"), "").unwrap();
+    let mut process = start(there, "cam1=ndi:TEST", "nstack");
+    process.said_until_ready();
+    fs::rename(&later, &ours).unwrap();
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(process.stopped().success());
 }
 
 fn until(so: impl Fn() -> bool) {
