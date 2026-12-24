@@ -119,8 +119,7 @@ impl Screen {
                 .window(window);
             let make = ash::khr::xlib_surface::Instance::new(&vulkan.entry, &vulkan.instance);
             let surface = make.create_xlib_surface(&info, None).unwrap();
-            let cards = vulkan.instance.enumerate_physical_devices().unwrap();
-            (cards[0], surface)
+            (vulkan.cards().unwrap()[0], surface)
         };
         std::mem::forget(desktop);
         Self {
@@ -174,13 +173,7 @@ impl Taken {
     ) -> anyhow::Result<(vk::PhysicalDevice, vk::DisplayKHR)> {
         // SAFETY: the cards are of this instance, which has the extension, and X is connected.
         unsafe {
-            let mut cards = vulkan.instance.enumerate_physical_devices()?;
-            let is_built_in = |card: &vk::PhysicalDevice| {
-                let card = vulkan.instance.get_physical_device_properties(*card);
-                card.device_type != vk::PhysicalDeviceType::DISCRETE_GPU
-            };
-            cards.sort_by_key(is_built_in);
-            for card in cards {
+            for card in vulkan.cards()? {
                 let mut display = vk::DisplayKHR::null();
                 let ask = take.fp().get_rand_r_output_display_ext;
                 let known = ask(card, x.raw(), output, &mut display).result();

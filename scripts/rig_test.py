@@ -199,22 +199,27 @@ class Lease:
 
     def take(self, strih: Strih) -> None:
         """Asks again with the same run, which keeps its place in the line."""
-        until = time.monotonic() + WAIT_S
-        while not strih.stopped:
+        until, unheard = time.monotonic() + WAIT_S, 0.0
+        while not strih.stopped or time.monotonic() < unheard:
             self.good = time.time()
             try:
                 code, got = answer(f"{LEASE}/rig-lease/acquire", self.wish, self.key)
+                unheard = 0.0
             except (OSError, ValueError) as error:
-                # Its server may be starting again.
+                # Its server may be starting again. It may also have given the lease, and says so when it is asked again:
+                # nobody else would get the strih until that lease ends.
                 code, got = 0, {"error": f"no answer: {error}"}
+                unheard = unheard or time.monotonic() + GIVE_BACK_S
             if code == 200:
                 self.id = got["lease_id"]
                 return
             said = json.dumps(got)[:300]
-            if code not in (0, 409) or time.monotonic() > until:
+            if code not in (0, 409) or time.monotonic() > max(until, unheard):
                 raise NotToBeHad(f"the lease was refused ({code}): {said}")
             say(f"the strih is held: {said}")
             strih.rest(ASK_S)
+            if strih.stopped:
+                time.sleep(ASK_S / 30)
         raise NotToBeHad("it was ended while it waited for the lease")
 
     def keep(self, strih: Strih) -> None:

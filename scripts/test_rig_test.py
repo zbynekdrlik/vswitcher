@@ -505,6 +505,12 @@ class Rig(unittest.TestCase):
         code, said = self.run_it(interrupt=self.ends(lambda: self.calls))
         self.assertEqual((code, self.names()[-1], self.cuts()), (1, "release", "obs"), said)
 
+    def test_a_run_that_is_ended_before_it_heard_of_its_lease_gives_it_back(self):
+        # Two answers get lost, and the lease may have been in any of them.
+        self.acquire, self.thinks_s = [0, 0, 200], 1
+        code, said = self.run_it("r.GIVE_BACK_S = 5", interrupt=self.ends(lambda: self.calls))
+        self.assertEqual((code, self.names()[:3], self.names()[-1]), (1, ["acquire"] * 3, "release"), said)
+
     def test_a_run_that_is_ended_in_the_line_does_not_go_on_waiting(self):
         self.acquire = [409]
         code, said = self.run_it("r.ASK_S = 40", interrupt=self.ends(lambda: self.calls))

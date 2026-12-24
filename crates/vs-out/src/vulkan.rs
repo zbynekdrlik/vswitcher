@@ -23,6 +23,20 @@ impl Vulkan {
         let instance = unsafe { entry.create_instance(&info, None)? };
         Ok(Self { entry, instance })
     }
+
+    /// All cards, and those that are built into a processor last.
+    pub(crate) fn cards(&self) -> anyhow::Result<Vec<vk::PhysicalDevice>> {
+        // SAFETY: the instance is alive, and the cards are its own.
+        unsafe {
+            let mut cards = self.instance.enumerate_physical_devices()?;
+            let is_built_in = |card: &vk::PhysicalDevice| {
+                let card = self.instance.get_physical_device_properties(*card);
+                card.device_type != vk::PhysicalDeviceType::DISCRETE_GPU
+            };
+            cards.sort_by_key(is_built_in);
+            Ok(cards)
+        }
+    }
 }
 
 impl Drop for Vulkan {
