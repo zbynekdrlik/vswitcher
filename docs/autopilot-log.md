@@ -29,3 +29,5 @@ One line for each ticket: when it was live, the ticket, the pull request, the ve
 - 24.12.2026 #41 `vswitcher/previews`, all cameras small in one picture for shading: 0.13.0
 - 24.12.2026 #43 a smaller grid keeps what the larger one had: 0.14.0
 - 24.12.2026 #44 whether vswitcher keeps up, in the multiview and in `GET /performance`: 0.14.0
+- 24.12.2026 #46 the program does not stand any more when the recorder is killed: 1.0.0
+- 24.12.2026 #8 `vswitcher-output` without a screen does not grow any more: 1.0.0
