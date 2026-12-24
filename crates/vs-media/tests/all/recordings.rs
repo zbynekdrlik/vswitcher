@@ -160,7 +160,7 @@ impl Studio {
         assert!(name.starts_with(&time), "{name}, not {time}");
         // The state says how much later than it comes the sound belongs to the picture.
         let delay = self.vswitcher.state().sound.delay_ms;
-        let first = place(pictures[0].0) - delay as u64 * 48;
+        let first = place(pictures[0].0).strict_add_signed(-i64::from(delay) * 48);
         let heard = heard(&path);
         assert_eq!(heard.len(), count * 1600);
         for (n, frame) in (0..).zip(heard) {
