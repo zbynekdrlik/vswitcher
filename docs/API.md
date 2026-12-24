@@ -164,7 +164,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 | `POST /crew` | `{"cam4":true}` | camera 4 over Ableset in the cameramen's picture |
 | `POST /views/shading/false-color` | `{"area":1,"field":0,"falseColor":"arri"}` or `{"area":1,"field":0,"falseColor":"next"}` | false colour of one field of a view; `area` and `field` count from 0, as in the layout, and `next` is the type after the present one, with `off` among them |
 | `POST /views/shading/field` | `{"area":2,"field":1,"source":"cam6"}` or `{"area":2,"field":1,"source":null}` | what one field of a view shows, `null` for nothing; its false colour stays |
-| `POST /views/shading/divide` | `{"area":2,"cols":3,"rows":2}` | divides an area of a view into 1 to 8 columns and rows; a field stays in its column and row as long as there is one, so its number can be another one afterwards |
+| `POST /views/shading/divide` | `{"area":2,"cols":3,"rows":2}` | divides an area of a view into 1 to 8 columns and rows; a field stays in its column and row, so its number can be another one afterwards; one that has no place in a smaller grid is there again in a larger one |
 | `POST /recording` | `{"active":true}` | starts or stops the recording of the program |
 | `POST /recording/cam2` | `{"active":true}` | starts or stops the recording of a camera alone |
 | `POST /outputs/HDMI-1` | `{"show":"multiview"}` or `{"show":"program"}` | what an output to a screen shows |
