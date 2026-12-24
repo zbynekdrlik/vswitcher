@@ -606,7 +606,7 @@ class Rig(unittest.TestCase):
         self.assertIn("THE LEASE WAS NOT GIVEN BACK", said)
 
     def test_a_release_for_which_too_little_time_is_left_does_not_cut(self):
-        code, said = self.run_it("r.TEST_S = 250", "release", self.release())
+        code, said = self.run_it("r.TEST_S = 470", "release", self.release())
         self.assertEqual((code, self.cuts()), (3, "obs"), said)
         self.assertIn("no time is left", said)
         self.assertNotIn("vswitcher.target", (self.rig / "asked").read_text())

@@ -44,9 +44,9 @@ BEAT_S = 25
 # The guard on the strih puts back what cut before when nobody has wound it up for 90 s. Before that, nothing drives the
 # strih from here any more: it would press the buttons of what is on air for real.
 UNWOUND_S = 75
-# A release does not begin to cut with less than this left: it takes up to OVER_S to begin, and is then looked at.
-LEAST_S = 300
-OVER_S = 200
+# The longest that a release takes to begin to cut, that the look at it takes, and the browsers. With less left it does not
+# begin to cut.
+OVER_S, LOOK_S, PRESS_S = 200, 180, 100
 # So long the lease is offered back to a server that does not answer. Then it ends by itself.
 GIVE_BACK_S = 60
 # So much later than the gateway itself a call is given up.
@@ -279,18 +279,18 @@ def release(strih: Strih, archive: Path, left: float) -> int:
     began = time.monotonic()
     for file in (archive, Path(__file__).with_name("rig_release.py")):
         strih.put(file)
-    if left - (time.monotonic() - began) < LEAST_S:
+    if left - (time.monotonic() - began) < OVER_S + LOOK_S + PRESS_S:
         raise NotToBeHad("the way to the strih took so long that no time is left for the test")
     quiet(now())
     if strih.test(f"python3 -I {THERE}/rig_release.py over {THERE}/{archive.name}", OVER_S):
         say("the release did not begin to cut")
         return 1
-    if looked := strih.test(LOOK, left - (time.monotonic() - began)):
+    if looked := strih.test(LOOK, left - (time.monotonic() - began) - PRESS_S):
         # The look may go on there, or the guard may have put back what cuts for real. Nobody presses anything then.
         return looked
     # The browsers are here, as a phone is somewhere in the network of the strih.
-    return strih.follow(["npx", "playwright", "test", "--config", "rig.config.ts"],
-                        min(100, left - (time.monotonic() - began)), cwd=E2E, env=os.environ | {"VSWITCHER_AT": PAGE})
+    return strih.follow(["npx", "playwright", "test", "--config", "rig.config.ts"], PRESS_S, cwd=E2E,
+                        env=os.environ | {"VSWITCHER_AT": PAGE})
 
 
 def back(lease: Lease, strih: Strih, until: float) -> int:
