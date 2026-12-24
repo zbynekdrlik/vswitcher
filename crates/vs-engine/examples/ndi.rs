@@ -67,6 +67,7 @@ fn main() -> anyhow::Result<()> {
     let options = RecvOptions {
         color: RecvColor::UyvyBgra,
         bandwidth: RecvBandwidth::Highest,
+        ..RecvOptions::default()
     };
     let mut receiver = NdiReceiver::connect_with_options(5, &args.source, options, |all, _| {
         let mut names = all.iter().map(|it| &it.name);

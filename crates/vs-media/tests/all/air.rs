@@ -1,6 +1,6 @@
 //! NDI and the pictures for it, both only pretended.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
 use std::thread::sleep;
@@ -29,8 +29,20 @@ pub struct Sky {
     pub fails: Option<&'static str>,
     /// Nothing gets into the network for this reason.
     pub refuses: Option<&'static str>,
-    /// Where every output is.
-    pub port: Option<u16>,
+    /// Where they are.
+    pub ports: BTreeMap<String, u16>,
+    /// The ports of other programs.
+    pub foreign: BTreeSet<u16>,
+    /// The ports that were not free once. NDI does not try them again.
+    pub lost: BTreeSet<u16>,
+    /// Another number is another network. Then everybody leaves and comes back.
+    pub network: usize,
+    /// How often one did that, or tried to.
+    pub moves: usize,
+    /// How often one looked for that.
+    pub looks: usize,
+    /// The one with this name takes long to come. Nothing when it begins to.
+    pub is_long: Option<&'static str>,
     /// The one with this name does not get into the network so many times.
     pub refused: Option<(&'static str, u32)>,
     /// The next sound fails with this.
@@ -50,6 +62,22 @@ pub struct Sky {
     /// How often one was asked for.
     pub asked: usize,
     pub sent: BTreeMap<String, Sent>,
+}
+
+impl Sky {
+    /// The lowest port that was given back, or else the next one, as the real library does it.
+    fn settle(&mut self, name: &str) {
+        let is_new = |port: &u16| {
+            let is_taken = self.ports.values().any(|taken| taken == port);
+            !is_taken && !self.lost.contains(port)
+        };
+        let port = (5961..).find(is_new).unwrap();
+        if self.foreign.contains(&port) {
+            self.lost.insert(port);
+            return self.settle(name);
+        }
+        self.ports.insert(name.into(), port);
+    }
 }
 
 /// What went out under one name.
@@ -82,6 +110,21 @@ impl Pretend {
 
     pub fn sky(&self) -> Sky {
         self.0.lock().unwrap().clone()
+    }
+
+    /// Whether this one gets into the network now.
+    fn ask(&self, name: &str) -> anyhow::Result<()> {
+        let sky = self.sky();
+        if let Some(why) = sky.refuses {
+            bail!("{why}");
+        }
+        if let Some((refused, times @ 1..)) = sky.refused
+            && refused == name
+        {
+            self.set(|sky| sky.refused = Some((refused, times - 1)));
+            bail!("not this one");
+        }
+        Ok(())
     }
 
     /// Waits until something is so in the network.
@@ -161,17 +204,14 @@ impl Drop for PretendFeed {
 impl Network for Pretend {
     fn sender(&self, name: &str, rate: NonZeroU32) -> anyhow::Result<Box<dyn NdiSender>> {
         assert_eq!(rate.get(), 30);
-        let sky = self.sky();
-        if let Some(why) = sky.refuses {
-            bail!("{why}");
-        }
-        if let Some((refused, times @ 1..)) = sky.refused
-            && refused == name
-        {
-            self.set(|sky| sky.refused = Some((refused, times - 1)));
-            bail!("not this one");
+        self.ask(name)?;
+        let mut is_long = false;
+        self.set(|sky| is_long = sky.is_long.take_if(|it| *it == name).is_some());
+        if is_long {
+            sleep(Duration::from_secs(3));
         }
         self.set(|sky| {
+            sky.settle(name);
             sky.is_mixed_up |= sky.names.iter().any(|other| other == name);
             sky.names.push(name.into());
             sky.begun.push(name.into());
@@ -179,6 +219,7 @@ impl Network for Pretend {
         Ok(Box::new(PretendSender {
             air: self.clone(),
             name: name.into(),
+            network: self.sky().network,
         }))
     }
 }
@@ -186,20 +227,43 @@ impl Network for Pretend {
 struct PretendSender {
     air: Pretend,
     name: String,
+    network: usize,
 }
 
 struct Voice(Pretend, String);
 
 impl NdiSender for PretendSender {
-    fn receivers(&mut self) -> anyhow::Result<u32> {
+    fn follow_network(&mut self) -> anyhow::Result<()> {
+        let network = self.air.sky().network;
+        self.air.set(|sky| sky.looks += 1);
+        if network == self.network {
+            return Ok(());
+        }
+        self.air.set(|sky| {
+            sky.ports.remove(&self.name);
+        });
+        sleep(Duration::from_millis(5));
+        let came = self.air.ask(&self.name);
+        self.air.set(|sky| {
+            sky.moves += 1;
+            if came.is_ok() {
+                sky.settle(&self.name);
+            }
+        });
+        came?;
+        self.network = network;
+        Ok(())
+    }
+
+    fn receivers(&self) -> u32 {
         let mut panics = false;
         self.air.set(|sky| panics = std::mem::take(&mut sky.panics));
         assert!(!panics, "it was told to");
-        Ok(self.air.sky().receivers)
+        self.air.sky().receivers
     }
 
     fn port(&self) -> Option<u16> {
-        self.air.sky().port
+        self.air.sky().ports.get(&self.name).copied()
     }
 
     fn picture(&mut self, picture: &Packed) -> anyhow::Result<()> {
@@ -230,6 +294,7 @@ impl Drop for PretendSender {
         self.air.set(|sky| {
             let at = sky.names.iter().position(|name| *name == self.name);
             sky.names.remove(at.unwrap());
+            sky.ports.remove(&self.name);
         });
     }
 }

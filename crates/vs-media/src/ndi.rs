@@ -49,8 +49,11 @@ pub trait Network: Send + Sync {
 }
 
 pub trait Sender: Send {
-    /// How many take it now. To be asked again and again: a sender also looks here whether the network changed.
-    fn receivers(&mut self) -> anyhow::Result<u32>;
+    /// Leaves and comes back when the network is another one than before. After an error it is out of it until this is
+    /// asked again.
+    fn follow_network(&mut self) -> anyhow::Result<()>;
+    /// How many take it now.
+    fn receivers(&self) -> u32;
     /// Where it is. `None` when that is not known.
     fn port(&self) -> Option<u16>;
     fn picture(&mut self, picture: &Packed) -> anyhow::Result<()>;
@@ -63,8 +66,9 @@ pub trait SoundSender: Send {
     fn sound(&mut self, grid_ns: i64, planes: &[f32]) -> anyhow::Result<()>;
 }
 
-/// The outputs that every strih has, by their ids, in the order in which they come into the network. NDI gives out its
-/// ports in that order, and receivers come back by the port that they remember. Any others come after these.
+/// The outputs that every strih has, by their ids, in the order in which they come into the network. Any others come
+/// after these. Receivers go back to the port that they remember, and NDI cannot be asked for one: it gives out the lowest
+/// that was given back, or else the next one. So one after another comes, and also leaves and comes back.
 const ORDER: [&str; 5] = ["program", "crew", "multiview", "grading", "preview"];
 /// The port of the first one.
 const FIRST_PORT: u16 = 5961;
@@ -84,7 +88,7 @@ pub(crate) struct Studio {
     pub rate: NonZeroU32,
     /// The names that are in the network now. Two of the same name would get other ones there.
     pub names: Arc<Mutex<BTreeSet<String>>>,
-    /// Those who wait to come into the network for the first time.
+    /// Those who come into the network or look at it again. Only the first one does it.
     queue: Arc<Mutex<VecDeque<Weak<()>>>>,
 }
 
@@ -245,7 +249,8 @@ impl Running {
 
     fn wish(&mut self, studio: &Studio, wanted: Wanted) {
         if self.wanted != wanted {
-            let is_new = wanted.on && !self.wanted.on;
+            // With another name it leaves and comes back.
+            let is_new = wanted.on && (!self.wanted.on || wanted.name != self.wanted.name);
             let place = is_new.then(|| studio.join_queue());
             self.wanted = wanted.clone();
             // It is gone only after a panic, and then a new one takes its place.
