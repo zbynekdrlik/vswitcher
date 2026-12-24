@@ -5008,7 +5008,7 @@ dependencies = [
 
 [[package]]
 name = "vs-api"
-version = "0.12.8"
+version = "0.13.0"
 dependencies = [
  "schemars",
  "serde",
@@ -5017,7 +5017,7 @@ dependencies = [
 
 [[package]]
 name = "vs-client"
-version = "0.12.8"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -5033,7 +5033,7 @@ dependencies = [
 
 [[package]]
 name = "vs-core"
-version = "0.12.8"
+version = "0.13.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5045,7 +5045,7 @@ dependencies = [
 
 [[package]]
 name = "vs-desk"
-version = "0.12.8"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -5059,7 +5059,7 @@ dependencies = [
 
 [[package]]
 name = "vs-engine"
-version = "0.12.8"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "av-ndi",
@@ -5095,7 +5095,7 @@ dependencies = [
 
 [[package]]
 name = "vs-feed"
-version = "0.12.8"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "card-share",
@@ -5105,7 +5105,7 @@ dependencies = [
 
 [[package]]
 name = "vs-gpu"
-version = "0.12.8"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -5119,14 +5119,14 @@ dependencies = [
 
 [[package]]
 name = "vs-grid"
-version = "0.12.8"
+version = "0.13.0"
 dependencies = [
  "rig-core",
 ]
 
 [[package]]
 name = "vs-link"
-version = "0.12.8"
+version = "0.13.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5141,7 +5141,7 @@ dependencies = [
 
 [[package]]
 name = "vs-look"
-version = "0.12.8"
+version = "0.13.0"
 dependencies = [
  "swash",
  "vs-api",
@@ -5151,7 +5151,7 @@ dependencies = [
 
 [[package]]
 name = "vs-media"
-version = "0.12.8"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -5191,7 +5191,7 @@ dependencies = [
 
 [[package]]
 name = "vs-out"
-version = "0.12.8"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -5214,7 +5214,7 @@ dependencies = [
 
 [[package]]
 name = "vs-pages"
-version = "0.12.8"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5240,7 +5240,7 @@ dependencies = [
 
 [[package]]
 name = "vs-server"
-version = "0.12.8"
+version = "0.13.0"
 dependencies = [
  "aide",
  "anyhow",
@@ -5266,7 +5266,7 @@ dependencies = [
 
 [[package]]
 name = "vs-sim"
-version = "0.12.8"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5287,7 +5287,7 @@ dependencies = [
 
 [[package]]
 name = "vs-ui"
-version = "0.12.8"
+version = "0.13.0"
 dependencies = [
  "console_error_panic_hook",
  "futures-channel",
@@ -5308,7 +5308,7 @@ dependencies = [
 
 [[package]]
 name = "vs-view"
-version = "0.12.8"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "card-share",
@@ -5336,7 +5336,7 @@ dependencies = [
 
 [[package]]
 name = "vs-words"
-version = "0.12.8"
+version = "0.13.0"
 dependencies = [
  "vs-api",
  "vs-core",

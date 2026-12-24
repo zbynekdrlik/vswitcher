@@ -58,6 +58,14 @@ The exact description is made from the code and served by vswitcher itself: a pa
       ]
     }
   },
+  "previews": {
+    "width": 3840, "height": 540,
+    "areas": [
+      { "x": 0, "y": 0, "width": 3840, "height": 540, "cols": 4, "rows": 1,
+        "fields": [ { "source": "cam5", "falseColor": "off" }, { "source": "cam6", "falseColor": "off" },
+                    { "falseColor": "off" }, { "falseColor": "off" } ] }
+    ]
+  },
   "outputs": { "HDMI-1": { "show": "program" } },
   "ndi": {
     "program": { "name": "2ME PGM", "show": "program", "on": true, "signal": "ok", "receivers": 2 }
@@ -77,6 +85,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - `kind` is `camera`, `composition` (Moderatori), `page` or `ndi`. A page and an NDI source have an `address`; one without it is not used.
 - `signal` is `ok`, `late`, `lost`, or `off` for a source of which nothing has come yet: since the start, and of a page or an NDI source also since it has another address or the graphics card was opened again. A page or an NDI source that has an address and is `off` raises the alert `source_lost` too; a camera does not, because it may be left at home.
 - `views` are the layouts of the pictures put together from fields: `multiview`, `crew` (for the cameramen) and `shading`. A field shows a source, or `program`, `preview`, `grading`, `cg`. The width and the height are even. `falseColor` paints the brightness of a field in colours: `red-video`, `arri` or `spectrum`; `off` leaves it as it is.
+- `previews` says where each camera is in one more picture, with all of them small, for programs that measure or need many small pictures. Nobody changes it. Each camera is in it as it comes: without a name, a frame, false colour and `zoom`. A field is black while the `signal` of its camera is `lost` or `off`, and one without `source` always. An older vswitcher does not have it.
 - `crew.cam4` shows camera 4 in the place of `ableset` in the view `crew`. The layout stays as it is.
 - `recording` is the program with everything over it, as it goes on air. `cameraRecordings` has the cameras that are recorded alone, without CG; one that is not there is not recorded. `active` means that it was asked for, and `file` and `since` are there only while it is really being written. When the file is missing for three seconds, the alert `not_recording` comes, with the camera in `source`. A camera `withProgram` ends with the recording of the program, as the settings say. When a recording was stopped and its last pictures are still not in the file after three seconds, `recording_cut` comes until they are; when they are lost, for a minute. The program and one camera are recorded without a loss; each further camera may cost those that run some pictures as it begins.
 - `recorder` says with how many Mb/s it is recorded and how much room there is on the `disk`: `minutesLeft` for what is to be recorded now, or for the program when nothing is. Its `withProgram` are the cameras that begin with the next recording of the program (`recordWithProgram` of the settings). The last 2 GB stay free. Without `disk` the part of vswitcher that records does not run. When something is recorded and less than an hour is left, the alert `disk_low` comes.
@@ -225,7 +234,7 @@ These addresses follow the contract of the services on the rig, version 2 (`docs
 
 ```json status
 {
-  "app": "vswitcher", "version": "0.12.8", "run_id": "18f3d078c0198ed0",
+  "app": "vswitcher", "version": "0.13.0", "run_id": "18f3d078c0198ed0",
   "health": "warn", "problems": ["Cam 1 nemá obraz"],
   "contract": 2,
   "machine": { "name": "strih-snv", "addresses": ["10.0.0.22"] },

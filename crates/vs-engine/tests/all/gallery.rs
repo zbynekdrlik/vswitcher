@@ -104,7 +104,7 @@ fn moment(mixing: &Mixing, frame: u64, state: &Arc<State>) -> Moment {
                 came("cam2", Some(grey(mixing, 126))),
                 came("cam3", None),
             ],
-            layers: Vec::new(),
+            ..Shown::default()
         },
         has_card: mixing.has_card(),
     }
@@ -368,6 +368,62 @@ fn what_nobody_takes_is_not_drawn() {
     all_let_go(&mixing);
 }
 
+#[test]
+fn the_previews_show_the_cameras_as_they_come_and_nothing_over_them() {
+    let mixing = mixing(Choice::Software);
+    let mut gallery = Gallery::start(mixing.shelf(), LONG, None).unwrap();
+    let mut state = state(&["cam1"]);
+    state.previews = Some(row(&["cam1", "cam2", "cam3", "cam4"]));
+    let state = Arc::new(state);
+    let mut previews = gallery.wall().take(Subject::Previews);
+    let mut drawn = |frame, signal: Signal| {
+        show(&mut gallery, || {
+            let mut moment = moment(&mixing, frame, &state);
+            // Camera 2 is made larger, and it came black.
+            (moment.shown.uncut).insert("cam2".into(), grey(&mixing, 16));
+            moment.shown.cameras[0].signal = signal;
+            moment
+        });
+        let drawing = previews.next(LONG).unwrap();
+        assert_eq!(drawing.frame, frame);
+        // Camera 1 is in program: neither a frame at the edge nor its name at the bottom.
+        let of_first = [(0, 0), (99, 0), (50, 30), (50, 55), (99, 59)];
+        let first = of_first.map(|(x, y)| pixel(&drawing, x, y)[0]);
+        (first, [1, 2, 3].map(|field| level(&drawing, field)[0]))
+    };
+    assert_eq!(drawn(1, Signal::Ok), ([255; 5], [0; 3]));
+    assert_eq!(drawn(7, Signal::Late), ([255; 5], [0; 3]));
+    // Its last picture would look alive.
+    assert_eq!(drawn(13, Signal::Lost), ([0; 5], [0; 3]));
+    assert_eq!(drawn(19, Signal::Off), ([0; 5], [0; 3]));
+}
+
+#[test]
+fn the_previews_are_drawn_five_times_a_second_and_the_others_in_every_slot() {
+    let mixing = mixing(Choice::Software);
+    let mut gallery = Gallery::start(mixing.shelf(), LONG, None).unwrap();
+    let mut state = state(&["cam1"]);
+    state.previews = Some(row(&["cam1", "cam2"]));
+    let state = Arc::new(state);
+    let mut previews = gallery.wall().take(Subject::Previews);
+    let mut multiview = gallery.wall().take(ViewId::Multiview);
+    let mut seen = Vec::new();
+    // The slot 7 is left out, so the one after it has their turn.
+    for frame in [1, 2, 5, 6, 8, 9, 13, 14] {
+        show(&mut gallery, || moment(&mixing, frame, &state));
+        // All pictures of a slot are finished together.
+        assert_eq!(multiview.next(LONG).unwrap().frame, frame);
+        seen.extend(previews.next(Duration::from_millis(20)).map(|p| p.frame));
+    }
+    assert_eq!(seen, [1, 8, 14]);
+    // Alone they do not begin anew in every slot.
+    drop(multiview);
+    for frame in 15..=20 {
+        show(&mut gallery, || moment(&mixing, frame, &state));
+    }
+    assert_eq!(previews.next(LONG).unwrap().frame, 20);
+}
+
 /// Waits until nobody has a picture any more.
 fn all_let_go(mixing: &Mixing) {
     let free = || {
@@ -429,7 +485,10 @@ fn pictures_of_a_card_that_was_open_before_are_taken_over() {
     let mixing = mixing(Choice::Software);
     let mut gallery = Gallery::start(mixing.shelf(), LONG, None).unwrap();
     let mut taker = gallery.wall().take(ViewId::Multiview);
-    let state = Arc::new(state(&["program", "cam1", "cam2", "ableset", "bible"]));
+    let mut previews = gallery.wall().take(Subject::Previews);
+    let mut state = state(&["program", "cam1", "cam2", "ableset", "bible"]);
+    state.previews = Some(row(&["cam1", "cam2"]));
+    let state = Arc::new(state);
     // Camera 1 is off and has its last picture from before.
     let last = grey(&old, 126);
     let mut moment = moment(&mixing, 1, &state);
@@ -442,6 +501,7 @@ fn pictures_of_a_card_that_was_open_before_are_taken_over() {
     moment.program = Plan::fade(from, grey(&mixing, 126), Share::of(1, 2));
     moment.black = grey(&old, 16);
     moment.shown.cameras[0].picture = Some(last);
+    (moment.shown.uncut).insert("cam2".into(), grey(&old, 235));
     moment.shown.layers = vec![
         came("bible", page(&old, 255)),
         came("ableset", page(&mixing, 32)),
@@ -458,6 +518,8 @@ fn pictures_of_a_card_that_was_open_before_are_taken_over() {
     assert_eq!(levels[..3], [128; 3]);
     assert!(levels[3].abs_diff(32) <= 1, "{levels:?}");
     assert_eq!(level(&drawing, 4), level_of_an_empty_field());
+    let drawing = previews.next(LONG).unwrap();
+    assert_eq!([0, 1].map(|field| level(&drawing, field)[0]), [128, 255]);
 }
 
 #[test]

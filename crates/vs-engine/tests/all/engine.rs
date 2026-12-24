@@ -13,7 +13,7 @@ use vs_api::{
     AlertCode, Area, CgArgs, CgLayer, Command, Field, Layout, MeasurementCodeArgs, Outcome, Signal,
     SourceAddress, SourceKind, State, Switch, TakeArgs, TransitionKind, ViewId,
 };
-use vs_engine::{Engine, Feed, RUN};
+use vs_engine::{Engine, Feed, RUN, Subject};
 use vs_gpu::{Choice, Form, Layer, Layers, Size};
 use vs_grid::{Slot, Ticks};
 
@@ -276,6 +276,12 @@ fn a_camera_is_made_larger_while_it_is_on_air() {
             let outcome = block_on(engine.link.set_settings(settings));
             assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
             until([upper, 200]);
+            // For whoever measures in it, it stays as it comes. The first one can be from before.
+            let mut previews = engine.wall.take(Subject::Previews);
+            previews.next(LONG).unwrap();
+            let small = previews.next(LONG).unwrap();
+            let level = |y: u32| small.pixels[(y * small.width + 480) as usize * 4];
+            assert!(level(5) < 10 && level(270) > 200, "at {zoom} %");
         }
         is_over.store(true, Ordering::Relaxed);
     });

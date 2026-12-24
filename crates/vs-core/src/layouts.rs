@@ -94,6 +94,22 @@ pub(crate) fn defaults() -> BTreeMap<ViewId, Layout> {
     ])
 }
 
+/// The size of a camera in the picture with all of them, wide enough to find a face in it, and how many are beside
+/// each other.
+const SMALL: (u32, u32) = (960, 540);
+const IN_A_ROW: u32 = 4;
+
+/// All cameras small in one picture, in their order. `None` when there are none.
+pub(crate) fn previews(cameras: &[&str]) -> Option<Layout> {
+    let rows = u32::try_from(cameras.len()).ok()?.div_ceil(IN_A_ROW);
+    let (width, height) = (IN_A_ROW * SMALL.0, rows * SMALL.1);
+    (rows > 0).then(|| Layout {
+        width,
+        height,
+        areas: vec![area(0, 0, (width, height), (IN_A_ROW, rows), cameras)],
+    })
+}
+
 pub(crate) enum LayoutError {
     Wrong(String),
     UnknownSource(SourceId),
@@ -181,4 +197,24 @@ pub(crate) fn check(layout: &Layout, known: impl Fn(&SourceId) -> bool) -> Resul
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_small_cameras_have_as_many_rows_as_they_need() {
+        assert_eq!(previews(&[]), None);
+        let size = |cameras: usize| {
+            let layout = previews(&vec!["cam"; cameras]).unwrap();
+            let area = &layout.areas[0];
+            assert_eq!((area.width, area.height), (layout.width, layout.height));
+            assert_eq!(area.fields.len(), (area.cols * area.rows) as usize);
+            (layout.width, layout.height, area.cols, area.rows)
+        };
+        assert_eq!(size(1), (3840, 540, 4, 1));
+        assert_eq!(size(4), (3840, 540, 4, 1));
+        assert_eq!(size(5), (3840, 1080, 4, 2));
+    }
 }

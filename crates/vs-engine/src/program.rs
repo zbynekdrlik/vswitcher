@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use tokio::sync::mpsc::Receiver;
@@ -30,6 +31,8 @@ pub struct Due {
 #[derive(Clone, Debug, Default)]
 pub struct Shown {
     pub cameras: Vec<Came<Kept>>,
+    /// The cameras that are made larger, as they came.
+    pub uncut: BTreeMap<SourceId, Kept>,
     /// The pages and the NDI sources.
     pub layers: Vec<Came<Layer>>,
 }

@@ -1,6 +1,7 @@
+use std::mem::replace;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -169,6 +170,10 @@ const VIEWS_PATIENCE: Duration = Duration::from_secs(1);
 /// The slots that the views hold: the one that was drawn last and the one that is drawn now.
 const VIEWED: usize = 2;
 
+/// How many pictures of a camera that is made larger have a place as they came: the newest, the one just being
+/// written, and those that the views hold.
+const UNCUT: usize = 2 + VIEWED;
+
 /// How many pictures have a place at once. Of every camera there are those that wait for their slot
 /// (the whole slots of the delay and the one that has begun, and one may come a slot early), the one on
 /// air, the one just being written, and one that the card did not make larger in time. The views hold the pictures of their slots longer, and with them
@@ -178,7 +183,7 @@ fn places(cameras: usize, delay: u64) -> usize {
     let waiting = cameras * (delay as usize + 5);
     let viewed = VIEWED * (cameras + 3);
     let taken = (takes::WAITING + 1) * cameras + takes::PLACES * 2;
-    waiting + MIXED + viewed + taken
+    waiting + MIXED + viewed + taken + UNCUT * cameras
 }
 
 /// The same for the pages and the NDI sources. The slots on the card, those of the views and those of the takes
@@ -207,6 +212,26 @@ struct Input {
     signal: Signal,
     /// How large its picture is made, in percent, for the thread of the camera.
     zoom: Arc<AtomicU32>,
+    uncut: Uncut,
+}
+
+/// The newest picture of a camera as it came, while it is made larger.
+#[derive(Clone, Default)]
+struct Uncut(Arc<Mutex<Option<Kept>>>);
+
+impl Uncut {
+    /// What was there is let go only when nobody waits here any more: that can take a while.
+    fn set(&self, picture: Option<Kept>) {
+        let _before = replace(&mut *self.lock(), picture);
+    }
+
+    fn get(&self) -> Option<Kept> {
+        self.lock().clone()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<Kept>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 impl Input {
@@ -223,9 +248,15 @@ impl Input {
             Origin::Ndi(source) => (Way::Ndi, source.clone()),
         };
         let (percent, mut enlarger) = (Arc::clone(&zoom), Enlarger::new(LARGER));
+        let uncut = Uncut::default();
+        let came = uncut.clone();
         let keep = move |arrived: &Arrived| {
             let percent = percent.load(Ordering::Relaxed);
             let kept = shelf.keep_enlarged(&arrived.picture, percent, &mut enlarger);
+            let is_larger = percent > 100 && kept.is_ok();
+            // The program does without it, so a failure is none of the camera.
+            let as_it_came = is_larger.then(|| shelf.keep(&arrived.picture).ok());
+            came.set(as_it_came.flatten());
             kept.map_err(|e| refused(&e, arrived.size))
         };
         Ok(Self {
@@ -236,6 +267,7 @@ impl Input {
             latency,
             signal: Signal::Off,
             zoom,
+            uncut,
         })
     }
 
@@ -306,6 +338,9 @@ impl Line {
             self.follow_state();
             let shown = Shown {
                 cameras: self.cameras.iter_mut().map(|c| c.take(tick.slot)).collect(),
+                uncut: (self.cameras.iter())
+                    .filter_map(|c| Some((c.id.clone(), c.uncut.get()?)))
+                    .collect(),
                 layers: self.guests.iter_mut().map(|g| g.take(tick.slot)).collect(),
             };
             let slot = tick.slot.later(self.delay);
@@ -457,8 +492,13 @@ mod tests {
         // Of each of the seven cameras: two whole slots of delay, the slot that has begun, one that came
         // early, the one on air and the one being written. Two plans of two pictures on the card. Black.
         // Two slots of the views, each with all cameras and the three that it can have taken over. Four slots
-        // for the recorder, and four plans of two pictures on the card.
-        assert_eq!(places(7, 2), 7 * 7 + 4 + 1 + 2 * 10 + 4 * 7 + 4 * 2);
+        // for the recorder, and four plans of two pictures on the card. Of each camera as it came: the newest, the
+        // one being written, and one in each slot of the views.
+        let as_they_came = 4 * 7;
+        assert_eq!(
+            places(7, 2),
+            7 * 7 + 4 + 1 + 2 * 10 + 4 * 7 + 4 * 2 + as_they_came
+        );
         assert_eq!(places(0, 5), SLOTS * 2 + 1 + 2 * 3 + 4 * 2);
         // The same six of each guest, and one for each of the slots of the program and of the views.
         assert_eq!(rooms(6, 2), 6 * 6 + 6 * 4 + 6 * 8);

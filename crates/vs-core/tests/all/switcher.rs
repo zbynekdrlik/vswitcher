@@ -680,7 +680,15 @@ fn wrong_settings_are_refused() {
 
 #[test]
 fn layouts_start_as_agreed_with_the_owner() {
-    let v = switcher().state().views;
+    let state = switcher().state();
+    let cameras = state.previews.as_ref().unwrap().areas[0].fields.iter();
+    let cameras = cameras.map(|f| f.source.as_ref().map(SourceId::as_str));
+    let expected = ["cam1", "cam2", "cam3", "cam4", "cam5", "cam6", "cam7"].map(Some);
+    assert_eq!(
+        cameras.collect::<Vec<_>>(),
+        [&expected[..], &[None]].concat()
+    );
+    let v = state.views;
     let grid = &v[&ViewId::Multiview].areas[2];
     let shown: Vec<Option<&str>> = grid
         .fields

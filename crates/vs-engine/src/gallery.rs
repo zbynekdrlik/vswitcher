@@ -1,5 +1,5 @@
-//! The pictures for people: the operator's multiview, the one for the cameramen and the one for shading, and
-//! the program for screens.
+//! The pictures for people: the operator's multiview, the one for the cameramen and the one for shading, the
+//! program for screens, and all cameras small.
 
 use std::collections::BTreeMap;
 use std::iter;
@@ -12,9 +12,11 @@ use std::time::{Duration, Instant};
 use tracing::{info, warn};
 use vs_api::{Layout, Show, SourceId, State, ViewId};
 use vs_gpu::{
-    Colours, Error, Field, Inputs, Offering, Overlay, Patch, Scene, Size, Views, ViewsSetup,
+    Colours, Error, Field, Inputs, Offering, Overlay, Patch, Plan, Scene, Size, Views, ViewsSetup,
 };
-use vs_look::{FALSE_COLOURS, Face, Fill, Meter, Plate, faces, paint, scale, spots_now};
+use vs_look::{
+    FALSE_COLOURS, Face, Fill, Meter, Plate, Spot, faces, paint, scale, spots, spots_now,
+};
 
 use crate::mixing::Shelf;
 use crate::moment::Moment;
@@ -23,12 +25,18 @@ use crate::stand::{Goods, Sharing, Stand};
 /// The time after a failure before the views are tried again.
 const AGAIN: Duration = Duration::from_secs(1);
 
+/// The previews are drawn in every so many slots, five times a second. They are for small pictures and for
+/// measuring, and nobody looks at how something moves in them.
+const PREVIEWS_EVERY: u64 = 6;
+
 /// What a picture for people shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Subject {
     /// The program as it is, without a name and a frame.
     Program,
     View(ViewId),
+    /// All cameras small, each as it comes.
+    Previews,
 }
 
 impl From<ViewId> for Subject {
@@ -101,6 +109,7 @@ impl Gallery {
             stand: Stand::new(sharing, Colours::Screen),
             open: None,
             rest: None,
+            previewed: None,
         };
         let thread = thread::Builder::new()
             .name("views".into())
@@ -209,6 +218,8 @@ struct Painting {
     stand: Stand<Subject>,
     open: Option<Open>,
     rest: Option<Rest>,
+    /// The frame in which the previews were drawn last.
+    previewed: Option<u64>,
 }
 
 /// After a failure, so that nothing is tried and told in every slot.
@@ -242,11 +253,17 @@ struct Wanted {
     is_read: bool,
     /// Whether another program takes it.
     is_shared: bool,
+    /// Whether it is its turn in this slot.
+    is_due: bool,
 }
 
 impl Wanted {
-    fn is_drawn(&self) -> bool {
+    fn is_taken(&self) -> bool {
         self.is_read || self.is_shared
+    }
+
+    fn is_drawn(&self) -> bool {
+        self.is_due && self.is_taken()
     }
 }
 
@@ -271,20 +288,23 @@ impl Painting {
         let inputs = self.shelf.now();
         let program = moment.program.first.picture.size();
         self.stand.set_up(&inputs, &goods(&moment.state, program));
-        let mut wanted = self.wanted(&moment.state.views, program);
+        let mut wanted = self.wanted(moment, program);
         if rest.is_some() {
             // A layout that the card cannot draw does not take the program from the screens.
             wanted.truncate(1);
         }
-        if !wanted.iter().any(Wanted::is_drawn) {
+        if !wanted.iter().any(Wanted::is_taken) {
             self.open = None;
             return;
         }
-        if rest.is_some_and(|rest| rest.is_whole) {
+        if rest.is_some_and(|rest| rest.is_whole) || !wanted.iter().any(Wanted::is_drawn) {
             return;
         }
         match self.draw(&inputs, moment, &wanted) {
             Ok(()) => {
+                if place_of(&wanted, Subject::Previews).is_some() {
+                    self.previewed = Some(moment.frame);
+                }
                 if rest.is_none() && self.rest.take().is_some() {
                     info!("the views are drawn again");
                 }
@@ -316,19 +336,24 @@ impl Painting {
     }
 
     /// The program is the first.
-    fn wanted(&self, views: &BTreeMap<ViewId, Layout>, program: Size) -> Vec<Wanted> {
+    fn wanted(&self, moment: &Moment, program: Size) -> Vec<Wanted> {
         let taken = self.wall.taken();
         let wanted = |subject, size| Wanted {
             subject,
             size,
             is_read: taken.contains(&subject),
             is_shared: self.stand.is_taken(subject),
+            is_due: true,
         };
-        let views = views
-            .iter()
+        let views = (moment.state.views.iter())
             .map(|(view, layout)| wanted(Subject::View(*view), size(layout)));
+        let previews = moment.state.previews.iter().map(|layout| Wanted {
+            is_due: is_turn(self.previewed, moment.frame),
+            ..wanted(Subject::Previews, size(layout))
+        });
         iter::once(wanted(Subject::Program, program))
             .chain(views)
+            .chain(previews)
             .collect()
     }
 
@@ -379,6 +404,11 @@ impl Painting {
     }
 }
 
+/// Whether the previews are drawn in this frame, when they were drawn last in that one.
+fn is_turn(last: Option<u64>, frame: u64) -> bool {
+    last.is_none_or(|last| frame.saturating_sub(last) >= PREVIEWS_EVERY)
+}
+
 /// Where something is among the views, if it is drawn now.
 fn place_of(wanted: &[Wanted], subject: Subject) -> Option<usize> {
     (wanted.iter()).position(|wanted| wanted.subject == subject && wanted.is_drawn())
@@ -396,7 +426,8 @@ impl Open {
             .collect();
         let views = inputs.views(&ViewsSetup {
             views: canvases.iter().map(|canvas| canvas.size).collect(),
-            pictures: moment.shown.cameras.len() + SPARE,
+            // A camera that is made larger can be there as it came too.
+            pictures: moment.shown.cameras.len() * 2 + SPARE,
             slots: 1,
             scales: FALSE_COLOURS.into_iter().filter_map(scale).collect(),
         })?;
@@ -413,8 +444,10 @@ impl Canvas {
         if !wanted.is_drawn() {
             return Ok(None);
         }
-        let Subject::View(view) = wanted.subject else {
-            return Ok(Some(self.program(wanted, moment)));
+        let view = match wanted.subject {
+            Subject::Program => return Ok(Some(self.program(wanted, moment))),
+            Subject::Previews => return Ok(Some(self.previews(wanted, moment))),
+            Subject::View(view) => view,
         };
         let spots = spots_now(view, &moment.state);
         let faces = faces(&spots, &moment.state, |source| {
@@ -426,18 +459,10 @@ impl Canvas {
         let fields = faces
             .iter()
             .filter(|face| face.fill == Fill::Picture)
-            .filter_map(|face| {
-                let spot = &face.spot;
-                Some(Field {
-                    x: spot.x,
-                    y: spot.y,
-                    size: Size {
-                        width: spot.width,
-                        height: spot.height,
-                    },
-                    plan: moment.picture(spot.source.as_ref()?)?,
-                    scale: (FALSE_COLOURS.iter()).position(|of| *of == spot.false_color),
-                })
+            .filter_map(|Face { spot, .. }| {
+                let scale = (FALSE_COLOURS.iter()).position(|of| *of == spot.false_color);
+                let plan = moment.picture(spot.source.as_ref()?)?;
+                Some(field(spot, plan, scale))
             })
             .collect();
         let over = match self.over.take() {
@@ -461,25 +486,51 @@ impl Canvas {
         }))
     }
 
-    /// Nothing lies over it.
     fn program(&mut self, wanted: &Wanted, moment: &Moment) -> Scene {
+        let field = Field {
+            x: 0,
+            y: 0,
+            size: self.size,
+            plan: moment.program.clone(),
+            scale: None,
+        };
+        self.clean(wanted, vec![field])
+    }
+
+    fn previews(&mut self, wanted: &Wanted, moment: &Moment) -> Scene {
+        let spots = moment.state.previews.as_ref().map(spots);
+        let fields = (spots.iter().flatten())
+            .filter_map(|spot| Some(field(spot, moment.uncut(spot.source.as_ref()?)?, None)))
+            .collect();
+        self.clean(wanted, fields)
+    }
+
+    /// Nothing lies over these fields.
+    fn clean(&mut self, wanted: &Wanted, fields: Vec<Field>) -> Scene {
         let over = match self.over.take() {
             Some((_, over)) => over,
             None => Arc::new(Overlay::clear(self.size)),
         };
         self.over = Some((Vec::new(), Arc::clone(&over)));
         Scene {
-            fields: vec![Field {
-                x: 0,
-                y: 0,
-                size: self.size,
-                plan: moment.program.clone(),
-                scale: None,
-            }],
+            fields,
             over,
             patch: None,
             is_read: wanted.is_read,
         }
+    }
+}
+
+fn field(spot: &Spot, plan: Plan, scale: Option<usize>) -> Field {
+    Field {
+        x: spot.x,
+        y: spot.y,
+        size: Size {
+            width: spot.width,
+            height: spot.height,
+        },
+        plan,
+        scale,
     }
 }
 
@@ -510,6 +561,7 @@ fn goods(state: &State, program: Size) -> Vec<Goods<Subject>> {
         let size = match subject {
             Subject::Program => program,
             Subject::View(view) => size(state.views.get(&view)?),
+            Subject::Previews => size(state.previews.as_ref()?),
         };
         Some(Goods {
             name,
@@ -527,7 +579,12 @@ fn goods(state: &State, program: Size) -> Vec<Goods<Subject>> {
     });
     let views = ViewId::ALL.map(|view| named(vs_feed::view(view), Subject::View(view)));
     let program = named(vs_feed::screen("program"), Subject::Program);
-    let all = [program].into_iter().chain(views).flatten();
+    let previews = named(vs_feed::screen("previews"), Subject::Previews);
+    let all = [program]
+        .into_iter()
+        .chain(views)
+        .chain([previews])
+        .flatten();
     all.chain(outputs).collect()
 }
 
@@ -546,7 +603,7 @@ fn size(layout: &Layout) -> Size {
 mod tests {
     use vs_api::Signal;
     use vs_core::Switcher;
-    use vs_gpu::{Choice, Plan, Setup};
+    use vs_gpu::{Choice, Setup};
 
     use super::*;
     use crate::{Came, Mixing, Shown};
@@ -564,6 +621,7 @@ mod tests {
             size: SIZE,
             is_read: false,
             is_shared,
+            is_due: true,
         };
         let [crew, multiview] = [ViewId::Crew, ViewId::Multiview].map(Subject::View);
         let all = [
@@ -592,7 +650,7 @@ mod tests {
                     picture: Some(picture),
                     signal: Signal::Ok,
                 }],
-                layers: Vec::new(),
+                ..Shown::default()
             },
             has_card: true,
         };
@@ -618,6 +676,7 @@ mod tests {
             stand: Stand::new(None, Colours::Screen),
             open: None,
             rest: None,
+            previewed: None,
         }
     }
 
@@ -686,6 +745,7 @@ mod tests {
             ("vswitcher/multiview", view(ViewId::Multiview), multiview),
             ("vswitcher/crew", view(ViewId::Crew), size(1920, 1080)),
             ("vswitcher/shading", view(ViewId::Shading), multiview),
+            ("vswitcher/previews", Subject::Previews, size(3840, 1080)),
             ("vswitcher/hdmi-0", view(ViewId::Multiview), multiview),
             ("vswitcher/hdmi-1", Subject::Program, SIZE),
         ];
