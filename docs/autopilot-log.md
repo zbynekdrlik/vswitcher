@@ -23,3 +23,4 @@ One line for each ticket: when it was live, the ticket, the pull request, the ve
 - 24.12.2026 #8 a recording leaves no file of the graphics card open: 0.12.4
 - 24.12.2026 #35 and #8 the NDI outputs keep their ports, the program waits for a stream that is set for OBS, a recording begins with a new picture: 0.12.5
 - 24.12.2026 #35 the ports of the NDI outputs are free also after a kill: 0.12.6
+- 24.12.2026 #35 closed: ports, a kill and pictures on dev1 seen on strih-snv with 0.12.6
