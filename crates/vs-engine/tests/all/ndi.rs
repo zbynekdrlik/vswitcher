@@ -91,7 +91,8 @@ fn libraries() -> TempDir {
     fs::write(&source, code).unwrap();
     for (file, ours) in [("libnstack.so", 1), ("libndi.so.6", 0)] {
         let made = Command::new("cc")
-            .args(["-w", "-shared", "-fPIC"])
+            // Once loaded it stays until the end of the process, as nstack does.
+            .args(["-w", "-shared", "-fPIC", "-Wl,-z,nodelete"])
             .arg(format!("-DOURS={ours}"))
             .arg(format!("-DHERE=\"{}\"", folder.path().display()))
             .arg("-o")
