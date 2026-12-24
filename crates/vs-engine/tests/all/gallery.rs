@@ -13,6 +13,8 @@ use vs_core::Switcher;
 use vs_engine::{Came, Drawing, Gallery, Mixing, Moment, Shown, Subject, Taker};
 use vs_gpu::{Choice, Form, Kept, Layer, Plan, Setup, Share, Side, Size};
 
+use crate::common::CardsRest;
+
 const SIZE: Size = Size {
     width: 64,
     height: 36,
@@ -533,6 +535,7 @@ fn pictures_of_a_card_that_was_open_before_are_taken_over() {
 
 #[test]
 fn without_a_card_there_are_no_views_until_it_is_back() {
+    let _end = CardsRest;
     let nothing = mixing(Choice::Named("no such card".into()));
     let mut gallery = Gallery::start(nothing.shelf(), LONG, None).unwrap();
     let mut taker = gallery.wall().take(ViewId::Multiview);
