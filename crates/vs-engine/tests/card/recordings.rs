@@ -77,8 +77,16 @@ impl vs_media::Network for Network {
 struct Sends(Network, String);
 
 impl NdiSender for Sends {
-    fn receivers(&mut self) -> anyhow::Result<u32> {
-        Ok(1)
+    fn follow_network(&mut self) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn receivers(&self) -> u32 {
+        1
+    }
+
+    fn port(&self) -> Option<u16> {
+        None
     }
 
     fn picture(&mut self, picture: &Packed) -> anyhow::Result<()> {

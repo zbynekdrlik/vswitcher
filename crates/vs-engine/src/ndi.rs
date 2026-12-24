@@ -24,6 +24,7 @@ impl Source {
         let options = RecvOptions {
             color,
             bandwidth: RecvBandwidth::Highest,
+            ..RecvOptions::default()
         };
         let receiver = NdiReceiver::connect_with_options(1, name, options, |sources, _| {
             let mut names = sources.iter().map(|source| &source.name);

@@ -227,6 +227,32 @@ fn the_program_and_a_camera_are_recorded_with_the_sound() {
     }
 }
 
+/// The card holds up everybody while it opens an encoder, and the engine leaves out slots.
+#[test]
+fn a_recording_begins_with_what_comes_after_the_encoder_is_open() {
+    let mut studio = Studio::open();
+    (studio.card).set(|play| play.opens_in = Duration::from_millis(300));
+    studio.vswitcher.record("program", true);
+    let name = studio.vswitcher.file();
+    studio.pictures("program", 5);
+    studio.stop();
+    let pictures = studio.encoded(&"program".into());
+    let opened = studio.card.play().opened;
+    let after = pictures[0].0 - opened;
+    assert!((0..2_000_000_000).contains(&after), "{after} ns");
+    assert!(pictures[0].1, "it is an old one");
+    studio.check(&name, &pictures);
+}
+
+#[test]
+fn a_recording_begins_also_when_the_clock_was_set_back() {
+    let mut studio = Studio::open();
+    (studio.card).set(|play| play.is_old_by = Duration::from_secs(3600));
+    studio.vswitcher.record("program", true);
+    studio.vswitcher.file();
+    studio.stop();
+}
+
 #[test]
 fn sound_that_comes_late_on_a_busy_computer_is_in_the_file() {
     let mut studio = Studio::with_sound(Duration::from_millis(250));

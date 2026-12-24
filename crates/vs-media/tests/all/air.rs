@@ -1,6 +1,6 @@
 //! NDI and the pictures for it, both only pretended.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
 use std::thread::sleep;
@@ -23,17 +23,35 @@ pub struct Sky {
     pub receivers: u32,
     /// No picture comes.
     pub is_dark: bool,
+    /// The first picture of a source comes only after so long.
+    pub first_after: Duration,
     /// The next picture takes so long and then fails, as on a card that hangs.
     pub hangs: Option<Duration>,
     /// Every picture fails with this.
     pub fails: Option<&'static str>,
     /// Nothing gets into the network for this reason.
     pub refuses: Option<&'static str>,
+    /// Where they are.
+    pub ports: BTreeMap<String, u16>,
+    /// The ports of other programs.
+    pub foreign: BTreeSet<u16>,
+    /// The ports that were not free once. NDI does not try them again.
+    pub lost: BTreeSet<u16>,
+    /// Another number is another network. Then everybody leaves and comes back.
+    pub network: usize,
+    /// How often one did that, or tried to.
+    pub moves: usize,
+    /// How often one looked for that.
+    pub looks: usize,
+    /// The one with this name takes long to come, also when it comes back. Nothing when it begins to.
+    pub is_long: Option<&'static str>,
+    /// The one with this name does not get into the network so many times.
+    pub refused: Option<(&'static str, u32)>,
     /// The next sound fails with this.
     pub mutes: Option<&'static str>,
     /// The next sender that is asked for something panics.
     pub panics: bool,
-    /// The one with this name takes long to leave.
+    /// The one with this name takes long to leave. Nothing when it begins to.
     pub is_slow: Option<&'static str>,
     /// Who is in the network now.
     pub names: Vec<String>,
@@ -46,6 +64,22 @@ pub struct Sky {
     /// How often one was asked for.
     pub asked: usize,
     pub sent: BTreeMap<String, Sent>,
+}
+
+impl Sky {
+    /// The lowest port that was given back, or else the next one, as the real library does it.
+    fn settle(&mut self, name: &str) {
+        let is_new = |port: &u16| {
+            let is_taken = self.ports.values().any(|taken| taken == port);
+            !is_taken && !self.lost.contains(port)
+        };
+        let port = (5961..).find(is_new).unwrap();
+        if self.foreign.contains(&port) {
+            self.lost.insert(port);
+            return self.settle(name);
+        }
+        self.ports.insert(name.into(), port);
+    }
 }
 
 /// What went out under one name.
@@ -80,6 +114,29 @@ impl Pretend {
         self.0.lock().unwrap().clone()
     }
 
+    /// Whether this one gets into the network now.
+    fn ask(&self, name: &str) -> anyhow::Result<()> {
+        let sky = self.sky();
+        if let Some(why) = sky.refuses {
+            bail!("{why}");
+        }
+        if let Some((refused, times @ 1..)) = sky.refused
+            && refused == name
+        {
+            self.set(|sky| sky.refused = Some((refused, times - 1)));
+            bail!("not this one");
+        }
+        Ok(())
+    }
+
+    fn take_long(&self, name: &str) {
+        let mut is_long = false;
+        self.set(|sky| is_long = sky.is_long.take_if(|it| *it == name).is_some());
+        if is_long {
+            sleep(Duration::from_secs(3));
+        }
+    }
+
     /// Waits until something is so in the network.
     pub fn wait(&self, what: &str, is_so: impl Fn(&Sky) -> bool) -> Sky {
         let end = Instant::now() + LIMIT;
@@ -105,6 +162,7 @@ impl Feeds for Pretend {
             air: self.clone(),
             show: show.clone(),
             grid,
+            from: Instant::now() + self.sky().first_after,
             ticks: Ticks::new(grid),
             pixels: vec![look(show.as_str()); (SIZE.0 * SIZE.1 * 2) as usize],
         }))
@@ -115,6 +173,7 @@ struct PretendFeed {
     air: Pretend,
     show: SourceId,
     grid: Grid,
+    from: Instant,
     ticks: Ticks,
     pixels: Vec<u8>,
 }
@@ -131,7 +190,7 @@ impl Feed for PretendFeed {
         if let Some(why) = fails {
             bail!("{why}");
         }
-        if is_dark {
+        if is_dark || Instant::now() < self.from {
             sleep(within);
             return Ok(None);
         }
@@ -157,10 +216,10 @@ impl Drop for PretendFeed {
 impl Network for Pretend {
     fn sender(&self, name: &str, rate: NonZeroU32) -> anyhow::Result<Box<dyn NdiSender>> {
         assert_eq!(rate.get(), 30);
-        if let Some(why) = self.sky().refuses {
-            bail!("{why}");
-        }
+        self.ask(name)?;
+        self.take_long(name);
         self.set(|sky| {
+            sky.settle(name);
             sky.is_mixed_up |= sky.names.iter().any(|other| other == name);
             sky.names.push(name.into());
             sky.begun.push(name.into());
@@ -168,6 +227,7 @@ impl Network for Pretend {
         Ok(Box::new(PretendSender {
             air: self.clone(),
             name: name.into(),
+            network: self.sky().network,
         }))
     }
 }
@@ -175,16 +235,44 @@ impl Network for Pretend {
 struct PretendSender {
     air: Pretend,
     name: String,
+    network: usize,
 }
 
 struct Voice(Pretend, String);
 
 impl NdiSender for PretendSender {
-    fn receivers(&mut self) -> anyhow::Result<u32> {
+    fn follow_network(&mut self) -> anyhow::Result<()> {
+        let network = self.air.sky().network;
+        self.air.set(|sky| sky.looks += 1);
+        if network == self.network {
+            return Ok(());
+        }
+        self.air.set(|sky| {
+            sky.ports.remove(&self.name);
+        });
+        sleep(Duration::from_millis(5));
+        self.air.take_long(&self.name);
+        let came = self.air.ask(&self.name);
+        self.air.set(|sky| {
+            sky.moves += 1;
+            if came.is_ok() {
+                sky.settle(&self.name);
+            }
+        });
+        came?;
+        self.network = network;
+        Ok(())
+    }
+
+    fn receivers(&self) -> u32 {
         let mut panics = false;
         self.air.set(|sky| panics = std::mem::take(&mut sky.panics));
         assert!(!panics, "it was told to");
-        Ok(self.air.sky().receivers)
+        self.air.sky().receivers
+    }
+
+    fn port(&self) -> Option<u16> {
+        self.air.sky().ports.get(&self.name).copied()
     }
 
     fn picture(&mut self, picture: &Packed) -> anyhow::Result<()> {
@@ -209,12 +297,15 @@ impl NdiSender for PretendSender {
 
 impl Drop for PretendSender {
     fn drop(&mut self) {
-        if self.air.sky().is_slow == Some(&self.name) {
+        let mut is_slow = false;
+        (self.air).set(|sky| is_slow = sky.is_slow.take_if(|it| *it == self.name).is_some());
+        if is_slow {
             sleep(Duration::from_secs(1));
         }
         self.air.set(|sky| {
             let at = sky.names.iter().position(|name| *name == self.name);
             sky.names.remove(at.unwrap());
+            sky.ports.remove(&self.name);
         });
     }
 }

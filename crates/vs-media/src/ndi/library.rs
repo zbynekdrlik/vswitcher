@@ -30,9 +30,17 @@ struct Source {
 }
 
 impl Sender for Source {
-    fn receivers(&mut self) -> anyhow::Result<u32> {
+    fn follow_network(&mut self) -> anyhow::Result<()> {
         self.sender.maybe_reannounce()?;
-        Ok(self.handle.receivers())
+        Ok(())
+    }
+
+    fn receivers(&self) -> u32 {
+        self.handle.receivers()
+    }
+
+    fn port(&self) -> Option<u16> {
+        self.sender.port()
     }
 
     fn picture(&mut self, picture: &Packed) -> anyhow::Result<()> {

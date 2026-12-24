@@ -55,6 +55,15 @@ struct Args {
     /// How long the one who takes the program waits for datagrams that are sent again, in ms.
     #[arg(long, default_value_t = 800)]
     program_hold_ms: u32,
+    /// How many slots the program waits before it goes there. The one who takes it delays its sound to match,
+    /// and this is for one that is set for a strih with a longer way. Screens, NDI and recordings do not wait.
+    #[arg(
+        long,
+        env = "VSWITCHER_PROGRAM_WAITS",
+        default_value_t = 0,
+        value_parser = slots
+    )]
+    program_waits: u8,
     /// The directory in which other programs on this computer find the views and the pictures to record.
     #[arg(long, default_value = "/run/vstack/share")]
     share: PathBuf,
@@ -122,6 +131,15 @@ impl FromStr for OutputOf {
     }
 }
 
+/// At most a second. Nothing at all is none, because a line in the settings of the box can be emptied.
+fn slots(text: &str) -> Result<u8, String> {
+    match text.parse() {
+        _ if text.is_empty() => Ok(0),
+        Ok(slots @ 0..=30) => Ok(slots),
+        _ => Err("not a number from 0 to 30".into()),
+    }
+}
+
 /// The number of a group by its name.
 fn group(name: &str) -> Result<Gid, String> {
     match Group::from_name(name) {
@@ -174,6 +192,7 @@ impl Args {
                     .with_send_nice(-5),
                 egress_mark: false,
             },
+            program_waits: self.program_waits.into(),
             store: self.store,
             feeds: vs_engine::feeds(Some(self.share.clone())),
             sharing: Some(Sharing {
@@ -220,6 +239,10 @@ mod tests {
     use super::*;
 
     fn config(more: &[&str]) -> Config {
+        args(more).unwrap().config()
+    }
+
+    fn args(more: &[&str]) -> Result<Args, clap::Error> {
         let needed = [
             "vswitcher-engine",
             "--link=/nowhere/engine.sock",
@@ -229,7 +252,7 @@ mod tests {
             "--camera=cam6=ndi:CAM 6 (camera=1)",
             "--program=stream:7100",
         ];
-        Args::parse_from(needed.iter().chain(more)).config()
+        Args::try_parse_from(needed.iter().chain(more))
     }
 
     #[test]
@@ -251,6 +274,7 @@ mod tests {
         assert!(config.setup.outputs.is_empty());
         assert_eq!(config.patience, Duration::from_millis(10));
         assert_eq!(config.delay, Duration::from_millis(80));
+        assert_eq!(config.program_waits, 0);
         let program = config.program;
         assert_eq!(
             (program.target.as_str(), program.camera_id),
@@ -274,6 +298,27 @@ mod tests {
         for wrong in ["HDMI-1", "HDMI-1=clock"] {
             assert!(OutputOf::from_str(wrong).is_err());
         }
+    }
+
+    #[test]
+    fn the_program_can_wait_before_it_goes_out() {
+        let waits = |given: &str| config(&[&format!("--program-waits={given}")]).program_waits;
+        assert_eq!([waits("0"), waits("2"), waits("30")], [0, 2, 30]);
+        // The line in the settings of the box was emptied.
+        assert_eq!(waits(""), 0);
+        for wrong in ["31", "-1", "two"] {
+            let given = format!("--program-waits={wrong}");
+            assert!(args(&[&given]).is_err(), "{wrong}");
+        }
+    }
+
+    /// The settings of a box stay when an older version comes back, and that one stops at an option it does not know.
+    #[test]
+    fn an_older_version_overlooks_what_a_box_says_about_that() {
+        let command = <Args as clap::CommandFactory>::command();
+        let mut arguments = command.get_arguments();
+        let waits = arguments.find(|it| it.get_id() == "program_waits").unwrap();
+        assert_eq!(waits.get_env().unwrap(), "VSWITCHER_PROGRAM_WAITS");
     }
 
     #[test]

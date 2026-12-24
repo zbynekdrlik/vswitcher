@@ -294,23 +294,18 @@ fn record(
 ) -> Result<(), Failure> {
     let source = order.source.clone();
     let mut reel = place.card.reel(&source).because(CannotEncode)?;
-    let asked = Instant::now();
-    let first = loop {
-        let came = reel.next(TURN).because(CannotEncode)?;
-        // It may have been asked to end meanwhile. Nobody wants a file with one picture.
-        if stop.load(Ordering::Relaxed) {
-            return Ok(());
-        }
-        if let Some(time) = came {
-            break time;
-        }
-        if asked.elapsed() >= PATIENCE {
-            teller.tell(|told| told.trouble = Some(NoPicture));
-        }
-    };
     let grid = Grid::new(order.quality.rate);
-    let first = slot_of(&grid, first);
+    // This one says how large they are.
+    if first(&mut *reel, Slot(0), &grid, stop, teller)?.is_none() {
+        return Ok(());
+    }
     let encoding = reel.begin(&order.quality).because(CannotEncode)?;
+    // The card holds up everybody while it opens an encoder, and the engine leaves out slots. The file begins
+    // after that.
+    let opened = grid.slot_at(Ticks::now());
+    let Some(first) = first(&mut *reel, opened, &grid, stop, teller)? else {
+        return Ok(());
+    };
     let binding = Binding {
         track: Track {
             tape: Arc::clone(&place.tape),
@@ -351,6 +346,34 @@ fn record(
     // Without a file nobody takes the packets, so the reel fails, too. The first reason is the right one.
     bound.unwrap_or_else(|_| Err(anyhow::anyhow!("a thread is gone")).because(CannotWrite))?;
     taken
+}
+
+/// Waits for a picture of the slot `from` or a later one. Gives its slot, or nothing when the recording ends before.
+fn first(
+    reel: &mut dyn Reel,
+    from: Slot,
+    grid: &Grid,
+    stop: &AtomicBool,
+    teller: &Teller,
+) -> Result<Option<Slot>, Failure> {
+    let asked = Instant::now();
+    loop {
+        let came = reel.next(TURN).because(CannotEncode)?;
+        // It may have been asked to end meanwhile. Nobody wants a file with one picture.
+        if stop.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let is_late = asked.elapsed() >= PATIENCE;
+        if let Some(time) = came {
+            let slot = slot_of(grid, time);
+            // When only older ones come, the clock was set back.
+            if slot >= from || is_late {
+                return Ok(Some(slot));
+            }
+        } else if is_late {
+            teller.tell(|told| told.trouble = Some(NoPicture));
+        }
+    }
 }
 
 fn slot_of(grid: &Grid, ns: i64) -> Slot {
