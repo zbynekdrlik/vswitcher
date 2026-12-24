@@ -350,6 +350,38 @@ fn a_lost_camera_keeps_its_last_picture_and_is_told() {
 }
 
 #[test]
+fn vswitcher_says_whether_it_keeps_up() {
+    let (engine, _cameras, mut viewer) = start(Choice::Software);
+    viewer.until("the first camera", |s| near(s.colour, FIRST));
+    let end = Instant::now() + LONG;
+    let told = loop {
+        let told = block_on(engine.link.performance()).unwrap();
+        let has_come = told
+            .cameras
+            .iter()
+            .all(|camera| camera.reserve_ms.is_some());
+        if told.seconds.len() > 2 && has_come && told.computer.processor_percent.is_some() {
+            break told;
+        }
+        assert!(Instant::now() < end, "never all of it, only {told:?}");
+        thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(told.slot_ms, 33.3);
+    let longest = told.seconds.iter().map(|second| second.longest_ms);
+    assert!(longest.fold(0.0, f64::max) > 0.0, "{told:?}");
+    let missed: u64 = told.seconds.iter().map(|second| second.missed).sum();
+    assert_eq!(told.missed, missed);
+    assert_eq!(told.missed_at.is_some(), missed > 0);
+    // Nobody can have more time than there is between the capture and the mix.
+    let latency = (DELAY * 1000 / 30 + 10) as i64;
+    for (camera, id) in told.cameras.iter().zip(["cam1", "cam2"]) {
+        assert_eq!(camera.camera, id.into());
+        assert!(camera.reserve_ms.unwrap() < latency, "{told:?}");
+    }
+    assert_eq!(told.computer.clock_locked, None);
+}
+
+#[test]
 fn without_a_card_the_program_goes_on_and_the_operator_knows() {
     let (engine, _cameras, mut viewer) = start(Choice::Named("no such card".into()));
     viewer.until("the first camera in time", |s| {

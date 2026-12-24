@@ -57,7 +57,7 @@ fn scene(view: Size, fields: Vec<Field>) -> Scene {
     Scene {
         fields,
         over: nothing_over(view),
-        patch: None,
+        patches: Vec::new(),
         is_read: true,
     }
 }
@@ -244,7 +244,7 @@ fn what_lies_over_the_fields_covers_them_in_part() {
         Scene {
             fields: vec![field(0, 0, size(20, 5), grey.clone())],
             over: Arc::new(Overlay::new(view, all).unwrap()),
-            patch: None,
+            patches: Vec::new(),
             is_read: true,
         }
     };
@@ -284,11 +284,11 @@ fn with_patch(inputs: &Inputs, at: [u32; 2], of: Size, colour: [u8; 4]) -> Scene
     let grey = cut(inputs, [126, 128, 128]);
     let over = Overlay::new(of, colour.repeat(of.width as usize * of.height as usize)).unwrap();
     Scene {
-        patch: Some(Patch {
+        patches: vec![Patch {
             x: at[0],
             y: at[1],
             over: Arc::new(over),
-        }),
+        }],
         ..scene(size(40, 30), vec![field(0, 0, size(40, 30), grey)])
     }
 }
@@ -332,6 +332,51 @@ fn a_small_picture_lies_over_a_part_of_a_view_and_changes_with_every_slot() {
 }
 
 #[test]
+fn two_small_pictures_lie_over_a_view_and_each_changes_for_itself() {
+    let (inputs, _renderer) = open(PICTURE, 12);
+    let view = size(40, 30);
+    let mut views = views(&inputs, &[view, view], 2, 2);
+    let small = |at, colour| {
+        let mut scene = with_patch(&inputs, at, size(10, 10), colour);
+        scene.patches.remove(0)
+    };
+    let red = small([5, 5], [200, 0, 0, 255]);
+    let green = small([10, 10], [0, 90, 0, 255]);
+    let blue = small([10, 10], [0, 0, 77, 255]);
+    let none = with_patch(&inputs, [0, 0], size(1, 1), [0; 4]);
+    let mut slot = 0;
+    let mut draw = |patches: Vec<Patch>| {
+        let scene = |patches| Scene {
+            patches,
+            ..none.clone()
+        };
+        let scenes = [Some(scene(vec![blue.clone()])), Some(scene(patches))];
+        slot += 1;
+        views.draw(slot, &scenes, Vec::new())?;
+        let drawn = views.finish(slot, PATIENCE)?;
+        assert_eq!(pixel(drawn.view(0).unwrap(), 40, 12, 12), [0, 0, 77, 255]);
+        let at = |x, y| pixel(drawn.view(1).unwrap(), 40, x, y);
+        Ok::<_, Error>([at(6, 6), at(12, 12), at(18, 18), at(25, 25)].map(|[r, g, b, _]| [r, g, b]))
+    };
+    let (r, g, b, grey) = ([200, 0, 0], [0, 90, 0], [0, 0, 77], [128; 3]);
+    // The later one is above. Each of the two places on the card gets what it needs.
+    for (patches, expected) in [
+        (vec![&red, &green], [r, g, g, grey]),
+        (vec![&red, &green], [r, g, g, grey]),
+        (vec![&red, &blue], [r, b, b, grey]),
+        (vec![&green, &red], [r, r, g, grey]),
+        (vec![&red], [r, r, grey, grey]),
+        (vec![&red, &green], [r, g, g, grey]),
+        (vec![], [grey; 4]),
+    ] {
+        let patches = patches.into_iter().cloned().collect();
+        assert_eq!(draw(patches).unwrap(), expected);
+    }
+    let three = vec![red.clone(), green.clone(), blue.clone()];
+    assert!(matches!(draw(three), Err(Error::WrongScene)));
+}
+
+#[test]
 fn a_small_picture_has_to_fit() {
     let (inputs, _renderer) = open(PICTURE, 4);
     let mut views = views(&inputs, &[size(40, 30)], 1, 1);
@@ -365,13 +410,14 @@ fn a_small_picture_is_not_too_big() {
             over: Arc::new(over),
         };
         let scene = Scene {
-            patch: Some(patch),
+            patches: vec![patch],
             ..scene(view, Vec::new())
         };
         views.draw(0, &[Some(scene)], Vec::new())?;
         views.finish(0, PATIENCE).map(drop)
     };
-    assert_eq!(Patch::MOST_BYTES, 1024 * 640 * 4);
+    assert_eq!(Patch::most_bytes(size(3840, 2160)), 3840 * 540 * 4);
+    assert_eq!(Patch::most_bytes(view), 1024 * 640 * 4);
     draw(640).unwrap();
     assert!(matches!(draw(641), Err(Error::WrongScene)));
 }
@@ -441,7 +487,7 @@ fn two_views_of_two_slots_do_not_get_mixed_up() {
             Some(Scene {
                 fields: vec![whole],
                 over: Arc::new(Overlay::new(sizes[number], over).unwrap()),
-                patch: None,
+                patches: Vec::new(),
                 is_read: true,
             })
         });
@@ -735,7 +781,7 @@ fn a_view_can_be_read_later_than_it_is_drawn() {
     let mut views = views(&inputs, &[PICTURE], 1, 1);
     for (slot, is_read) in [(0, false), (1, true), (2, false), (3, true)] {
         let scene = Scene {
-            patch: None,
+            patches: Vec::new(),
             is_read,
             ..scene(PICTURE, vec![field(0, 0, PICTURE, plan.clone())])
         };

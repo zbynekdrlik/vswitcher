@@ -6,7 +6,8 @@
 //!
 //! [`scale`] gives the colours that false colour puts in the place of the picture's own.
 //!
-//! [`Meter`] is the one of the sound, which changes in every slot, so it is a small picture of its own.
+//! [`Meter`] is the one of the sound, which changes in every slot, so it is a small picture of its own. So is
+//! [`Panel`], which says once a second whether vswitcher keeps up.
 //!
 //! [`Canvas`], [`Pen`] and [`colour`] are what it is painted with, also for the control bar of `vs-view`.
 
@@ -16,6 +17,7 @@ mod face;
 mod false_colour;
 mod meter;
 mod painter;
+mod panel;
 mod spot;
 
 pub use canvas::{Canvas, Colour, Pen, Rect};
@@ -23,4 +25,5 @@ pub use face::{Caption, Face, Fill, Mark, faces};
 pub use false_colour::{FALSE_COLOURS, Scale, scale};
 pub use meter::{Meter, Plate};
 pub use painter::paint;
+pub use panel::Panel;
 pub use spot::{Spot, spots, spots_now};

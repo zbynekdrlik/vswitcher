@@ -4,7 +4,7 @@ use vs_api::{AREA_SPLIT, Area, FalseColor, Field, Layout, SourceId, ViewId};
 
 use crate::CommandError;
 
-/// What a field can show besides a source.
+/// The pictures that vswitcher makes itself. A field can show each of them, and [`SourceId::STATUS`].
 pub(crate) const SPECIAL: [&str; 4] = ["preview", "program", "grading", "cg"];
 const MAX_SIDE: u32 = 7680;
 /// In a whole layout. The layouts are a part of the state that goes to every client.
@@ -53,6 +53,11 @@ pub(crate) fn defaults() -> BTreeMap<ViewId, Layout> {
                     "ableset",
                     "cg", //
                     "grading",
+                    SourceId::STATUS,
+                    SourceId::STATUS,
+                    SourceId::STATUS,
+                    SourceId::STATUS,
+                    SourceId::STATUS,
                 ],
             ),
         ],
@@ -152,7 +157,8 @@ pub(crate) fn check_field(
         let text = format!("area {area} has an unknown type of false colour");
         return Err(LayoutError::Wrong(text));
     }
-    let is_strange = |source: &&SourceId| !SPECIAL.contains(&source.as_str()) && !known(source);
+    let is_own = |source: &str| SPECIAL.contains(&source) || source == SourceId::STATUS;
+    let is_strange = |source: &&SourceId| !is_own(source.as_str()) && !known(source);
     match field.source.as_ref().filter(is_strange) {
         Some(source) => Err(LayoutError::UnknownSource(source.clone())),
         None => Ok(()),

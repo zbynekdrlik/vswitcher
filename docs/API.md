@@ -84,10 +84,10 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - CG is made of the sources `presenter` and `sp-program`, which have a signal like any other. It lies over the program, but never over `moderatori`, which has a layer of its own: `moderatori.over`, a page or an NDI source.
 - `kind` is `camera`, `composition` (Moderatori), `page` or `ndi`. A page and an NDI source have an `address`; one without it is not used.
 - `signal` is `ok`, `late`, `lost`, or `off` for a source of which nothing has come yet: since the start, and of a page or an NDI source also since it has another address or the graphics card was opened again. A page or an NDI source that has an address and is `off` raises the alert `source_lost` too; a camera does not, because it may be left at home.
-- `views` are the layouts of the pictures put together from fields: `multiview`, `crew` (for the cameramen) and `shading`. A field shows a source, or `program`, `preview`, `grading`, `cg`. The width and the height are even. `falseColor` paints the brightness of a field in colours: `red-video`, `arri` or `spectrum`; `off` leaves it as it is.
+- `views` are the layouts of the pictures put together from fields: `multiview`, `crew` (for the cameramen) and `shading`. A field shows a source, or `program`, `preview`, `grading`, `cg`, or with `status` whether vswitcher keeps up: the numbers of `GET /performance` in words and colours, one panel in each view, across the neighbouring fields of a row that have it. It needs 60 percent of the width of the view. The width and the height are even. `falseColor` paints the brightness of a field in colours: `red-video`, `arri` or `spectrum`; `off` leaves it as it is.
 - `previews` says where each camera is in one more picture, with all of them small, for programs that measure or need many small pictures. Nobody changes it. Each camera is in it as it comes: without a name, a frame, false colour and `zoom`. A field is black while the `signal` of its camera is `lost` or `off`, and one without `source` always. An older vswitcher does not have it.
 - `crew.cam4` shows camera 4 in the place of `ableset` in the view `crew`. The layout stays as it is.
-- `recording` is the program with everything over it, as it goes on air. `cameraRecordings` has the cameras that are recorded alone, without CG; one that is not there is not recorded. `active` means that it was asked for, and `file` and `since` are there only while it is really being written. When the file is missing for three seconds, the alert `not_recording` comes, with the camera in `source`. A camera `withProgram` ends with the recording of the program, as the settings say. When a recording was stopped and its last pictures are still not in the file after three seconds, `recording_cut` comes until they are; when they are lost, for a minute. The program and one camera are recorded without a loss; each further camera may cost those that run some pictures as it begins.
+- `recording` is the program with everything over it, as it goes on air. `cameraRecordings` has the cameras that are recorded alone, without CG; one that is not there is not recorded. `active` means that it was asked for, and `file` and `since` are there only while it is really being written. `repeated` says how many pictures of the file are the one before once more, because the right one did not come in time; without it there are none. When the file is missing for three seconds, the alert `not_recording` comes, with the camera in `source`. A camera `withProgram` ends with the recording of the program, as the settings say. When a recording was stopped and its last pictures are still not in the file after three seconds, `recording_cut` comes until they are; when they are lost, for a minute. The program and one camera are recorded without a loss; each further camera may cost those that run some pictures as it begins.
 - `recorder` says with how many Mb/s it is recorded and how much room there is on the `disk`: `minutesLeft` for what is to be recorded now, or for the program when nothing is. Its `withProgram` are the cameras that begin with the next recording of the program (`recordWithProgram` of the settings). The last 2 GB stay free. Without `disk` the part of vswitcher that records does not run. When something is recorded and less than an hour is left, the alert `disk_low` comes.
 - `sound` is the sound of the program, in the recordings and over NDI. Its `signal` is `off` when this vswitcher takes none; `lost` raises the alert `sound_lost`.
 - `outputs` are the screens connected to the strih outside of its desktop, by the names of their connectors. Each shows `program` or `multiview`.
@@ -127,6 +127,28 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - `packets` are those that came from the Dante network. `lost` are the samples, 48,000 for a second, that were not there when they had to be heard, because they never came or came too late. From the first sound on that is also all the time in which no sound comes, to about a second.
 - `gaps` are the breaks between the packets, and one more each time the Dante device of the recorder began anew.
 - `underruns` says how often the sound did not go on where it ended: vswitcher took it from the device too late, or the clock of the strih was set.
+
+## Whether vswitcher keeps up
+
+`GET /api/v1/performance` says how much room there is before a picture is lost. It is counted anew once a second.
+
+```json performance
+{
+  "slotMs": 33.3,
+  "seconds": [ { "longestMs": 6.4, "missed": 0 }, { "longestMs": 48.1, "missed": 1 } ],
+  "missed": 1, "missedAt": "2026-12-24T10:41:52+01:00",
+  "cameras": [
+    { "camera": "cam2", "reserveMs": 19, "lostInHour": 0 },
+    { "camera": "cam3", "reserveMs": 18, "lostInHour": 12 }
+  ],
+  "computer": { "clockLocked": true, "cardPercent": 35, "processorPercent": 20 }
+}
+```
+
+- `seconds` is the last minute, the newest second at the end. `longestMs` is the time that the slowest picture of the program took in it. It has to be ready within `slotMs`; when it is not, the next ones are `missed`, and the one before stays for them.
+- `missed` counts from the start of vswitcher, as `health.missed` of the state, and `missedAt` is the time of the last one. Without it there was none.
+- `reserveMs` of a camera is how long before it is mixed its picture is ready: the shortest time of the last ten seconds, under 0 when one was late, and left out when none came. `lostInHour` are the pictures of the last hour that were not seen as they were captured: `lost`, `damaged` and `dropped` of `GET /cameras` together, without those of the first ten seconds after the camera came.
+- `clockLocked` says whether the clock of the strih goes with the one that all cameras go by, as dsync says it. `cardPercent` is how busy the graphics card is, and `processorPercent` all cores together. What cannot be read is left out.
 
 ## Commands
 

@@ -7,11 +7,12 @@ mod saves;
 mod sources;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::Context;
 use tokio::sync::broadcast;
 use tracing::{error, info, warn};
-use vs_api::{Change, Done, Failed, Health, Outcome, Reception, Signal, SourceId};
+use vs_api::{Change, Done, Failed, Health, Outcome, Performance, Reception, Signal, SourceId};
 use vs_core::{Applied, CommandError, Effect, Setup, StoreError, Stored, Switcher};
 use vs_link::{Request, Watch};
 
@@ -25,6 +26,7 @@ pub struct Desk {
     /// None when the settings are not kept.
     saves: Option<Saves>,
     cameras: Vec<Reception>,
+    performance: Arc<Performance>,
 }
 
 impl Desk {
@@ -36,6 +38,7 @@ impl Desk {
             changes: broadcast::channel(256).0,
             saves: None,
             cameras: Vec::new(),
+            performance: Arc::default(),
         };
         if let Some(path) = store {
             let is_unread = desk.restore(&path);
@@ -104,6 +107,15 @@ impl Desk {
         self.cameras = cameras;
     }
 
+    /// Whether vswitcher keeps up. This too hears only whoever asks for it.
+    pub fn set_performance(&mut self, performance: Performance) {
+        self.performance = Arc::new(performance);
+    }
+
+    pub fn performance(&self) -> &Arc<Performance> {
+        &self.performance
+    }
+
     /// Does what the server asks for in the frame that is made now. `act` does the part outside the logic
     /// (never [`Effect::Store`]), and says when that changed the signal of a source at once.
     pub fn serve(
@@ -145,6 +157,9 @@ impl Desk {
             }
             Request::Cameras { reply } => {
                 let _ = reply.send(self.cameras.clone());
+            }
+            Request::Performance { reply } => {
+                let _ = reply.send(Performance::clone(&self.performance));
             }
             Request::Sound { reply } => {
                 self.step(frame);

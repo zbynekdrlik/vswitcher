@@ -203,6 +203,7 @@ impl Recordings {
             active: self.wanted.contains_key(source),
             since: file.map(|f| f.since.clone()),
             file: file.map(|f| f.file.clone()),
+            repeated: file.map_or(0, |f| f.repeated),
             with_program: self.with_program.contains(source),
         }
     }

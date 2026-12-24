@@ -5,7 +5,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use vs_api::{Area, ChannelLevel, FalseColor, Field, Layout, Level, Signal, State, ViewId};
+use vs_api::{
+    Area, ChannelLevel, FalseColor, Field, Layout, Level, Performance, Second, Signal, SourceId,
+    State, ViewId,
+};
 use vs_core::Switcher;
 use vs_engine::{Came, Drawing, Gallery, Mixing, Moment, Shown, Subject, Taker};
 use vs_gpu::{Choice, Form, Kept, Layer, Plan, Setup, Share, Side, Size};
@@ -96,6 +99,7 @@ fn moment(mixing: &Mixing, frame: u64, state: &Arc<State>) -> Moment {
         grid_ns: 0,
         state: Arc::clone(state),
         level: None,
+        performance: Arc::default(),
         program: Plan::cut(white.clone()),
         black: grey(mixing, 16),
         shown: Shown {
@@ -515,6 +519,7 @@ fn pictures_of_a_card_that_was_open_before_are_taken_over() {
         program: moment.program.clone(),
         shown: moment.shown.clone(),
         black: moment.black.clone(),
+        performance: Arc::clone(&moment.performance),
         ..moment
     });
     let drawing = taker.next(LONG).unwrap();
@@ -761,4 +766,91 @@ fn the_sound_is_seen_in_the_field_of_the_program() {
     });
     let edge: Vec<_> = (90..99).map(|x| pixel(&for_crew, x, 10)).collect();
     assert_eq!(edge, [[255; 3]; 9]);
+}
+
+/// A view of one row of ten fields, a hundred wide each, with the status in some of them.
+fn with_status(height: u32, status: std::ops::Range<usize>) -> Layout {
+    let mut layout = row(&["cam1"; 10]);
+    layout.height = height;
+    layout.areas[0].height = height;
+    for field in &mut layout.areas[0].fields[status] {
+        *field = Field::of(SourceId::STATUS);
+    }
+    layout
+}
+
+#[test]
+fn whether_vswitcher_keeps_up_is_seen_in_every_view_with_a_field_for_it() {
+    let mixing = mixing(Choice::Software);
+    let mut gallery = Gallery::start(mixing.shelf(), LONG, None).unwrap();
+    let mut multiview = gallery.wall().take(ViewId::Multiview);
+    let mut crew = gallery.wall().take(ViewId::Crew);
+    let mut state = state(&["cam1"]);
+    let performance = |longest_ms| {
+        Arc::new(Performance {
+            slot_ms: 33.3,
+            seconds: vec![Second {
+                longest_ms,
+                missed: 0,
+            }],
+            ..Performance::default()
+        })
+    };
+    let mut seen = |taker: &mut Taker, state: &State, performance: &Arc<Performance>| {
+        let state = Arc::new(state.clone());
+        until_drawn(&mut gallery, taker, |frame| Moment {
+            performance: Arc::clone(performance),
+            ..moment(&mixing, frame, &state)
+        })
+    };
+    /// Whether the panel is in the view as it is painted for this place.
+    fn is_there(drawing: &Drawing, state: &State, performance: &Performance, x: u32) -> bool {
+        let spot = vs_look::Spot {
+            x,
+            y: 0,
+            width: 700,
+            height: drawing.height,
+            source: Some(SourceId::STATUS.into()),
+            false_color: FalseColor::Off,
+            is_alone: false,
+        };
+        let panel = vs_look::Panel::of(state, performance);
+        let plate = panel.paint(drawing.width, &spot).unwrap();
+        let row = |bytes: &[u8], width: u32, x: u32, y: u32| {
+            let start = ((y * width + x) * 4) as usize;
+            bytes[start..start + 700 * 4].to_vec()
+        };
+        (0..plate.height).all(|y| {
+            row(&drawing.pixels, drawing.width, x, y) == row(&plate.pixels, plate.width, 0, y)
+        })
+    }
+
+    state
+        .views
+        .insert(ViewId::Multiview, with_status(100, 2..9));
+    state.views.insert(ViewId::Crew, with_status(100, 3..10));
+    let (fast, slow) = (performance(6.0), performance(28.0));
+    let drawing = seen(&mut multiview, &state, &fast);
+    assert!(is_there(&drawing, &state, &fast, 200));
+    assert_eq!(pixel(&drawing, 150, 30), [255; 3], "beside it is a camera");
+    let drawing = seen(&mut multiview, &state, &slow);
+    assert!(is_there(&drawing, &state, &slow, 200));
+    assert!(!is_there(&drawing, &state, &fast, 200));
+    state.recording.active = true;
+    let drawing = seen(&mut multiview, &state, &slow);
+    assert!(is_there(&drawing, &state, &slow, 200));
+    let drawing = seen(&mut crew, &state, &slow);
+    assert!(is_there(&drawing, &state, &slow, 300));
+    state
+        .views
+        .insert(ViewId::Multiview, with_status(100, 0..7));
+    let drawing = seen(&mut multiview, &state, &slow);
+    assert!(is_there(&drawing, &state, &slow, 0));
+
+    // The card has no room for one as large as a whole big view. All others go on.
+    state
+        .views
+        .insert(ViewId::Multiview, with_status(700, 0..10));
+    let drawing = seen(&mut multiview, &state, &slow);
+    assert_eq!(pixel(&drawing, 500, 300), [5, 5, 8]);
 }

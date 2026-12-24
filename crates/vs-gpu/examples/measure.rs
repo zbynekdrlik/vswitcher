@@ -229,7 +229,7 @@ fn draw_views(mut views: Views, slots: &Receiver<Slot>) -> anyhow::Result<Times>
         let scene = Scene {
             fields,
             over,
-            patch: Some(patch.clone()),
+            patches: vec![patch.clone()],
             is_read: true,
         };
         views.draw(slot, &[Some(scene)], vec![])?;

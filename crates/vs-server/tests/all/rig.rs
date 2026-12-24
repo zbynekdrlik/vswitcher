@@ -325,6 +325,9 @@ fn while_on(folder: PathBuf, link: Link) -> Link {
             match request {
                 Request::Watch { reply } => drop(reply.send(link.watch().await.unwrap())),
                 Request::Cameras { reply } => drop(reply.send(link.cameras().await.unwrap())),
+                Request::Performance { reply } => {
+                    drop(reply.send(link.performance().await.unwrap()))
+                }
                 other => panic!("the switch needs no {other:?}"),
             }
         }

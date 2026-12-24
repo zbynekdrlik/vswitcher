@@ -3,6 +3,7 @@
 
 mod camera;
 mod code;
+mod computer;
 mod engine;
 mod gallery;
 mod guest;
@@ -10,6 +11,7 @@ mod mixing;
 mod moment;
 mod ndi;
 mod output;
+mod pace;
 mod program;
 mod pulse;
 mod report;

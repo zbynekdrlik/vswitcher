@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use vs_api::{Level, Signal, SourceId, State};
+use vs_api::{Level, Performance, Signal, SourceId, State};
 use vs_core::Look;
 use vs_gpu::{Error, Inputs, Kept, Plan};
 
@@ -17,6 +17,7 @@ pub struct Moment {
     pub state: Arc<State>,
     /// How loud the program is, when somebody has just said it.
     pub level: Option<Level>,
+    pub performance: Arc<Performance>,
     pub program: Plan,
     /// What is shown where there is nothing.
     pub black: Kept,

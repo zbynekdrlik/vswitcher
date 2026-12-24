@@ -15,7 +15,7 @@ use vs_gpu::{
     Colours, Error, Field, Inputs, Offering, Overlay, Patch, Plan, Scene, Size, Views, ViewsSetup,
 };
 use vs_look::{
-    FALSE_COLOURS, Face, Fill, Meter, Plate, Spot, faces, paint, scale, spots, spots_now,
+    FALSE_COLOURS, Face, Fill, Meter, Panel, Plate, Spot, faces, paint, scale, spots, spots_now,
 };
 
 use crate::mixing::Shelf;
@@ -242,6 +242,8 @@ struct Canvas {
     size: Size,
     /// What lies over the pictures, and what it was painted for.
     over: Option<(Vec<Face>, Arc<Overlay>)>,
+    /// The same of the panel that says whether vswitcher keeps up. `None` when its field has no room for it.
+    panel: Option<(Panel, Spot, Option<Patch>)>,
 }
 
 /// A picture and who takes it. All of them are prepared, so that nobody's picture stands still when somebody
@@ -425,6 +427,7 @@ impl Open {
                 subject: wanted.subject,
                 size: wanted.size,
                 over: None,
+                panel: None,
             })
             .collect();
         let views = inputs.views(&ViewsSetup {
@@ -476,17 +479,36 @@ impl Canvas {
                 Arc::new(Overlay::new(self.size, pixels)?)
             }
         };
-        let patch = match view {
+        let meter = match view {
             ViewId::Multiview => meter(self.size, moment, &faces)?,
             _ => None,
         };
+        let patches = self.panel(moment, &spots)?.into_iter().chain(meter);
         self.over = Some((faces, Arc::clone(&over)));
         Ok(Some(Scene {
             fields,
             over,
-            patch,
+            patches: patches.collect(),
             is_read: wanted.is_read,
         }))
+    }
+
+    /// Whether vswitcher keeps up, in the first field for it. It is painted again when it says something else.
+    fn panel(&mut self, moment: &Moment, spots: &[Spot]) -> Result<Option<Patch>, Error> {
+        let Some(spot) = spots.iter().find(|spot| spot.shows_status()) else {
+            return Ok(None);
+        };
+        let panel = Panel::of(&moment.state, &moment.performance);
+        let patch = match self.panel.take() {
+            Some((before, place, patch)) if before == panel && place == *spot => patch,
+            _ => {
+                let plate = panel.paint(self.size.width, spot);
+                let patch = plate.map(patch).transpose()?;
+                patch.filter(|patch| patch.fits(self.size))
+            }
+        };
+        self.panel = Some((panel, spot.clone(), patch.clone()));
+        Ok(patch)
     }
 
     fn program(&mut self, wanted: &Wanted, moment: &Moment) -> Scene {
@@ -518,7 +540,7 @@ impl Canvas {
         Scene {
             fields,
             over,
-            patch: None,
+            patches: Vec::new(),
             is_read: wanted.is_read,
         }
     }
@@ -544,18 +566,19 @@ fn meter(view: Size, moment: &Moment, faces: &[Face]) -> Result<Option<Patch>, E
     let mut programs = spots.filter(|spot| spot.source.as_ref().is_some_and(shows_program));
     let meter = Meter::of(&moment.state, moment.level.as_ref());
     let plate = meter.and_then(|meter| programs.find_map(|spot| meter.paint(view.width, spot)));
-    let patch = |plate: Plate| {
-        let size = Size {
-            width: plate.width,
-            height: plate.height,
-        };
-        Ok(Patch {
-            x: plate.x,
-            y: plate.y,
-            over: Arc::new(Overlay::new(size, plate.pixels)?),
-        })
-    };
     plate.map(patch).transpose()
+}
+
+fn patch(plate: Plate) -> Result<Patch, Error> {
+    let size = Size {
+        width: plate.width,
+        height: plate.height,
+    };
+    Ok(Patch {
+        x: plate.x,
+        y: plate.y,
+        over: Arc::new(Overlay::new(size, plate.pixels)?),
+    })
 }
 
 /// What other programs can take, and under which names.
@@ -645,6 +668,7 @@ mod tests {
             grid_ns: 0,
             state: Arc::new(state.clone()),
             level: None,
+            performance: Arc::default(),
             program: Plan::cut(picture.clone()),
             black: picture.clone(),
             shown: Shown {
@@ -774,6 +798,10 @@ mod tests {
             is_alone: true,
         };
         let plate = Meter::Lost.paint(7680, &field).unwrap();
-        assert!(plate.pixels.len() <= Patch::MOST_BYTES);
+        let whole = Size {
+            width: 7680,
+            height: 7680,
+        };
+        assert!(plate.pixels.len() <= Patch::most_bytes(whole));
     }
 }

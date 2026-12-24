@@ -60,6 +60,10 @@ pub(crate) fn routes(app: App) -> Router {
             ),
         )
         .api_route(
+            "/performance",
+            get_with(performance, about("State", "Whether vswitcher keeps up")),
+        )
+        .api_route(
             "/sound",
             get_with(sound, about("State", "How the sound of the program comes")),
         )
@@ -208,6 +212,10 @@ async fn wrong_method() -> (StatusCode, Json<Failed>) {
 
 async fn cameras(Shared(app): Shared<App>) -> Read<Vec<Reception>> {
     Read(app.link.cameras().await)
+}
+
+async fn performance(Shared(app): Shared<App>) -> Read<Performance> {
+    Read(app.link.performance().await)
 }
 
 async fn sound(Shared(app): Shared<App>) -> Read<CountedSound> {

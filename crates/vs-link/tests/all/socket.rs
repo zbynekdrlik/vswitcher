@@ -56,6 +56,11 @@ impl Owner {
             latency_ms: Some(80),
             resends: Some(RESENDS),
         }]);
+        desk.set_performance(Performance {
+            slot_ms: 33.3,
+            missed: 7,
+            ..Performance::default()
+        });
         let socket = bind(&self.path()).unwrap();
         self.work.push(tokio::spawn(serve(socket, link)));
         self.work.push(tokio::spawn(async move {
@@ -133,6 +138,8 @@ async fn everything_that_is_asked_gets_there_and_back() {
         (45, Some(4), None)
     );
     assert_eq!((cam2.latency_ms, cam2.resends), (Some(80), Some(RESENDS)));
+    let performance = link.performance().await.unwrap();
+    assert_eq!((performance.slot_ms, performance.missed), (33.3, 7));
     let heard = link.sound().await.unwrap();
     assert_eq!((heard.sound.delay_ms, heard.counts), (64, None));
     let settings = Settings {

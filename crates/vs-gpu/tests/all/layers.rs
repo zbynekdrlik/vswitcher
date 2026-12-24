@@ -306,7 +306,7 @@ fn a_field_of_a_view_looks_like_the_program() {
                         scale: None,
                     }],
                     over: Arc::new(Overlay::clear(size)),
-                    patch: None,
+                    patches: Vec::new(),
                     is_read: true,
                 };
                 views.draw(0, &[Some(scene)], vec![]).unwrap();

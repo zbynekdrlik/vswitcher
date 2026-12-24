@@ -159,6 +159,8 @@ pub struct Camera<P> {
 struct Held<P> {
     track: Track<P>,
     ages: Times,
+    /// The longest of them since somebody asked for it.
+    oldest: Option<Duration>,
     traffic: Traffic,
 }
 
@@ -174,6 +176,7 @@ impl<P: Clone + Send + 'static> Camera<P> {
         let held = Arc::new(Mutex::new(Held {
             track: Track::new(grid.rate()),
             ages: Times::default(),
+            oldest: None,
             traffic: Traffic::default(),
         }));
         let stop = Arc::new(AtomicBool::new(false));
@@ -226,6 +229,11 @@ impl<P: Clone + Send + 'static> Camera<P> {
     /// in which they were captured.
     pub fn take_ages(&self) -> Times {
         std::mem::take(&mut lock(&self.held).ages)
+    }
+
+    /// The longest of these times since the last question for it. `None` when nothing came.
+    pub fn take_oldest(&self) -> Option<Duration> {
+        lock(&self.held).oldest.take()
     }
 }
 
@@ -333,9 +341,10 @@ impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
             Ok(picture) => {
                 let slot = self.grid.slot_of_stamp(arrived.stamp);
                 let now = Ticks::now();
-                let age = now.saturating_sub(arrived.stamp) * 100;
+                let age = Duration::from_nanos(now.saturating_sub(arrived.stamp) * 100);
                 let mut held = lock(&self.held);
-                held.ages.push(Duration::from_nanos(age));
+                held.ages.push(age);
+                held.oldest = held.oldest.max(Some(age));
                 held.track.put(slot, self.grid.slot_at(now), picture);
                 None
             }

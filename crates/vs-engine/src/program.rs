@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc::Receiver;
 use tracing::warn;
-use vs_api::{Health, Reception, Signal, SourceId, State};
+use vs_api::{Health, Performance, Reception, Signal, SourceId, State};
 use vs_core::{Look, OnAir, Over};
 use vs_desk::Desk;
 use vs_gpu::{Error, Kept, Layer, Picture, Plan, Share, Side, Size};
@@ -179,6 +179,7 @@ impl Program {
             grid_ns: self.due.grid_ns,
             state: self.state(),
             level: self.desk.switcher().level().copied(),
+            performance: Arc::clone(self.desk.performance()),
             program: self.plan.clone()?,
             black: self.black.clone()?,
             shown,
@@ -198,6 +199,11 @@ impl Program {
     /// How the pictures of the cameras come, for whoever asks.
     pub fn set_cameras(&mut self, cameras: Vec<Reception>) {
         self.desk.set_cameras(cameras);
+    }
+
+    /// Whether vswitcher keeps up, for the views and for whoever asks.
+    pub fn set_performance(&mut self, performance: Performance) {
+        self.desk.set_performance(performance);
     }
 
     /// Whether the program goes nowhere, for the alerts.

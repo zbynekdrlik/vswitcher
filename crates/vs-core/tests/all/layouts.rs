@@ -44,6 +44,22 @@ fn one_field_shows_something_else_and_it_is_stored() {
     assert_eq!(names(&m), ["cam1", "-", "cam3", "program"]);
 }
 
+/// It is no picture, so it can go neither on air nor out.
+#[test]
+fn a_field_can_show_the_status_and_nothing_else_can() {
+    let mut m = switcher();
+    let field = json!({ "view": "shading", "area": 2, "field": 1, "source": "status" });
+    send(&mut m, 1, "field", field);
+    assert_eq!(names(&m), ["cam1", "status", "cam3", "program"]);
+    for name in ["preview", "program"] {
+        let refused = try_send(&mut m, 2, name, json!({ "source": "status" })).unwrap_err();
+        assert!(matches!(refused, CommandError::UnknownSource(_)), "{name}");
+    }
+    let mut settings = m.settings();
+    settings.ndi.as_mut().unwrap()[0].show = "status".into();
+    assert!(m.set_settings(settings).is_err());
+}
+
 #[test]
 fn a_field_stays_in_its_place_when_its_area_is_divided_again() {
     let mut m = switcher();

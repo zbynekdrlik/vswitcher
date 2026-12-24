@@ -7,15 +7,23 @@ pub struct Spot {
     pub y: u32,
     pub width: u32,
     pub height: u32,
-    /// As in the layout: a source, or one of `preview`, `program`, `grading` and `cg`.
+    /// As in the layout: a source, or one of `preview`, `program`, `grading`, `cg` and `status`.
     pub source: Option<SourceId>,
     pub false_color: FalseColor,
     /// Whether it is the only one of its area. Such a field is big.
     pub is_alone: bool,
 }
 
+impl Spot {
+    /// Whether it says how vswitcher keeps up.
+    pub fn shows_status(&self) -> bool {
+        let shown = self.source.as_ref().map(SourceId::as_str);
+        shown == Some(SourceId::STATUS)
+    }
+}
+
 /// The fields of a layout, area by area and row by row. They leave no gap in their area: when it cannot be
-/// divided into equal parts, some fields are a pixel bigger.
+/// divided into equal parts, some fields are a pixel bigger. Those with `status` beside each other are one.
 pub fn spots(layout: &Layout) -> Vec<Spot> {
     layout.areas.iter().flat_map(of_area).collect()
 }
@@ -32,7 +40,20 @@ pub fn spots_now(view: ViewId, state: &State) -> Vec<Spot> {
     spots
 }
 
-fn of_area(area: &Area) -> impl Iterator<Item = Spot> {
+fn of_area(area: &Area) -> Vec<Spot> {
+    let mut spots: Vec<Spot> = Vec::with_capacity(area.fields.len());
+    for spot in fields(area) {
+        match spots.last_mut() {
+            Some(before) if before.shows_status() && spot.shows_status() && before.y == spot.y => {
+                before.width += spot.width;
+            }
+            _ => spots.push(spot),
+        }
+    }
+    spots
+}
+
+fn fields(area: &Area) -> impl Iterator<Item = Spot> {
     let places = (0..area.rows).flat_map(|row| (0..area.cols).map(move |column| (column, row)));
     places.zip(&area.fields).map(|((column, row), field)| {
         let (x, width) = part(area.width, column, area.cols);

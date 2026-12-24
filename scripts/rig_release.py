@@ -65,6 +65,18 @@ def lost(before: dict, after: dict, seconds: float) -> list[str]:
     return bad
 
 
+def untold(told: dict, cameras: list[str], missed: int) -> list[str]:
+    """What the operator does not get to know about how vswitcher keeps up, though it can be read on a strih."""
+    bad = [f"no {key}" for key in ("clockLocked", "cardPercent", "processorPercent") if key not in told["computer"]]
+    reserves = {one["camera"]: one.get("reserveMs") for one in told["cameras"]}
+    bad += [f"no reserve of {camera}" for camera in cameras if reserves.get(camera) is None]
+    if not any(one["longestMs"] > 0 for one in told["seconds"]):
+        bad.append("no time of a picture")
+    if told["missed"] != missed:
+        bad.append(f"{told['missed']} missed slots, and the state says {missed}")
+    return bad
+
+
 def holes(pictures: list[float], sound: list[float], seconds: float) -> list[str]:
     """What is wrong with a recording, from the times in it."""
     if not pictures or not sound:
@@ -211,6 +223,9 @@ def look() -> int:
     post("recording", {"active": False})
     post(f"recording/{cameras[0]}", {"active": False})
     report(f"nothing is lost in {length:.0f} s of cuts, fades and CG", lost(before, counts(), length))
+    told = ask(f"{AT}/api/v1/performance")
+    print(f"it keeps up like this: {told['seconds'][-10:]}, {told['cameras']}, {told['computer']}", flush=True)
+    report("it is told whether vswitcher keeps up", untold(told, cameras, counts()["missed"]))
     time.sleep(3)
     for name in files:
         file = HOME / "recordings" / name

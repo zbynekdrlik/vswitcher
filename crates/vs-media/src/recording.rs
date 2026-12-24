@@ -2,7 +2,7 @@
 //! together with the sound.
 
 use std::num::NonZeroU32;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -129,6 +129,8 @@ struct Pace {
     disk: Arc<Busy>,
     /// There will be no more pictures.
     is_over: AtomicBool,
+    /// So many slots have the picture before once more. The next report is soon enough for that.
+    repeated: AtomicU64,
 }
 
 impl Pace {
@@ -232,7 +234,10 @@ impl Recording {
     }
 
     pub fn told(&self) -> Told {
-        let told = held(&self.told).clone();
+        let mut told = held(&self.told).clone();
+        if let Some(file) = &mut told.file {
+            file.repeated = self.pace.repeated.load(Ordering::Relaxed);
+        }
         match self.pace.stands(told.file.is_some()) {
             None => told,
             // Perhaps there is a file, but nothing is being written to it.
@@ -321,7 +326,7 @@ fn record(
     let binder = thread::Builder::new().name("file".into());
     let binder = binder.spawn(move || binding.bind(encoding));
     let binder = binder.because(CannotWrite)?;
-    let taken = take(&mut *reel, first, &grid, stop, teller);
+    let taken = take(&mut *reel, first, &grid, stop, teller, &pace.repeated);
     let taken = taken.map_err(|why| {
         let reason = match why.downcast_ref() {
             // The disk is too slow.
@@ -387,6 +392,7 @@ fn take(
     grid: &Grid,
     stop: &AtomicBool,
     teller: &Teller,
+    repeated: &AtomicU64,
 ) -> anyhow::Result<()> {
     let mut slots = Slots::new(first, grid.rate());
     let mut seen = Instant::now();
@@ -398,6 +404,7 @@ fn take(
         for _ in 0..due.again {
             reel.again(grid.start_ns(slots.next()))?;
             slots.filled();
+            repeated.fetch_add(1, Ordering::Relaxed);
         }
         if due.new {
             reel.fresh(grid.start_ns(slots.next()))?;
