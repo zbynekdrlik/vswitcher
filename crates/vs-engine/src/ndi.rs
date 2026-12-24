@@ -1,5 +1,6 @@
 //! A source of NDI, for a camera and for what lies over the cameras, and the library that takes it.
 
+use std::fs;
 use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -27,6 +28,10 @@ pub type Library = &'static NdiLibraryChoice;
 /// its first search only after three: with a choice for each source the mark would stand as long as one of them is
 /// off, and a power failure would put nstack aside.
 pub fn library(wanted: NdiLibrary, mark: PathBuf) -> Library {
+    if let Some(folder) = mark.parent() {
+        // On a new box nothing was stored yet. Without a mark nstack is refused, and the log says why.
+        let _ = fs::create_dir_all(folder);
+    }
     // No receiver of this process is all there is, and that is what the monitor of a camera says too.
     let library: Library = Box::leak(Box::new(NdiLibraryChoice::new(End::Monitor, wanted, mark)));
     if wanted == NdiLibrary::Sdk {

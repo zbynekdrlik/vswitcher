@@ -13,6 +13,7 @@ use clap::Parser;
 use nix::unistd::{Gid, Group};
 use sd_notify::NotifyState;
 use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::oneshot;
 use tracing::info;
 use tracing_subscriber::EnvFilter;
 use vs_api::{Show, SourceId};
@@ -252,8 +253,15 @@ async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     let socket = vs_link::bind(&args.link).context("the server cannot be let in")?;
     let path = args.link.clone();
-    // Before the library of NDI: where nobody listens yet, it ends the process at once by itself.
-    let mut stop = signal(SignalKind::terminate())?;
+    // Before the library of NDI is opened: where nobody listens yet, it ends the process at once by itself. And
+    // while the engine starts, too: systemd does not wait for long, and what is on trial then is not to blame.
+    let mut asked = signal(SignalKind::terminate())?;
+    let (stop, stopped) = oneshot::channel();
+    tokio::spawn(async move {
+        asked.recv().await;
+        start_mark::take_back();
+        let _ = stop.send(());
+    });
     let library = args.library();
     let engine = Engine::start(args.config(library))
         // What ends the process from here on is not the fault of a library that is on trial.
@@ -264,7 +272,7 @@ async fn main() -> anyhow::Result<()> {
     let ended = tokio::select! {
         // Whoever started this process starts it again.
         () = vs_link::serve(socket, engine.link.clone()) => Err(anyhow!("the thread that makes the program ended")),
-        _ = stop.recv() => Ok(()),
+        _ = stopped => Ok(()),
         _ = tokio::signal::ctrl_c() => Ok(()),
     };
     start_mark::take_back();

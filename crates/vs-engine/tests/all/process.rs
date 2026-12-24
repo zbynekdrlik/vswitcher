@@ -86,10 +86,14 @@ impl Process {
         self.ends_within(LONG)
     }
 
-    /// Stops it as systemd does.
-    pub fn stopped(mut self) -> ExitStatus {
+    /// Asks it to stop, as systemd does.
+    pub fn stop(&self) {
         let id = self.child.id().to_string();
         assert!(Command::new("kill").arg(id).status().unwrap().success());
+    }
+
+    pub fn stopped(mut self) -> ExitStatus {
+        self.stop();
         self.ends_within(Duration::from_secs(5))
     }
 

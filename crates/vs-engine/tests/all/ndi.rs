@@ -1,7 +1,7 @@
 //! The library that takes NDI. CI has neither of the two, so a stand-in with their functions gives one source.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -17,7 +17,7 @@ use crate::process::{LONG, Process};
 const MARK: &str = "ndi-library-starts";
 
 /// Both libraries in one folder, with the source `TEST (camera)`. The file `crash` beside them ends the process at
-/// the first receiver of nstack, and `hang` holds each of its searches.
+/// the first receiver of nstack, `hang` holds each of its searches, and `closed` holds it while it is opened.
 fn libraries() -> TempDir {
     let folder = tempfile::tempdir().unwrap();
     let mut code = String::from(
@@ -35,7 +35,10 @@ fn libraries() -> TempDir {
         } picture;
         static source SOURCE = { "TEST (camera)", 0 };
         static uint8_t DATA[1920 * 1080 * 2];
-        void *NDIlib_find_create_v2(void *settings) { return DATA; }
+        void *NDIlib_find_create_v2(void *settings) {
+            while (IS("closed")) usleep(5000);
+            return DATA;
+        }
         int NDIlib_find_wait_for_sources(void *f, uint32_t ms) {
             do usleep(5000); while (IS("hang"));
             return 1;
@@ -94,7 +97,12 @@ fn libraries() -> TempDir {
     folder
 }
 
-/// An engine that finds them there and keeps its settings there. `wanted` is the line in the settings of the box.
+/// Where its settings go. As on a new box, nothing is there yet.
+fn state(folder: &Path) -> PathBuf {
+    folder.join("state")
+}
+
+/// An engine that finds them there. `wanted` is the line in the settings of the box.
 fn start(folder: &Path, camera: &str, wanted: &str) -> Process {
     Process::begin(camera, "127.0.0.1:9", |command| {
         command
@@ -102,7 +110,7 @@ fn start(folder: &Path, camera: &str, wanted: &str) -> Process {
             .env("NDI_RUNTIME_DIR_V6", folder)
             .env("VSWITCHER_NDI", wanted)
             .arg("--store")
-            .arg(folder.join("vswitcher.json"));
+            .arg(state(folder).join("vswitcher.json"));
     })
 }
 
@@ -131,7 +139,7 @@ fn a_library_that_ends_the_engine_is_left_alone_until_the_other_was_chosen() {
     let folder = libraries();
     let there = folder.path();
     let camera = "cam1=ndi:TEST";
-    let mark = there.join(MARK);
+    let mark = state(there).join(MARK);
 
     let mut ours = start(there, camera, "nstack");
     let said = ours.said_until_ready();
@@ -165,12 +173,33 @@ fn a_stop_while_the_library_is_on_trial_is_not_its_fault() {
     let camera = format!("cam1={}", free_port());
     let mut process = start(folder.path(), &camera, "nstack");
     process.said_until_ready();
-    let mark = folder.path().join(MARK);
-    let start = Instant::now();
-    while !mark.exists() {
-        assert!(start.elapsed() < LONG, "it searches for nothing");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    let mark = state(folder.path()).join(MARK);
+    until(|| mark.exists());
     assert!(process.stopped().success());
     assert!(!mark.exists());
+}
+
+/// systemd waits five seconds and then ends it for good, so the mark cannot wait until the engine has started.
+#[test]
+fn a_stop_while_the_library_is_opened_is_not_its_fault() {
+    let folder = libraries();
+    let holds = folder.path().join("closed");
+    fs::write(&holds, "").unwrap();
+    let camera = format!("cam1={}", free_port());
+    let process = start(folder.path(), &camera, "nstack");
+    let mark = state(folder.path()).join(MARK);
+    until(|| mark.exists());
+    process.stop();
+    until(|| !mark.exists());
+    fs::remove_file(holds).unwrap();
+    assert!(process.ended().success());
+    assert!(!mark.exists());
+}
+
+fn until(so: impl Fn() -> bool) {
+    let start = Instant::now();
+    while !so() {
+        assert!(start.elapsed() < Duration::from_secs(8), "it is not so");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
