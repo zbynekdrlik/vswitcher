@@ -3,12 +3,12 @@ use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use anyhow::ensure;
+use anyhow::{bail, ensure};
 use tracing::{info, warn};
 use vs_api::{NdiTold, Signal, SourceId};
 
 use super::voice::Voice;
-use super::{Feed, Feeds, Packed, Place, Sender, Studio};
+use super::{Berth, Feed, Feeds, Packed, Sender, Studio};
 use crate::recorder::is_ahead;
 use crate::track::{Track, now_ns};
 use crate::{Said, held};
@@ -34,19 +34,17 @@ pub(super) struct Wanted {
     pub name: String,
     pub show: SourceId,
     pub on: bool,
-    /// Where the receivers know it. They come back by the port and do not look at the name.
-    pub port: Option<u16>,
     /// Nothing came from the source yet, and that is no trouble: a camera may be left at home.
     pub may_be_dark: bool,
     /// How much later than it comes the sound belongs to the picture.
     pub delay_ms: i32,
 }
 
-/// Something new to do.
-pub(super) struct Wish {
-    pub wanted: Wanted,
-    /// For an output that comes into the network with it.
-    pub place: Option<Place>,
+impl Wanted {
+    /// Whether the network sees another output than before.
+    pub fn is_elsewhere(&self, before: &Self) -> bool {
+        (self.on, &self.name) != (before.on, &before.name)
+    }
 }
 
 pub(super) struct Output {
@@ -55,8 +53,7 @@ pub(super) struct Output {
     told: Arc<Mutex<NdiTold>>,
     /// Its place in the network.
     open: Option<Open>,
-    /// Its place among those who come into the network, or look at it again.
-    place: Option<Place>,
+    berth: Arc<Berth>,
     source: Source,
     /// When the last picture came, or since when one could come.
     seen: Instant,
@@ -138,7 +135,7 @@ impl Output {
         studio: Studio,
         wanted: Wanted,
         told: Arc<Mutex<NdiTold>>,
-        place: Option<Place>,
+        berth: Arc<Berth>,
     ) -> Self {
         Self {
             source: Source {
@@ -150,7 +147,7 @@ impl Output {
             wanted,
             told,
             open: None,
-            place,
+            berth,
             seen: Instant::now(),
             black: Black::default(),
             trouble: Said::default(),
@@ -158,16 +155,15 @@ impl Output {
     }
 
     /// Works until nobody can wish anything any more.
-    pub fn run(mut self, wishes: &Receiver<Wish>) {
+    pub fn run(mut self, wishes: &Receiver<Wanted>) {
         let mut next = Instant::now();
         loop {
             match wishes.recv_timeout(next.saturating_duration_since(Instant::now())) {
-                Ok(Wish { wanted, place }) => {
+                Ok(wanted) => {
                     // Any other change waits until it has rested after a failure.
-                    if place.is_some() || !wanted.on {
+                    if wanted.is_elsewhere(&self.wanted) {
                         next = Instant::now();
                     }
-                    self.place = place.or(self.place.take());
                     self.change(wanted);
                     continue;
                 }
@@ -181,8 +177,9 @@ impl Output {
                 if let Some(open) = &mut self.open {
                     open.voice = None;
                 }
-                self.place = self.place.take().and_then(Place::once_more);
                 self.source.let_go();
+                // Nobody misses a picture while it rests.
+                self.seen = Instant::now() + REST;
                 REST
             });
             next = Instant::now() + pause;
@@ -191,8 +188,8 @@ impl Output {
 
     /// Those who take the output keep it when only the picture is another one.
     fn change(&mut self, wanted: Wanted) {
-        if wanted.name != self.wanted.name || !wanted.on {
-            self.open = None;
+        if wanted.is_elsewhere(&self.wanted) {
+            self.berth.leave(wanted.on, || self.open = None);
         }
         match &self.open {
             None => self.seen = Instant::now(),
@@ -217,7 +214,6 @@ impl Output {
     fn turn(&mut self) -> anyhow::Result<Duration> {
         if !self.wanted.on {
             self.tell(Signal::Off, 0);
-            self.place = None;
             return Ok(LONG);
         }
         let looked = self.open.as_ref().map(|open| open.looked.elapsed());
@@ -237,7 +233,7 @@ impl Output {
         // It can be another one after the network changed.
         if let Some(now) = sender.port().filter(|now| Some(*now) != *port) {
             *port = Some(now);
-            match self.wanted.port {
+            match self.berth.port() {
                 Some(known) if known != now => warn!(
                     "{} is on port {now} and not on {known}: some receivers show another output in its place",
                     name.name
@@ -278,35 +274,38 @@ impl Output {
         Ok(Duration::ZERO)
     }
 
-    /// Comes into the network when it is its turn. An output that is there looks whether the network is another one; when
-    /// it is not its turn, it goes on with its pictures and tries that again.
+    /// Comes into the network. An output that is there looks whether it is another one. When it is not its turn, that is
+    /// tried again in the next one, and meanwhile it goes on with its pictures.
     fn come(&mut self) -> anyhow::Result<()> {
-        let place = (self.place).get_or_insert_with(|| self.studio.join_queue());
-        let is_first = self.studio.is_first(place);
-        match &mut self.open {
-            Some(open) if is_first => {
-                open.sender.follow_network()?;
+        if let Some(open) = &mut self.open {
+            let looked = (self.berth).come(|| open.sender.follow_network());
+            if let Ok(Some(())) = looked {
                 open.looked = Instant::now();
             }
-            Some(_) => {}
-            None if is_first => {
-                let Some(name) = Name::take(&self.wanted.name, &self.studio) else {
-                    ensure!(!self.is_dark(), "another output still has this name");
-                    return Ok(());
-                };
-                let sender = (self.studio.network).sender(&name.name, self.studio.rate)?;
-                info!("{} is in the network over NDI", name.name);
-                self.open = Some(Open {
-                    voice: None,
-                    sender,
-                    name,
-                    port: None,
-                    looked: Instant::now(),
-                });
+            if looked.is_err() {
+                self.open = None;
             }
-            None => return Ok(()),
+            return looked.map(drop);
         }
-        self.place = None;
+        let Some(name) = Name::take(&self.wanted.name, &self.studio) else {
+            if self.is_dark() {
+                self.berth.fail();
+                bail!("another output still has this name");
+            }
+            return Ok(());
+        };
+        let Studio { network, rate, .. } = &self.studio;
+        let sender = (self.berth).come(|| network.sender(&name.name, *rate))?;
+        self.open = sender.map(|sender| {
+            info!("{} is in the network over NDI", name.name);
+            Open {
+                voice: None,
+                sender,
+                name,
+                port: None,
+                looked: Instant::now(),
+            }
+        });
         Ok(())
     }
 

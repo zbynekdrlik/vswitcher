@@ -23,6 +23,8 @@ pub struct Sky {
     pub receivers: u32,
     /// No picture comes.
     pub is_dark: bool,
+    /// The first picture of a source comes only after so long.
+    pub first_after: Duration,
     /// The next picture takes so long and then fails, as on a card that hangs.
     pub hangs: Option<Duration>,
     /// Every picture fails with this.
@@ -41,7 +43,7 @@ pub struct Sky {
     pub moves: usize,
     /// How often one looked for that.
     pub looks: usize,
-    /// The one with this name takes long to come. Nothing when it begins to.
+    /// The one with this name takes long to come, also when it comes back. Nothing when it begins to.
     pub is_long: Option<&'static str>,
     /// The one with this name does not get into the network so many times.
     pub refused: Option<(&'static str, u32)>,
@@ -127,6 +129,14 @@ impl Pretend {
         Ok(())
     }
 
+    fn take_long(&self, name: &str) {
+        let mut is_long = false;
+        self.set(|sky| is_long = sky.is_long.take_if(|it| *it == name).is_some());
+        if is_long {
+            sleep(Duration::from_secs(3));
+        }
+    }
+
     /// Waits until something is so in the network.
     pub fn wait(&self, what: &str, is_so: impl Fn(&Sky) -> bool) -> Sky {
         let end = Instant::now() + LIMIT;
@@ -152,6 +162,7 @@ impl Feeds for Pretend {
             air: self.clone(),
             show: show.clone(),
             grid,
+            from: Instant::now() + self.sky().first_after,
             ticks: Ticks::new(grid),
             pixels: vec![look(show.as_str()); (SIZE.0 * SIZE.1 * 2) as usize],
         }))
@@ -162,6 +173,7 @@ struct PretendFeed {
     air: Pretend,
     show: SourceId,
     grid: Grid,
+    from: Instant,
     ticks: Ticks,
     pixels: Vec<u8>,
 }
@@ -178,7 +190,7 @@ impl Feed for PretendFeed {
         if let Some(why) = fails {
             bail!("{why}");
         }
-        if is_dark {
+        if is_dark || Instant::now() < self.from {
             sleep(within);
             return Ok(None);
         }
@@ -205,11 +217,7 @@ impl Network for Pretend {
     fn sender(&self, name: &str, rate: NonZeroU32) -> anyhow::Result<Box<dyn NdiSender>> {
         assert_eq!(rate.get(), 30);
         self.ask(name)?;
-        let mut is_long = false;
-        self.set(|sky| is_long = sky.is_long.take_if(|it| *it == name).is_some());
-        if is_long {
-            sleep(Duration::from_secs(3));
-        }
+        self.take_long(name);
         self.set(|sky| {
             sky.settle(name);
             sky.is_mixed_up |= sky.names.iter().any(|other| other == name);
@@ -243,6 +251,7 @@ impl NdiSender for PretendSender {
             sky.ports.remove(&self.name);
         });
         sleep(Duration::from_millis(5));
+        self.air.take_long(&self.name);
         let came = self.air.ask(&self.name);
         self.air.set(|sky| {
             sky.moves += 1;

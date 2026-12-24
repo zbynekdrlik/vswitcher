@@ -290,7 +290,9 @@ fn an_output_that_does_not_get_into_another_network_at_once_keeps_its_port() {
     let studio = Studio::open_full(Pretend::default());
     studio.all_in_place("the start", |_| true);
     (studio.air).set(|sky| (sky.refused, sky.network) = (Some(("2ME PGM", 1)), 1));
-    studio.all_in_place("another network", |sky| sky.moves == 6);
+    // It begins anew, and the others move.
+    let is_over = |sky: &Sky| (sky.begun.len(), sky.moves) == (6, 5);
+    studio.all_in_place("another network", is_over);
 }
 
 #[test]
@@ -303,6 +305,86 @@ fn an_output_that_breaks_while_the_network_changes_keeps_its_port() {
     studio.air.set(|sky| sky.network = 1);
     studio.all_in_place("another network", |sky| sky.moves == 5);
     assert_eq!(studio.air.sky().begun.len(), 5, "nobody began anew");
+}
+
+#[test]
+fn an_output_with_another_name_keeps_its_port_while_another_one_comes_back() {
+    let studio = Studio::open_full(Pretend::default());
+    studio.all_in_place("the start", |_| true);
+    (studio.air).set(|sky| (sky.is_long, sky.network) = (Some("interkom"), 1));
+    (studio.air).wait("its way back", |sky| sky.is_long.is_none());
+    studio.change(|all| all.iter_mut().find(|it| it.id == "program").unwrap().name = "PGM".into());
+    let sky = (studio.air).wait("all of them", |sky| {
+        sky.ports.len() == 5 && sky.ports.contains_key("PGM") && sky.moves >= 4
+    });
+    assert_eq!(
+        sky.ports,
+        in_place(&[&[("PGM", 5961)], &KNOWN[1..]].concat())
+    );
+}
+
+#[test]
+fn another_name_while_it_rests_does_not_cost_the_program_its_port() {
+    let air = Pretend::default();
+    air.set(|sky| sky.refused = Some(("2ME PGM", 9)));
+    let studio = Studio::open_full(air);
+    (studio.air).wait("the failure", |sky| sky.refused < Some(("2ME PGM", 9)));
+    studio.change(|all| all.iter_mut().find(|it| it.id == "program").unwrap().name = "PGM".into());
+    let sky = (studio.air).wait("all of them", |sky| sky.ports.len() == 5);
+    assert_eq!(
+        sky.ports,
+        in_place(&[&[("PGM", 5961)], &KNOWN[1..]].concat())
+    );
+}
+
+#[test]
+fn an_output_that_never_gets_into_the_network_holds_up_the_others_only_once() {
+    let air = Pretend::default();
+    air.set(|sky| sky.refused = Some(("2ME PGM", u32::MAX)));
+    let studio = Studio::open_full(air);
+    (studio.air).wait("the others", |sky| sky.ports.len() == 4);
+    for network in 1..=2 {
+        let start = Instant::now();
+        studio.air.set(|sky| sky.network = network);
+        (studio.air).wait("another network", |sky| sky.moves == 4 * network);
+        // They look every 2 s.
+        let long = start.elapsed();
+        assert!(long < Duration::from_millis(2800), "{long:?}");
+    }
+}
+
+/// The library left the network, and then it is the old one again: for the library nothing changed.
+#[test]
+fn an_output_comes_back_also_when_the_network_does() {
+    let studio = Studio::open();
+    studio.turn("program", true);
+    studio.told("program", Signal::Ok, 0);
+    (studio.air).set(|sky| (sky.refused, sky.network) = (Some(("2ME PGM", 1)), 1));
+    studio.vswitcher.alert("NDI výstup 2ME PGM nejde");
+    studio.air.set(|sky| sky.network = 0);
+    studio.told("program", Signal::Ok, 0);
+    assert_eq!(studio.air.sky().ports, in_place(&KNOWN[..1]));
+}
+
+#[test]
+fn an_output_that_is_out_of_the_network_is_never_told_to_be_well() {
+    let studio = Studio::open();
+    let both = ["program", "crew"];
+    for output in both {
+        studio.turn(output, true);
+        studio.told(output, Signal::Ok, 0);
+    }
+    (studio.air).set(|sky| (sky.refuses, sky.network) = (Some("no room"), 1));
+    (studio.air).wait("the end of both", |sky| sky.ports.is_empty());
+    for output in both {
+        studio.told(output, Signal::Lost, 0);
+    }
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end {
+        let told = studio.vswitcher.state().ndi;
+        assert_eq!(both.map(|output| told[output].signal), [Signal::Lost; 2]);
+        sleep(Duration::from_millis(3));
+    }
 }
 
 #[test]
@@ -685,7 +767,8 @@ fn the_log_says_on_which_port_an_output_is_and_when_it_is_a_wrong_one() {
 #[test]
 fn a_sound_that_fails_begins_anew() {
     let studio = Studio::open();
-    studio.air.set(|sky| sky.receivers = 1);
+    let first_after = Duration::from_millis(200);
+    (studio.air).set(|sky| (sky.receivers, sky.first_after) = (1, first_after));
     studio.turn("program", true);
     studio.shows("2ME PGM", Some("program"), 5);
     studio.air.set(|sky| sky.mutes = Some("no room for it"));
@@ -694,5 +777,11 @@ fn a_sound_that_fails_begins_anew() {
     studio.air.wait("more sound", |sky| {
         sky.sent["2ME PGM"].sounds.len() > sounds + 5
     });
+    let sent = studio.shows("2ME PGM", Some("program"), 5);
+    let is_black = |(_, shows): &(i64, Option<u8>)| shows.is_none();
+    assert!(
+        !sent.pictures.iter().any(is_black),
+        "nothing was wrong with it"
+    );
     studio.vswitcher.wait("the end of the alert", no_alert);
 }
