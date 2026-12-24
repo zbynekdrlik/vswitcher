@@ -51,6 +51,8 @@ pub trait Network: Send + Sync {
 pub trait Sender: Send {
     /// How many take it now. To be asked again and again: a sender also looks here whether the network changed.
     fn receivers(&mut self) -> anyhow::Result<u32>;
+    /// Where it is. `None` when that is not known.
+    fn port(&self) -> Option<u16>;
     fn picture(&mut self, picture: &Packed) -> anyhow::Result<()>;
     /// What sends the sound. It goes before the sender does.
     fn voice(&self) -> Box<dyn SoundSender>;

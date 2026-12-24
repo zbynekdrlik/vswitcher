@@ -264,8 +264,8 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "av-capture"
-version = "1.9.39"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.39#8a780518fb9651afcd6541fc4eff446dd413b118"
+version = "1.9.40"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.40#d32b885bdeb43f815f009a5eb8045e24c63d7c24"
 dependencies = [
  "anyhow",
  "rig-core",
@@ -275,14 +275,15 @@ dependencies = [
 
 [[package]]
 name = "av-ndi"
-version = "1.9.39"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.39#8a780518fb9651afcd6541fc4eff446dd413b118"
+version = "1.9.40"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.40#d32b885bdeb43f815f009a5eb8045e24c63d7c24"
 dependencies = [
  "anyhow",
  "av-capture",
  "libc",
  "libloading 0.8.9",
  "rig-core",
+ "rustix 1.1.7",
  "tracing",
  "v4l",
 ]
@@ -467,8 +468,8 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "burn-geom"
-version = "1.9.39"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.39#8a780518fb9651afcd6541fc4eff446dd413b118"
+version = "1.9.40"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.40#d32b885bdeb43f815f009a5eb8045e24c63d7c24"
 dependencies = [
  "crc",
  "image",
@@ -541,8 +542,8 @@ dependencies = [
 
 [[package]]
 name = "camera-box-jxs"
-version = "1.9.39"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.39#8a780518fb9651afcd6541fc4eff446dd413b118"
+version = "1.9.40"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.40#d32b885bdeb43f815f009a5eb8045e24c63d7c24"
 dependencies = [
  "libc",
  "rig-core",
@@ -558,8 +559,8 @@ checksum = "bbbad30e4b4c14a39e3cc8aed085a12a327257c316619c93581e017bc52be591"
 
 [[package]]
 name = "card-encode"
-version = "1.9.39"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.39#8a780518fb9651afcd6541fc4eff446dd413b118"
+version = "1.9.40"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.40#d32b885bdeb43f815f009a5eb8045e24c63d7c24"
 dependencies = [
  "card-share",
  "pixelforge",
@@ -570,8 +571,8 @@ dependencies = [
 
 [[package]]
 name = "card-share"
-version = "1.9.39"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.39#8a780518fb9651afcd6541fc4eff446dd413b118"
+version = "1.9.40"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.40#d32b885bdeb43f815f009a5eb8045e24c63d7c24"
 dependencies = [
  "ash",
  "libc",
@@ -3155,7 +3156,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 [[package]]
 name = "pixelforge"
 version = "0.16.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.39#8a780518fb9651afcd6541fc4eff446dd413b118"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.40#d32b885bdeb43f815f009a5eb8045e24c63d7c24"
 dependencies = [
  "futures-channel",
  "futures-core",
@@ -3646,8 +3647,8 @@ dependencies = [
 
 [[package]]
 name = "rig-core"
-version = "1.9.39"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.39#8a780518fb9651afcd6541fc4eff446dd413b118"
+version = "1.9.40"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.40#d32b885bdeb43f815f009a5eb8045e24c63d7c24"
 dependencies = [
  "libc",
  "tracing",
@@ -4308,8 +4309,8 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "svt-jpegxs-sys"
-version = "1.9.39"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.39#8a780518fb9651afcd6541fc4eff446dd413b118"
+version = "1.9.40"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.40#d32b885bdeb43f815f009a5eb8045e24c63d7c24"
 dependencies = [
  "cmake",
  "libc",

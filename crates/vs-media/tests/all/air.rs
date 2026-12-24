@@ -193,6 +193,10 @@ impl NdiSender for PretendSender {
         Ok(self.air.sky().receivers)
     }
 
+    fn port(&self) -> Option<u16> {
+        None
+    }
+
     fn picture(&mut self, picture: &Packed) -> anyhow::Result<()> {
         assert_eq!(
             picture.pixels.len() as u32,

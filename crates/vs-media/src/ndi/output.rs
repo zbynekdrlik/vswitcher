@@ -23,6 +23,8 @@ const REST: Duration = Duration::from_secs(2);
 const SOON: Duration = Duration::from_millis(10);
 /// An output that is off waits for the next wish. This is only how often it wakes up.
 const LONG: Duration = Duration::from_secs(3600);
+/// Where the receivers on a strih know the program. They come back by the port and do not look at the name.
+const PROGRAM_PORT: u16 = 5961;
 /// What is shown before anything came.
 const FULL_HD: (u32, u32) = (1920, 1080);
 
@@ -93,6 +95,15 @@ impl Source {
     fn let_go(&mut self) {
         self.feed = None;
     }
+}
+
+/// What is wrong with the port of an output that shows this.
+fn misplaced(show: &SourceId, port: Option<u16>) -> Option<String> {
+    let port = port.filter(|port| *port != PROGRAM_PORT)?;
+    let is_program = show.as_str() == SourceId::PROGRAM;
+    is_program.then(|| {
+        format!("on port {port} and not on {PROGRAM_PORT}: some receivers show another output in its place")
+    })
 }
 
 /// A name that nobody else has in the network.
@@ -206,7 +217,12 @@ impl Output {
                 return Ok(SOON);
             };
             let sender = (self.studio.network).sender(&name.name, self.studio.rate)?;
-            info!("{} is in the network over NDI", name.name);
+            let port = sender.port();
+            let at = port.map_or("an unknown port".into(), |port| format!("port {port}"));
+            info!("{} is in the network over NDI, on {at}", name.name);
+            if let Some(trouble) = misplaced(&self.wanted.show, port) {
+                warn!("{}: {trouble}", name.name);
+            }
             self.open = Some(Open {
                 voice: None,
                 sender,
@@ -355,5 +371,18 @@ mod tests {
         assert_eq!(first.pixels[..5], [128, 16, 128, 16, 128]);
         black.size = (4, 2);
         assert_eq!(black.at(8).pixels, [128, 16].repeat(8));
+    }
+
+    #[test]
+    fn only_the_program_has_a_port_of_its_own() {
+        let [program, crew] = ["program", "crew"].map(SourceId::from);
+        assert_eq!(misplaced(&program, Some(5961)), None);
+        let trouble = misplaced(&program, Some(5963)).unwrap();
+        assert!(
+            trouble.starts_with("on port 5963 and not on 5961"),
+            "{trouble}"
+        );
+        assert_eq!(misplaced(&crew, Some(5963)), None);
+        assert_eq!(misplaced(&program, None), None, "nobody knows it");
     }
 }

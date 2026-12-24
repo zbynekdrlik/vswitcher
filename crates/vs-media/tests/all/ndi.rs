@@ -514,7 +514,7 @@ fn the_log_says_every_change_once() {
     studio.shows("2ME PGM", Some("program"), 5);
     let told = log.lines_with("2ME PGM");
     let expected = [
-        "2ME PGM is in the network over NDI",
+        "2ME PGM is in the network over NDI, on an unknown port",
         "2ME PGM: 3 take it over NDI",
         "2ME PGM does not go out over NDI: no picture comes",
         "2ME PGM does not go out over NDI: the card is away",
