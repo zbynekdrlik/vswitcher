@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, anyhow};
@@ -293,11 +294,12 @@ async fn main() -> anyhow::Result<()> {
     start_mark::take_back();
     info!("stopping");
     let code = i32::from(ended.is_err());
-    tokio::spawn(async move {
-        tokio::time::sleep(ENDS_WITHIN).await;
+    // A thread, because it has to outlive this function: a library can also hold up the end of the process.
+    thread::spawn(move || {
+        thread::sleep(ENDS_WITHIN);
         warn!("a part of the engine does not end, so the process ends without it");
         // The log is written beside this.
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        thread::sleep(Duration::from_millis(100));
         low_level::exit(code);
     });
     ended
