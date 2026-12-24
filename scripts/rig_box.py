@@ -23,6 +23,8 @@ PROC = Path(os.environ.get("VSW_RIG_PROC", "/proc"))
 STATUS = {"vswitcher": os.environ.get("VSW_RIG_VSWITCHER", "http://127.0.0.1:8780"),
           "obs": os.environ.get("VSW_RIG_OBS", "http://127.0.0.1:8899")}
 UNWOUND_S = float(os.environ.get("VSW_RIG_UNWOUND_S", "90"))
+# `end` ends with this when what cut before cuts again, and something else is wrong.
+BACK = 4
 LOOK_S = min(5.0, UNWOUND_S / 5)
 SWITCH_S = 40
 TESTS = "vsw-rig-test.service"
@@ -49,8 +51,10 @@ def use() -> list[str]:
     """Why the strih must be left alone now. What cannot be read counts as in use."""
     try:
         found = cuts()
-        if found == "vswitcher" and ask(f"{STATUS['vswitcher']}/api/v1/state")["recording"]["active"]:
-            return ["vswitcher records"]
+        if found == "vswitcher":
+            state = ask(f"{STATUS['vswitcher']}/api/v1/state")
+            if any(one["active"] for one in (state["recording"], *state["cameraRecordings"].values())):
+                return ["vswitcher records"]
     except (OSError, ValueError, KeyError, RuntimeError) as error:
         return [f"what cuts was not read: {error}"]
     if found != "obs":
@@ -70,33 +74,46 @@ def units() -> Path:
     return Path(os.environ["XDG_RUNTIME_DIR"]) / "systemd/user.control"
 
 
+def power(name: str, state: str) -> None:
+    """The switch that OBS and vswitcher have each for itself."""
+    body = json.dumps({"state": state}).encode()
+    urllib.request.urlopen(urllib.request.Request(f"{STATUS[name]}/api/state", body, {"Content-Type": "application/json"},
+                                                  method="PUT"), timeout=10).close()
+
+
 def switch(to: str) -> None:
-    """Lets `to` cut, and fails when it does not say so."""
+    """Lets `to` cut, and fails when it does not say so. That one of the two does not answer stops nothing."""
     if to == "nothing":
-        for at in STATUS.values():
-            off = urllib.request.Request(f"{at}/api/state", b'{"state":"off"}', {"Content-Type": "application/json"},
-                                         method="PUT")
-            urllib.request.urlopen(off, timeout=10).close()
+        for name in STATUS:
+            power(name, "off")
     else:
         subprocess.run(["strih-cutter", to], check=True, timeout=SWITCH_S)
     until = time.monotonic() + SWITCH_S
-    while (now := cuts()) != to:
+    while True:
+        try:
+            now = cuts()
+        except (OSError, ValueError, KeyError) as error:
+            now = f"what cuts was not read ({error})"
+        if now == to:
+            return
         if time.monotonic() > until:
-            raise RuntimeError(f"{now} is on and not {to}")
+            raise RuntimeError(f"{now}, and it should be {to}")
         time.sleep(0.5)
 
 
+def systemctl(*what: str) -> None:
+    subprocess.run(["systemctl", "--user", *what], check=True, timeout=SWITCH_S)
+
+
 def installed_again() -> None:
-    """Takes away the units of a release under test, so that the installed programs run."""
-    if not (tried := list(units().glob("vswitcher-*.service"))):
-        return
-    for unit in ("vswitcher.target", "vswitcher-*.service"):
-        subprocess.run(["systemctl", "--user", "stop", unit], check=True, timeout=SWITCH_S)
-    for file in tried:
+    """Takes away the units of a release under test, so that the installed programs run. All of it can be done again when
+    it broke off. The target is disabled too, as it was when vswitcher did not cut: else it would start with the box."""
+    systemctl("disable", "--now", "vswitcher.target")
+    systemctl("stop", "vswitcher-*.service")
+    for file in units().glob("vswitcher-*.service"):
         file.unlink()
-    subprocess.run(["systemctl", "--user", "daemon-reload"], check=True, timeout=SWITCH_S)
-    subprocess.run(["systemctl", "--user", "start", "vswitcher-server.service", "vswitcher-tray.service"], check=True,
-                   timeout=SWITCH_S)
+    systemctl("daemon-reload")
+    systemctl("start", "vswitcher-server.service", "vswitcher-tray.service")
     until = time.monotonic() + SWITCH_S
     while True:
         try:
@@ -106,6 +123,7 @@ def installed_again() -> None:
             if time.monotonic() > until:
                 raise
             time.sleep(0.5)
+    (HOME / "installed").touch()
     print("the installed vswitcher is back", flush=True)
 
 
@@ -114,11 +132,25 @@ def put_back() -> None:
     with (HOME / "lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         subprocess.run(["systemctl", "--user", "stop", TESTS], check=False, capture_output=True, timeout=SWITCH_S)
-        installed_again()
-        before = (HOME / "before").read_text()
-        if cuts() != before:
+        before, trouble = (HOME / "before").read_text(), None
+        if (HOME / "over").exists() and not (HOME / "installed").exists():
+            try:
+                installed_again()
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                # The picture of the strih comes before the order in its units.
+                trouble = error
+        if trouble or cuts() != before:
             switch(before)
             print(f"{before} cuts again", flush=True)
+        if trouble:
+            raise RuntimeError(f"the installed vswitcher is not back: {trouble}")
+
+
+def clear() -> None:
+    """Nothing of a run stays in the memory of the strih, and nothing of it gets into the next one."""
+    for one in HOME.iterdir():
+        if one.name != Path(__file__).name:
+            shutil.rmtree(one) if one.is_dir() else one.unlink()
 
 
 def begin() -> None:
@@ -127,6 +159,7 @@ def begin() -> None:
     if busy := use():
         shutil.rmtree(HOME)
         raise RuntimeError("; ".join(busy))
+    clear()
     (HOME / "before").write_text(cuts())
     wind()
     subprocess.run(["systemd-run", "--user", "--quiet", "--collect", f"--unit={GUARD}", sys.executable, "-I",
@@ -144,8 +177,9 @@ def guard() -> None:
     print(f"nobody wound it up for {UNWOUND_S:.0f} s", flush=True)
     while True:
         try:
-            return put_back()
-        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            put_back()
+            return clear()
+        except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
             print(f"not put back yet: {error}", flush=True)
             time.sleep(LOOK_S)
 
@@ -163,12 +197,18 @@ def spare() -> bool:
 
 
 def end() -> bool:
-    """The guard goes last, so that it is still there when this fails."""
-    put_back()
-    print(f"at the end: {cuts()}", flush=True)
-    good = not (HOME / "over").exists() or spare()
-    if not good:
-        print(f"`Zaloha kamera` of stream-snv is not connected to port {SPARE}", flush=True)
+    """Puts back and clears up. False when that is done and something is not as it was all the same. The guard goes last,
+    so that it is still there when this fails."""
+    if not (HOME / "before").exists():
+        print("the guard has put it back already", flush=True)
+        good = False
+    else:
+        put_back()
+        before = (HOME / "before").read_text()
+        print(f"at the end: {cuts()}", flush=True)
+        good = not (HOME / "over").exists() or before == "nothing" or spare()
+        if not good:
+            print(f"`Zaloha kamera` of stream-snv is not connected to port {SPARE}", flush=True)
     subprocess.run(["systemctl", "--user", "stop", GUARD], check=False, capture_output=True)
     shutil.rmtree(HOME)
     return good
@@ -182,7 +222,7 @@ def main() -> int:
         print("\n".join(busy) or "free")
         return 1 if busy else 0
     if what == "end":
-        return 0 if end() else 1
+        return 0 if end() else BACK
     {"begin": begin, "wind": wind, "guard": guard}[what]()
     return 0
 

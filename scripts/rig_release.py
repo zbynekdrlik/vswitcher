@@ -50,8 +50,11 @@ def lost(before: dict, after: dict, seconds: float) -> list[str]:
     bad = []
     for name, then in before["cameras"].items():
         now = after["cameras"][name]
-        bad += [f"{name}: {key} {then[key]} -> {now[key]}" for key in ("lost", "damaged", "repeated") if now[key] != then[key]]
-        if (came := now["received"] - then["received"]) < (seconds - 1) / SLOT_S:
+        # A camera over NDI has not all of the counts, and need not send 30 pictures a second.
+        bad += [f"{name}: {key} {then[key]} -> {now[key]}" for key in ("lost", "damaged", "repeated")
+                if now.get(key) != then.get(key)]
+        came = now["received"] - then["received"]
+        if now["way"] == "jpeg-xs" and came < (seconds - 1) / SLOT_S:
             bad.append(f"{name}: only {came} pictures in {seconds:.0f} s")
     bad += [f"sound: {key} {before['sound'][key]} -> {after['sound'][key]}" for key in ("lost", "gaps", "underruns")
             if before["sound"][key] != after["sound"][key]]
@@ -98,6 +101,31 @@ def wait(what, seconds: float = COMES_S) -> list[str]:
         if not bad or time.monotonic() > until:
             return bad
         time.sleep(0.5)
+
+
+def pid(unit: str) -> str:
+    """The number of its program, 0 when it does not run."""
+    return subprocess.run(["systemctl", "--user", "show", "--property=MainPID", "--value", unit], check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+def outputs() -> list[str]:
+    """The screens of this box, each with a unit of its own."""
+    lines = subprocess.run(["systemctl", "--user", "list-units", "--plain", "--no-legend", "vswitcher-output@*"], check=True,
+                           capture_output=True, text=True).stdout.splitlines()
+    return [line.split()[0] for line in lines]
+
+
+def kill(part: str, as_before) -> list[str]:
+    """What is bad after a part was killed. The API says nothing of the window and of the screens, so systemd is asked."""
+    killed = pid(part)
+    subprocess.run(["systemctl", "--user", "kill", "--signal=KILL", part], check=True)
+    # For 3 s vswitcher goes on saying what the recorder said last.
+    time.sleep(4)
+    bad = wait(lambda: as_before() + ([f"{part} does not run"] if pid(part) in ("0", killed) else []))
+    again = pid(part)
+    time.sleep(3)
+    return bad if pid(part) == again else [*bad, f"{part} does not stay"]
 
 
 def packets(file: Path, stream: str) -> list[float]:
@@ -182,10 +210,8 @@ def look() -> int:
         now = state()
         return everything() + [f"{key} is {now[key]}" for key in shown if now[key] != shown[key]]
 
-    for part in PARTS:
-        subprocess.run(["systemctl", "--user", "kill", "--signal=KILL", f"{part}.service"], check=True)
-        time.sleep(1.5)
-        report(f"{part} was killed and everything is there again", wait(as_before))
+    for part in (*outputs(), *(f"{part}.service" for part in PARTS)):
+        report(f"{part} was killed and everything is there again", kill(part, as_before))
 
     engine, pages = journal("vswitcher-engine", began), journal("vswitcher-pages", began)
     report("the card made every picture", [line for line in engine.splitlines() if "is made by the processor" in line])

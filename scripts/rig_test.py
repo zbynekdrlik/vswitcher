@@ -14,6 +14,7 @@ import datetime
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -40,6 +41,9 @@ TEST_S = 600
 BEAT_S = 25
 # So much later than the gateway itself a call is given up.
 GRACE_S = 15
+# The longest that rig_box.py can take to put everything back, and what it ends with when only a smaller thing is wrong.
+END_S = 280
+BACK = 4
 E2E = Path(__file__).resolve().parent.parent / "e2e"
 PAGE = "http://strih.lan:8780"
 LOOK = f"python3 -I {THERE}/rig_release.py look"
@@ -92,10 +96,14 @@ class Strih:
 
     def __init__(self) -> None:
         self.testing: subprocess.Popen | None = None
+        self.stopped, self.turn = False, threading.Lock()
 
     def run(self, command: str, timeout: float = 100) -> int:
-        return subprocess.run([*CALL, str(int(timeout)), STRIH, "Shell", command], check=False,
-                              timeout=timeout + GRACE_S).returncode
+        try:
+            return subprocess.run([*CALL, str(int(timeout)), STRIH, "Shell", command], check=False,
+                                  timeout=timeout + GRACE_S).returncode
+        except subprocess.TimeoutExpired:
+            return 124
 
     def box(self, what: str, timeout: float = 100) -> int:
         """A step of rig_box.py."""
@@ -107,17 +115,30 @@ class Strih:
 
     def test(self, command: str, timeout: float) -> int:
         """What `stop` can end. The program there is ended by `end` of rig_box.py."""
-        self.testing = subprocess.Popen([*CALL, str(max(1, int(timeout))), STRIH, "Shell", command])
+        return self.follow([*CALL, str(max(1, int(timeout))), STRIH, "Shell", command], timeout + GRACE_S)
+
+    def follow(self, program: list[str], timeout: float, **how) -> int:
+        """A program here that drives the strih. After `stop` none begins any more."""
+        with self.turn:
+            if self.stopped:
+                return 125
+            self.testing = subprocess.Popen(program, start_new_session=True, **how)
         try:
-            return self.testing.wait(timeout + GRACE_S)
+            return self.testing.wait(max(1, timeout))
         except subprocess.TimeoutExpired:
-            self.stop()
+            self.end_it()
             print("the tests took too long", flush=True)
             return 124
 
+    def end_it(self) -> None:
+        """With everything that it has started: a browser would go on pressing."""
+        if self.testing and self.testing.poll() is None:
+            os.killpg(self.testing.pid, signal.SIGKILL)
+
     def stop(self) -> None:
-        if self.testing:
-            self.testing.kill()
+        with self.turn:
+            self.stopped = True
+            self.end_it()
 
 
 class Lease:
@@ -187,14 +208,24 @@ def release(strih: Strih, archive: Path, left: float) -> int:
     for file in (archive, Path(__file__).with_name("rig_release.py")):
         strih.put(file)
     quiet(now())
-    if strih.run(f"python3 -I {THERE}/rig_release.py over {THERE}/{archive.name}", 200):
+    if strih.test(f"python3 -I {THERE}/rig_release.py over {THERE}/{archive.name}", 200):
         print("the release did not begin to cut", flush=True)
         return 1
     looked = strih.test(LOOK, left - (time.monotonic() - began))
     # The browsers are here, as a phone is somewhere in the network of the strih.
-    pressed = subprocess.run(["npx", "playwright", "test", "--config", "rig.config.ts"], cwd=E2E, check=False,
-                             env=os.environ | {"VSWITCHER_AT": PAGE}, timeout=100).returncode
+    pressed = strih.follow(["npx", "playwright", "test", "--config", "rig.config.ts"],
+                           min(100, left - (time.monotonic() - began)), cwd=E2E, env=os.environ | {"VSWITCHER_AT": PAGE})
     return looked or pressed
+
+
+def back(lease: Lease, strih: Strih, until: float) -> int:
+    """What cut before cuts again. As long as it does not, the lease is kept: nobody else is to find the strih like that."""
+    while (ended := strih.box("end", END_S)) not in (0, BACK) and not lease.lost and time.monotonic() + ASK_S < until:
+        print("What cut before is not put back yet.", flush=True)
+        time.sleep(ASK_S / 6)
+    if ended not in (0, BACK):
+        print("What cut before was not put back. The guard on the strih goes on trying.", flush=True)
+    return ended
 
 
 def hold(lease: Lease, strih: Strih, test) -> int:
@@ -212,9 +243,7 @@ def hold(lease: Lease, strih: Strih, test) -> int:
         try:
             result = test(TEST_S - (time.monotonic() - began))
         finally:
-            ended = strih.box("end")
-            if ended:
-                print("What cut before was not put back. The guard on the strih goes on trying.", flush=True)
+            ended = back(lease, strih, began + HOLD_S)
         if lease.lost:
             print(lease.lost, flush=True)
         return 1 if result or ended or lease.lost else 0

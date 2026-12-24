@@ -13,6 +13,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import rig_release
 import rig_test
@@ -38,7 +39,7 @@ setsid "$@" > "$unit.log" 2>&1 & echo $! > "$unit"
 """
 SYSTEMCTL = """#!/usr/bin/env bash
 echo "$*" >> "$RIG/asked"
-case $2 in daemon-reload|restart|start) exit 0;; esac
+case $2 in daemon-reload) [ ! -e "$RIG/no-reload" ]; exit;; restart|start|disable) exit 0;; esac
 unit=$RIG/${!#}; pid=$(cat "$unit" 2>/dev/null); 
 [ -n "$pid" ] || { [ "$2" = stop ]; exit; }
 case $2 in stop) : > "$unit"; kill "$pid" 2>/dev/null;; is-active) kill -0 "$pid" 2>/dev/null;; esac
@@ -80,14 +81,23 @@ class Rig(unittest.TestCase):
         (self.rig / "cuts").write_text("obs")
         (self.rig / "archive.tar.zst").write_text("tests")
         self.program(42, "obs", "/srv/other")
-        self.live, self.acquire, self.beat, self.calls = False, [200], 200, []
+        self.live, self.camera, self.acquire, self.beat, self.calls = False, False, [200], 200, []
         rig = self
 
         class Server(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 name = self.path.split("/")[1]
-                self.say(200, {"event_live": rig.live} if name == "restreamer" else
-                         {"state": "on" if rig.cuts() == name else "off"})
+                if self.path.endswith("/v1/state"):
+                    self.say(200, {"recording": {"active": False}, "cameraRecordings": {"cam2": {"active": rig.camera}}})
+                else:
+                    self.say(200, {"event_live": rig.live} if name == "restreamer" else
+                             {"state": "on" if rig.cuts() == name else "off"})
+
+            def do_PUT(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if rig.cuts() == self.path.split("/")[1] and body == {"state": "off"}:
+                    (rig.rig / "cuts").write_text("nothing")
+                self.say(200, {})
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -140,6 +150,13 @@ class Rig(unittest.TestCase):
 
     def names(self):
         return [call[0] for call in self.calls]
+
+    def later(self, seconds, file):
+        """What stands in the way goes after a while."""
+        (self.rig / file).touch()
+        timer = threading.Timer(seconds, (self.rig / file).unlink)
+        timer.start()
+        self.addCleanup(timer.join)
 
     def obs_comes_back(self):
         until = time.monotonic() + 25
@@ -198,10 +215,28 @@ class Rig(unittest.TestCase):
                                  "r.card = dies")
         self.assertEqual((code, self.cuts()), (9, "vswitcher"), said)
         self.obs_comes_back()
+        until = time.monotonic() + 10
+        while len(list((self.rig / "shm").iterdir())) > 1 and time.monotonic() < until:
+            time.sleep(0.1)
+        self.assertEqual([one.name for one in (self.rig / "shm").iterdir()], ["rig_box.py"])
+
+    def test_what_another_run_has_left_does_not_get_into_this_one(self):
+        (self.rig / "shm/tests").mkdir(parents=True)
+        (self.rig / "shm/over").touch()
+        code, said = self.run_it()
+        self.assertEqual(code, 0, said)
+        self.assertNotIn("vswitcher-server", (self.rig / "asked").read_text())
+
+    def test_the_lease_is_kept_until_the_strih_is_back(self):
+        self.later(9, "stuck")
+        code, said = self.run_it()
+        self.assertEqual(code, 0, said)
+        self.assertIn("not put back yet", said)
+        self.assertEqual((self.calls[-1][0], self.calls[-1][3]), ("release", "obs"))
 
     def test_what_is_not_put_back_is_said_and_the_guard_goes_on(self):
         (self.rig / "stuck").touch()
-        code, said = self.run_it()
+        code, said = self.run_it("r.HOLD_S = 5")
         self.assertEqual(code, 1, said)
         self.assertIn("What cut before was not put back", said)
         (self.rig / "stuck").unlink()
@@ -226,6 +261,32 @@ class Rig(unittest.TestCase):
         self.assertIn("vswitcher", said)
         self.assertRegex(said, r"ExecStart=\S+/shm/release/bin/vswitcher-engine .*/shm/state/vswitcher.json")
         self.assertEqual((self.cuts(), list((self.rig / "run/systemd/user.control").iterdir())), ("obs", []))
+        self.assertIn("start vswitcher-server.service", (self.rig / "asked").read_text())
+
+    def test_nothing_drives_the_strih_after_the_lease_is_gone(self):
+        self.beat = 409
+        code, said = self.run_it("r.LOOK = 'sleep 50'", "release", self.release())
+        self.assertEqual(code, 1, said)
+        self.assertNotIn("the page at", said)
+        self.obs_comes_back()
+
+    def test_a_strih_on_which_nothing_cut_is_left_so(self):
+        (self.rig / "cuts").write_text("nothing")
+        code, said = self.run_it("r.LOOK = 'true'", "release", self.release(), SPARE_PEER="10.0.0.9")
+        self.assertEqual((code, self.cuts()), (0, "nothing"), said)
+        # Else it would start with the box.
+        self.assertIn("disable --now vswitcher.target", (self.rig / "asked").read_text())
+
+    def test_obs_cuts_also_when_the_installed_vswitcher_does_not_come_back(self):
+        name, obstacle = self.release(), self.rig / "no-reload"
+        code, said = self.run_it(f"r.LOOK = 'touch {obstacle}'; r.HOLD_S = 5", "release", name)
+        self.assertEqual((code, self.cuts()), (1, "obs"), said)
+        self.assertIn("the installed vswitcher is not back", said)
+        # The guard begins all of it again, also what was done already.
+        obstacle.unlink()
+        until = time.monotonic() + 25
+        while (self.rig / "shm/before").exists() and time.monotonic() < until:
+            time.sleep(0.1)
         self.assertIn("start vswitcher-server.service", (self.rig / "asked").read_text())
 
     def test_a_page_that_does_not_work_is_a_failure(self):
@@ -263,6 +324,10 @@ class Rig(unittest.TestCase):
         self.assertEqual((code, self.calls), (3, []), said)
 
     def test_a_recording_is_left_alone(self):
+        (self.rig / "cuts").write_text("vswitcher")
+        self.camera = True
+        self.assertIn("vswitcher records", self.run_it()[1])
+        (self.rig / "cuts").write_text("obs")
         self.program(43, "obs", "/srv/_REC/service.mkv")
         code, said = self.run_it()
         self.assertEqual(code, 3, said)
@@ -288,7 +353,9 @@ class Looks(unittest.TestCase):
                          ["cam3 is late", "bible is lost", "NDI 2ME PGM is off", "the sound is lost", "Cam 6 nemá obraz"])
 
     def counts(self, received=0, lost=0, gaps=0, missed=2):
-        return {"cameras": {"cam2": {"received": received, "lost": lost, "damaged": 0, "repeated": 0}},
+        return {"cameras": {"cam2": {"way": "jpeg-xs", "received": received, "lost": lost, "damaged": 0, "repeated": 0},
+                            # Over NDI some counts are not there.
+                            "cam7": {"way": "ndi", "received": received // 2, "repeated": 0}},
                 "sound": {"lost": 0, "gaps": gaps, "underruns": 0}, "missed": missed}
 
     def test_what_went_missing_is_named(self):
@@ -296,6 +363,14 @@ class Looks(unittest.TestCase):
         self.assertEqual(rig_release.lost(self.counts(), self.counts(300, 1, 2, 3), 10),
                          ["cam2: lost 0 -> 1", "sound: gaps 0 -> 2", "the program missed 1 slots"])
         self.assertEqual(rig_release.lost(self.counts(), self.counts(200), 10), ["cam2: only 200 pictures in 10 s"])
+
+    def test_a_part_that_does_not_come_back_or_not_stay_is_named(self):
+        for pids, bad in ((["7", "8", "8", "8"], []), (["7", "7", "7", "7"], ["a.service does not run"]),
+                          (["7", "0", "0", "0"], ["a.service does not run"]), (["7", "8", "8", "9"], ["a.service does not stay"])):
+            with (mock.patch.object(rig_release, "pid", side_effect=pids), mock.patch.object(rig_release, "COMES_S", 0),
+                  mock.patch.object(rig_release.subprocess, "run"), mock.patch.object(rig_release.time, "sleep"),
+                  mock.patch.object(rig_release.time, "monotonic", side_effect=[0, 99])):
+                self.assertEqual(rig_release.kill("a.service", list), bad, pids)
 
     def test_a_hole_in_a_recording_is_found(self):
         pictures = [n / 30 for n in range(301)]
