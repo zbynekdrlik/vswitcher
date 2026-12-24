@@ -262,7 +262,8 @@ class Lease:
 
 
 def card(strih: Strih, archive: Path, left: float) -> int:
-    """nextest wants a workspace there: its manifest, which may be empty, and the folders of the crates."""
+    """nextest wants a workspace there: its manifest, which may be empty, and the folders of the crates. The test of a
+    screen wants Xvfb. Nothing is installed on the strih for tests (camera-box, #39), so its package is only unpacked."""
     crates = " ".join(f"ws/crates/{one.parent.name}" for one in sorted(CRATES.glob("*/Cargo.toml")))
     nextest = shutil.which("cargo-nextest")
     if not nextest:
@@ -271,11 +272,11 @@ def card(strih: Strih, archive: Path, left: float) -> int:
     for file in (archive, Path(nextest)):
         strih.put(file)
     return strih.test(
-        f"-E DISPLAY=:0 -E TMPDIR={THERE}/tests taskset -c 4-15 ./cargo-nextest nextest run "
+        f"-E PATH={THERE}/xvfb/usr/bin:/usr/bin:/bin -E DISPLAY=:0 -E TMPDIR={THERE}/tests taskset -c 4-15 ./cargo-nextest nextest run "
         f"--archive-file {archive.name} --extract-to {THERE}/tests --workspace-remap {THERE}/ws -j 1 --no-fail-fast "
         f"-E 'binary(card) or test(card::)'",
         left - (time.monotonic() - began), f"cd {THERE} && chmod +x cargo-nextest && mkdir -p tests {crates} && "
-        "touch ws/Cargo.toml && ")
+        "touch ws/Cargo.toml && apt-get download -qq xvfb && dpkg -x xvfb_*.deb xvfb && ")
 
 
 def release(strih: Strih, archive: Path, left: float) -> int:

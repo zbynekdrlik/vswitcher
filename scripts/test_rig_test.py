@@ -77,6 +77,8 @@ shm, args = pathlib.Path(os.environ["RIG"], "shm"), sys.argv
 ws = pathlib.Path(args[args.index("--workspace-remap") + 1])
 if not (ws / "Cargo.toml").exists() or not all((ws / "crates" / one).is_dir() for one in ("vs-view", "vs-engine", "vs-out")):
     sys.exit(96)
+if not (shm / "xvfb/usr/bin/Xvfb").exists():
+    sys.exit(97)
 leaves = os.environ.get("LEAVES", "vswitcher")
 if leaves:
     note = pathlib.Path.home() / ".local/state/vswitcher-rig-before"
@@ -88,6 +90,13 @@ if os.environ.get("MUTE"):
     (shm.parent / "mute").touch()
 time.sleep(float(os.environ.get("LASTS", "0")))
 sys.exit(int(os.environ.get("RESULT", "0")))
+"""
+# The strih has no Xvfb of its own. Its package is unpacked in the folder of the tests.
+APT_GET = """#!/usr/bin/env bash
+[ "$*" = "download -qq xvfb" ] && [ ! -e "$RIG/no-package" ] && touch xvfb_1_amd64.deb
+"""
+DPKG = """#!/usr/bin/env bash
+[ "$1 $2 $3" = "-x xvfb_1_amd64.deb xvfb" ] && mkdir -p xvfb/usr/bin && touch xvfb/usr/bin/Xvfb
 """
 # Who takes the program of the strih over NDI.
 SS = """#!/usr/bin/env bash
@@ -107,7 +116,7 @@ for memory in ("shm", "run/systemd"):
 raise SystemExit(1)
 """
 PROGRAMS = {"restart": RESTART, "remoteos-call": GATEWAY, "npx": NPX, "systemd-run": SYSTEMD_RUN, "systemctl": SYSTEMCTL, "taskset": TASKSET,
-            "strih-cutter": CUTTER, "ss": SS, "cargo-nextest": NEXTEST}
+            "strih-cutter": CUTTER, "ss": SS, "cargo-nextest": NEXTEST, "apt-get": APT_GET, "dpkg": DPKG}
 
 
 # In the place of the program that alone may read the key. As that one, it kills what it runs right after a signal, and
@@ -401,6 +410,22 @@ class Rig(unittest.TestCase):
         self.assertEqual(code, 0, said)
         self.assertEqual(self.names()[:3], ["acquire", "heartbeat", "heartbeat"])
         self.assertEqual(self.calls[1][3], "obs")
+
+    def test_without_a_screen_for_the_tests_nothing_is_tested(self):
+        (self.rig / "no-package").touch()
+        code, said = self.run_it()
+        self.assertEqual((code, self.cuts(), self.names()[-1]), (1, "obs", "release"), said)
+
+    def test_a_full_disk_leaves_no_half_note(self):
+        home, note = self.rig / "shm", self.rig / "state/note"
+        home.mkdir()
+        (home / "before").write_text("obs")
+        with mock.patch.object(rig_box, "HOME", home), mock.patch.object(rig_box, "NOTE", note):
+            with mock.patch.object(rig_box.os, "fsync", side_effect=OSError(28, "No space left on device")):
+                self.assertRaises(OSError, rig_box.takes_over)
+            self.assertFalse(note.exists())
+            rig_box.takes_over()
+            self.assertEqual((note.read_text(), [one.name for one in note.parent.iterdir()]), ("obs", ["note"]))
 
     def test_everything_counts_from_the_heartbeat(self):
         home = self.rig / "shm"

@@ -39,7 +39,8 @@ BACK = 4
 IN_USE = 5
 LOOK_S = min(5.0, UNWOUND_S / 5)
 SWITCH_S = 40
-# So long after the last heartbeat a step that changes something may begin. After 180 s somebody else may have the strih.
+# So long after the last heartbeat a step that changes something may begin. 180 s after the last good one somebody else may
+# have the strih, and not before, also when the hold itself has ended: then the next heartbeat is refused (dcontroller, #39).
 OURS_S = float(os.environ.get("VSW_RIG_OURS_S", 180 - SWITCH_S))
 SPARE_S = float(os.environ.get("VSW_RIG_SPARE_S", "40"))
 TESTS = "vsw-rig-test.service"
@@ -187,10 +188,13 @@ def systemctl(*what: str) -> None:
 def takes_over() -> None:
     """A release under test begins to cut after this."""
     NOTE.parent.mkdir(parents=True, exist_ok=True)
-    with NOTE.open("w") as note:
+    # All of it is there or nothing, also when the disk is full: half a note would stop every run after this one.
+    half = NOTE.with_name(f"{NOTE.name}.half")
+    with half.open("w") as note:
         note.write((HOME / "before").read_text())
         note.flush()
         os.fsync(note.fileno())
+    half.replace(NOTE)
 
 
 def installed_again() -> None:
