@@ -67,7 +67,9 @@ impl Came {
 fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     // What our own library tells of the stream.
-    tracing_subscriber::fmt().with_writer(std::io::stderr).init();
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .init();
     let grid = Grid::new(30.try_into()?);
     let options = RecvOptions {
         color: RecvColor::UyvyBgra,
