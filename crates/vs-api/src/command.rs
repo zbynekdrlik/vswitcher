@@ -308,6 +308,9 @@ pub struct Recorded {
     /// When it was begun (RFC 3339 with the offset of the box).
     pub since: String,
     pub file: String,
+    /// So many of its pictures are the one before once more, because the right one did not come in time.
+    #[serde(default)]
+    pub repeated: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

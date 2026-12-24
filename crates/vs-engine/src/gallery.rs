@@ -15,7 +15,7 @@ use vs_gpu::{
     Colours, Error, Field, Inputs, Offering, Overlay, Patch, Plan, Scene, Size, Views, ViewsSetup,
 };
 use vs_look::{
-    FALSE_COLOURS, Face, Fill, Meter, Plate, Spot, faces, paint, scale, spots, spots_now,
+    FALSE_COLOURS, Face, Fill, Meter, Panel, Plate, Spot, faces, paint, scale, spots, spots_now,
 };
 
 use crate::mixing::Shelf;
@@ -242,6 +242,8 @@ struct Canvas {
     size: Size,
     /// What lies over the pictures, and what it was painted for.
     over: Option<(Vec<Face>, Arc<Overlay>)>,
+    /// The same of the panel that says whether vswitcher keeps up. `None` when no field has room for it.
+    panel: Option<(Panel, Vec<Spot>, Option<Patch>)>,
 }
 
 /// A picture and who takes it. All of them are prepared, so that nobody's picture stands still when somebody
@@ -425,6 +427,7 @@ impl Open {
                 subject: wanted.subject,
                 size: wanted.size,
                 over: None,
+                panel: None,
             })
             .collect();
         let views = inputs.views(&ViewsSetup {
@@ -476,17 +479,39 @@ impl Canvas {
                 Arc::new(Overlay::new(self.size, pixels)?)
             }
         };
-        let patch = match view {
+        let meter = match view {
             ViewId::Multiview => meter(self.size, moment, &faces)?,
             _ => None,
         };
+        let patches = self.panel(moment, &spots)?.into_iter().chain(meter);
         self.over = Some((faces, Arc::clone(&over)));
         Ok(Some(Scene {
             fields,
             over,
-            patch,
+            patches: patches.collect(),
             is_read: wanted.is_read,
         }))
+    }
+
+    /// Whether vswitcher keeps up, in the first field for it that has room. It is painted again when it says
+    /// something else.
+    fn panel(&mut self, moment: &Moment, spots: &[Spot]) -> Result<Option<Patch>, Error> {
+        let fields = spots.iter().filter(|spot| spot.shows_status());
+        let fields: Vec<_> = fields.map(|spot| with_room(self.size, spot)).collect();
+        if fields.is_empty() {
+            return Ok(None);
+        }
+        let panel = Panel::of(&moment.state, &moment.performance);
+        let patch = match self.panel.take() {
+            Some((before, places, patch)) if before == panel && places == fields => patch,
+            _ => {
+                let mut fields = fields.iter();
+                let plate = fields.find_map(|spot| panel.paint(self.size.width, spot));
+                plate.map(patch).transpose()?
+            }
+        };
+        self.panel = Some((panel, fields, patch.clone()));
+        Ok(patch)
     }
 
     fn program(&mut self, wanted: &Wanted, moment: &Moment) -> Scene {
@@ -518,7 +543,7 @@ impl Canvas {
         Scene {
             fields,
             over,
-            patch: None,
+            patches: Vec::new(),
             is_read: wanted.is_read,
         }
     }
@@ -544,18 +569,30 @@ fn meter(view: Size, moment: &Moment, faces: &[Face]) -> Result<Option<Patch>, E
     let mut programs = spots.filter(|spot| spot.source.as_ref().is_some_and(shows_program));
     let meter = Meter::of(&moment.state, moment.level.as_ref());
     let plate = meter.and_then(|meter| programs.find_map(|spot| meter.paint(view.width, spot)));
-    let patch = |plate: Plate| {
-        let size = Size {
-            width: plate.width,
-            height: plate.height,
-        };
-        Ok(Patch {
-            x: plate.x,
-            y: plate.y,
-            over: Arc::new(Overlay::new(size, plate.pixels)?),
-        })
-    };
     plate.map(patch).transpose()
+}
+
+/// The middle of a field that is higher than a small picture as wide as it can be.
+fn with_room(view: Size, field: &Spot) -> Spot {
+    let row = (field.width as usize * 4).max(1);
+    let height = (Patch::most_bytes(view) / row).min(field.height as usize) as u32;
+    Spot {
+        y: field.y + (field.height - height) / 2,
+        height,
+        ..field.clone()
+    }
+}
+
+fn patch(plate: Plate) -> Result<Patch, Error> {
+    let size = Size {
+        width: plate.width,
+        height: plate.height,
+    };
+    Ok(Patch {
+        x: plate.x,
+        y: plate.y,
+        over: Arc::new(Overlay::new(size, plate.pixels)?),
+    })
 }
 
 /// What other programs can take, and under which names.
@@ -604,6 +641,7 @@ fn size(layout: &Layout) -> Size {
 
 #[cfg(test)]
 mod tests {
+    use vs_api::Performance;
     use vs_api::Signal;
     use vs_core::Switcher;
     use vs_gpu::{Choice, Setup};
@@ -636,15 +674,15 @@ mod tests {
         assert_eq!(places, [None, Some(1), Some(2)]);
     }
 
-    /// What is over the picture for the cameramen, after a moment was drawn for these takers.
-    fn over(painting: &mut Painting, frame: u64, state: &State, takers: &[ViewId]) -> Arc<Overlay> {
+    fn moment(painting: &Painting, frame: u64, state: &State) -> Moment {
         let picture = SIZE.split(&[128; 16 * 8 * 2]).unwrap();
         let picture = painting.shelf.keep(&picture).unwrap();
-        let moment = Moment {
+        Moment {
             frame,
             grid_ns: 0,
             state: Arc::new(state.clone()),
             level: None,
+            performance: Arc::default(),
             program: Plan::cut(picture.clone()),
             black: picture.clone(),
             shown: Shown {
@@ -656,7 +694,12 @@ mod tests {
                 ..Shown::default()
             },
             has_card: true,
-        };
+        }
+    }
+
+    /// What is over the picture for the cameramen, after a moment was drawn for these takers.
+    fn over(painting: &mut Painting, frame: u64, state: &State, takers: &[ViewId]) -> Arc<Overlay> {
+        let moment = moment(painting, frame, state);
         let _takers: Vec<_> = takers.iter().map(|v| painting.wall.take(*v)).collect();
         painting.paint(&moment, None);
         let mut canvases = painting.open.as_ref().unwrap().canvases.iter();
@@ -696,6 +739,40 @@ mod tests {
         painting.rest = Some(rest);
         painting.give_up("the card is late", Some(rest));
         assert!(painting.rest().unwrap().is_whole);
+    }
+
+    #[test]
+    fn the_panel_is_painted_again_only_for_something_else() {
+        let painting = painting();
+        let mut switcher = Switcher::new(vs_desk::strih("test", "0.0.0")).unwrap();
+        let mut moment = moment(&painting, 1, &switcher.state());
+        let layout = &switcher.state().views[&ViewId::Multiview];
+        let (size, all) = (size(layout), spots(layout));
+        let mut canvas = Canvas {
+            subject: ViewId::Multiview.into(),
+            size,
+            over: None,
+            panel: None,
+        };
+        let mut paint = |moment: &Moment, spots: &[Spot]| {
+            let patch = canvas.panel(moment, spots).unwrap().unwrap();
+            patch.over
+        };
+        let first = paint(&moment, &all);
+        assert!(Arc::ptr_eq(&first, &paint(&moment, &all)));
+        moment.performance = Arc::new(Performance {
+            missed: 1,
+            ..Performance::default()
+        });
+        let missed = paint(&moment, &all);
+        assert!(!Arc::ptr_eq(&first, &missed));
+        switcher.set_signal(&"cam2".into(), Signal::Ok).unwrap();
+        moment.state = Arc::new(switcher.state());
+        let came = paint(&moment, &all);
+        assert!(!Arc::ptr_eq(&missed, &came));
+        let mut lower = all.clone();
+        lower.iter_mut().for_each(|spot| spot.y += 2);
+        assert!(!Arc::ptr_eq(&came, &paint(&moment, &lower)));
     }
 
     #[test]
@@ -774,6 +851,10 @@ mod tests {
             is_alone: true,
         };
         let plate = Meter::Lost.paint(7680, &field).unwrap();
-        assert!(plate.pixels.len() <= Patch::MOST_BYTES);
+        let whole = Size {
+            width: 7680,
+            height: 7680,
+        };
+        assert!(plate.pixels.len() <= Patch::most_bytes(whole));
     }
 }

@@ -70,6 +70,9 @@ struct Args {
     /// A group whose users may take them too. Without it only the user of this program may.
     #[arg(long, value_parser = group)]
     share_group: Option<Gid>,
+    /// Where dsync says whether the clock of this computer goes with the one that all cameras go by.
+    #[arg(long, default_value = "http://127.0.0.1:8898/status")]
+    clock: String,
     /// A part of the graphics card's name, or `software` for the Vulkan on the processor. Without it
     /// the best card.
     #[arg(long)]
@@ -199,6 +202,7 @@ impl Args {
                 base: self.share,
                 group: self.share_group.map(Gid::as_raw),
             }),
+            clock: self.clock,
             report: Duration::from_secs(10),
         }
     }

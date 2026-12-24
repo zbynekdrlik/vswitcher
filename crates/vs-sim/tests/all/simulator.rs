@@ -119,6 +119,22 @@ async fn an_output_over_ndi_that_is_on_goes_out() {
 }
 
 #[tokio::test]
+async fn its_computer_keeps_up_and_its_cameras_come_in_time() {
+    let simulator = start(strih("test"), None).await.unwrap();
+    let told = simulator.link.performance().await.unwrap();
+    assert_eq!((told.seconds.len(), told.missed), (60, 0));
+    let reserves = told.cameras.iter();
+    let reserves = reserves.map(|it| (it.camera.as_str(), it.reserve_ms));
+    let cameras = simulator.link.cameras().await.unwrap();
+    let expected = cameras.iter().map(|it| {
+        let comes = it.signal == Signal::Ok;
+        (it.camera.as_str(), comes.then_some(19))
+    });
+    assert!(reserves.eq(expected), "{told:?}");
+    assert!(told.cameras.iter().any(|it| it.reserve_ms.is_some()));
+}
+
+#[tokio::test]
 async fn it_has_the_seven_cameras_at_their_ports() {
     let simulator = start(strih("test"), None).await.unwrap();
     let cameras = simulator.link.cameras().await.unwrap();

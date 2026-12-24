@@ -70,6 +70,7 @@ impl Recorder {
             source,
             since: clock.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string(),
             file,
+            repeated: 0,
         }
     }
 }

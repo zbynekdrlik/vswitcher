@@ -4,6 +4,7 @@
 //! It has no clock, no network and no pictures, so a test replays any sequence exactly.
 
 mod address;
+mod aside;
 mod cg;
 mod layouts;
 mod looks;
@@ -14,6 +15,7 @@ mod setup;
 mod store;
 mod switcher;
 
+pub use aside::PutAside;
 pub use looks::{Look, Over};
 pub use outcome::{Applied, CommandError, Effect, Fading, OnAir};
 pub use setup::{Setup, SourceDef};

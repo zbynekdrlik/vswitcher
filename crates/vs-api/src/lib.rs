@@ -12,6 +12,7 @@ mod follow;
 mod layout;
 mod level;
 mod message;
+mod performance;
 mod settings;
 mod state;
 
@@ -20,6 +21,7 @@ pub use follow::*;
 pub use layout::*;
 pub use level::*;
 pub use message::*;
+pub use performance::*;
 pub use settings::*;
 pub use state::*;
 

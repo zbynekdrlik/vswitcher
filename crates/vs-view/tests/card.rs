@@ -8,7 +8,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
-use vs_api::{Area, Field, Layout, Signal, State, ViewId};
+use vs_api::{Area, Field, Layout, Performance, Second, Signal, SourceId, State, ViewId};
 use vs_core::Switcher;
 use vs_engine::{Came, Gallery, Mixing, Moment, Sharing, Shown};
 use vs_gpu::{
@@ -65,6 +65,7 @@ impl Engine {
             frame: self.frame,
             grid_ns: self.frame as i64,
             state: Arc::clone(state),
+            performance: Arc::new(performance(self.frame)),
             level: None,
             program: Plan::cut(self.grey(235)),
             black: self.grey(16),
@@ -79,6 +80,34 @@ impl Engine {
             has_card: true,
         });
     }
+}
+
+/// It is another one ten times a second or so.
+fn performance(frame: u64) -> Performance {
+    let second = Second {
+        longest_ms: (frame / 5 % 40) as f64,
+        missed: 0,
+    };
+    Performance {
+        slot_ms: 33.3,
+        seconds: vec![second; 60],
+        ..Performance::default()
+    }
+}
+
+/// A strih whose multiview has the program and camera 1 side by side, and how vswitcher keeps up under them.
+fn with_status() -> Arc<State> {
+    let mut state = State::clone(&state(1280, 720));
+    for view in state.views.values_mut() {
+        view.areas[0].height = 600;
+        view.areas.push(Area {
+            y: 600,
+            height: 120,
+            fields: [SourceId::STATUS; 2].map(Field::of).into(),
+            ..view.areas[0].clone()
+        });
+    }
+    Arc::new(state)
 }
 
 /// A strih whose multiview has the program and camera 1 side by side.
@@ -191,22 +220,31 @@ impl Window {
     }
 }
 
-/// The same views go to the processor and to the window, and every pixel is compared.
 #[test]
 fn the_window_shows_what_the_engine_drew() {
+    // No side is a multiple of anything a card likes.
+    is_the_same(&state(326, 182));
+}
+
+#[test]
+fn the_operator_sees_in_the_window_whether_vswitcher_keeps_up() {
+    is_the_same(&with_status());
+}
+
+/// The same views go to the processor and to the window, and every pixel is compared.
+fn is_the_same(state: &Arc<State>) {
+    let layout = &state.views[&ViewId::Multiview];
     let share = TempDir::new().unwrap();
     let mut engine = Engine::start(share.path());
     let mut taker = engine.gallery.wall().take(ViewId::Multiview);
     let window = Window::open(share.path());
-    // No side is a multiple of anything a card likes.
-    let state = state(326, 182);
     let mut seen = Vec::new();
     let mut last = 0;
     let end = Instant::now() + LONG;
     let mut same = 0;
     while same < 10 {
         assert!(Instant::now() < end, "only {same} pictures");
-        engine.show(&state);
+        engine.show(state);
         let drawing = taker.next(LONG).expect("the engine draws nothing");
         seen.push((drawing.frame as i64, drawing));
         let _ = window.news.recv_timeout(SLOT);
@@ -217,7 +255,8 @@ fn the_window_shows_what_the_engine_drew() {
         if shot.grid_ns > last {
             last = shot.grid_ns;
             let (_, drawing) = seen.iter().find(|(at, _)| *at == last).unwrap();
-            assert_eq!((shot.texture.width(), shot.texture.height()), (326, 182));
+            let size = (shot.texture.width(), shot.texture.height());
+            assert_eq!(size, (layout.width, layout.height));
             assert!(
                 window.pixels(&shot) == drawing.pixels,
                 "picture {last} is not the one that was drawn"
@@ -292,7 +331,7 @@ fn an_offer_fits_its_view_or_nothing_is_drawn() {
     let black = Scene {
         fields: Vec::new(),
         over: Arc::new(Overlay::new(PICTURE, nothing).unwrap()),
-        patch: None,
+        patches: Vec::new(),
         is_read: false,
     };
     let scenes = [Some(black), None];

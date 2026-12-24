@@ -35,6 +35,10 @@ pub enum Request {
     Cameras {
         reply: oneshot::Sender<Vec<Reception>>,
     },
+    /// Whether vswitcher keeps up.
+    Performance {
+        reply: oneshot::Sender<Performance>,
+    },
     /// The sound of the program and what came of it.
     Sound {
         reply: oneshot::Sender<CountedSound>,
@@ -58,6 +62,7 @@ impl Request {
             Self::Settings { reply } => reply.is_closed(),
             Self::Replace { reply, .. } => reply.is_closed(),
             Self::Cameras { reply } => reply.is_closed(),
+            Self::Performance { reply } => reply.is_closed(),
             Self::Sound { reply } => reply.is_closed(),
             Self::Watch { reply } => reply.is_closed(),
             Self::Level { reply, .. } => reply.is_closed(),
@@ -132,6 +137,10 @@ impl Link {
 
     pub async fn cameras(&self) -> Result<Vec<Reception>, Failed> {
         self.ask(|reply| Request::Cameras { reply }).await
+    }
+
+    pub async fn performance(&self) -> Result<Performance, Failed> {
+        self.ask(|reply| Request::Performance { reply }).await
     }
 
     pub async fn sound(&self) -> Result<CountedSound, Failed> {

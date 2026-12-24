@@ -136,6 +136,8 @@ pub fn config(cameras: &[SocketAddr], program: SocketAddr, card: Choice) -> Conf
         store: None,
         feeds: vs_engine::feeds(None),
         sharing: None,
+        // Nobody answers there.
+        clock: "http://127.0.0.1:1/status".into(),
         report: Duration::from_millis(500),
     }
 }

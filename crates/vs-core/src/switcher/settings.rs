@@ -6,7 +6,7 @@ use super::{Switcher, check_delay, check_fade, check_mbps};
 use crate::cg::Layer;
 use crate::layouts;
 use crate::ndi::Outputs;
-use crate::{Applied, Chosen, CommandError, Effect, Stored};
+use crate::{Applied, Chosen, CommandError, Effect, PutAside, Stored, aside};
 
 impl Switcher {
     /// Takes over what was stored before the last stop. What does not fit any more, for example the
@@ -108,6 +108,15 @@ impl Switcher {
                 Err(e) => left_out.push(e),
             }
         }
+        // Nobody sees these, so nobody has to be told that one of them does not fit any more.
+        let fits = |one: &PutAside| {
+            let layout = self.views.get(&one.view);
+            let area = layout.and_then(|layout| layout.areas.get(one.area));
+            let is_known = |id: &SourceId| self.find(id).is_ok();
+            area.is_some_and(|area| one.fits(area))
+                && layouts::check_field(one.area, &one.field, is_known).is_ok()
+        };
+        self.aside = stored.aside.into_iter().filter(fits).collect();
         for (name, show) in stored.outputs {
             // Nobody misses an output that this start does not have.
             if let Some(shown) = self.outputs.get_mut(&name)
@@ -180,6 +189,7 @@ impl Switcher {
         Stored {
             settings: self.settings(),
             views: self.views.clone(),
+            aside: self.aside.clone(),
             outputs: self.outputs.clone(),
             chosen: Some(self.chosen()),
         }
@@ -283,7 +293,15 @@ impl Switcher {
         Ok(self.applied(None, vec![Effect::Store]))
     }
 
+    /// A whole new layout. What the smaller grids of the one before it had put aside belongs to nothing any more.
     pub fn set_view(&mut self, view: ViewId, layout: Layout) -> Result<Applied, CommandError> {
+        self.check_view(view, &layout)?;
+        self.aside.retain(|one| one.view != view);
+        self.change_view(view, layout)
+    }
+
+    /// The same layout with something else in it.
+    fn change_view(&mut self, view: ViewId, layout: Layout) -> Result<Applied, CommandError> {
         self.check_view(view, &layout)?;
         self.views.insert(view, layout);
         self.settings_incomplete = false;
@@ -293,15 +311,20 @@ impl Switcher {
     pub(super) fn set_field(&mut self, a: FieldArgs) -> Result<Applied, CommandError> {
         let mut layout = self.view(a.view)?;
         layouts::field(&mut layout, a.area, a.field)?.source = a.source;
-        self.set_view(a.view, layout)
+        self.change_view(a.view, layout)
     }
 
     pub(super) fn divide(&mut self, a: DivideArgs) -> Result<Applied, CommandError> {
         let mut layout = self.view(a.view)?;
         let area = layout.areas.get_mut(a.area);
         let area = area.ok_or(CommandError::NotFound("area in this view"))?;
-        layouts::divide(a.area, area, a.cols, a.rows)?;
-        self.set_view(a.view, layout)
+        layouts::check_split(a.area, a.cols, a.rows)?;
+        let place = (a.view, a.area);
+        let mut aside = self.aside.clone();
+        aside::divide(&mut aside, place, area, (a.cols, a.rows));
+        let applied = self.change_view(a.view, layout)?;
+        self.aside = aside;
+        Ok(applied)
     }
 
     fn view(&self, view: ViewId) -> Result<Layout, CommandError> {

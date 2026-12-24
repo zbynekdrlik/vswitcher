@@ -481,10 +481,17 @@ fn without_a_picture_the_last_one_stays_and_the_operator_knows() {
     studio.vswitcher.wait("the end of the alert", |state| {
         state.alerts.is_empty().then_some(())
     });
+    let stayed = || {
+        let pictures = studio.encoded(&"program".into());
+        pictures.iter().filter(|(_, fresh)| !fresh).count()
+    };
+    studio.vswitcher.wait("their count", |state| {
+        (state.recording.repeated == stayed() as u64).then_some(())
+    });
+    let stayed = stayed();
+    assert!(stayed >= 30, "only {stayed} pictures were there for longer");
     studio.stop();
     let pictures = studio.encoded(&"program".into());
-    let stayed = pictures.iter().filter(|(_, fresh)| !fresh).count();
-    assert!(stayed >= 30, "only {stayed} pictures were there for longer");
     assert_eq!(studio.files().len(), 1);
     studio.check(&file, &pictures);
 }

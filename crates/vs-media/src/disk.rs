@@ -110,6 +110,7 @@ impl Store for Folder {
                 source: source.clone(),
                 since: start.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string(),
                 file: name,
+                repeated: 0,
             };
             return Ok((Box::new(file), recorded));
         }

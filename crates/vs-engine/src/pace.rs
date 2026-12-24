@@ -1,0 +1,304 @@
+//! Whether vswitcher keeps up: what the thread of the program knows of it, second by second.
+
+use std::collections::VecDeque;
+use std::time::Duration;
+
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use vs_api::{CameraReserve, Computer, Performance, Reception, Second, SourceId};
+
+/// So many seconds of the program are told.
+const MINUTE: usize = 60;
+/// The lost pictures of a camera are counted over so many seconds.
+const HOUR: usize = 3600;
+/// The reserve of a camera is the shortest of so many seconds. After so many without a picture it is off, and
+/// what it loses in the first ones after that is no fault: vswitcher begins to listen in the middle of a picture.
+const LATELY: usize = 10;
+
+/// Collects it. Every slot is told, and once a second the cameras and the end of the second.
+pub(crate) struct Pace {
+    slot_ms: f64,
+    zone: TimeZone,
+    /// The one that is not over.
+    second: Second,
+    seconds: VecDeque<Second>,
+    missed: u64,
+    missed_at: Option<Timestamp>,
+    cameras: Vec<Lately>,
+}
+
+impl Pace {
+    /// `slot` is how long a picture may take. The cameras have the time from the capture to the mix.
+    pub fn new(slot: Duration, cameras: impl IntoIterator<Item = (SourceId, Duration)>) -> Self {
+        let lately = |(camera, latency)| Lately::new(camera, latency);
+        Self {
+            slot_ms: ms(slot),
+            zone: TimeZone::system(),
+            second: Second::default(),
+            seconds: VecDeque::with_capacity(MINUTE + 1),
+            missed: 0,
+            missed_at: None,
+            cameras: cameras.into_iter().map(lately).collect(),
+        }
+    }
+
+    /// A picture took so long, and so many before it were not made in their time. Perhaps it was not made itself.
+    pub fn slot(&mut self, missed: u64, is_made: bool, work: Duration, now: Timestamp) {
+        let missed = missed + u64::from(!is_made);
+        self.second.longest_ms = self.second.longest_ms.max(ms(work));
+        self.second.missed += missed;
+        self.missed += missed;
+        if missed > 0 {
+            self.missed_at = Some(now);
+        }
+    }
+
+    /// What came from a camera in this second: the age of its oldest picture when it was ready, and what is counted
+    /// since the start, also how many pictures the camera sent over the slots of the program. The cameras are numbered
+    /// as they were given.
+    pub fn camera(
+        &mut self,
+        number: usize,
+        oldest: Option<Duration>,
+        reception: &Reception,
+        surplus: u64,
+    ) {
+        if let Some(camera) = self.cameras.get_mut(number) {
+            camera.second(oldest, not_whole(reception, surplus));
+        }
+    }
+
+    /// The second is over.
+    pub fn told(&mut self, computer: Computer) -> Performance {
+        self.seconds.push_back(std::mem::take(&mut self.second));
+        if self.seconds.len() > MINUTE {
+            self.seconds.pop_front();
+        }
+        Performance {
+            slot_ms: self.slot_ms,
+            seconds: self.seconds.iter().copied().collect(),
+            missed: self.missed,
+            missed_at: self.missed_at.map(|at| {
+                let at = at.to_zoned_datetime(self.zone.clone());
+                at.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string()
+            }),
+            cameras: self.cameras.iter().map(Lately::told).collect(),
+            computer,
+        }
+    }
+}
+
+/// With one place after the point, which is enough for people.
+fn ms(time: Duration) -> f64 {
+    (time.as_secs_f64() * 1e4).round() / 10.0
+}
+
+/// The pictures that were not seen as they were captured. What a camera sends over the slots of the program is no
+/// loss.
+fn not_whole(reception: &Reception, surplus: u64) -> u64 {
+    let unsaid = |count: Option<u64>| count.unwrap_or(0);
+    let dropped = reception.dropped.saturating_sub(surplus);
+    unsaid(reception.lost) + unsaid(reception.damaged) + dropped
+}
+
+/// What came from a camera in the last seconds.
+struct Lately {
+    camera: SourceId,
+    latency: Duration,
+    oldest: VecDeque<Option<Duration>>,
+    /// It has come again for so many seconds.
+    since: usize,
+    /// What was counted until the last second, and how much of it is no fault.
+    counted: u64,
+    excused: u64,
+    /// The faults at the end of each second.
+    hour: VecDeque<u64>,
+}
+
+impl Lately {
+    fn new(camera: SourceId, latency: Duration) -> Self {
+        Self {
+            camera,
+            latency,
+            oldest: [None; LATELY].into(),
+            since: 0,
+            counted: 0,
+            excused: 0,
+            hour: VecDeque::from([0]),
+        }
+    }
+
+    fn second(&mut self, oldest: Option<Duration>, counted: u64) {
+        self.oldest.pop_front();
+        self.oldest.push_back(oldest);
+        self.since = match self.oldest.iter().any(Option::is_some) {
+            true => self.since + 1,
+            false => 0,
+        };
+        if self.since <= LATELY {
+            self.excused += counted.saturating_sub(self.counted);
+        }
+        self.counted = counted;
+        self.hour.push_back(counted.saturating_sub(self.excused));
+        if self.hour.len() > HOUR + 1 {
+            self.hour.pop_front();
+        }
+    }
+
+    fn told(&self) -> CameraReserve {
+        let oldest = self.oldest.iter().flatten().max();
+        let first_and_last = self.hour.front().zip(self.hour.back());
+        CameraReserve {
+            camera: self.camera.clone(),
+            reserve_ms: oldest.map(|age| self.latency.as_millis() as i64 - age.as_millis() as i64),
+            lost_in_hour: first_and_last.map_or(0, |(first, last)| last.saturating_sub(*first)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use vs_api::{Signal, Way};
+
+    use super::*;
+
+    const LATENCY: Duration = Duration::from_millis(80);
+
+    fn pace() -> Pace {
+        Pace::new(
+            Duration::from_nanos(33_333_333),
+            [("cam2".into(), LATENCY), ("cam6".into(), LATENCY)],
+        )
+    }
+
+    fn after(ms: u64) -> Option<Duration> {
+        Some(Duration::from_millis(ms))
+    }
+
+    fn reception(damaged: Option<u64>, lost: Option<u64>, dropped: u64) -> Reception {
+        Reception {
+            camera: "cam2".into(),
+            way: Way::JpegXs,
+            address: String::new(),
+            signal: Signal::Ok,
+            received: 1000,
+            damaged,
+            lost,
+            shown: 1000,
+            repeated: 1000,
+            dropped,
+            off_clock: 1000,
+            latency_ms: Some(80),
+            resends: None,
+        }
+    }
+
+    #[test]
+    fn a_minute_is_told_second_by_second() {
+        let mut pace = pace();
+        let now = Timestamp::UNIX_EPOCH;
+        pace.slot(0, true, Duration::from_micros(6_240), now);
+        pace.slot(0, true, Duration::from_micros(2_000), now);
+        let told = pace.told(Computer::default());
+        let second = |longest_ms, missed| Second { longest_ms, missed };
+        assert_eq!((told.slot_ms, told.missed), (33.3, 0));
+        assert_eq!(told.seconds, [second(6.2, 0)]);
+        assert_eq!(told.missed_at, None);
+        pace.slot(1, false, Duration::from_millis(70), now);
+        pace.slot(1, true, Duration::from_millis(7), now);
+        for _ in 0..59 {
+            pace.told(Computer::default());
+        }
+        let told = pace.told(Computer::default());
+        assert_eq!(told.seconds.len(), 60);
+        assert_eq!(told.seconds[0], second(70.0, 3));
+        assert_eq!(told.seconds[1..], [second(0.0, 0); 59]);
+        assert_eq!(pace.told(Computer::default()).seconds[0], second(0.0, 0));
+    }
+
+    #[test]
+    fn the_time_of_the_last_missed_picture_stays() {
+        let mut pace = pace();
+        pace.zone = TimeZone::fixed(jiff::tz::offset(1));
+        for (second, missed) in [(100, 1), (3_600, 2), (7_200, 0)] {
+            let now = Timestamp::from_second(second).unwrap();
+            pace.slot(missed, true, Duration::ZERO, now);
+        }
+        let told = pace.told(Computer::default());
+        assert_eq!(told.missed, 3);
+        assert_eq!(told.missed_at.unwrap(), "1970-01-01T02:00:00+01:00");
+    }
+
+    #[test]
+    fn the_computer_is_passed_on() {
+        let computer = Computer {
+            clock_locked: Some(true),
+            card_percent: Some(35),
+            processor_percent: None,
+        };
+        assert_eq!(pace().told(computer).computer, computer);
+    }
+
+    #[test]
+    fn a_camera_has_the_shortest_reserve_of_the_last_seconds() {
+        let mut pace = pace();
+        let reserve = |pace: &mut Pace| {
+            let told = pace.told(Computer::default()).cameras;
+            assert_eq!(told[0].camera, "cam2".into());
+            assert_eq!(told[1].reserve_ms, None, "another camera");
+            told[0].reserve_ms
+        };
+        assert_eq!(reserve(&mut pace), None);
+        let whole = reception(Some(0), Some(0), 0);
+        for (oldest, expected) in [(61, 19), (75, 5), (60, 5), (83, -3)] {
+            pace.camera(0, after(oldest), &whole, 0);
+            assert_eq!(reserve(&mut pace), Some(expected));
+        }
+        for left in (0..10).rev() {
+            pace.camera(0, None, &whole, 0);
+            assert_eq!(reserve(&mut pace).is_some(), left > 0, "{left}");
+        }
+        pace.camera(2, after(1), &whole, 0);
+    }
+
+    #[test]
+    fn everything_that_was_not_seen_whole_is_lost() {
+        assert_eq!(not_whole(&reception(Some(1), Some(20), 300), 0), 321);
+        assert_eq!(not_whole(&reception(None, None, 4), 0), 4);
+        let faster = reception(None, None, 300);
+        assert_eq!(not_whole(&faster, 298), 2, "a slot can take only one");
+    }
+
+    /// The camera after seconds in which it came, or not, with what was counted at the end of each.
+    fn lost(seconds: impl IntoIterator<Item = (bool, u64)>) -> u64 {
+        let mut camera = Lately::new("cam2".into(), LATENCY);
+        for (came, counted) in seconds {
+            camera.second(came.then_some(LATENCY), counted);
+        }
+        camera.told().lost_in_hour
+    }
+
+    #[test]
+    fn a_camera_that_has_just_come_may_lose_some() {
+        let first = (1..=10).map(|n| (true, n));
+        assert_eq!(lost(first.clone()), 0);
+        assert_eq!(lost(first.clone().chain([(true, 11)])), 1);
+        // It was off, and it is on again.
+        let off = [(false, 11); 10];
+        let again = first.clone().chain(off).chain([(true, 15), (false, 16)]);
+        assert_eq!(lost(again.clone()), 1, "the one as it went off");
+        assert_eq!(lost(again.chain([(true, 20); 9]).chain([(true, 21)])), 2);
+        // A second without a picture is a fault.
+        let short = first.chain([(false, 40), (true, 41)]);
+        assert_eq!(lost(short), 31);
+    }
+
+    #[test]
+    fn what_was_lost_is_forgotten_after_an_hour() {
+        let first = [(true, 5); 11];
+        let fault = [(true, 8)];
+        let rest = |seconds| std::iter::repeat_n((true, 8), seconds);
+        assert_eq!(lost(first.into_iter().chain(fault).chain(rest(3599))), 3);
+        assert_eq!(lost(first.into_iter().chain(fault).chain(rest(3600))), 0);
+    }
+}

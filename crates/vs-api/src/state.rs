@@ -17,6 +17,8 @@ pub struct SourceId(pub String);
 impl SourceId {
     /// The program picture itself, where it stands among the sources.
     pub const PROGRAM: &str = "program";
+    /// In a field of a view: how vswitcher keeps up. It is no picture, so nothing else can show it.
+    pub const STATUS: &str = "status";
 
     pub fn new(id: impl Into<String>) -> Self {
         Self(id.into())
@@ -272,9 +274,17 @@ pub struct Recording {
     /// The name of the file, only while it is being written.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub file: Option<String>,
+    /// So many pictures of the file are the one before once more, because the right one did not come in time. Left
+    /// out when there are none.
+    #[serde(skip_serializing_if = "is_none", default)]
+    pub repeated: u64,
     /// Of a camera: it began with the recording of the program and ends with it. Left out when it is not so.
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
     pub with_program: bool,
+}
+
+fn is_none(count: &u64) -> bool {
+    *count == 0
 }
 
 /// The part of vswitcher that writes the recordings.

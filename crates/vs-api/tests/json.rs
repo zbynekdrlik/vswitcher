@@ -38,7 +38,8 @@ fn a_command_has_a_name_and_args() {
         json!({"name": "camera-recording", "args": {"source": "cam2", "active": true}}),
         json!({"name": "recorder", "args": {
             "wanted": ["cam2"], "withProgram": ["cam2"],
-            "recordings": [{"source": "cam2", "since": "2026-12-22T10:00:00+01:00", "file": "a.mkv"}],
+            "recordings": [{"source": "cam2", "since": "2026-12-22T10:00:00+01:00", "file": "a.mkv",
+                "repeated": 3}],
             "disk": {"freeGb": 347, "minutesLeft": 380},
             "sound": "ok",
             "soundCounts": {"packets": 6000, "lost": 32, "gaps": 2, "underruns": 1},
@@ -65,9 +66,25 @@ fn what_an_older_vswitcher_does_not_count_is_not_there() {
     let read: Reception = from_value(older.clone()).unwrap();
     assert_eq!((read.latency_ms, read.resends), (None, None));
     assert_eq!(to_value(read).unwrap(), older);
-    let older = json!({"wanted": [], "recordings": [], "disk": {"freeGb": 1, "minutesLeft": 2}, "sound": "ok"});
+    let one = json!({"source": "cam2", "since": "2026-12-22T10:00:00+01:00", "file": "a.mkv"});
+    let older = json!({"wanted": [], "recordings": [one], "disk": {"freeGb": 1, "minutesLeft": 2}, "sound": "ok"});
     let read: Report = from_value(older).unwrap();
     assert_eq!(read.sound_counts, None);
+    assert_eq!(read.recordings[0].repeated, 0);
+}
+
+#[test]
+fn a_recording_says_only_when_pictures_were_repeated() {
+    let recording = |repeated| {
+        to_value(Recording {
+            active: true,
+            repeated,
+            ..Recording::default()
+        })
+        .unwrap()
+    };
+    assert_eq!(recording(0), json!({"active": true}));
+    assert_eq!(recording(1), json!({"active": true, "repeated": 1}));
 }
 
 #[test]

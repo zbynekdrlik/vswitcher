@@ -57,8 +57,8 @@ pub struct Scene {
     /// A later one lies over an earlier one. Where there is none, the view is black.
     pub fields: Vec<Field>,
     pub over: Arc<Overlay>,
-    /// It lies over all the rest.
-    pub patch: Option<Patch>,
+    /// They lie over all the rest, a later one over an earlier one. At most [`Patch::MOST`].
+    pub patches: Vec<Patch>,
     /// Whether the processor reads it, with [`Drawn::view`].
     pub is_read: bool,
 }
@@ -147,14 +147,20 @@ struct Canvas {
     over_bytes: Mapped,
     over_system: vk::Buffer,
     over_card: vk::Buffer,
-    /// The card reads the small one from the memory of the computer.
-    patch_bytes: Mapped,
-    patch: vk::Buffer,
+    small: [Small; Patch::MOST],
     view: vk::Buffer,
     /// For the processor. Made when it wants the view for the first time.
     result: Option<(vk::Buffer, Mapped)>,
     /// Whether the processor gets the last one.
     is_read: bool,
+}
+
+/// The room for a small picture of a view. The card reads it from the memory of the computer.
+struct Small {
+    /// The one that is there.
+    over: Option<Arc<Overlay>>,
+    bytes: Mapped,
+    buffer: vk::Buffer,
 }
 
 impl Overlay {
@@ -235,7 +241,7 @@ impl Views {
             for canvas in &place.canvases {
                 of_fields.push([place.pictures, home.layers, canvas.view, place.scales]);
                 of_overs.push([canvas.over_card, canvas.view]);
-                of_patches.push([canvas.patch, canvas.view]);
+                of_patches.extend(canvas.small.iter().map(|small| [small.buffer, canvas.view]));
             }
         }
         of_overs.append(&mut of_patches);
@@ -321,8 +327,8 @@ impl Views {
             }
             for (canvas, scene) in place.shown(scenes) {
                 canvas.lay(&scene.over);
-                if let Some(patch) = &scene.patch {
-                    canvas.lay_small(patch);
+                for (small, patch) in canvas.small.iter_mut().zip(&scene.patches) {
+                    small.lay(&patch.over);
                 }
                 if canvas.over.is_none() {
                     let whole = [canvas.whole()];
@@ -357,14 +363,16 @@ impl Views {
                     over(first + view, [0, 0], *size, *size);
                 }
             }
-            job.barrier(DRAWN, DRAWING);
             // Their sets come after all the others.
-            let first = first + sets_of_all;
-            for (view, size) in self.sizes.iter().enumerate() {
-                if let Some(Patch { x, y, over: small }) =
-                    scenes[view].as_ref().and_then(|scene| scene.patch.as_ref())
-                {
-                    over(first + view, [*x, *y], small.size, *size);
+            let first = sets_of_all + first * Patch::MOST;
+            for number in 0..Patch::MOST {
+                job.barrier(DRAWN, DRAWING);
+                for (view, size) in self.sizes.iter().enumerate() {
+                    let patches = scenes[view].iter().flat_map(|scene| &scene.patches);
+                    for Patch { x, y, over: small } in patches.skip(number).take(1) {
+                        let set = first + view * Patch::MOST + number;
+                        over(set, [*x, *y], small.size, *size);
+                    }
                 }
             }
             job.stamp(2);
@@ -438,8 +446,9 @@ impl Views {
             let Some(scene) = scene else { continue };
             let scales = self.scales.len() / SCALE;
             let fits = |f: &Field| f.is_inside(*size) && f.scale.is_none_or(|scale| scale < scales);
-            let patch_fits = scene.patch.as_ref().is_none_or(|patch| patch.fits(*size));
-            if scene.over.size != *size || !patch_fits || !scene.fields.iter().all(fits) {
+            let patches_fit = scene.patches.len() <= Patch::MOST
+                && scene.patches.iter().all(|patch| patch.fits(*size));
+            if scene.over.size != *size || !patches_fit || !scene.fields.iter().all(fits) {
                 return Err(Error::WrongScene);
             }
             for (n, field) in scene.fields.iter().enumerate() {
@@ -535,12 +544,18 @@ fn is_inside([x, y]: [u32; 2], size: Size, view: Size) -> bool {
 }
 
 impl Patch {
-    /// The most bytes of its pixels. The card has so much room for the one of each view.
-    pub const MOST_BYTES: usize = 5 << 19;
+    /// The most of them in a view.
+    pub const MOST: usize = 2;
+
+    /// The most bytes of its pixels: a quarter of the view, or what a small one can have too. The card has so much
+    /// room for each of them.
+    pub fn most_bytes(view: Size) -> usize {
+        (pixels(view) / 4).max(5 << 19)
+    }
 
     fn fits(&self, view: Size) -> bool {
         is_inside([self.x, self.y], self.over.size, view)
-            && self.over.pixels.len() <= Self::MOST_BYTES
+            && self.over.pixels.len() <= Self::most_bytes(view)
     }
 }
 
@@ -599,7 +614,7 @@ impl Place {
             scales: kit.card_buffer(scales.max(SCALE), input)?,
             canvases: views
                 .iter()
-                .map(|size| Canvas::new(kit, pixels(*size)))
+                .map(|size| Canvas::new(kit, *size))
                 .collect::<Result<_, _>>()?,
         })
     }
@@ -615,18 +630,27 @@ impl Place {
 }
 
 impl Canvas {
-    fn new(kit: &mut Kit, bytes: usize) -> Result<Self, Error> {
+    fn new(kit: &mut Kit, view: Size) -> Result<Self, Error> {
+        let bytes = pixels(view);
         use vk::BufferUsageFlags as Usage;
         let input = Usage::STORAGE_BUFFER | Usage::TRANSFER_DST;
         let (over_system, over_bytes) = kit.system_buffer(bytes, Usage::TRANSFER_SRC)?;
-        let (patch, patch_bytes) = kit.system_buffer(Patch::MOST_BYTES, Usage::STORAGE_BUFFER)?;
+        let room = Patch::most_bytes(view);
+        let mut small = || -> Result<Small, Error> {
+            let (buffer, bytes) = kit.system_buffer(room, Usage::STORAGE_BUFFER)?;
+            Ok(Small {
+                over: None,
+                bytes,
+                buffer,
+            })
+        };
+        let small = [small()?, small()?];
         Ok(Self {
             over: None,
             over_bytes,
             over_system,
             over_card: kit.card_buffer(bytes, input)?,
-            patch_bytes,
-            patch,
+            small,
             view: kit.card_buffer(bytes, input | Usage::TRANSFER_SRC)?,
             result: None,
             is_read: false,
@@ -653,18 +677,6 @@ impl Canvas {
         bytes.copy_from_slice(&over.pixels);
     }
 
-    /// Writes the small picture for the card, which fits.
-    ///
-    /// # Safety
-    ///
-    /// The card is open and does not use this canvas.
-    unsafe fn lay_small(&mut self, patch: &Patch) {
-        let pixels = &patch.over.pixels;
-        // SAFETY: the caller answers for it.
-        let bytes = unsafe { self.patch_bytes.bytes_mut() };
-        bytes[..pixels.len()].copy_from_slice(pixels);
-    }
-
     /// The pixels, once the card is done with the slot.
     fn finished(&self) -> Option<&[u8]> {
         let (_, bytes) = self.result.as_ref().filter(|_| self.is_read)?;
@@ -675,6 +687,23 @@ impl Canvas {
 
     fn whole(&self) -> vk::BufferCopy {
         vk::BufferCopy::default().size(self.over_bytes.len as u64)
+    }
+}
+
+impl Small {
+    /// Writes a small picture for the card, which fits, unless it is there already.
+    ///
+    /// # Safety
+    ///
+    /// The card is open and does not use this canvas.
+    unsafe fn lay(&mut self, over: &Arc<Overlay>) {
+        if self.over.as_ref().is_some_and(|own| Arc::ptr_eq(own, over)) {
+            return;
+        }
+        // SAFETY: the caller answers for it.
+        let bytes = unsafe { self.bytes.bytes_mut() };
+        bytes[..over.pixels.len()].copy_from_slice(&over.pixels);
+        self.over = Some(Arc::clone(over));
     }
 }
 
@@ -729,7 +758,7 @@ mod tests {
         [Some(Scene {
             fields: vec![whole],
             over: Arc::new(Overlay::new(SIZE, vec![0; pixels(SIZE)]).unwrap()),
-            patch: None,
+            patches: Vec::new(),
             is_read: true,
         })]
     }

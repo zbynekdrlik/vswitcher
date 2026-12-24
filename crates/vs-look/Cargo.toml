@@ -11,6 +11,7 @@ swash.workspace = true
 vs-api.workspace = true
 
 [dev-dependencies]
+image = { workspace = true, features = ["png"] }
 vs-core.workspace = true
 vs-desk.workspace = true
 

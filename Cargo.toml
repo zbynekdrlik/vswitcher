@@ -5,7 +5,7 @@ members = ["crates/*"]
 exclude = ["crates/vs-tray"]
 
 [workspace.package]
-version = "0.13.0"
+version = "0.14.0"
 edition = "2024"
 publish = false
 license = "LicenseRef-Proprietary"
@@ -58,6 +58,7 @@ swash = "0.2"
 svt-jpegxs-sys = { git = "https://github.com/zbynekdrlik/vstack", tag = "v1.9.42" }
 naga = { version = "31", features = ["spv-out", "wgsl-in"] }
 nix = { version = "0.32", default-features = false, features = ["user"] }
+nvml-wrapper = "0.13"
 oxideav-core = "0.1"
 # Young and written fast, so a new version is read and tried before it is taken.
 oxideav-mkv = "=0.0.13"
@@ -80,6 +81,8 @@ tokio-tungstenite = "0.30"
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# Only for a question on the same computer, so without TLS.
+ureq = { version = "3.6", default-features = false }
 url = "2.5"
 wgpu = { version = "31", default-features = false, features = ["std", "vulkan", "wgsl"] }
 # As in av-ndi, for the name of a kind of pixels.

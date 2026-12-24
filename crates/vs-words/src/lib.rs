@@ -82,6 +82,7 @@ pub fn picture(state: &State, id: &SourceId) -> String {
         "preview" => "Náhľad",
         "grading" => "Grading",
         "cg" => "CG",
+        SourceId::STATUS => "Stav",
         other => {
             let source = state.sources.iter().find(|s| s.id == *id);
             return match (source, ViewId::named(other)) {
@@ -96,7 +97,7 @@ pub fn picture(state: &State, id: &SourceId) -> String {
 
 /// What a field can show, with its name: what vswitcher makes, and then the sources.
 pub fn pictures(state: &State) -> Vec<(SourceId, String)> {
-    let own = ["preview", "program", "grading", "cg"].map(SourceId::from);
+    let own = ["preview", "program", "grading", "cg", SourceId::STATUS].map(SourceId::from);
     let sources = state.sources.iter().map(|s| s.id.clone());
     let all = own.into_iter().chain(sources);
     all.map(|id| (id.clone(), picture(state, &id))).collect()
@@ -106,6 +107,7 @@ pub fn pictures(state: &State) -> Vec<(SourceId, String)> {
 pub fn outputs(state: &State) -> Vec<(SourceId, String)> {
     let views = ViewId::ALL.map(|view| SourceId::from(view.as_str()));
     let mut all = pictures(state);
+    all.retain(|(id, _)| id.as_str() != SourceId::STATUS);
     all.extend(views.map(|id| (id.clone(), picture(state, &id))));
     all
 }
@@ -162,13 +164,15 @@ mod tests {
     fn a_field_shows_a_source_or_what_vswitcher_makes_and_an_output_also_a_view() {
         let state = state();
         let pictures = pictures(&state);
-        let own: Vec<_> = pictures.iter().take(4).map(|it| it.1.as_str()).collect();
-        assert_eq!(own, ["Náhľad", "Program", "Grading", "CG"]);
-        assert_eq!(pictures.len(), 4 + state.sources.len());
-        assert_eq!(pictures[4], ("cam1".into(), "Cam 1".into()));
+        let own: Vec<_> = pictures.iter().take(5).map(|it| it.1.as_str()).collect();
+        assert_eq!(own, ["Náhľad", "Program", "Grading", "CG", "Stav"]);
+        assert_eq!(pictures.len(), 5 + state.sources.len());
+        assert_eq!(pictures[5], ("cam1".into(), "Cam 1".into()));
+        // The status is no picture, so it cannot go out alone.
         let outputs = outputs(&state);
-        assert_eq!(outputs[..pictures.len()], pictures);
-        let views: Vec<_> = outputs[pictures.len()..]
+        let shown = [&pictures[..4], &pictures[5..]].concat();
+        assert_eq!(outputs[..shown.len()], shown);
+        let views: Vec<_> = outputs[shown.len()..]
             .iter()
             .map(|it| it.1.as_str())
             .collect();

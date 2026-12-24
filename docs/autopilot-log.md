@@ -25,3 +25,7 @@ One line for each ticket: when it was live, the ticket, the pull request, the ve
 - 24.12.2026 #35 the ports of the NDI outputs are free also after a kill: 0.12.6
 - 24.12.2026 #35 closed: ports, a kill and pictures on dev1 seen on strih-snv with 0.12.6
 - 24.12.2026 #8 the sound of a recording lies right against its picture, `soundDelayMs` begins with 64: 0.12.7
+- 24.12.2026 #39 tests that need a real card, NDI and Dante run on strih-snv: 0.13.0
+- 24.12.2026 #41 `vswitcher/previews`, all cameras small in one picture for shading: 0.13.0
+- 24.12.2026 #43 a smaller grid keeps what the larger one had: 0.14.0
+- 24.12.2026 #44 whether vswitcher keeps up, in the multiview and in `GET /performance`: 0.14.0

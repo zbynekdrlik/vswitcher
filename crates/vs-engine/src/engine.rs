@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
 use camera_box_jxs::jxs_send::LinkConfig;
+use jiff::Timestamp;
 use sd_notify::NotifyState;
 use tracing::{info, warn};
 use vs_api::{Reception, Signal, Source, SourceId, SourceKind, State, Way};
@@ -16,10 +17,12 @@ use vs_grid::{Grid, Slot, Ticks};
 use vs_link::Link;
 
 use crate::camera::{Arrived, Camera, Origin, Refused, Traffic};
+use crate::computer::Watch;
 use crate::gallery::{Gallery, Wall};
 use crate::guest::{Feeds, Guest};
 use crate::mixing::{Mixing, Shelf};
 use crate::output::Output;
+use crate::pace::Pace;
 use crate::program::{Came, Due, Program, Shown};
 use crate::pulse::Pulse;
 use crate::report::Report;
@@ -54,6 +57,8 @@ pub struct Config {
     /// Where other programs on this computer find the views and the pictures to record. `None` offers them
     /// nothing.
     pub sharing: Option<Sharing>,
+    /// The address where the program that keeps the clock of the computer says how it goes.
+    pub clock: String,
     /// The time between two reports in the log.
     pub report: Duration,
 }
@@ -117,6 +122,8 @@ impl Engine {
         let wall = gallery.wall().clone();
         let takes = Takes::start(mixing.shelf(), config.sharing)?;
         let (link, requests) = Link::new();
+        let latencies = cameras.iter().map(|input| (input.id.clone(), config.delay));
+        let pace = Pace::new(slot, latencies);
         let stop = Arc::new(AtomicBool::new(false));
         let line = Line {
             grid,
@@ -129,6 +136,8 @@ impl Engine {
             gallery,
             takes,
             pulse: Pulse::new(Instant::now()),
+            pace,
+            computer: Watch::start(config.clock)?,
             report: Report::new(config.report, Instant::now()),
         };
         let thread = thread::Builder::new().name("program".into()).spawn({
@@ -348,6 +357,8 @@ struct Line {
     gallery: Gallery,
     takes: Takes,
     pulse: Pulse,
+    pace: Pace,
+    computer: Watch,
     report: Report,
 }
 
@@ -374,10 +385,11 @@ impl Line {
             let send = |picture: &Picture| output.send(slot, picture);
             let made = self.program.make(due, &shown, send);
             self.program.set_unheard(self.output.is_lost());
+            let (missed, took) = (tick.missed, started.elapsed());
+            self.pace.slot(missed, made.is_ok(), took, Timestamp::now());
             // Once a second is enough for people and for the rig test.
             if self.pulse.is_due(started) {
-                let cameras = self.cameras.iter().map(Input::reception);
-                self.program.set_cameras(cameras.collect());
+                self.tell();
                 // This is the thread that must not stand still.
                 let _ = sd_notify::notify(&[NotifyState::Watchdog]);
             }
@@ -396,6 +408,19 @@ impl Line {
                 self.log(&report);
             }
         }
+    }
+
+    /// How the pictures of the cameras come and whether all of it keeps up, for whoever asks.
+    fn tell(&mut self) {
+        let cameras: Vec<_> = self.cameras.iter().map(Input::reception).collect();
+        for (number, (input, reception)) in self.cameras.iter().zip(&cameras).enumerate() {
+            let oldest = input.camera.take_oldest();
+            let surplus = input.camera.counts().surplus;
+            self.pace.camera(number, oldest, reception, surplus);
+        }
+        self.program.set_cameras(cameras);
+        let performance = self.pace.told(self.computer.now());
+        self.program.set_performance(performance);
     }
 
     /// Tells the pages and the NDI sources where they are now, and the cameras how large they are, when something
@@ -485,6 +510,7 @@ mod tests {
             new: 90,
             repeated: 4,
             dropped: 3,
+            surplus: 1,
             off_clock: 1,
         };
         let traffic = Traffic {

@@ -699,7 +699,8 @@ fn layouts_start_as_agreed_with_the_owner() {
     assert_eq!(shown[5], Some("bible"));
     assert_eq!(shown[11], Some("cg"));
     assert_eq!(shown[12], Some("grading"));
-    assert_eq!(shown[13..], [None; 5]);
+    // Chosen by the owner on 24.12.2026 (#44, A).
+    assert_eq!(shown[13..], [Some("status"); 5]);
     let shading = &v[&ViewId::Shading].areas;
     let colors: Vec<FalseColor> = shading.iter().map(|a| a.fields[0].false_color).collect();
     assert_eq!(colors[..2], [FalseColor::Off, FalseColor::RedVideo]);

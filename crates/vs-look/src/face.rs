@@ -9,7 +9,7 @@ pub struct Face {
     pub spot: Spot,
     pub fill: Fill,
     pub mark: Option<Mark>,
-    /// `None` for a field without a source, and for a big one with a page: that says itself what it is.
+    /// `None` for a field without a source or with the status, and for a big one with a page: that says itself what it is.
     pub caption: Option<Caption>,
 }
 
@@ -22,7 +22,7 @@ pub enum Fill {
     Missing,
     /// Its source may have one, but not here.
     Unseen,
-    /// It has no source.
+    /// It has no source, or it shows the status, which is laid over it.
     Free,
 }
 
@@ -46,7 +46,8 @@ pub enum Caption {
 /// What every field shows now. `fill` knows it for the ids that a layout can have.
 pub fn faces(spots: &[Spot], state: &State, fill: impl Fn(&SourceId) -> Fill) -> Vec<Face> {
     let face = |spot: &Spot| {
-        let Some(source) = &spot.source else {
+        let source = spot.source.as_ref().filter(|_| !spot.shows_status());
+        let Some(source) = source else {
             return Face {
                 spot: spot.clone(),
                 fill: Fill::Free,

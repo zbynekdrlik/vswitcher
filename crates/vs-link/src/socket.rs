@@ -38,6 +38,7 @@ enum Ask {
         new: Box<Settings>,
     },
     Cameras,
+    Performance,
     Sound,
     Watch,
     Level(Level),
@@ -128,6 +129,10 @@ async fn reply(line: &str, link: Link, to: &mut OwnedWriteHalf) -> io::Result<()
             Ok(cameras) => return say(to, &cameras).await,
             Err(failed) => Outcome::Failed(failed),
         },
+        Ok(Ask::Performance) => match link.performance().await {
+            Ok(performance) => return say(to, &performance).await,
+            Err(failed) => Outcome::Failed(failed),
+        },
         Ok(Ask::Sound) => match link.sound().await {
             Ok(sound) => return say(to, &sound).await,
             Err(failed) => Outcome::Failed(failed),
@@ -185,6 +190,7 @@ pub(crate) async fn carry(path: PathBuf, mut requests: mpsc::Receiver<Request>) 
                     way.ask(&Ask::Replace { read, new }, reply).await;
                 }
                 Request::Cameras { reply } => way.ask(&Ask::Cameras, reply).await,
+                Request::Performance { reply } => way.ask(&Ask::Performance, reply).await,
                 Request::Sound { reply } => way.ask(&Ask::Sound, reply).await,
                 Request::Watch { reply } => way.watch(reply).await,
                 Request::Level { level, reply } => way.ask(&Ask::Level(level), reply).await,

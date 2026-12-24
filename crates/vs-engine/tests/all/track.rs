@@ -104,7 +104,8 @@ fn a_picture_after_its_turn_is_shown_only_when_nothing_newer_was() {
         "1000 has nothing to give"
     );
     assert_eq!(rig.slot(&[1000]), Some(1001), "never back in time");
-    assert_eq!(rig.track.counts().dropped, 2);
+    let counts = rig.track.counts();
+    assert_eq!((counts.dropped, counts.surplus), (2, 0));
 }
 
 #[test]
@@ -115,7 +116,8 @@ fn of_two_pictures_of_one_slot_the_later_one_counts() {
     track.put(Slot(1000), Slot(1001), Rc::new("second"));
     assert_eq!(Rc::strong_count(&first), 1, "the first is let go at once");
     assert_eq!(track.take(Slot(1000)).map(|p| **p), Some("second"));
-    assert_eq!(track.counts().dropped, 1);
+    let counts = track.counts();
+    assert_eq!((counts.dropped, counts.surplus), (1, 1));
 }
 
 #[test]

@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value};
 use vs_api::*;
 
+use crate::aside::PutAside;
 use crate::cg::Layer;
 use crate::layouts;
 use crate::ndi::Outputs;
@@ -54,6 +55,8 @@ pub struct Switcher {
     /// The sources with a button in a browser.
     buttons: Vec<SourceId>,
     views: BTreeMap<ViewId, Layout>,
+    /// The fields for which their grids have no place now.
+    aside: Vec<PutAside>,
     outputs: BTreeMap<String, Show>,
     ndi: Outputs,
     /// A part of the stored settings could not be used and nobody has set them again yet.
@@ -111,6 +114,7 @@ impl Switcher {
             sound_delay_ms: 64,
             buttons: Vec::new(),
             views: layouts::defaults(),
+            aside: Vec::new(),
             outputs: setup.outputs,
             ndi: Outputs::default(),
             settings_incomplete: false,

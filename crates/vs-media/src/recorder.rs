@@ -587,7 +587,7 @@ mod tests {
         recorder.follow(&state(true));
         let files = |recorder: &Recorder| recorder.report(Signal::Off).recordings;
         wait("the file", || !files(&recorder).is_empty());
-        let file = files(&recorder);
+        let file = files(&recorder).remove(0).file;
         let stands = gate.lock().unwrap();
         wait("the trouble", || !reasons(&recorder).is_empty());
         let mut changed = state(true);
@@ -595,7 +595,7 @@ mod tests {
         recorder.follow(&changed);
         drop(stands);
         wait("the file", || !files(&recorder).is_empty());
-        assert_eq!(files(&recorder), file);
+        assert_eq!(files(&recorder)[0].file, file);
         assert_eq!(card.reels.load(Relaxed), 1);
         recorder.end(Instant::now() + Duration::from_secs(20));
     }
@@ -709,9 +709,9 @@ mod tests {
         wait("the file", || !files(&recorder).is_empty());
         assert_eq!(*card.begun.lock().unwrap(), [30]);
 
-        let file = files(&recorder);
+        let file = files(&recorder).remove(0).file;
         recorder.follow(&with(40));
-        assert_eq!(files(&recorder), file, "it goes on");
+        assert_eq!(files(&recorder)[0].file, file, "it goes on");
         assert_eq!(card.reels.load(Relaxed), 2);
         recorder.end(Instant::now() + Duration::from_secs(20));
     }

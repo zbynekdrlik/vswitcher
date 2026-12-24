@@ -50,7 +50,8 @@ fn a_click_is_preview_and_a_double_click_is_program() {
     assert_eq!(click(14, "grading", 4000), preview("cam1"));
     assert_eq!(click(14, "grading", 4100), cut_to("cam1"));
     // What always shows the preview or the program is no source, and CG is a layer.
-    for (field, source) in [(0, "preview"), (1, "program"), (13, "cg")] {
+    // Nor is there anything to choose in how vswitcher keeps up.
+    for (field, source) in [(0, "preview"), (1, "program"), (13, "cg"), (15, "status")] {
         assert_eq!(click(field, source, 5000), Value::Null, "{source}");
     }
     assert_eq!(DOUBLE_CLICK, Duration::from_millis(300));

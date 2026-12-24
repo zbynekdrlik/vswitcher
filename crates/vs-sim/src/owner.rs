@@ -37,7 +37,7 @@ pub async fn start(setup: Setup, store: Option<PathBuf>) -> anyhow::Result<Simul
             desk.set_signal(&source.id, Signal::Ok)?;
         }
     }
-    desk.set_cameras(cameras(&desk.switcher().state()));
+    tell_cameras(&mut desk);
     let report = Recorder::default().report(&desk.switcher().state());
     tell(&mut desk, report, 0);
     let (link, requests) = Link::new();
@@ -73,6 +73,39 @@ fn cameras(state: &State) -> Vec<Reception> {
     cameras.zip(7001..).map(reception).collect()
 }
 
+/// A computer that keeps up.
+fn performance(state: &State) -> Performance {
+    let reserve = |camera: Reception| CameraReserve {
+        camera: camera.camera,
+        reserve_ms: (camera.signal == Signal::Ok).then_some(19),
+        lost_in_hour: 0,
+    };
+    Performance {
+        slot_ms: 33.3,
+        seconds: vec![
+            Second {
+                longest_ms: 6.2,
+                missed: 0,
+            };
+            60
+        ],
+        missed: 0,
+        missed_at: None,
+        cameras: cameras(state).into_iter().map(reserve).collect(),
+        computer: Computer {
+            clock_locked: Some(true),
+            card_percent: Some(35),
+            processor_percent: Some(20),
+        },
+    }
+}
+
+fn tell_cameras(desk: &mut Desk) {
+    let state = desk.switcher().state();
+    desk.set_cameras(cameras(&state));
+    desk.set_performance(performance(&state));
+}
+
 async fn run(
     mut desk: Desk,
     rate: u32,
@@ -103,7 +136,7 @@ async fn run(
             }
             Some(p) = pretends.recv() => {
                 let done = desk.set_signal(&p.source, p.signal);
-                desk.set_cameras(cameras(&desk.switcher().state()));
+                tell_cameras(&mut desk);
                 // The one who asked may be gone.
                 let _ = p.reply.send(done.map_err(Failed::from));
             }

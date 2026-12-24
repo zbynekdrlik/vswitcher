@@ -158,7 +158,7 @@ fn the_multiview_says_what_is_where() {
         .iter()
         .map(|face| (face.fill, face.mark, face.caption.clone()))
         .collect();
-    assert_eq!(shown.len(), 2 + 18);
+    assert_eq!(shown.len(), 2 + 13 + 1);
     let (preview, program) = (Some(Mark::Preview), Some(Mark::Program));
     assert_eq!(shown[0], (Fill::Picture, preview, tag("NÁHĽAD · Cam 2")));
     assert_eq!(shown[1], (Fill::Picture, program, tag("PROGRAM · Cam 1")));
@@ -169,8 +169,45 @@ fn the_multiview_says_what_is_where() {
     assert_eq!(shown[6], (Fill::Missing, None, name("Camera info")));
     assert_eq!(shown[13], (Fill::Missing, None, name("CG")));
     assert_eq!(shown[14], (Fill::Missing, None, name("Grading")));
+    // How vswitcher keeps up is one panel in the five that are left of the last row. It is laid over them.
     assert_eq!(shown[15], (Fill::Free, None, None));
-    assert_eq!(faces[14].spot, spots[14]);
+    let panel = &faces[15].spot;
+    assert_eq!(panel, &spots[15]);
+    assert_eq!((panel.x, panel.x + panel.width), (426, 2560));
+    assert_eq!((panel.y, panel.height), (1200, 240));
+}
+
+#[test]
+fn neighbours_with_the_status_in_a_row_are_one() {
+    let fields = |fields: &[&str], cols| {
+        let area = Area {
+            x: 10,
+            y: 0,
+            width: 100 * cols,
+            height: 100,
+            cols,
+            rows: fields.len() as u32 / cols,
+            fields: fields.iter().map(|id| Field::of(id)).collect(),
+        };
+        let spots = spots(&Layout {
+            width: 1000,
+            height: 100,
+            areas: vec![area],
+        });
+        let spots = spots.iter();
+        spots.map(|s| (s.x, s.y, s.width)).collect::<Vec<_>>()
+    };
+    let row = fields(&["status", "status", "cam1", "cam1", "status"], 5);
+    assert_eq!(
+        row,
+        [(10, 0, 200), (210, 0, 100), (310, 0, 100), (410, 0, 100)]
+    );
+    // The end of a row and the beginning of the next one are no neighbours.
+    let rows = fields(&["cam1", "status", "status", "cam1"], 2);
+    assert_eq!(
+        rows,
+        [(10, 0, 100), (110, 0, 100), (10, 50, 100), (110, 50, 100)]
+    );
 }
 
 #[test]

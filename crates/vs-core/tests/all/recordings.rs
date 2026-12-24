@@ -62,7 +62,7 @@ fn a_recording_has_a_file_as_long_as_it_is_written() {
         active: true,
         since: Some(SINCE.into()),
         file: Some(file.into()),
-        with_program: false,
+        ..Recording::default()
     };
     let state = m.state();
     assert_eq!(state.recording, written("program.mkv"));
@@ -81,6 +81,20 @@ fn a_recording_has_a_file_as_long_as_it_is_written() {
     send(&mut m, 5, "recorder", report(&[]));
     assert_eq!(m.state().recording, Recording::default());
     assert_eq!(alerts(&m), []);
+}
+
+#[test]
+fn the_state_says_how_many_pictures_of_a_file_did_not_come() {
+    let mut m = switcher();
+    record(&mut m, 1, "program", true);
+    let mut told = |repeated: u64| {
+        let mut report = report(&["program"]);
+        report["recordings"][0]["repeated"] = json!(repeated);
+        send(&mut m, 2, "recorder", report);
+        assert_eq!(m.state().recording.repeated, repeated);
+        serde_json::to_value(m.state()).unwrap()["recording"]["repeated"].clone()
+    };
+    assert_eq!([told(0), told(3)], [Value::Null, json!(3)]);
 }
 
 #[test]
