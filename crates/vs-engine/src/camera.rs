@@ -17,6 +17,7 @@ use vs_grid::{Grid, Slot, Ticks};
 
 use self::jxs::Jxs;
 use self::ndi::Ndi;
+use crate::ending;
 use crate::ndi::Library;
 use crate::report::Times;
 use crate::track::{Counts, Track};
@@ -242,8 +243,7 @@ impl<P> Drop for Camera<P> {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(thread) = self.thread.take() {
-            // A panic of the thread is already in the log, and here nothing is left to save.
-            let _ = thread.join();
+            ending::wait(thread, ending::RECEIVES);
         }
     }
 }

@@ -20,6 +20,7 @@ use vs_grid::{Grid, Slot, Ticks};
 
 use self::ndi::Ndi;
 use self::page::Page;
+use crate::ending;
 use crate::mixing::Shelf;
 use crate::ndi::Library;
 use crate::program::Came;
@@ -170,8 +171,7 @@ impl Drop for Guest {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(thread) = self.thread.take() {
-            // A panic of the thread is already in the log, and here nothing is left to save.
-            let _ = thread.join();
+            ending::wait(thread, ending::RECEIVES);
         }
     }
 }
