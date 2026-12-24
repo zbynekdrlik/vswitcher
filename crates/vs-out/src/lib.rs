@@ -34,6 +34,9 @@ use stage::Stage;
 
 /// The time between two attempts to take the connector.
 const AGAIN: Duration = Duration::from_secs(2);
+/// Then a new process goes on, after about six hours. NVIDIA's driver loses about 2 kB with each instance of Vulkan
+/// that ends (#8), and an attempt needs a new one.
+const ATTEMPTS: usize = 10_000;
 /// How long one wait for a picture is.
 const TURN: Duration = Duration::from_millis(500);
 
@@ -45,7 +48,8 @@ pub struct Setup {
     pub picture: ShareName,
 }
 
-/// Shows the picture until the process ends. When there is no screen, or it goes, it tries again and again.
+/// Shows the picture. When there is no screen, or it goes, it tries again and again, and comes back when a new process
+/// has to go on, which systemd starts.
 /// When X ends while the connector is ours, its library ends the process, and systemd starts the next one.
 pub fn run(setup: &Setup) {
     let _ = sd_notify::notify(&[NotifyState::Ready]);
@@ -55,7 +59,7 @@ pub fn run(setup: &Setup) {
 fn attempts(setup: &Setup, again: Duration) {
     // What went wrong, as it was said last.
     let mut trouble = String::new();
-    loop {
+    for _ in 0..ATTEMPTS {
         let Err(why) = show(setup, || trouble.clear());
         let why = format!("{why:#}");
         if trouble != why {
