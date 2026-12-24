@@ -1,0 +1,102 @@
+# vswitcher on strih-snv: the tests that need a real card, and the whole release in the place of OBS (vswitcher#39).
+# Somebody starts it, once for a pull request and when CI is green: `gh workflow run rig.yml --ref dev`. Never by
+# `pull_request`: a fork brings a workflow file of its own, and these jobs run on a computer that reaches the strih.
+name: Rig
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # The archive of the release comes from the run of CI for the same commit.
+  actions: read
+
+# One run at a time, with all of its jobs, and nobody ends one that holds the strih. Of the runs that wait GitHub keeps only
+# the newest.
+concurrency:
+  group: strih-snv
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: The tests as an archive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.150
+      - name: What JPEG XS is built with
+        uses: ./.github/actions/packages
+        with:
+          names: nasm libvulkan1
+      - name: The archive, with the program that runs it
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/rig"
+          scripts/pack-tests.sh "$RUNNER_TEMP/rig/card.tar.zst"
+          cp "$(command -v cargo-nextest)" "$RUNNER_TEMP/rig/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rig
+          path: ${{ runner.temp }}/rig/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  card:
+    name: The tests that need a real card
+    needs: build
+    runs-on: [self-hosted, linux, camera-lan]
+    # An hour in the line for the strih, and a quarter of an hour on it.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rig
+          path: rig
+      - name: On the strih
+        env:
+          RUN: ci-${{ github.run_id }}-${{ github.run_attempt }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          chmod +x rig/cargo-nextest
+          PATH="$PWD/rig:$PATH" scripts/rig.sh card rig/card.tar.zst --run "$RUN" --url "$URL"
+
+  release:
+    name: The release in the place of OBS
+    needs: card
+    runs-on: [self-hosted, linux, camera-lan]
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PLAYWRIGHT_BROWSERS_PATH: /opt/ms-playwright
+    steps:
+      - uses: actions/checkout@v4
+      - name: What CI has built and found good
+        run: |
+          set -euo pipefail
+          run=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          test -n "$run" || { echo "CI is not green for $GITHUB_SHA" >&2; exit 1; }
+          gh run download "$run" --name archive --dir release
+          cd release && sha256sum --check --strict SHA256SUMS
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: What the browsers are driven with
+        working-directory: e2e
+        run: npm ci
+      - name: On the strih
+        env:
+          RUN: ci-${{ github.run_id }}-${{ github.run_attempt }}-release
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: scripts/rig.sh release release/vswitcher-v*-linux-amd64.tar.zst --run "$RUN" --url "$URL"

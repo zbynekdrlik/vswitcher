@@ -3,8 +3,10 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use vs_engine::Mixing;
+use vs_engine::{Mixing, cards_on_the_way};
 use vs_gpu::{Choice, Kept, Picture, Plan, Setup, Share, Size};
+
+use crate::common::CardsRest;
 
 const AGAIN: Duration = Duration::from_millis(300);
 const LONG: Duration = Duration::from_secs(20);
@@ -57,6 +59,7 @@ fn the_card_makes_the_program() {
 #[test]
 fn a_card_that_is_too_slow_is_replaced_and_opened_again() {
     // Without any patience a card is too slow, unless this thread itself is held up at the right moment.
+    let _end = CardsRest;
     let mut mixing = mixing(Choice::Software, Duration::ZERO);
     let old = plan(&mixing);
     let mut slot = 0;
@@ -67,6 +70,7 @@ fn a_card_that_is_too_slow_is_replaced_and_opened_again() {
         make(&mut mixing, slot, old.clone());
         slot += 1;
     }
+    assert_eq!(cards_on_the_way(), 1, "it is opened again");
     let by_card = slot - mixing.by_processor();
     assert!(
         mixing.by_processor() >= 3,

@@ -17,6 +17,8 @@ use vs_engine::{Came, Due, Mixing, Program, RUN, Shown};
 use vs_gpu::{Choice, Form, Kept, Layer, Setup, Size};
 use vs_link::Link;
 
+use crate::common::CardsRest;
+
 const SIZE: Size = Size {
     width: 64,
     height: 16,
@@ -88,7 +90,7 @@ async fn play(choice: Choice) -> Vec<Vec<u8>> {
         });
         let shown = Shown {
             cameras: cameras.collect(),
-            layers: Vec::new(),
+            ..Shown::default()
         };
         let mut asked = pin!(async {
             match command(slot) {
@@ -183,6 +185,7 @@ async fn signals_and_the_card_are_in_the_state() {
             picture: None,
             signal: Signal::Ok,
         }],
+        ..Shown::default()
     };
     program.make(due(0), &lost, |_| {}).unwrap();
     let mut asked = pin!(link.watch());
@@ -290,7 +293,7 @@ async fn the_views_get_what_the_program_was_made_of() {
     let picture = program.mixing().shelf().keep(&SIZE.split(&bytes).unwrap());
     let shown = Shown {
         cameras: vec![camera("cam1", Some(picture.unwrap()), Signal::Ok)],
-        layers: Vec::new(),
+        ..Shown::default()
     };
     program.make(due(0), &shown, |_| ()).unwrap();
     let first = program.moment(shown.clone()).unwrap();
@@ -360,6 +363,7 @@ fn every_slot_without_a_program_is_counted() {
 
 #[test]
 fn black_has_one_place_on_each_card() {
+    let _end = CardsRest;
     let size = Size::FULL_HD;
     let setup = Setup {
         choice: Choice::Software,
@@ -423,6 +427,7 @@ async fn cg_and_what_belongs_to_a_source_lie_over_the_cameras() {
             page(&program, "moderatori-page", 128),
             page(&program, "bible", 64),
         ],
+        ..Shown::default()
     };
     let ask = |command: &str| {
         let (link, command) = (link.clone(), serde_json::from_str(command).unwrap());
@@ -472,6 +477,7 @@ async fn the_processor_makes_the_cameras_alone() {
     let shown = Shown {
         cameras: Vec::new(),
         layers: vec![page(&other, "presenter", 255)],
+        ..Shown::default()
     };
     assert_eq!(light(&mut program, &shown), 16);
     assert_eq!(program.mixing().by_processor(), 1);

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use vs_api::{Level, SourceId, State};
+use vs_api::{Level, Signal, SourceId, State};
 use vs_core::Look;
 use vs_gpu::{Error, Inputs, Kept, Plan};
 
@@ -41,6 +41,18 @@ impl Moment {
         }
     }
 
+    /// A camera as it comes, also when it is made larger everywhere else. `None` when nothing comes from it now, so
+    /// that nobody takes a picture that stands for a live one.
+    pub(crate) fn uncut(&self, camera: &SourceId) -> Option<Plan> {
+        let came = (self.shown.cameras.iter()).find(|came| came.source == *camera)?;
+        if !matches!(came.signal, Signal::Ok | Signal::Late) {
+            return None;
+        }
+        let as_it_came = self.shown.uncut.get(camera).unwrap_or(&came.picture);
+        let picture = as_it_came.as_ref()?;
+        Some(Plan::cut(picture.clone()))
+    }
+
     fn look(&self, id: &SourceId) -> Option<Plan> {
         self.cut(&Look::of(id, &self.state)?)
     }
@@ -57,6 +69,9 @@ impl Moment {
         for Came { picture, .. } in &mut shown.cameras {
             let own = picture.as_ref().map(|picture| inputs.own(picture));
             *picture = own.transpose()?;
+        }
+        for picture in shown.uncut.values_mut().flatten() {
+            *picture = inputs.own(picture)?;
         }
         for Came { picture, .. } in &mut shown.layers {
             picture.take_if(|layer| !inputs.has_layer(layer));

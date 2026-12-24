@@ -237,7 +237,7 @@ mod tests {
                     came("cam2", Some(grey(inputs, 2))),
                     came("cam3", None),
                 ],
-                layers: Vec::new(),
+                ..Shown::default()
             },
             has_card: true,
         }

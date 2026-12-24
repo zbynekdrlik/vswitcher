@@ -1,16 +1,47 @@
 //! Cameras that send real JPEG XS over the loopback. Every picture tells its slot by its grey.
 
+use std::fs;
 use std::net::{SocketAddr, UdpSocket};
 use std::num::NonZeroU32;
-use std::time::Duration;
+use std::thread::{panicking, sleep};
+use std::time::{Duration, Instant};
 
 use camera_box_jxs::jxs_recv::ReceiverConfig;
 use camera_box_jxs::jxs_send::{
     BppMode, JxsHandoff, JxsSender, LinkConfig, Offered, RawFrame, RawLayout, SenderOptions,
 };
-use vs_engine::{Config, Origin};
+use vs_engine::{Config, Origin, cards_on_the_way};
 use vs_gpu::{Choice, Size};
 use vs_grid::{Grid, Slot};
+
+/// A test in which a card is opened again begins with one of these, so that it goes as the last: it waits until no
+/// card is opened or closed any more, and its thread is gone. A process that ends meanwhile breaks in the driver.
+pub struct CardsRest;
+
+impl CardsRest {
+    fn is_so() -> bool {
+        let mut threads = fs::read_dir("/proc/self/task").unwrap().flatten();
+        let has_thread = threads.any(|one| {
+            let name = fs::read_to_string(one.path().join("comm"));
+            name.is_ok_and(|name| name.trim_end() == "other card")
+        });
+        cards_on_the_way() == 0 && !has_thread
+    }
+}
+
+impl Drop for CardsRest {
+    fn drop(&mut self) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !Self::is_so() {
+            if Instant::now() > end {
+                // A second panic would hide the first one.
+                assert!(panicking(), "a card is opened or closed without an end");
+                return;
+            }
+            sleep(Duration::from_millis(5));
+        }
+    }
+}
 
 pub const WIDTH: u32 = 256;
 pub const HEIGHT: u32 = 64;

@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -34,6 +35,43 @@ impl Shelf {
 
     fn inputs(&self) -> MutexGuard<'_, Inputs> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+static ON_THE_WAY: AtomicUsize = AtomicUsize::new(0);
+
+/// How many cards are just being opened or closed beside the program. A process that ends meanwhile breaks in the
+/// driver, so a test waits for 0.
+pub fn cards_on_the_way() -> usize {
+    ON_THE_WAY.load(Ordering::SeqCst)
+}
+
+/// One of them, from before its thread runs until its work is done.
+struct OnTheWay;
+
+impl OnTheWay {
+    fn new() -> Self {
+        ON_THE_WAY.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for OnTheWay {
+    fn drop(&mut self) {
+        ON_THE_WAY.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Opens or closes a card, which takes longer than a slot.
+fn beside_the_program(work: impl FnOnce() + Send + 'static) {
+    let one = OnTheWay::new();
+    let named = thread::Builder::new().name("other card".into());
+    let spawned = named.spawn(move || {
+        let _one = one;
+        work();
+    });
+    if let Err(e) = spawned {
+        error!("there is no thread for the graphics card: {e}");
     }
 }
 
@@ -148,7 +186,7 @@ impl Mixing {
     fn open_again(&mut self, hanging: Option<Renderer>) {
         let (opened, opening) = channel();
         let (setup, again) = (self.setup.clone(), self.again);
-        thread::spawn(move || {
+        beside_the_program(move || {
             if let Some(hanging) = hanging {
                 hanging.close();
             }
@@ -177,7 +215,7 @@ impl Mixing {
                 // Whoever has the last picture of the old card closes it, which takes a while. A camera that
                 // is off keeps one, so this thread stays until it is the last and not the program's.
                 let again = self.again;
-                thread::spawn(move || old.close_when_last(again));
+                beside_the_program(move || old.close_when_last(again));
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {

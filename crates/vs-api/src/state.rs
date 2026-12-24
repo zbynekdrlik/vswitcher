@@ -77,6 +77,10 @@ pub struct State {
     pub sources: Vec<Source>,
     /// The pictures put together from fields.
     pub views: BTreeMap<ViewId, Layout>,
+    /// Where each camera is in the picture with all cameras small, each as it comes: without a name, a frame,
+    /// false colour and zoom. Nobody changes it. `None` without cameras. It came in 0.13.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previews: Option<Layout>,
     /// The outputs to screens, by the names of their connectors, for example `HDMI-1`. They came in 0.4.0.
     #[serde(default)]
     pub outputs: BTreeMap<String, Output>,

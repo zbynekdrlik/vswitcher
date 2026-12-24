@@ -13,7 +13,7 @@ use vs_api::{
     AlertCode, Area, CgArgs, CgLayer, Command, Field, Layout, MeasurementCodeArgs, Outcome, Signal,
     SourceAddress, SourceKind, State, Switch, TakeArgs, TransitionKind, ViewId,
 };
-use vs_engine::{Engine, Feed, RUN};
+use vs_engine::{Engine, Feed, RUN, Subject};
 use vs_gpu::{Choice, Form, Layer, Layers, Size};
 use vs_grid::{Slot, Ticks};
 
@@ -267,7 +267,28 @@ fn a_camera_is_made_larger_while_it_is_on_air() {
             }
         };
         until([20, 200]);
-        for (zoom, upper) in [(120, 200), (100, 20)] {
+        // For whoever measures in it, it stays as it comes, also in the slots in which the size changes.
+        let mut previews = engine.wall.take(Subject::Previews);
+        let is_over = &is_over;
+        let watching = threads.spawn(move || {
+            let mut seen = Vec::new();
+            while !is_over.load(Ordering::Relaxed) {
+                let Some(small) = previews.next(Duration::from_millis(500)) else {
+                    continue;
+                };
+                let level = |y: u32| small.pixels[(y * small.width + 480) as usize * 4];
+                seen.push([5, 270].map(level));
+            }
+            seen
+        });
+        for (zoom, upper) in [
+            (120, 200),
+            (100, 20),
+            (120, 200),
+            (100, 20),
+            (120, 200),
+            (100, 20),
+        ] {
             let mut settings = block_on(engine.link.settings()).unwrap();
             settings
                 .cameras
@@ -276,8 +297,13 @@ fn a_camera_is_made_larger_while_it_is_on_air() {
             let outcome = block_on(engine.link.set_settings(settings));
             assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
             until([upper, 200]);
+            thread::sleep(Duration::from_millis(500));
         }
         is_over.store(true, Ordering::Relaxed);
+        let seen = watching.join().unwrap();
+        assert!(seen.len() > 5, "{seen:?}");
+        let is_whole = |seen: &[u8; 2]| seen[0] < 10 && seen[1] > 200;
+        assert!(seen.iter().all(is_whole), "{seen:?}");
     });
 }
 

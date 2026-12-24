@@ -1,0 +1,246 @@
+"""A release of vswitcher in the place of OBS on the strih, seen from outside: its API, its files and its journal.
+
+    rig_release.py over ARCHIVE    unpacks it, lets its programs run in the place of the installed ones, and lets it cut
+    rig_release.py look            looks at everything, and kills each part once
+
+Nothing is installed: the units of the release lie where systemd takes them before the installed ones and where they are
+gone after a boot, and rig_box.py takes them away again. The settings of the box are a copy.
+"""
+
+import itertools
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from rig_box import HOME, NOTE, STATUS, ask, cuts, switch, takes_over, units, use
+
+AT = STATUS["vswitcher"]
+PARTS = ("vswitcher-media", "vswitcher-pages", "vswitcher-view", "vswitcher-server", "vswitcher-engine")
+FOLDERS = {"%h/.local/lib/vswitcher/": f"{HOME}/release/", "%h/.local/state/vswitcher-pages": f"{HOME}/pages",
+           "%h/.local/state/vswitcher/": f"{HOME}/state/", "${FOLDER}": f"{HOME}/recordings"}
+COMES_S = 30
+# What the engine writes for a slot that the card did not make, and when it has no card at all.
+BY_PROCESSOR = ("is made by the processor", "the processor makes the program")
+SLOT_S = 1 / 30
+
+
+def moved(unit: str) -> str:
+    """A unit of the release with the folders of this test in the place of the installed ones."""
+    for installed, here in FOLDERS.items():
+        unit = unit.replace(installed, here)
+    return unit
+
+
+def said(state: dict, cameras: list[dict]) -> list[str]:
+    """What is not as it has to be while everything runs. What has no address is not wanted. A camera that the settings have
+    and that is switched off is bad too: without it a green test would say less than it seems to."""
+    bad = [f"{one['camera']} is {one['signal']}" for one in cameras if one["signal"] != "ok"]
+    bad += [f"{one['id']} is {one['signal']}" for one in state["sources"] if one.get("address") and one["signal"] != "ok"]
+    bad += [f"NDI {one['name']} is {one['signal']}" for one in state["ndi"].values() if one["on"] and one["signal"] != "ok"]
+    if state["sound"]["signal"] != "ok":
+        bad.append(f"the sound is {state['sound']['signal']}")
+    return bad + [one["text"] for one in state["alerts"]]
+
+
+def lost(before: dict, after: dict, seconds: float) -> list[str]:
+    """What went missing in between, by the counts of vswitcher."""
+    bad = []
+    for name, then in before["cameras"].items():
+        now = after["cameras"][name]
+        # A camera over NDI has not all of the counts, and need not send 30 pictures a second: then some are shown twice.
+        kept = ("lost", "damaged", "repeated") if now["way"] == "jpeg-xs" else ("lost", "damaged")
+        bad += [f"{name}: {key} {then[key]} -> {now[key]}" for key in kept if now.get(key) != then.get(key)]
+        came = now["received"] - then["received"]
+        if now["way"] == "jpeg-xs" and came < (seconds - 1) / SLOT_S:
+            bad.append(f"{name}: only {came} pictures in {seconds:.0f} s")
+    bad += [f"sound: {key} {before['sound'][key]} -> {after['sound'][key]}" for key in ("lost", "gaps", "underruns")
+            if before["sound"][key] != after["sound"][key]]
+    if before["missed"] != after["missed"]:
+        bad.append(f"the program missed {after['missed'] - before['missed']} slots")
+    return bad
+
+
+def holes(pictures: list[float], sound: list[float], seconds: float) -> list[str]:
+    """What is wrong with a recording, from the times in it."""
+    if not pictures or not sound:
+        return ["it has no picture" if not pictures else "it has no sound"]
+    pictures = sorted(pictures)
+    bad = [f"a hole of {b - a:.3f} s at {a:.3f}" for a, b in itertools.pairwise(pictures) if b - a > 1.5 * SLOT_S]
+    if pictures[-1] - pictures[0] < seconds - 1:
+        bad.append(f"it is only {pictures[-1] - pictures[0]:.1f} s long")
+    if abs(max(sound) - pictures[-1]) > 0.5:
+        bad.append(f"the picture ends at {pictures[-1]:.2f} and the sound at {max(sound):.2f}")
+    return bad
+
+
+def post(command: str, body: dict) -> None:
+    urllib.request.urlopen(urllib.request.Request(f"{AT}/api/v1/{command}", json.dumps(body).encode(),
+                                                  {"Content-Type": "application/json"}), timeout=5).close()
+
+
+def state() -> dict:
+    return ask(f"{AT}/api/v1/state")
+
+
+def counts() -> dict:
+    return {"cameras": {one["camera"]: one for one in ask(f"{AT}/api/v1/cameras")}, "sound": ask(f"{AT}/api/v1/sound"),
+            "missed": state()["health"]["missed"]}
+
+
+def wait(what, seconds: float = COMES_S) -> list[str]:
+    """Until `what` finds nothing bad, or what it still finds at the end."""
+    until = time.monotonic() + seconds
+    while True:
+        try:
+            bad = what()
+        except (OSError, ValueError, KeyError) as error:
+            bad = [f"it does not answer: {error}"]
+        if not bad or time.monotonic() > until:
+            return bad
+        time.sleep(0.5)
+
+
+def pid(unit: str) -> str:
+    """The number of its program, 0 when it does not run."""
+    return subprocess.run(["systemctl", "--user", "show", "--property=MainPID", "--value", unit], check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+def outputs() -> list[str]:
+    """The screens of this box, each with a unit of its own."""
+    lines = subprocess.run(["systemctl", "--user", "list-units", "--plain", "--no-legend", "vswitcher-output@*"], check=True,
+                           capture_output=True, text=True).stdout.splitlines()
+    return [line.split()[0] for line in lines]
+
+
+def kill(part: str, as_before) -> list[str]:
+    """What is bad after a part was killed. The API says nothing of the window and of the screens, so systemd is asked."""
+    killed = pid(part)
+    subprocess.run(["systemctl", "--user", "kill", "--signal=KILL", part], check=True)
+    # For 3 s vswitcher goes on saying what the recorder said last.
+    time.sleep(4)
+    bad = wait(lambda: as_before() + ([f"{part} does not run"] if pid(part) in ("0", killed) else []))
+    again = pid(part)
+    time.sleep(3)
+    return bad if pid(part) == again else [*bad, f"{part} does not stay"]
+
+
+def packets(file: Path, stream: str) -> list[float]:
+    text = subprocess.run(["ffprobe", "-v", "error", "-select_streams", stream, "-show_entries", "packet=pts_time", "-of",
+                           "csv=p=0", str(file)], check=True, capture_output=True, text=True).stdout
+    return [float(line.strip(",")) for line in text.split() if line.strip(",") not in ("", "N/A")]
+
+
+class Report:
+    def __init__(self) -> None:
+        self.failed = 0
+
+    def __call__(self, what: str, bad: list[str]) -> None:
+        self.failed += bool(bad)
+        print(f"{'BAD ' if bad else 'ok  '} {what}" + "".join(f"\n       {one}" for one in bad[:12]), flush=True)
+
+
+def journal(unit: str, since: float) -> str:
+    return subprocess.run(["journalctl", "--user", "-u", unit, "--since", f"@{since:.0f}", "--no-pager", "-o", "cat"],
+                          check=True, capture_output=True, text=True).stdout
+
+
+def over(archive: Path) -> None:
+    release, box = HOME / "release", Path.home() / ".local/state/vswitcher/vswitcher.json"
+    for folder in (release, HOME / "state", HOME / "recordings", HOME / "pages", units()):
+        folder.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["tar", "--extract", "--file", str(archive), "--directory", str(release), "--strip-components=1"], check=True)
+    subprocess.run(["sha256sum", "--check", "--strict", "--quiet", "SHA256SUMS"], cwd=release, check=True)
+    stored = json.loads(box.read_text())
+    # The people may have chosen their own buttons for the page. The test presses the usual ones.
+    stored["settings"]["buttons"] = []
+    (HOME / "state/vswitcher.json").write_text(json.dumps(stored))
+    # Read again right before the switch: somebody may have begun to record since `begin`, or have switched.
+    if busy := use():
+        raise RuntimeError("; ".join(busy))
+    if (now := cuts()) != (before := (HOME / "before").read_text()):
+        raise RuntimeError(f"somebody else has switched meanwhile: {before} cut, and now {now}")
+    takes_over()
+    for part in (*PARTS, "vswitcher-output@"):
+        (units() / f"{part}.service").write_text(moved((release / f"systemd/{part}.service").read_text()))
+    subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
+    # When the installed vswitcher cuts, its programs would go on under the units of the release.
+    parts = [f"{part}.service" for part in PARTS]
+    subprocess.run(["systemctl", "--user", "stop", "vswitcher.target", *parts, "vswitcher-output@*.service"], check=True)
+    subprocess.run(["systemctl", "--user", "start", "vswitcher-server.service"], check=True)
+    if bad := wait(lambda: [] if ask(f"{AT}/api/status") else ["nothing"]):
+        raise RuntimeError(bad[0])
+    switch("vswitcher")
+
+
+def look() -> int:
+    began, report = NOTE.stat().st_mtime, Report()
+    version = next(HOME.glob("vswitcher-v*-linux-amd64.tar.zst")).name.split("-")[1].removeprefix("v")
+    runs = ask(f"{AT}/api/status")["version"]
+    report(f"version {version} runs", [] if runs == version else [f"{runs} runs"])
+
+    def everything() -> list[str]:
+        return said(state(), ask(f"{AT}/api/v1/cameras"))
+
+    bad = wait(everything)
+    report("cameras, pages, NDI, the sound and the outputs are there", bad)
+    if bad:
+        print("The rest needs all of them: switch on what is missing, or take it out of the settings.", flush=True)
+        return 1
+    cameras = [one["camera"] for one in ask(f"{AT}/api/v1/cameras")]
+
+    time.sleep(3)
+    before, start = counts(), time.monotonic()
+    post("recording", {"active": True})
+    post(f"recording/{cameras[0]}", {"active": True})
+    for camera in cameras * 2:
+        post("program", {"source": camera, "kind": "cut"})
+        post("cg/presenter", {"on": True})
+        time.sleep(1.5)
+        post("preview", {"source": "moderatori"})
+        post("take", {"kind": "fade", "durationMs": 500})
+        post("cg/presenter", {"on": False})
+        time.sleep(1.5)
+    length = time.monotonic() - start
+    files = [state()["recording"]["file"], state()["cameraRecordings"][cameras[0]]["file"]]
+    post("recording", {"active": False})
+    post(f"recording/{cameras[0]}", {"active": False})
+    report(f"nothing is lost in {length:.0f} s of cuts, fades and CG", lost(before, counts(), length))
+    time.sleep(3)
+    for name in files:
+        file = HOME / "recordings" / name
+        report(f"the recording {name}", holes(packets(file, "v:0"), packets(file, "a:0"), length))
+
+    post("program", {"source": cameras[-1], "kind": "cut"})
+    time.sleep(1)
+    shown = {key: state()[key] for key in ("program", "preview", "cg", "moderatori")}
+
+    def as_before() -> list[str]:
+        now = state()
+        return everything() + [f"{key} is {now[key]}" for key in shown if now[key] != shown[key]]
+
+    for part in (*outputs(), *(f"{part}.service" for part in PARTS)):
+        report(f"{part} was killed and everything is there again", kill(part, as_before))
+
+    engine, pages = journal("vswitcher-engine", began), journal("vswitcher-pages", began)
+    report("the card made every picture", [line for line in engine.splitlines() if any(one in line for one in BY_PROCESSOR)])
+    report("the pages are drawn on the card", [line for line in pages.splitlines() if "the processor draws" in line])
+    print(f"{report.failed} of the looks were bad" if report.failed else "all of it is good", flush=True)
+    return 1 if report.failed else 0
+
+
+def main() -> int:
+    os.environ.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    if sys.argv[1] == "over":
+        over(Path(sys.argv[2]))
+        return 0
+    return look()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

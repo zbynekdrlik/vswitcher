@@ -74,7 +74,7 @@ impl Engine {
                     picture: Some(camera),
                     signal: Signal::Ok,
                 }],
-                layers: Vec::new(),
+                ..Shown::default()
             },
             has_card: true,
         });
@@ -246,6 +246,21 @@ fn every_view_has_its_name() {
         let shot = window.next(&mut engine, &views);
         assert_eq!(shot.texture.width(), 200 + view as u32, "{name}");
     }
+    // Seven cameras, four beside each other. The one that this engine has is in the first field, without its name.
+    let window = Window::of(share.path(), "vswitcher/previews");
+    // One of 200 levels of this camera is black.
+    let shots = (0..3).map(|_| window.next(&mut engine, &views));
+    let pixels = shots.map(|shot| {
+        let size = (shot.texture.width(), shot.texture.height());
+        assert_eq!(size, (3840, 1080));
+        window.pixels(&shot)
+    });
+    let pixels = pixels.filter(|pixels| pixels[0] > 0).last();
+    let pixels = pixels.expect("the camera is not shown");
+    let level = |x: usize, y: usize| pixels[(y * 3840 + x) * 4];
+    let first = [(0, 0), (480, 270), (480, 535), (959, 539)].map(|(x, y)| level(x, y));
+    assert_eq!(first, [first[0]; 4]);
+    assert_eq!([level(960, 0), level(0, 540), level(3839, 1079)], [0; 3]);
 }
 
 /// An offer of another size would be written past its end.

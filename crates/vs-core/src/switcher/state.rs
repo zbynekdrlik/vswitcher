@@ -3,7 +3,7 @@
 use vs_api::*;
 
 use super::{Entry, Switcher};
-use crate::{Fading, Look, OnAir, Over};
+use crate::{Fading, Look, OnAir, Over, layouts};
 
 impl Switcher {
     /// What the program shows in the current frame.
@@ -87,6 +87,7 @@ impl Switcher {
                 })
                 .collect(),
             views: self.views.clone(),
+            previews: self.previews(),
             outputs: self
                 .outputs
                 .iter()
@@ -98,6 +99,12 @@ impl Switcher {
             measurement_code: self.measurement_code,
             alerts: self.alerts(),
         }
+    }
+
+    fn previews(&self) -> Option<Layout> {
+        let cameras = self.sources.iter().filter(|s| s.def.is_camera());
+        let ids: Vec<_> = cameras.map(|s| s.def.id.as_str()).collect();
+        layouts::previews(&ids)
     }
 
     fn look(&self, id: &SourceId) -> Look {
