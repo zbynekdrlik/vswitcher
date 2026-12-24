@@ -63,6 +63,14 @@ def seen() -> str:
         return f"what cuts was not read ({error})"
 
 
+def comes(to: str, seconds: float) -> str:
+    """Waits until `to` cuts, and says what cuts then or at the end."""
+    until = time.monotonic() + seconds
+    while (now := seen()) != to and time.monotonic() < until:
+        time.sleep(0.5)
+    return now
+
+
 def programs(name: str) -> list[Path]:
     """The folders in /proc. A program that ends meanwhile is none."""
     found = []
@@ -134,11 +142,8 @@ def switch(to: str) -> None:
                 print(f"{name} did not take the switch: {error}", flush=True)
     else:
         subprocess.run(["strih-cutter", to], check=True, timeout=SWITCH_S)
-    until = time.monotonic() + SWITCH_S
-    while (now := seen()) != to:
-        if time.monotonic() > until:
-            raise RuntimeError(f"{now}, and it should be {to}")
-        time.sleep(0.5)
+    if (now := comes(to, SWITCH_S)) != to:
+        raise RuntimeError(f"{now}, and it should be {to}")
 
 
 def systemctl(*what: str) -> None:
@@ -168,12 +173,15 @@ def installed_again() -> None:
 
 
 def put_back() -> None:
-    """What `begin` found cuts again. The guard and `end` may come at once: the second one finds it done."""
+    """What `begin` found cuts again. The guard and `end` may come at once: the second one finds it done. A run that did
+    not begin to switch leaves the switch alone: whatever cuts then is the operator's."""
     with (HOME / "lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         subprocess.run(["systemctl", "--user", "stop", TESTS], check=False, capture_output=True, timeout=SWITCH_S)
+        if not (HOME / "over").exists():
+            return
         before, trouble = (HOME / "before").read_text(), None
-        if (HOME / "over").exists() and not (HOME / "installed").exists():
+        if not (HOME / "installed").exists():
             try:
                 installed_again()
             except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -261,8 +269,11 @@ def end() -> bool:
     else:
         put_back()
         before = (HOME / "before").read_text()
-        print(f"at the end: {seen()}", flush=True)
-        good = not (HOME / "over").exists() or before == "nothing" or spare()
+        now = comes(before, 10)
+        print(f"at the end: {now}", flush=True)
+        if now != before:
+            print(f"{before} cut at the beginning, and somebody else has changed that", flush=True)
+        good = now == before and (not (HOME / "over").exists() or before == "nothing" or spare())
     subprocess.run(["systemctl", "--user", "stop", GUARD], check=False, capture_output=True)
     clear()
     ended.write_text("good" if good else "bad")

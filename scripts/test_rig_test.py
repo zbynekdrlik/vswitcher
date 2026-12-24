@@ -59,15 +59,27 @@ TASKSET = """#!/usr/bin/env bash
 shift 2; exec "$@"
 """
 CUTTER = """#!/usr/bin/env bash
+echo "strih-cutter $1" >> "$RIG/asked"
 [ -e "$RIG/stuck" ] && exit 1
 # For a moment both say that they are on.
 [ -e "$RIG/slow" ] && { echo both > "$RIG/cuts"; (sleep 1; echo "$1" > "$RIG/cuts") & exit; }
 echo "$1" > "$RIG/cuts"
 """
-# In the place of the tests: they let vswitcher cut, as a test in the place of OBS does.
+# In the place of the tests: they let vswitcher cut, as a release under test does. Without LEAVES they switch nothing, as
+# those of the card, and what the operator does meanwhile is OPERATOR. It wants the same folders as the real one.
 NEXTEST = """#!/usr/bin/env python3
-import os, sys, time
-open(os.environ["RIG"] + "/cuts", "w").write(os.environ.get("LEAVES", "vswitcher"))
+import os, pathlib, sys, time
+shm, args = pathlib.Path(os.environ["RIG"], "shm"), sys.argv
+ws = pathlib.Path(args[args.index("--workspace-remap") + 1])
+if not (ws / "Cargo.toml").exists() or not all((ws / "crates" / one).is_dir() for one in ("vs-view", "vs-engine", "vs-out")):
+    sys.exit(96)
+leaves = os.environ.get("LEAVES", "vswitcher")
+if leaves:
+    (shm / "over").touch()
+if cuts := leaves or os.environ.get("OPERATOR"):
+    (shm.parent / "cuts").write_text(cuts)
+if os.environ.get("MUTE"):
+    (shm.parent / "mute").touch()
 time.sleep(float(os.environ.get("LASTS", "0")))
 sys.exit(int(os.environ.get("RESULT", "0")))
 """
@@ -106,6 +118,9 @@ class Rig(unittest.TestCase):
                 name = self.path.split("/")[1]
                 if self.path.endswith("/v1/state"):
                     self.say(200, {"recording": {"active": False}, "cameraRecordings": {"cam2": {"active": rig.camera}}})
+                elif name == "obs" and (rig.rig / "mute").exists():
+                    (rig.rig / "mute").unlink()
+                    self.say(500, {})
                 else:
                     self.say(200, {"event_live": rig.live} if name == "restreamer" else
                              {"state": "on" if rig.cuts() in (name, "both") else "off"})
@@ -236,6 +251,16 @@ class Rig(unittest.TestCase):
         self.assertEqual(code, 0, said)
         self.assertEqual((self.rig / "vsw-rig-guard.service.log").read_text(), "")
 
+    def test_tests_that_switch_nothing_leave_the_switch_to_the_operator(self):
+        code, said = self.run_it(LEAVES="", OPERATOR="vswitcher")
+        self.assertEqual((code, self.cuts()), (1, "vswitcher"), said)
+        self.assertIn("somebody else has changed that", said)
+
+    def test_an_answer_that_does_not_come_once_switches_nothing(self):
+        code, said = self.run_it(LEAVES="", MUTE="1")
+        self.assertEqual((code, self.cuts(), (self.rig / "mute").exists()), (0, "obs", False), said)
+        self.assertNotIn("strih-cutter", (self.rig / "asked").read_text())
+
     def test_nothing_drives_the_strih_any_more_when_the_guard_comes(self):
         """Neither when the server of the lease has a fault, nor when the gateway does not lead to the strih."""
         for self.beat, refused in ((500, "nothing"), (0, "nothing"), (200, "rig_box.py wind")):
@@ -247,7 +272,8 @@ class Rig(unittest.TestCase):
 
     def test_when_the_job_dies_the_strih_goes_back_by_itself(self):
         code, said = self.run_it("def dies(*_):\n"
-                                 "    pathlib.Path(os.environ['RIG'], 'cuts').write_text('vswitcher'); os._exit(9)\n"
+                                 "    rig = pathlib.Path(os.environ['RIG']); (rig / 'shm/over').touch()\n"
+                                 "    (rig / 'cuts').write_text('vswitcher'); os._exit(9)\n"
                                  "r.card = dies")
         self.assertEqual((code, self.cuts()), (9, "vswitcher"), said)
         self.obs_comes_back()
@@ -259,7 +285,7 @@ class Rig(unittest.TestCase):
     def test_what_another_run_has_left_does_not_get_into_this_one(self):
         (self.rig / "shm/tests").mkdir(parents=True)
         (self.rig / "shm/over").touch()
-        code, said = self.run_it()
+        code, said = self.run_it(LEAVES="")
         self.assertEqual(code, 0, said)
         self.assertNotIn("vswitcher-server", (self.rig / "asked").read_text())
 
