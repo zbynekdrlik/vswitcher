@@ -123,7 +123,7 @@ class Rig(unittest.TestCase):
         self.log.write_text("10:00:00.000: OBS 32.0.0\n")
         self.program(42, "obs", "/srv/other", self.log)
         self.live, self.camera, self.beat, self.calls = False, False, 200, []
-        self.acquire, self.gives_back = [200], [200]
+        self.acquire, self.gives_back, self.thinks_s = [200], [200], 0
         rig = self
 
         class Server(http.server.BaseHTTPRequestHandler):
@@ -149,6 +149,8 @@ class Rig(unittest.TestCase):
                 what = self.path.split("/")[-1]
                 rig.calls.append((what, body, self.headers["Authorization"], rig.cuts()))
                 code = 200
+                if what == "acquire":
+                    time.sleep(rig.thinks_s)
                 if what in ("acquire", "release"):
                     codes = rig.acquire if what == "acquire" else rig.gives_back
                     code = codes.pop(0) if len(codes) > 1 else codes[0]
@@ -358,6 +360,36 @@ class Rig(unittest.TestCase):
         time.sleep(7)
         self.assertEqual(self.cuts(), "obs")
 
+    def ends(self, when, number=signal.SIGINT):
+        """Somebody ends the run as soon as `when` says so."""
+        def interrupt(ran):
+            until = time.monotonic() + 30
+            while not when() and time.monotonic() < until:
+                time.sleep(0.05)
+            # As a terminal does, to everything that runs in it, and somebody who waits asks once more.
+            for _ in range(2):
+                os.killpg(ran.pid, number)
+                time.sleep(0.5)
+        return interrupt
+
+    def test_a_run_that_is_ended_on_the_way_back_goes_all_of_it(self):
+        self.later(4, "stuck")
+        asked = self.rig / "asked"
+        code, said = self.run_it(interrupt=self.ends(lambda: asked.exists() and "strih-cutter obs" in asked.read_text()))
+        self.assertIn("Ended by hand", said)
+        self.assertIn("not put back yet", said)
+        self.assertEqual((code, self.calls[-1][0], self.calls[-1][3]), (0, "release", "obs"), said)
+
+    def test_a_run_that_is_ended_while_it_gets_the_lease_gives_it_back(self):
+        self.thinks_s = 1
+        code, said = self.run_it(interrupt=self.ends(lambda: self.calls))
+        self.assertEqual((code, self.names()[-1], self.cuts()), (1, "release", "obs"), said)
+
+    def test_a_run_that_is_ended_in_the_line_does_not_go_on_waiting(self):
+        self.acquire = [409]
+        code, said = self.run_it("r.ASK_S = 40", interrupt=self.ends(lambda: self.calls))
+        self.assertEqual((code, self.names()), (3, ["acquire"]), said)
+
     def test_a_browser_does_not_outlive_a_run_that_was_stopped_by_hand(self):
         browser = self.rig / "browser"
 
@@ -367,16 +399,8 @@ class Rig(unittest.TestCase):
         for number, by_hand in ((signal.SIGTERM, False), (signal.SIGHUP, False), (signal.SIGINT, True)):
             browser.write_text("")
 
-            def interrupt(ran, number=number):
-                until = time.monotonic() + 30
-                while not browser.read_text() and time.monotonic() < until:
-                    time.sleep(0.05)
-                # As a terminal does, to everything that runs in it, and somebody who waits asks once more.
-                for _ in range(2):
-                    os.killpg(ran.pid, number)
-                    time.sleep(0.5)
-
-            code, said = self.run_it("r.LOOK = 'true'", "release", name, interrupt, by_hand, PRESSES="50")
+            code, said = self.run_it("r.LOOK = 'true'", "release", name, self.ends(browser.read_text, number), by_hand,
+                                     PRESSES="50")
             self.assertEqual(code, 1, said)
             self.assertIn("Ended by hand", said)
             self.assertFalse(Path("/proc", browser.read_text().strip()).exists())
@@ -516,7 +540,7 @@ class Rig(unittest.TestCase):
         self.camera = True
         self.assertIn("vswitcher records", self.run_it()[1])
         (self.rig / "cuts").write_text("obs")
-        self.program(43, "obs", "/srv/_REC/service.mkv", self.log)
+        self.program(43, "obs-ffmpeg-mux", "/srv/_REC/service.mkv")
         code, said = self.run_it()
         self.assertEqual(code, 3, said)
         self.assertIn("OBS records", said)
@@ -524,12 +548,12 @@ class Rig(unittest.TestCase):
         self.assertEqual((self.cuts(), self.names()[-1]), ("obs", "release"))
 
     def test_a_stream_is_left_alone(self):
-        begins, ends = (f"10:00:01.000: ==== Streaming {what} {'=' * 47}\n" for what in ("Start", "Stop"))
-        for lines, code, why in ((begins, 3, "OBS streams"), (begins + ends, 0, ""), (begins + ends + begins, 3, "OBS streams")):
-            self.log.write_text(lines)
-            ran, said = self.run_it()
-            self.assertEqual((ran, self.cuts()), (code, "obs"), said)
-            self.assertIn(why, said)
+        for what, why in (("Streaming", "OBS streams"), ("Recording", "OBS records")):
+            begins, ends = (f"10:00:01.000: ==== {what} {how} {'=' * 47}\n" for how in ("Start", "Stop"))
+            for lines, code in ((begins, 3), (begins + ends, 0), (begins + ends + begins, 3)):
+                self.log.write_text(lines)
+                ran, said = self.run_it()
+                self.assertEqual((ran, self.cuts(), why in said), (code, "obs", code == 3), said)
 
     def test_an_obs_whose_log_is_not_there_is_in_use(self):
         (self.rig / "proc/42/fd/1").unlink()

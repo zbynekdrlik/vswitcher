@@ -20,9 +20,11 @@ from pathlib import Path
 
 HOME = Path(os.environ.get("VSW_RIG", "/dev/shm/vsw-rig"))
 RECORDINGS = os.environ.get("VSW_RIG_RECORDINGS", "/srv/_REC/")
-# OBS keeps its log open as long as it runs, and writes there when a stream begins and ends.
+# OBS keeps its log open as long as it runs, and writes there when a stream or a recording begins and ends. The file of a
+# recording is open in OBS or in its muxer, by the format.
 LOGS = "/obs-studio/logs/"
-STREAM_BEGINS, STREAM_ENDS = "==== Streaming Start ====", "==== Streaming Stop ===="
+DOES = {"Streaming": "OBS streams", "Recording": "OBS records"}
+OBS = ("obs", "obs-ffmpeg-mux")
 PROC = Path(os.environ.get("VSW_RIG_PROC", "/proc"))
 STATUS = {"vswitcher": os.environ.get("VSW_RIG_VSWITCHER", "http://127.0.0.1:8780"),
           "obs": os.environ.get("VSW_RIG_OBS", "http://127.0.0.1:8899")}
@@ -80,12 +82,12 @@ def comes(to: str, seconds: float) -> str:
     return now
 
 
-def programs(name: str) -> list[Path]:
+def programs(*names: str) -> list[Path]:
     """The folders in /proc. A program that ends meanwhile is none."""
     found = []
     for one in PROC.glob("[0-9]*/comm"):
         try:
-            if one.read_text().strip() == name:
+            if one.read_text().strip() in names:
                 found.append(one.parent)
         except OSError:
             continue
@@ -115,17 +117,18 @@ def use() -> list[str]:
         return [f"what cuts was not read: {error}"]
     if found != "obs":
         return []
-    if not (running := programs("obs")):
+    if not programs("obs"):
         return ["OBS is on, and its program was not found"]
     try:
-        opened = [name for program in running for name in files(program)]
+        opened = [name for program in programs(*OBS) for name in files(program)]
         logs = [Path(name).read_text(errors="replace") for name in opened if LOGS in name]
     except OSError as error:
         return [f"the files of OBS were not read: {error}"]
     if not logs:
         return ["OBS is on, and its log was not found"]
-    busy = ["OBS records"] if any(name.startswith(RECORDINGS) for name in opened) else []
-    return busy + (["OBS streams"] if any(log.rfind(STREAM_BEGINS) > log.rfind(STREAM_ENDS) for log in logs) else [])
+    busy = [says for what, says in DOES.items()
+            if any(log.rfind(f"==== {what} Start ====") > log.rfind(f"==== {what} Stop ====") for log in logs)]
+    return busy or (["OBS records"] if any(name.startswith(RECORDINGS) for name in opened) else [])
 
 
 def units() -> Path:

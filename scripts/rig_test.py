@@ -118,13 +118,15 @@ class Strih:
     """The box, through the gateway of the fleet, which refuses it while another project holds the lease."""
 
     def __init__(self) -> None:
-        self.testing: subprocess.Popen | None = None
-        self.stopped, self.turn = False, threading.Lock()
+        # Only a flag, because a signal sets it too, at any moment. What drives the strih looks at it; the way back does not.
+        self.stopped = False
 
     def run(self, command: str, timeout: float = 100) -> int:
         try:
+            # In a session of its own, a Ctrl-C does not reach it.
             done = subprocess.run([*CALL, str(int(timeout)), STRIH, "Shell", command], check=False, text=True, errors="replace",
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout + GRACE_S)
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout + GRACE_S,
+                                  start_new_session=True)
         except subprocess.TimeoutExpired:
             return 124
         if done.stdout:
@@ -136,8 +138,9 @@ class Strih:
         return self.run(f"python3 -I {THERE}/rig_box.py {what}", timeout)
 
     def put(self, file: Path) -> None:
-        subprocess.run([*CALL, "200", STRIH, "put", str(file), f"{THERE}/{file.name}"], check=True,
-                       stdout=subprocess.DEVNULL, timeout=200 + GRACE_S)
+        if code := self.follow([*CALL, "200", STRIH, "put", str(file), f"{THERE}/{file.name}"], 200 + GRACE_S,
+                               stdout=subprocess.DEVNULL):
+            raise RuntimeError(f"{file.name} did not get to the strih ({code})")
 
     def test(self, command: str, timeout: float, before: str = "") -> int:
         """A program there that lasts, in a unit of its own: when nobody here waits for it any more it goes on, and rig_box.py
@@ -147,28 +150,29 @@ class Strih:
                             f"export XDG_RUNTIME_DIR=${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}; {before}{unit}"], timeout)
 
     def follow(self, program: list[str], timeout: float, **how) -> int:
-        """A program here that drives the strih. After `stop` none begins any more."""
-        with self.turn:
-            if self.stopped:
-                return 125
-            self.testing = subprocess.Popen(program, start_new_session=True, **how)
-        try:
-            return self.testing.wait(max(1, timeout))
-        except subprocess.TimeoutExpired:
-            say("the tests took too long")
-            return 124
-        finally:
-            self.end_it()
+        """A program here that drives the strih. It ends when `stopped` is set, and then none begins any more."""
+        if self.stopped:
+            return 125
+        until = time.monotonic() + max(1, timeout)
+        with subprocess.Popen(program, start_new_session=True, **how) as running:
+            try:
+                while running.poll() is None:
+                    if self.stopped:
+                        return 125
+                    if time.monotonic() > until:
+                        say("the tests took too long")
+                        return 124
+                    time.sleep(0.1)
+                return running.returncode
+            finally:
+                if running.poll() is None:
+                    # With everything that it has started: a browser would go on pressing.
+                    os.killpg(running.pid, signal.SIGKILL)
 
-    def end_it(self) -> None:
-        """With everything that it has started: a browser would go on pressing."""
-        if self.testing and self.testing.poll() is None:
-            os.killpg(self.testing.pid, signal.SIGKILL)
-
-    def stop(self) -> None:
-        with self.turn:
-            self.stopped = True
-            self.end_it()
+    def rest(self, seconds: float) -> None:
+        until = time.monotonic() + seconds
+        while not self.stopped and time.monotonic() < until:
+            time.sleep(0.1)
 
 
 class Lease:
@@ -179,10 +183,10 @@ class Lease:
                      "resources": resources}
         self.over, self.wound = threading.Event(), time.monotonic()
 
-    def take(self) -> None:
+    def take(self, strih: Strih) -> None:
         """Asks again with the same run, which keeps its place in the line."""
         until = time.monotonic() + WAIT_S
-        while True:
+        while not strih.stopped:
             try:
                 code, got = answer(f"{LEASE}/rig-lease/acquire", self.wish, self.key)
             except (OSError, ValueError) as error:
@@ -195,7 +199,8 @@ class Lease:
             if code not in (0, 409) or time.monotonic() > until:
                 raise NotToBeHad(f"the lease was refused ({code}): {said}")
             say(f"the strih is held: {said}")
-            time.sleep(ASK_S)
+            strih.rest(ASK_S)
+        raise NotToBeHad("it was ended while it waited for the lease")
 
     def keep(self, strih: Strih) -> None:
         """Each good heartbeat winds the guard up. One that says the lease is gone ends the test."""
@@ -212,15 +217,15 @@ class Lease:
                 continue
             say(f"heartbeat: {code} {json.dumps(got)[:300]}")
             if code in (404, 409):
-                self.lost = f"the lease is gone ({code})"
-                return strih.stop()
+                self.lost, strih.stopped = f"the lease is gone ({code})", True
+                return
 
     def watch(self, strih: Strih) -> None:
         """Ends the test before the guard does. The lease is still ours, and is kept until what cut before cuts again."""
         while not self.over.wait(UNWOUND_S / 100):
             if time.monotonic() - self.wound > UNWOUND_S:
-                say(f"the guard was not wound up for {UNWOUND_S} s, so the test ends")
-                return strih.stop()
+                strih.stopped = True
+                return say(f"the guard was not wound up for {UNWOUND_S} s, so the test ends")
 
     def give_back(self) -> None:
         """The tests are over, so nothing here changes how they ended."""
@@ -288,7 +293,7 @@ def back(lease: Lease, strih: Strih, until: float) -> int:
 
 def hold(lease: Lease, strih: Strih, test) -> int:
     """Everything between taking the lease and giving it back. The lease goes last."""
-    lease.take()
+    lease.take(strih)
     began = time.monotonic()
     try:
         quiet(now())
@@ -315,15 +320,6 @@ def hold(lease: Lease, strih: Strih, test) -> int:
         lease.give_back()
 
 
-def ended(number: int, _frame) -> None:
-    """Somebody ends this run, or closes its terminal. What was begun is put back all the same, which takes a while, and
-    asking again does not break that off."""
-    for one in ENDS:
-        signal.signal(one, signal.SIG_IGN)
-    say(f"Ended by hand ({signal.Signals(number).name}): what cut before is put back, and then the lease is given back.")
-    raise SystemExit(1)
-
-
 def main() -> int:
     ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ask.add_argument("what", choices=["card", "release"])
@@ -333,16 +329,27 @@ def main() -> int:
     given = ask.parse_args()
     # Without OBS the program of stream-snv stops and changes, so its holder has to know.
     test, needs = {"card": (card, "strih-snv"), "release": (release, "strih-snv,stream-snv")}[given.what]
-    for one in ENDS:
-        signal.signal(one, ended)
     lease = Lease(os.environ.pop("RIG_LEASE_TOKEN").strip(), given.run, given.url, needs)
     strih = Strih()
+
+    def ended(number: int, _frame) -> None:
+        """Somebody ends this run, or closes its terminal. The test ends, and everything after it goes its way."""
+        strih.stopped = True
+        with contextlib.suppress(OSError):
+            # Not `say`, which may be just what this came into.
+            os.write(1, f"Ended by hand ({signal.Signals(number).name}): what cut before is put back first.\n".encode())
+
+    for one in ENDS:
+        signal.signal(one, ended)
     try:
         quiet(now())
         return hold(lease, strih, lambda left: test(strih, given.archive, left))
     except NotToBeHad as why:
         say(f"Not run: {why}")
         return 3
+    except RuntimeError as why:
+        say(str(why))
+        return 1
 
 
 if __name__ == "__main__":
