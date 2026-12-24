@@ -1,0 +1,70 @@
+# The tests that need a real card, on strih-snv (vswitcher#39). Somebody starts it, once for a pull request and when
+# CI is green: `gh workflow run rig.yml --ref dev`. Never by `pull_request`: a fork brings a workflow file of its own,
+# and the second job runs on a computer that reaches the strih.
+name: Rig
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: The tests as an archive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.150
+      - name: What JPEG XS is built with
+        uses: ./.github/actions/packages
+        with:
+          names: nasm libvulkan1
+      - name: The archive, with the program that runs it
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/rig"
+          scripts/pack-tests.sh "$RUNNER_TEMP/rig/card.tar.zst"
+          cp "$(command -v cargo-nextest)" "$RUNNER_TEMP/rig/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rig
+          path: ${{ runner.temp }}/rig/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  card:
+    name: The tests that need a real card
+    needs: build
+    runs-on: [self-hosted, linux, camera-lan]
+    # An hour in the line for the strih, and a quarter of an hour on it.
+    timeout-minutes: 90
+    # One at a time, and nobody ends one that holds the strih.
+    concurrency:
+      group: strih-snv
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rig
+          path: rig
+      - name: On the strih
+        env:
+          RUN: ci-${{ github.run_id }}-${{ github.run_attempt }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          chmod +x rig/cargo-nextest
+          export PATH="$PWD/rig:$PATH"
+          python3 ~/devel/airuleset/airuleset.py secret exec --file ~/.secrets/rig-lease-token --env RIG_LEASE_TOKEN -- \
+            python3 scripts/rig_test.py card rig/card.tar.zst --run "$RUN" --url "$URL"
