@@ -57,7 +57,12 @@ struct Args {
     program_hold_ms: u32,
     /// How many slots the program waits before it goes there. The one who takes it delays its sound to match,
     /// and this is for one that is set for a strih with a longer way. Screens, NDI and recordings do not wait.
-    #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u8).range(..=30))]
+    #[arg(
+        long,
+        env = "VSWITCHER_PROGRAM_WAITS",
+        default_value_t = 0,
+        value_parser = clap::value_parser!(u8).range(..=30)
+    )]
     program_waits: u8,
     /// The directory in which other programs on this computer find the views and the pictures to record.
     #[arg(long, default_value = "/run/vstack/share")]
@@ -285,6 +290,15 @@ mod tests {
     #[test]
     fn the_program_can_wait_before_it_goes_out() {
         assert_eq!(config(&["--program-waits=2"]).program_waits, 2);
+    }
+
+    /// The settings of a box stay when an older version comes back, and that one stops at an option it does not know.
+    #[test]
+    fn an_older_version_overlooks_what_a_box_says_about_that() {
+        let command = <Args as clap::CommandFactory>::command();
+        let mut arguments = command.get_arguments();
+        let waits = arguments.find(|it| it.get_id() == "program_waits").unwrap();
+        assert_eq!(waits.get_env().unwrap(), "VSWITCHER_PROGRAM_WAITS");
     }
 
     #[test]

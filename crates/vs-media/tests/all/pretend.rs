@@ -24,6 +24,12 @@ pub struct Play {
     pub hangs: Option<&'static str>,
     /// Too many packets wait for the file.
     pub is_behind: bool,
+    /// The encoder needs so long to open. Of what comes meanwhile only the first picture is still there after that.
+    pub opens_in: Duration,
+    /// When the encoder that was opened last was ready, in ns since 1970.
+    pub opened: i64,
+    /// The pictures say that they are so old.
+    pub is_old_by: Duration,
     /// The times of the pictures that came. On a busy computer a slot can be missed.
     pub came: Vec<(SourceId, i64)>,
     /// What was encoded for which time, and whether it was a new picture.
@@ -55,6 +61,7 @@ impl Card for Pretend {
             ticks: Ticks::new(grid),
             to: None,
             count: 0,
+            kept: None,
         }))
     }
 }
@@ -66,9 +73,16 @@ struct PretendReel {
     ticks: Ticks,
     to: Option<Sender<Packet>>,
     count: usize,
+    /// It came while the encoder opened.
+    kept: Option<i64>,
 }
 
 impl PretendReel {
+    fn wait(&mut self) -> i64 {
+        let age = self.card.play().is_old_by.as_nanos() as i64;
+        self.grid.start_ns(self.ticks.wait().slot) - age
+    }
+
     fn encode(&mut self, grid_ns: i64, fresh: bool) -> anyhow::Result<()> {
         let play = self.card.play();
         if let Some(why) = play.fails {
@@ -98,7 +112,8 @@ impl Reel for PretendReel {
             sleep(within);
             return Ok(None);
         }
-        let time = self.grid.start_ns(self.ticks.wait().slot);
+        let kept = self.kept.take();
+        let time = kept.unwrap_or_else(|| self.wait());
         let came = (self.source.clone(), time);
         self.card.set(|play| play.came.push(came));
         Ok(Some(time))
@@ -107,6 +122,13 @@ impl Reel for PretendReel {
     fn begin(&mut self, quality: &Quality) -> anyhow::Result<Encoding> {
         let begun = (self.source.clone(), *quality);
         self.card.set(|play| play.begun.push(begun));
+        let opens_in = self.card.play().opens_in;
+        if !opens_in.is_zero() {
+            self.kept = Some(self.wait());
+            sleep(opens_in);
+        }
+        let opened = Ticks::now() as i64 * 100;
+        self.card.set(|play| play.opened = opened);
         let (to, from) = channel();
         self.to = Some(to);
         Ok(Encoding {

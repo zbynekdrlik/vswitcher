@@ -353,5 +353,6 @@ jobs:
         run: |
           set -euo pipefail
           git diff "origin/${{ github.base_ref }}...HEAD" > pr.diff
+          # All tests of vs-media take 58 s here (24.12.2026), most of it waiting for what is late or away.
           cargo mutants --in-diff pr.diff --shard "${{ matrix.shard }}" --baseline=skip \
-            --timeout 60 --test-tool=nextest --jobs 2 -- --all-targets
+            --timeout 120 --test-tool=nextest --jobs 2 -- --all-targets

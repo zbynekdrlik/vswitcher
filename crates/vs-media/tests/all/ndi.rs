@@ -363,6 +363,17 @@ fn an_output_that_had_to_wait_begins_without_black() {
 }
 
 #[test]
+fn after_a_long_failure_of_the_network_every_output_has_its_port() {
+    let air = Pretend::default();
+    air.set(|sky| sky.refuses = Some("no network"));
+    let studio = Studio::open_full(air);
+    sleep(Duration::from_secs(8));
+    // The program needs one time more than all others.
+    (studio.air).set(|sky| (sky.refuses, sky.refused) = (None, Some(("2ME PGM", 1))));
+    studio.all_in_place("the network", |_| true);
+}
+
+#[test]
 fn another_name_while_it_rests_does_not_cost_the_program_its_port() {
     let air = Pretend::default();
     air.set(|sky| sky.refused = Some(("2ME PGM", 9)));
