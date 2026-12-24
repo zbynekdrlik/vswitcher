@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
@@ -17,8 +18,14 @@ use crate::vswitcher::{LIMIT, Vswitcher};
 /// How much later than it comes the sound belongs to the picture, on a strih that begins.
 const DELAY_MS: i64 = 31;
 
-/// The names of the outputs that every strih has, in the order in which they come into the network.
-const ORDER: [&str; 5] = ["2ME PGM", "interkom", "MULTIVIEW", "Grading", "2ME PVW"];
+/// The names of the outputs that every strih has, and the ports on which receivers know them.
+const KNOWN: [(&str, u16); 5] = [
+    ("2ME PGM", 5961),
+    ("interkom", 5962),
+    ("MULTIVIEW", 5963),
+    ("Grading", 5964),
+    ("2ME PVW", 5965),
+];
 
 /// The outputs, and what is around them.
 struct Studio {
@@ -72,12 +79,10 @@ impl Studio {
         }
     }
 
-    /// Waits until all five are in the network and something is so there. Each has to be on the port that the
-    /// receivers know.
+    /// Waits until all five are in the network and something is so there. Each has to be on its port.
     fn all_in_place(&self, what: &str, is_so: impl Fn(&Sky) -> bool) {
         let sky = (self.air).wait(what, |sky| sky.ports.len() == 5 && is_so(sky));
-        let ports: Vec<_> = ORDER.iter().map(|name| sky.ports[*name]).collect();
-        assert_eq!(ports, [5961, 5962, 5963, 5964, 5965], "{what}");
+        assert_eq!(sky.ports, in_place(&KNOWN), "{what}");
     }
 
     fn turn(&self, output: &str, on: bool) {
@@ -124,6 +129,13 @@ impl Drop for Studio {
     fn drop(&mut self) {
         self.ends.store(true, Ordering::Relaxed);
     }
+}
+
+fn in_place(known: &[(&str, u16)]) -> BTreeMap<String, u16> {
+    known
+        .iter()
+        .map(|(name, port)| ((*name).into(), *port))
+        .collect()
 }
 
 fn turn(vswitcher: &Vswitcher, output: &str, on: bool) {
@@ -198,26 +210,30 @@ fn a_view_is_in_the_network_while_it_is_on_and_taken_while_somebody_wants_it() {
     studio.vswitcher.wait("no alert", no_alert);
 }
 
-/// NDI gives out its ports in the order in which they come, and a receiver goes back to the port it remembers. On a
-/// strih the receivers remember the ones of this order.
+/// NDI gives everybody the first port that is free, and a receiver goes back to the port that it remembers.
 #[test]
-fn the_outputs_come_into_the_network_in_the_order_that_the_receivers_know() {
+fn every_output_is_on_the_port_that_the_receivers_know() {
     let studio = Studio::open_full(Pretend::default());
-    let sky = (studio.air).wait("all of them", |sky| sky.names.len() == 5);
-    assert_eq!(sky.begun, ORDER);
+    studio.all_in_place("the start", |_| true);
 }
 
 #[test]
-fn outputs_that_are_turned_on_together_keep_the_order() {
+fn outputs_that_are_turned_on_together_have_their_ports() {
     let studio = Studio::open();
     for _ in 0..5 {
-        studio.air.set(|sky| sky.begun.clear());
         studio.change(|ndi| ndi.iter_mut().for_each(|output| output.on = true));
-        let sky = (studio.air).wait("all of them", |sky| sky.names.len() == 5);
-        assert_eq!(sky.begun, ORDER);
+        studio.all_in_place("all of them", |_| true);
         studio.change(|ndi| ndi.iter_mut().for_each(|output| output.on = false));
         (studio.air).wait("their end", |sky| sky.names.is_empty());
     }
+}
+
+#[test]
+fn an_output_has_its_port_also_while_the_others_are_off() {
+    let studio = Studio::open();
+    studio.turn("multiview", true);
+    let sky = (studio.air).wait("it", |sky| !sky.ports.is_empty());
+    assert_eq!(sky.ports, in_place(&KNOWN[2..3]));
 }
 
 #[test]
@@ -225,9 +241,7 @@ fn the_program_keeps_its_port_when_it_fails_once() {
     let air = Pretend::default();
     air.set(|sky| sky.refused = Some(("2ME PGM", 1)));
     let studio = Studio::open_full(air);
-    let sky = (studio.air).wait("all of them", |sky| sky.names.len() == 5);
-    assert_eq!(sky.refused, Some(("2ME PGM", 0)));
-    assert_eq!(sky.begun, ORDER);
+    studio.all_in_place("one failure", |sky| sky.refused == Some(("2ME PGM", 0)));
 }
 
 #[test]
@@ -287,8 +301,9 @@ fn another_output_with_the_program_comes_after_those_that_every_strih_has() {
     });
     vswitcher.set(settings);
     let studio = Studio::open_with(vswitcher, Pretend::default());
-    let sky = (studio.air).wait("all of them", |sky| sky.names.len() == 6);
-    assert_eq!(sky.begun[..5], ORDER);
+    let sky = (studio.air).wait("all of them", |sky| sky.ports.len() == 6);
+    let known = [&KNOWN[..], &[("Backup", 5966)]].concat();
+    assert_eq!(sky.ports, in_place(&known));
 }
 
 #[test]
@@ -296,11 +311,12 @@ fn an_output_that_cannot_come_into_the_network_does_not_hold_up_the_others() {
     let air = Pretend::default();
     air.set(|sky| sky.refused = Some(("2ME PGM", u32::MAX)));
     let studio = Studio::open_full(air);
-    let sky = (studio.air).wait("the others", |sky| sky.names.len() == 4);
-    assert_eq!(sky.begun, ORDER[1..]);
+    let sky = (studio.air).wait("the others", |sky| sky.ports.len() == 4);
+    assert_eq!(sky.ports, in_place(&KNOWN[1..]));
     studio.told("program", Signal::Lost, 0);
     studio.air.set(|sky| sky.refused = None);
     studio.told("program", Signal::Ok, 0);
+    studio.all_in_place("the program too", |_| true);
 }
 
 #[test]
