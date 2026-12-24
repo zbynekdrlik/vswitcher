@@ -17,8 +17,8 @@ use crate::process::{LONG, Process};
 const MARK: &str = "ndi-library-starts";
 
 /// Both libraries in one folder, with the source `TEST (camera)`. The file `crash` beside them ends the process at
-/// the first receiver of nstack, `hang` holds each of its searches, and `closed` holds it while it is opened. With
-/// `useless` the closed one finds nothing.
+/// the first receiver of nstack, `hang` holds each of its searches and the end of the process, and `closed` holds it
+/// while it is opened. With `useless` the closed one finds nothing.
 fn libraries() -> TempDir {
     let folder = tempfile::tempdir().unwrap();
     let mut code = String::from(
@@ -37,6 +37,9 @@ fn libraries() -> TempDir {
         } picture;
         static source SOURCE = { "TEST (camera)", 0 };
         static uint8_t DATA[1920 * 1080 * 2];
+        __attribute__((destructor)) static void end(void) {
+            while (IS("hang")) usleep(5000);
+        }
         void *NDIlib_find_create_v2(void *settings) {
             while (IS("closed")) usleep(5000);
             return !OURS && THERE("useless") ? 0 : DATA;
