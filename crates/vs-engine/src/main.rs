@@ -244,6 +244,18 @@ impl Args {
 /// systemd ends it after five, and calls that a failure.
 const ENDS_WITHIN: Duration = Duration::from_secs(4);
 
+/// The process ends now, and with `code` also when a part of it does not. The limit is a thread, because it has to
+/// outlive `main`: a library can hold up the very end too.
+fn ends_in_time(code: i32) {
+    thread::spawn(move || {
+        thread::sleep(ENDS_WITHIN);
+        warn!("a part of the engine does not end, so the process ends without it");
+        // The log is written beside this.
+        thread::sleep(Duration::from_millis(100));
+        low_level::exit(code);
+    });
+}
+
 #[tokio::main(worker_threads = 2)]
 async fn main() -> anyhow::Result<()> {
     // `av_ndi` tells of each search, and a source that is off is searched for all the time.
@@ -280,8 +292,11 @@ async fn main() -> anyhow::Result<()> {
     });
     let library = args.library();
     let engine = Engine::start(args.config(library))
-        // What ends the process from here on is not the fault of a library that is on trial.
-        .inspect_err(|_| start_mark::take_back())
+        .inspect_err(|_| {
+            // What ends the process from here on is not the fault of a library that is on trial.
+            start_mark::take_back();
+            ends_in_time(1);
+        })
         .context("the engine does not start")?;
     runs.store(true, Ordering::SeqCst);
     info!("the server finds it at {}", path.display());
@@ -293,15 +308,7 @@ async fn main() -> anyhow::Result<()> {
     };
     start_mark::take_back();
     info!("stopping");
-    let code = i32::from(ended.is_err());
-    // A thread, because it has to outlive this function: a library can also hold up the end of the process.
-    thread::spawn(move || {
-        thread::sleep(ENDS_WITHIN);
-        warn!("a part of the engine does not end, so the process ends without it");
-        // The log is written beside this.
-        thread::sleep(Duration::from_millis(100));
-        low_level::exit(code);
-    });
+    ends_in_time(i32::from(ended.is_err()));
     ended
 }
 
