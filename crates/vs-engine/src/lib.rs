@@ -24,6 +24,7 @@ mod track;
 
 pub use camera::{Arrived, Camera, Origin, Refused, Traffic};
 pub use code::RUN;
+pub use ending::Ending;
 pub use engine::{Config, Engine};
 pub use gallery::{Drawing, Gallery, Subject, Taker, Wall};
 pub use guest::{Feed, Feeds, Guest, feeds};

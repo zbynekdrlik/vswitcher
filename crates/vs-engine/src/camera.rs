@@ -3,7 +3,6 @@ mod ndi;
 mod planes;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -17,7 +16,7 @@ use vs_grid::{Grid, Slot, Ticks};
 
 use self::jxs::Jxs;
 use self::ndi::Ndi;
-use crate::ending;
+use crate::ending::{Ending, RECEIVES};
 use crate::ndi::Library;
 use crate::report::Times;
 use crate::track::{Counts, Track};
@@ -152,7 +151,7 @@ pub enum Refused {
 #[derive(Debug)]
 pub struct Camera<P> {
     held: Arc<Mutex<Held<P>>>,
-    stop: Arc<AtomicBool>,
+    ending: Arc<Ending>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -174,6 +173,7 @@ impl<P: Clone + Send + 'static> Camera<P> {
         origin: Origin,
         grid: Grid,
         keep: impl FnMut(&Arrived) -> Result<P, Refused> + Send + 'static,
+        ending: Arc<Ending>,
     ) -> anyhow::Result<Self> {
         let held = Arc::new(Mutex::new(Held {
             track: Track::new(grid.rate()),
@@ -181,7 +181,6 @@ impl<P: Clone + Send + 'static> Camera<P> {
             oldest: None,
             traffic: Traffic::default(),
         }));
-        let stop = Arc::new(AtomicBool::new(false));
         // An address in use is a wrong setting, and it is told at once. A source of NDI may come later.
         let first = match origin {
             Origin::JpegXs(_) => Some(origin.open(name).with_context(|| name.to_owned())?),
@@ -192,7 +191,7 @@ impl<P: Clone + Send + 'static> Camera<P> {
             origin,
             grid,
             held: Arc::clone(&held),
-            stop: Arc::clone(&stop),
+            ending: Arc::clone(&ending),
             keep,
             trouble: String::new(),
             refused: None,
@@ -204,7 +203,7 @@ impl<P: Clone + Send + 'static> Camera<P> {
             .spawn(move || reception.run(first))?;
         Ok(Self {
             held,
-            stop,
+            ending,
             thread: Some(thread),
         })
     }
@@ -241,9 +240,8 @@ impl<P: Clone + Send + 'static> Camera<P> {
 
 impl<P> Drop for Camera<P> {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
         if let Some(thread) = self.thread.take() {
-            ending::wait(thread, ending::RECEIVES);
+            self.ending.wait(thread, RECEIVES);
         }
     }
 }
@@ -258,7 +256,7 @@ struct Reception<P, K> {
     origin: Origin,
     grid: Grid,
     held: Arc<Mutex<Held<P>>>,
-    stop: Arc<AtomicBool>,
+    ending: Arc<Ending>,
     keep: K,
     /// Why nothing comes, so that the log tells it once.
     trouble: String,
@@ -293,7 +291,7 @@ impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
     }
 
     fn is_stopped(&self) -> bool {
-        self.stop.load(Ordering::Relaxed)
+        self.ending.is_told()
     }
 
     /// Receives until the camera is stopped or the receiver is of no use any more.
