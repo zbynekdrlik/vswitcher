@@ -44,6 +44,8 @@ pub struct Config {
     /// How long after its start a slot of the cameras is mixed. Their pictures must be decoded by then.
     pub delay: Duration,
     pub program: LinkConfig,
+    /// So many slots the program waits before it goes there.
+    pub program_waits: usize,
     /// The file for settings and layouts.
     pub store: Option<PathBuf>,
     /// Where the pictures of the pages and the NDI sources come from.
@@ -109,7 +111,7 @@ impl Engine {
             .into_iter()
             .map(|(id, feed)| Guest::start(id, grid, mixing.shelf(), feed, GUESTS_PATIENCE))
             .collect::<Result<_, _>>()?;
-        let output = Output::start(config.program, grid, config.size)?;
+        let output = Output::start(config.program, grid, config.size, config.program_waits)?;
         let gallery = Gallery::start(mixing.shelf(), VIEWS_PATIENCE, config.sharing.clone())?;
         let wall = gallery.wall().clone();
         let takes = Takes::start(mixing.shelf(), config.sharing)?;

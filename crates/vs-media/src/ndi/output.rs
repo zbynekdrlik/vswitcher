@@ -8,7 +8,7 @@ use tracing::{info, warn};
 use vs_api::{NdiTold, Signal, SourceId};
 
 use super::voice::Voice;
-use super::{Feed, Feeds, Packed, Sender, Studio};
+use super::{Feed, Feeds, Packed, Place, Sender, Studio};
 use crate::recorder::is_ahead;
 use crate::track::{Track, now_ns};
 use crate::{Said, held};
@@ -23,6 +23,8 @@ const REST: Duration = Duration::from_secs(2);
 const SOON: Duration = Duration::from_millis(10);
 /// An output that is off waits for the next wish. This is only how often it wakes up.
 const LONG: Duration = Duration::from_secs(3600);
+/// Where the receivers on a strih know the program. They come back by the port and do not look at the name.
+const PROGRAM_PORT: u16 = 5961;
 /// What is shown before anything came.
 const FULL_HD: (u32, u32) = (1920, 1080);
 
@@ -44,6 +46,8 @@ pub(super) struct Output {
     told: Arc<Mutex<NdiTold>>,
     /// Its place in the network.
     open: Option<Open>,
+    /// Its place among those who come into the network with it.
+    place: Option<Place>,
     source: Source,
     /// When the last picture came, or since when one could come.
     seen: Instant,
@@ -93,6 +97,15 @@ impl Source {
     }
 }
 
+/// What is wrong with the port of an output that shows this.
+fn misplaced(show: &SourceId, port: Option<u16>) -> Option<String> {
+    let port = port.filter(|port| *port != PROGRAM_PORT)?;
+    let is_program = show.as_str() == SourceId::PROGRAM;
+    is_program.then(|| {
+        format!("on port {port} and not on {PROGRAM_PORT}: some receivers show another output in its place")
+    })
+}
+
 /// A name that nobody else has in the network.
 struct Name {
     name: String,
@@ -117,7 +130,12 @@ impl Drop for Name {
 }
 
 impl Output {
-    pub fn new(studio: Studio, wanted: Wanted, told: Arc<Mutex<NdiTold>>) -> Self {
+    pub fn new(
+        studio: Studio,
+        wanted: Wanted,
+        told: Arc<Mutex<NdiTold>>,
+        place: Option<Place>,
+    ) -> Self {
         Self {
             source: Source {
                 feeds: Arc::clone(&studio.feeds),
@@ -128,6 +146,7 @@ impl Output {
             wanted,
             told,
             open: None,
+            place,
             seen: Instant::now(),
             black: Black::default(),
             trouble: Said::default(),
@@ -151,6 +170,7 @@ impl Output {
                 self.tell(Signal::Lost, 0);
                 self.say(&format!("{why:#}"));
                 self.open = None;
+                self.place = None;
                 self.source.let_go();
                 REST
             });
@@ -185,20 +205,30 @@ impl Output {
     fn turn(&mut self) -> anyhow::Result<Duration> {
         if !self.wanted.on {
             self.tell(Signal::Off, 0);
+            self.place = None;
             return Ok(LONG);
         }
         if self.open.is_none() {
+            if (self.place.as_ref()).is_some_and(|place| !self.studio.is_first(place)) {
+                return Ok(SOON);
+            }
             let Some(name) = Name::take(&self.wanted.name, &self.studio) else {
                 ensure!(!self.is_dark(), "another output still has this name");
                 return Ok(SOON);
             };
             let sender = (self.studio.network).sender(&name.name, self.studio.rate)?;
-            info!("{} is in the network over NDI", name.name);
+            let port = sender.port();
+            let at = port.map_or("an unknown port".into(), |port| format!("port {port}"));
+            info!("{} is in the network over NDI, on {at}", name.name);
+            if let Some(trouble) = misplaced(&self.wanted.show, port) {
+                warn!("{}: {trouble}", name.name);
+            }
             self.open = Some(Open {
                 voice: None,
                 sender,
                 name,
             });
+            self.place = None;
         }
         let Some(Open {
             voice,
@@ -341,5 +371,18 @@ mod tests {
         assert_eq!(first.pixels[..5], [128, 16, 128, 16, 128]);
         black.size = (4, 2);
         assert_eq!(black.at(8).pixels, [128, 16].repeat(8));
+    }
+
+    #[test]
+    fn only_the_program_has_a_port_of_its_own() {
+        let [program, crew] = ["program", "crew"].map(SourceId::from);
+        assert_eq!(misplaced(&program, Some(5961)), None);
+        let trouble = misplaced(&program, Some(5963)).unwrap();
+        assert!(
+            trouble.starts_with("on port 5963 and not on 5961"),
+            "{trouble}"
+        );
+        assert_eq!(misplaced(&crew, Some(5963)), None);
+        assert_eq!(misplaced(&program, None), None, "nobody knows it");
     }
 }

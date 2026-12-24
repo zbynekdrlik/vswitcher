@@ -29,7 +29,19 @@ struct Studio {
 
 impl Studio {
     fn open() -> Self {
-        let (vswitcher, air) = (Vswitcher::start(), Pretend::default());
+        Self::open_with(Vswitcher::start(), Pretend::default())
+    }
+
+    /// All outputs are on from the beginning.
+    fn open_full(air: Pretend) -> Self {
+        let vswitcher = Vswitcher::start();
+        for output in ["crew", "grading", "multiview", "preview", "program"] {
+            turn(&vswitcher, output, true);
+        }
+        Self::open_with(vswitcher, air)
+    }
+
+    fn open_with(vswitcher: Vswitcher, air: Pretend) -> Self {
         let (ends, folder) = (Arc::default(), tempdir().unwrap());
         let setup = Setup {
             memory: None,
@@ -58,10 +70,7 @@ impl Studio {
     }
 
     fn turn(&self, output: &str, on: bool) {
-        self.vswitcher.command(Command::Ndi(NdiArgs {
-            output: output.into(),
-            on: Switch::Set(on),
-        }));
+        turn(&self.vswitcher, output, on);
     }
 
     /// Changes the outputs in the settings.
@@ -104,6 +113,13 @@ impl Drop for Studio {
     fn drop(&mut self) {
         self.ends.store(true, Ordering::Relaxed);
     }
+}
+
+fn turn(vswitcher: &Vswitcher, output: &str, on: bool) {
+    vswitcher.command(Command::Ndi(NdiArgs {
+        output: output.into(),
+        on: Switch::Set(on),
+    }));
 }
 
 fn slots(times: impl Iterator<Item = i64>) -> Vec<Slot> {
@@ -169,6 +185,29 @@ fn a_view_is_in_the_network_while_it_is_on_and_taken_while_somebody_wants_it() {
         .wait("the end of the name", |sky| sky.names.is_empty());
     studio.told("multiview", Signal::Off, 0);
     studio.vswitcher.wait("no alert", no_alert);
+}
+
+/// NDI gives out its ports in the order in which they come, and a receiver goes back to the port it remembers. On a
+/// strih the receivers remember the ones of this order.
+#[test]
+fn the_outputs_come_into_the_network_in_the_order_that_the_receivers_know() {
+    let studio = Studio::open_full(Pretend::default());
+    let sky = (studio.air).wait("all of them", |sky| sky.names.len() == 5);
+    let order = ["2ME PGM", "interkom", "MULTIVIEW", "Grading", "2ME PVW"];
+    assert_eq!(sky.begun, order);
+}
+
+#[test]
+fn an_output_that_cannot_come_into_the_network_does_not_hold_up_the_others() {
+    let air = Pretend::default();
+    air.set(|sky| sky.is_refused = Some("2ME PGM"));
+    let studio = Studio::open_full(air);
+    let sky = (studio.air).wait("the others", |sky| sky.names.len() == 4);
+    let order = ["interkom", "MULTIVIEW", "Grading", "2ME PVW"];
+    assert_eq!(sky.begun, order);
+    studio.told("program", Signal::Lost, 0);
+    studio.air.set(|sky| sky.is_refused = None);
+    studio.told("program", Signal::Ok, 0);
 }
 
 #[test]
@@ -475,7 +514,7 @@ fn the_log_says_every_change_once() {
     studio.shows("2ME PGM", Some("program"), 5);
     let told = log.lines_with("2ME PGM");
     let expected = [
-        "2ME PGM is in the network over NDI",
+        "2ME PGM is in the network over NDI, on an unknown port",
         "2ME PGM: 3 take it over NDI",
         "2ME PGM does not go out over NDI: no picture comes",
         "2ME PGM does not go out over NDI: the card is away",

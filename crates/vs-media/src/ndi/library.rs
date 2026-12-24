@@ -35,6 +35,10 @@ impl Sender for Source {
         Ok(self.handle.receivers())
     }
 
+    fn port(&self) -> Option<u16> {
+        self.sender.port()
+    }
+
     fn picture(&mut self, picture: &Packed) -> anyhow::Result<()> {
         self.sender.send_frame_data_with_timecode(
             picture.pixels,

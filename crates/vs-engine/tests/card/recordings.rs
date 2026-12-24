@@ -81,6 +81,10 @@ impl NdiSender for Sends {
         Ok(1)
     }
 
+    fn port(&self) -> Option<u16> {
+        None
+    }
+
     fn picture(&mut self, picture: &Packed) -> anyhow::Result<()> {
         let (width, height) = (picture.width as usize, picture.height as usize);
         let middle = (height / 2 * width + width / 2) / 2;

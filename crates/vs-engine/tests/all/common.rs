@@ -101,6 +101,7 @@ pub fn config(cameras: &[SocketAddr], program: SocketAddr, card: Choice) -> Conf
         // The slots of DELAY and a part of the next one.
         delay: Duration::from_millis(DELAY * 1000 / 30 + 10),
         program: link(program, 100),
+        program_waits: 0,
         store: None,
         feeds: vs_engine::feeds(None),
         sharing: None,

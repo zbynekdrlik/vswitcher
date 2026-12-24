@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::io;
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
@@ -25,11 +26,15 @@ pub struct Sent {
 /// So many seconds without a picture taken mean that the program goes nowhere.
 const LOST_S: u64 = 3;
 
-/// The program as JPEG XS. It never waits: the encoder and the network have their own threads.
+/// The program as JPEG XS. The encoder and the network have their own threads, so it holds nobody up.
 pub struct Output {
     config: LinkConfig,
     grid: Grid,
     size: Size,
+    /// So many pictures wait before they go out.
+    waits: usize,
+    /// They, the oldest one first.
+    waiting: VecDeque<Waiting>,
     link: Option<JxsHandoff>,
     starting: Receiver<JxsHandoff>,
     /// Slots since the last picture that was taken.
@@ -37,6 +42,26 @@ pub struct Output {
     /// The other end was silent in the last window of the link. It reports every second.
     silent: bool,
     sent: Sent,
+}
+
+/// A picture that has not gone out yet.
+#[derive(Default)]
+struct Waiting([Vec<u8>; 3]);
+
+impl Waiting {
+    /// Takes this picture in the place of the one before.
+    fn keep(&mut self, picture: &Picture) {
+        let planes = [picture.y, picture.u, picture.v];
+        for (kept, plane) in self.0.iter_mut().zip(planes) {
+            kept.clear();
+            kept.extend_from_slice(plane);
+        }
+    }
+
+    fn picture(&self) -> Picture<'_> {
+        let [y, u, v] = &self.0;
+        Picture { y, u, v }
+    }
 }
 
 /// Starts the link in the background, again and again until it works: after a start of the whole box the
@@ -62,12 +87,15 @@ fn start_link(config: LinkConfig) -> io::Result<Receiver<JxsHandoff>> {
 }
 
 impl Output {
-    pub fn start(config: LinkConfig, grid: Grid, size: Size) -> io::Result<Self> {
+    /// The program goes out `waits` slots after it is handed over.
+    pub fn start(config: LinkConfig, grid: Grid, size: Size, waits: usize) -> io::Result<Self> {
         Ok(Self {
             starting: start_link(config.clone())?,
             config,
             grid,
             size,
+            waits,
+            waiting: VecDeque::new(),
             link: None,
             lost: 0,
             silent: false,
@@ -84,8 +112,25 @@ impl Output {
         LOST_S * self.grid.rate()
     }
 
-    /// Hands over the program of a slot. Its stamp is the start of the slot.
+    /// Hands over the program of a slot. What goes out now, this one or the oldest of those that wait, has the
+    /// start of this slot as its stamp. A slot without a program loses none of them: they go out one later.
     pub fn send(&mut self, slot: Slot, picture: &Picture) {
+        if self.waits == 0 {
+            return self.offer(slot, picture);
+        }
+        let mut place = Waiting::default();
+        if self.waiting.len() == self.waits
+            && let Some(oldest) = self.waiting.pop_front()
+        {
+            self.offer(slot, &oldest.picture());
+            // Its memory is there already.
+            place = oldest;
+        }
+        place.keep(picture);
+        self.waiting.push_back(place);
+    }
+
+    fn offer(&mut self, slot: Slot, picture: &Picture) {
         if self.link.is_none() {
             self.link = self.starting.try_recv().ok();
         }
