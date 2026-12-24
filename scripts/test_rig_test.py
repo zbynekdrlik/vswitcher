@@ -94,6 +94,19 @@ PROGRAMS = {"remoteos-call": GATEWAY, "npx": NPX, "systemd-run": SYSTEMD_RUN, "s
             "strih-cutter": CUTTER, "ss": SS, "cargo-nextest": NEXTEST}
 
 
+# In the place of the program that alone may read the key. As that one, it kills what it runs right after a signal, and
+# hands on what was said only when it is over.
+AIRULESET = """#!/usr/bin/env python3
+import os, subprocess, sys
+command = sys.argv[sys.argv.index("--") + 1:]
+assert command[1].endswith("rig_test.py"), command
+said = subprocess.run([sys.executable, "-c", os.environ["RIG_RUN"], *command[2:]], env=os.environ | {"RIG_LEASE_TOKEN": "secret"},
+                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+print(said.stdout)
+sys.exit(said.returncode)
+"""
+
+
 class Rig(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -120,7 +133,7 @@ class Rig(unittest.TestCase):
                     self.say(200, {"recording": {"active": False}, "cameraRecordings": {"cam2": {"active": rig.camera}}})
                 elif name == "obs" and (rig.rig / "mute").exists():
                     (rig.rig / "mute").unlink()
-                    self.say(500, {})
+                    self.wfile.write(b"HTTP/1.0 200 OK\r\nContent-Length: 99\r\n\r\n{")
                 else:
                     self.say(200, {"event_live": rig.live} if name == "restreamer" else
                              {"state": "on" if rig.cuts() in (name, "both") else "off"})
@@ -167,7 +180,7 @@ class Rig(unittest.TestCase):
         for handle, file in enumerate(files):
             (folder / f"fd/{handle}").symlink_to(file)
 
-    def run_it(self, change="", what="card", archive="archive.tar.zst", interrupt=None, **env):
+    def run_it(self, change="", what="card", archive="archive.tar.zst", interrupt=None, by_hand=False, **env):
         env = os.environ | {
             "RIG": str(self.rig), "PATH": f"{self.rig}/bin:{os.environ['PATH']}", "RIG_LEASE_TOKEN": "secret\n",
             "RIG_LEASE_AT": self.at, "RIG_RESTREAMER_AT": f"{self.at}/restreamer", "VSW_RIG": f"{self.rig}/shm",
@@ -176,9 +189,10 @@ class Rig(unittest.TestCase):
             "HOME": f"{self.rig}/home", "XDG_RUNTIME_DIR": f"{self.rig}/run"} | env
         begin = (f"import os, pathlib, sys; sys.path.insert(0, {str(HERE)!r}); import rig_test as r\n"
                  "r.ASK_S = 0.1; r.BEAT_S = 0.3; r.GRACE_S = 1; r.GIVE_BACK_S = 1; r.service = lambda at: ''\n")
-        with subprocess.Popen([sys.executable, "-c", f"{begin}{change}\nsys.exit(r.main())", what,
-                               str(self.rig / archive), "--run", "run-1"],
-                              env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as ran:
+        run = f"{begin}{change}\nsys.exit(r.main())"
+        program = [str(HERE / "rig.sh")] if by_hand else [sys.executable, "-c", run]
+        with subprocess.Popen([*program, what, str(self.rig / archive), "--run", "run-1"], start_new_session=True,
+                              env=env | {"RIG_RUN": run}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as ran:
             if interrupt:
                 interrupt(ran)
             said = ran.communicate(timeout=60)[0]
@@ -261,6 +275,15 @@ class Rig(unittest.TestCase):
         self.assertEqual((code, self.cuts(), (self.rig / "mute").exists()), (0, "obs", False), said)
         self.assertNotIn("strih-cutter", (self.rig / "asked").read_text())
 
+    def test_the_guard_goes_on_after_an_answer_that_broke_off(self):
+        (self.rig / "stuck").touch()
+        code, said = self.run_it("r.HOLD_S = 5")
+        self.assertEqual(code, 1, said)
+        (self.rig / "mute").touch()
+        time.sleep(3)
+        (self.rig / "stuck").unlink()
+        self.obs_comes_back()
+
     def test_nothing_drives_the_strih_any_more_when_the_guard_comes(self):
         """Neither when the server of the lease has a fault, nor when the gateway does not lead to the strih."""
         for self.beat, refused in ((500, "nothing"), (0, "nothing"), (200, "rig_box.py wind")):
@@ -338,16 +361,38 @@ class Rig(unittest.TestCase):
     def test_a_browser_does_not_outlive_a_run_that_was_stopped_by_hand(self):
         browser = self.rig / "browser"
 
-        def interrupt(ran):
-            until = time.monotonic() + 30
-            while not (browser.exists() and browser.read_text()) and time.monotonic() < until:
-                time.sleep(0.05)
-            ran.send_signal(signal.SIGINT)
+        name, tool = self.release(), self.rig / "home/devel/airuleset/airuleset.py"
+        tool.parent.mkdir(parents=True)
+        tool.write_text(AIRULESET)
+        for number, by_hand in ((signal.SIGTERM, False), (signal.SIGHUP, False), (signal.SIGINT, True)):
+            browser.write_text("")
 
-        code, said = self.run_it("r.LOOK = 'true'", "release", self.release(), interrupt, PRESSES="50")
-        self.assertNotEqual(code, 0, said)
-        self.assertFalse(Path("/proc", browser.read_text().strip()).exists())
+            def interrupt(ran, number=number):
+                until = time.monotonic() + 30
+                while not browser.read_text() and time.monotonic() < until:
+                    time.sleep(0.05)
+                # As a terminal does, to everything that runs in it, and somebody who waits asks once more.
+                for _ in range(2):
+                    os.killpg(ran.pid, number)
+                    time.sleep(0.5)
+
+            code, said = self.run_it("r.LOOK = 'true'", "release", name, interrupt, by_hand, PRESSES="50")
+            self.assertEqual(code, 1, said)
+            self.assertIn("Ended by hand", said)
+            self.assertFalse(Path("/proc", browser.read_text().strip()).exists())
+            self.assertEqual((self.cuts(), self.names()[-1]), ("obs", "release"), said)
+            self.assertEqual((self.rig / "vsw-rig-guard.service").read_text(), "")
+
+    def test_nobody_who_listens_is_needed_for_the_way_back(self):
+        def interrupt(ran):
+            ran.stdout.readline()
+            ran.stdout.close()
+
+        self.beat = 500
+        self.run_it("r.UNWOUND_S = 1.5", interrupt=interrupt, LASTS="50")
         self.assertEqual((self.cuts(), self.names()[-1]), ("obs", "release"))
+        # It was ended from here, and not by the guard.
+        self.assertEqual((self.rig / "vsw-rig-guard.service.log").read_text(), "")
 
     def test_both_on_at_once_does_not_keep_the_strih(self):
         code, said = self.run_it(LEAVES="both")

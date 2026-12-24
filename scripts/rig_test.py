@@ -10,7 +10,9 @@ Ends with 0 when the tests passed, 1 when something failed, 3 when the strih was
 """
 
 import argparse
+import contextlib
 import datetime
+import http.client
 import json
 import os
 import shutil
@@ -54,6 +56,7 @@ END_S = 280
 BACK = 4
 # What it ends with when it found the strih in use and did nothing.
 IN_USE = 5
+ENDS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 E2E = Path(__file__).resolve().parent.parent / "e2e"
 CRATES = E2E.parent / "crates"
 PAGE = "http://strih.lan:8780"
@@ -62,6 +65,12 @@ LOOK = f"python3 -I {THERE}/rig_release.py look"
 
 class NotToBeHad(Exception):
     """The strih is somebody else's now: nothing was tested, and nothing is wrong with vswitcher."""
+
+
+def say(what: str) -> None:
+    """Also when the terminal is closed meanwhile, which must not break off the way back."""
+    with contextlib.suppress(OSError):
+        print(what, flush=True)
 
 
 def answer(url: str, body: dict | None = None, key: str = "") -> tuple[int, dict]:
@@ -73,6 +82,9 @@ def answer(url: str, body: dict | None = None, key: str = "") -> tuple[int, dict
     except urllib.error.HTTPError as error:
         with error:
             return error.code, {"error": error.read().decode(errors="replace")[:400]}
+    except http.client.HTTPException as error:
+        # A server that stops in the middle of its answer. For Python that is no OSError.
+        raise OSError(f"the answer broke off: {error!r}") from error
 
 
 def service(at: datetime.datetime) -> str:
@@ -111,10 +123,13 @@ class Strih:
 
     def run(self, command: str, timeout: float = 100) -> int:
         try:
-            return subprocess.run([*CALL, str(int(timeout)), STRIH, "Shell", command], check=False,
-                                  timeout=timeout + GRACE_S).returncode
+            done = subprocess.run([*CALL, str(int(timeout)), STRIH, "Shell", command], check=False, text=True, errors="replace",
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout + GRACE_S)
         except subprocess.TimeoutExpired:
             return 124
+        if done.stdout:
+            say(done.stdout.rstrip())
+        return done.returncode
 
     def box(self, what: str, timeout: float = 100) -> int:
         """A step of rig_box.py."""
@@ -140,7 +155,7 @@ class Strih:
         try:
             return self.testing.wait(max(1, timeout))
         except subprocess.TimeoutExpired:
-            print("the tests took too long", flush=True)
+            say("the tests took too long")
             return 124
         finally:
             self.end_it()
@@ -179,7 +194,7 @@ class Lease:
             said = json.dumps(got)[:300]
             if code not in (0, 409) or time.monotonic() > until:
                 raise NotToBeHad(f"the lease was refused ({code}): {said}")
-            print(f"the strih is held: {said}", flush=True)
+            say(f"the strih is held: {said}")
             time.sleep(ASK_S)
 
     def keep(self, strih: Strih) -> None:
@@ -193,9 +208,9 @@ class Lease:
                         self.wound = asked
                     continue
             except (OSError, ValueError, subprocess.TimeoutExpired) as error:
-                print(f"no heartbeat: {error}", flush=True)
+                say(f"no heartbeat: {error}")
                 continue
-            print(f"heartbeat: {code} {json.dumps(got)[:300]}", flush=True)
+            say(f"heartbeat: {code} {json.dumps(got)[:300]}")
             if code in (404, 409):
                 self.lost = f"the lease is gone ({code})"
                 return strih.stop()
@@ -204,7 +219,7 @@ class Lease:
         """Ends the test before the guard does. The lease is still ours, and is kept until what cut before cuts again."""
         while not self.over.wait(UNWOUND_S / 100):
             if time.monotonic() - self.wound > UNWOUND_S:
-                print(f"the guard was not wound up for {UNWOUND_S} s, so the test ends", flush=True)
+                say(f"the guard was not wound up for {UNWOUND_S} s, so the test ends")
                 return strih.stop()
 
     def give_back(self) -> None:
@@ -217,11 +232,11 @@ class Lease:
             except (OSError, ValueError) as error:
                 code, got = 0, {"error": f"no answer: {error}"}
             if code == 200:
-                return print("the lease is given back", flush=True)
+                return say("the lease is given back")
             if code in (404, 409):
-                return print(f"the lease was gone already ({code})", flush=True)
+                return say(f"the lease was gone already ({code})")
             if time.monotonic() > until:
-                return print(f"THE LEASE WAS NOT GIVEN BACK, it ends by itself ({code}): {json.dumps(got)[:300]}", flush=True)
+                return say(f"THE LEASE WAS NOT GIVEN BACK, it ends by itself ({code}): {json.dumps(got)[:300]}")
             time.sleep(ASK_S / 6)
 
 
@@ -251,7 +266,7 @@ def release(strih: Strih, archive: Path, left: float) -> int:
         raise NotToBeHad("the way to the strih took so long that no time is left for the test")
     quiet(now())
     if strih.test(f"python3 -I {THERE}/rig_release.py over {THERE}/{archive.name}", OVER_S):
-        print("the release did not begin to cut", flush=True)
+        say("the release did not begin to cut")
         return 1
     if looked := strih.test(LOOK, left - (time.monotonic() - began)):
         # The look may go on there, or the guard may have put back what cuts for real. Nobody presses anything then.
@@ -264,10 +279,10 @@ def release(strih: Strih, archive: Path, left: float) -> int:
 def back(lease: Lease, strih: Strih, until: float) -> int:
     """What cut before cuts again. As long as it does not, the lease is kept: nobody else is to find the strih like that."""
     while (ended := strih.box("end", END_S)) not in (0, BACK) and not lease.lost and time.monotonic() + ASK_S < until:
-        print("What cut before is not put back yet.", flush=True)
+        say("What cut before is not put back yet.")
         time.sleep(ASK_S / 6)
     if ended not in (0, BACK):
-        print("What cut before was not put back. The guard on the strih goes on trying.", flush=True)
+        say("What cut before was not put back. The guard on the strih goes on trying.")
     return ended
 
 
@@ -294,10 +309,19 @@ def hold(lease: Lease, strih: Strih, test) -> int:
             # A strih in use was left alone. Else the guard may be there also when nobody heard that, and `end` ends it.
             ended = 0 if begun == IN_USE else back(lease, strih, began + HOLD_S)
         if lease.lost:
-            print(lease.lost, flush=True)
+            say(lease.lost)
         return 1 if result or ended or lease.lost else 0
     finally:
         lease.give_back()
+
+
+def ended(number: int, _frame) -> None:
+    """Somebody ends this run, or closes its terminal. What was begun is put back all the same, which takes a while, and
+    asking again does not break that off."""
+    for one in ENDS:
+        signal.signal(one, signal.SIG_IGN)
+    say(f"Ended by hand ({signal.Signals(number).name}): what cut before is put back, and then the lease is given back.")
+    raise SystemExit(1)
 
 
 def main() -> int:
@@ -309,13 +333,15 @@ def main() -> int:
     given = ask.parse_args()
     # Without OBS the program of stream-snv stops and changes, so its holder has to know.
     test, needs = {"card": (card, "strih-snv"), "release": (release, "strih-snv,stream-snv")}[given.what]
+    for one in ENDS:
+        signal.signal(one, ended)
     lease = Lease(os.environ.pop("RIG_LEASE_TOKEN").strip(), given.run, given.url, needs)
     strih = Strih()
     try:
         quiet(now())
         return hold(lease, strih, lambda left: test(strih, given.archive, left))
     except NotToBeHad as why:
-        print(f"Not run: {why}", flush=True)
+        say(f"Not run: {why}")
         return 3
 
 

@@ -7,6 +7,7 @@ test that died gives the strih back while the lease of the rig is still its own 
 """
 
 import fcntl
+import http.client
 import json
 import os
 import shutil
@@ -42,9 +43,17 @@ STREAM = os.environ.get("VSW_RIG_STREAM", "stream-snv.lan")
 UNREAD = (OSError, ValueError, KeyError, RuntimeError)
 
 
+def fetch(what: str | urllib.request.Request, timeout: float) -> bytes:
+    try:
+        with urllib.request.urlopen(what, timeout=timeout) as answer:
+            return answer.read()
+    except http.client.HTTPException as error:
+        # A server that stops in the middle of its answer. For Python that is no OSError.
+        raise OSError(f"the answer broke off: {error!r}") from error
+
+
 def ask(url: str) -> dict:
-    with urllib.request.urlopen(url, timeout=5) as answer:
-        return json.load(answer)
+    return json.loads(fetch(url, 5))
 
 
 def cuts() -> str:
@@ -127,8 +136,7 @@ def units() -> Path:
 def power(name: str, state: str) -> None:
     """The switch that OBS and vswitcher have each for itself."""
     body = json.dumps({"state": state}).encode()
-    urllib.request.urlopen(urllib.request.Request(f"{STATUS[name]}/api/state", body, {"Content-Type": "application/json"},
-                                                  method="PUT"), timeout=10).close()
+    fetch(urllib.request.Request(f"{STATUS[name]}/api/state", body, {"Content-Type": "application/json"}, method="PUT"), 10)
 
 
 def switch(to: str) -> None:
@@ -234,8 +242,8 @@ def guard() -> None:
         try:
             put_back()
             return clear()
-        except (*UNREAD, subprocess.SubprocessError) as error:
-            print(f"not put back yet: {error}", flush=True)
+        except Exception as error:  # noqa: BLE001 -- whatever it is: after this program nobody puts anything back
+            print(f"not put back yet: {error!r}", flush=True)
             time.sleep(LOOK_S)
 
 
