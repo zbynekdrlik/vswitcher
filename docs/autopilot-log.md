@@ -21,3 +21,4 @@ One line for each ticket: when it was live, the ticket, the pull request, the ve
 - 23.12.2026 #7 the page says that vswitcher is switched off while OBS cuts: 0.12.2
 - 23.12.2026 #27 the pages cannot raise their own priority over the cameras: 0.12.3
 - 24.12.2026 #8 a recording leaves no file of the graphics card open: 0.12.4
+- 24.12.2026 #35 and #8 the NDI outputs keep their ports, the program waits for a stream that is set for OBS, a recording begins with a new picture: 0.12.5

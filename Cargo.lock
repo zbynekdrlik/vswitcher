@@ -264,8 +264,8 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "av-capture"
-version = "1.9.41"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.41#7388bbda310e6f8ac487e7bf5c501bb010fd4c07"
+version = "1.9.42"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.42#29134298e0473e8621dbba099f06d860fd1cbecd"
 dependencies = [
  "anyhow",
  "rig-core",
@@ -275,8 +275,8 @@ dependencies = [
 
 [[package]]
 name = "av-ndi"
-version = "1.9.41"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.41#7388bbda310e6f8ac487e7bf5c501bb010fd4c07"
+version = "1.9.42"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.42#29134298e0473e8621dbba099f06d860fd1cbecd"
 dependencies = [
  "anyhow",
  "av-capture",
@@ -468,8 +468,8 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "burn-geom"
-version = "1.9.41"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.41#7388bbda310e6f8ac487e7bf5c501bb010fd4c07"
+version = "1.9.42"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.42#29134298e0473e8621dbba099f06d860fd1cbecd"
 dependencies = [
  "crc",
  "image",
@@ -542,8 +542,8 @@ dependencies = [
 
 [[package]]
 name = "camera-box-jxs"
-version = "1.9.41"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.41#7388bbda310e6f8ac487e7bf5c501bb010fd4c07"
+version = "1.9.42"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.42#29134298e0473e8621dbba099f06d860fd1cbecd"
 dependencies = [
  "libc",
  "rig-core",
@@ -559,8 +559,8 @@ checksum = "bbbad30e4b4c14a39e3cc8aed085a12a327257c316619c93581e017bc52be591"
 
 [[package]]
 name = "card-encode"
-version = "1.9.41"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.41#7388bbda310e6f8ac487e7bf5c501bb010fd4c07"
+version = "1.9.42"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.42#29134298e0473e8621dbba099f06d860fd1cbecd"
 dependencies = [
  "card-share",
  "pixelforge",
@@ -571,8 +571,8 @@ dependencies = [
 
 [[package]]
 name = "card-share"
-version = "1.9.41"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.41#7388bbda310e6f8ac487e7bf5c501bb010fd4c07"
+version = "1.9.42"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.42#29134298e0473e8621dbba099f06d860fd1cbecd"
 dependencies = [
  "ash",
  "libc",
@@ -3156,7 +3156,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 [[package]]
 name = "pixelforge"
 version = "0.16.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.41#7388bbda310e6f8ac487e7bf5c501bb010fd4c07"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.42#29134298e0473e8621dbba099f06d860fd1cbecd"
 dependencies = [
  "futures-channel",
  "futures-core",
@@ -3647,8 +3647,8 @@ dependencies = [
 
 [[package]]
 name = "rig-core"
-version = "1.9.41"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.41#7388bbda310e6f8ac487e7bf5c501bb010fd4c07"
+version = "1.9.42"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.42#29134298e0473e8621dbba099f06d860fd1cbecd"
 dependencies = [
  "libc",
  "tracing",
@@ -4309,8 +4309,8 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "svt-jpegxs-sys"
-version = "1.9.41"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.41#7388bbda310e6f8ac487e7bf5c501bb010fd4c07"
+version = "1.9.42"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v1.9.42#29134298e0473e8621dbba099f06d860fd1cbecd"
 dependencies = [
  "cmake",
  "libc",
@@ -5008,7 +5008,7 @@ dependencies = [
 
 [[package]]
 name = "vs-api"
-version = "0.12.5"
+version = "0.12.6"
 dependencies = [
  "schemars",
  "serde",
@@ -5017,7 +5017,7 @@ dependencies = [
 
 [[package]]
 name = "vs-client"
-version = "0.12.5"
+version = "0.12.6"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -5033,7 +5033,7 @@ dependencies = [
 
 [[package]]
 name = "vs-core"
-version = "0.12.5"
+version = "0.12.6"
 dependencies = [
  "serde",
  "serde_json",
@@ -5045,7 +5045,7 @@ dependencies = [
 
 [[package]]
 name = "vs-desk"
-version = "0.12.5"
+version = "0.12.6"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -5059,7 +5059,7 @@ dependencies = [
 
 [[package]]
 name = "vs-engine"
-version = "0.12.5"
+version = "0.12.6"
 dependencies = [
  "anyhow",
  "av-ndi",
@@ -5095,7 +5095,7 @@ dependencies = [
 
 [[package]]
 name = "vs-feed"
-version = "0.12.5"
+version = "0.12.6"
 dependencies = [
  "anyhow",
  "card-share",
@@ -5105,7 +5105,7 @@ dependencies = [
 
 [[package]]
 name = "vs-gpu"
-version = "0.12.5"
+version = "0.12.6"
 dependencies = [
  "anyhow",
  "ash",
@@ -5119,14 +5119,14 @@ dependencies = [
 
 [[package]]
 name = "vs-grid"
-version = "0.12.5"
+version = "0.12.6"
 dependencies = [
  "rig-core",
 ]
 
 [[package]]
 name = "vs-link"
-version = "0.12.5"
+version = "0.12.6"
 dependencies = [
  "serde",
  "serde_json",
@@ -5141,7 +5141,7 @@ dependencies = [
 
 [[package]]
 name = "vs-look"
-version = "0.12.5"
+version = "0.12.6"
 dependencies = [
  "swash",
  "vs-api",
@@ -5151,7 +5151,7 @@ dependencies = [
 
 [[package]]
 name = "vs-media"
-version = "0.12.5"
+version = "0.12.6"
 dependencies = [
  "anyhow",
  "ash",
@@ -5191,7 +5191,7 @@ dependencies = [
 
 [[package]]
 name = "vs-out"
-version = "0.12.5"
+version = "0.12.6"
 dependencies = [
  "anyhow",
  "ash",
@@ -5214,7 +5214,7 @@ dependencies = [
 
 [[package]]
 name = "vs-pages"
-version = "0.12.5"
+version = "0.12.6"
 dependencies = [
  "anyhow",
  "axum",
@@ -5240,7 +5240,7 @@ dependencies = [
 
 [[package]]
 name = "vs-server"
-version = "0.12.5"
+version = "0.12.6"
 dependencies = [
  "aide",
  "anyhow",
@@ -5266,7 +5266,7 @@ dependencies = [
 
 [[package]]
 name = "vs-sim"
-version = "0.12.5"
+version = "0.12.6"
 dependencies = [
  "anyhow",
  "axum",
@@ -5287,7 +5287,7 @@ dependencies = [
 
 [[package]]
 name = "vs-ui"
-version = "0.12.5"
+version = "0.12.6"
 dependencies = [
  "console_error_panic_hook",
  "futures-channel",
@@ -5308,7 +5308,7 @@ dependencies = [
 
 [[package]]
 name = "vs-view"
-version = "0.12.5"
+version = "0.12.6"
 dependencies = [
  "anyhow",
  "card-share",
@@ -5336,7 +5336,7 @@ dependencies = [
 
 [[package]]
 name = "vs-words"
-version = "0.12.5"
+version = "0.12.6"
 dependencies = [
  "vs-api",
  "vs-core",
