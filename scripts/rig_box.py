@@ -210,9 +210,12 @@ def begin() -> int:
     return 0
 
 
-def wind() -> None:
-    if (HOME / "before").exists():
-        (HOME / "wound").touch()
+def wind() -> int:
+    if not (HOME / "before").exists():
+        print("there is no guard to wind up", flush=True)
+        return 1
+    (HOME / "wound").touch()
+    return 0
 
 
 def guard() -> None:
@@ -275,10 +278,10 @@ def main() -> int:
         return 1 if busy else 0
     if what == "end":
         return 0 if end() else BACK
-    if what == "begin":
-        return begin()
-    {"wind": wind, "guard": guard}[what]()
-    return 0
+    if what == "guard":
+        guard()
+        return 0
+    return {"begin": begin, "wind": wind}[what]()
 
 
 if __name__ == "__main__":

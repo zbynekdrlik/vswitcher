@@ -29,6 +29,9 @@ here = lambda text: text.replace("/dev/shm/vsw-rig", os.environ["RIG"] + "/shm")
 if args[0] == "put":
     shutil.copy(args[1], here(args[2]))
     sys.exit()
+refused = pathlib.Path(os.environ["RIG"], "refused")
+if refused.exists() and args[1].endswith(refused.read_text()):
+    sys.exit(1)
 # What was begun there goes on when nobody waits for it here any more.
 code = subprocess.run(["bash", "-c", here(args[1])], start_new_session=True).returncode
 unheard = pathlib.Path(os.environ["RIG"], "unheard")
@@ -233,6 +236,15 @@ class Rig(unittest.TestCase):
         self.assertEqual(code, 0, said)
         self.assertEqual((self.rig / "vsw-rig-guard.service.log").read_text(), "")
 
+    def test_nothing_drives_the_strih_any_more_when_the_guard_comes(self):
+        """Neither when the server of the lease has a fault, nor when the gateway does not lead to the strih."""
+        for self.beat, refused in ((500, "nothing"), (0, "nothing"), (200, "rig_box.py wind")):
+            (self.rig / "refused").write_text(refused)
+            code, said = self.run_it("r.UNWOUND_S = 1.5", LASTS="50")
+            self.assertEqual((code, self.cuts()), (1, "obs"), said)
+            self.assertIn("was not wound up", said)
+            self.assertEqual((self.rig / "vsw-rig-guard.service.log").read_text(), "")
+
     def test_when_the_job_dies_the_strih_goes_back_by_itself(self):
         code, said = self.run_it("def dies(*_):\n"
                                  "    pathlib.Path(os.environ['RIG'], 'cuts').write_text('vswitcher'); os._exit(9)\n"
@@ -399,6 +411,12 @@ class Rig(unittest.TestCase):
         code, said = self.run_it()
         self.assertEqual(code, 0, said)
         self.assertIn("THE LEASE WAS NOT GIVEN BACK", said)
+
+    def test_a_release_for_which_too_little_time_is_left_does_not_cut(self):
+        code, said = self.run_it("r.TEST_S = 250", "release", self.release())
+        self.assertEqual((code, self.cuts()), (3, "obs"), said)
+        self.assertIn("no time is left", said)
+        self.assertNotIn("vswitcher.target", (self.rig / "asked").read_text())
 
     def test_a_release_with_other_bytes_does_not_cut(self):
         name = self.release()

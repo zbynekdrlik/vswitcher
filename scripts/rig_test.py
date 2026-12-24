@@ -39,6 +39,12 @@ ASK_S = 30
 HOLD_S = 900
 TEST_S = 600
 BEAT_S = 25
+# The guard on the strih puts back what cut before when nobody has wound it up for 90 s. Before that, nothing drives the
+# strih from here any more: it would press the buttons of what is on air for real.
+UNWOUND_S = 75
+# A release does not begin to cut with less than this left: it takes up to OVER_S to begin, and is then looked at.
+LEAST_S = 300
+OVER_S = 200
 # So long the lease is offered back to a server that does not answer. Then it ends by itself.
 GIVE_BACK_S = 60
 # So much later than the gateway itself a call is given up.
@@ -119,10 +125,10 @@ class Strih:
 
     def test(self, command: str, timeout: float, before: str = "") -> int:
         """A program there that lasts, in a unit of its own: when nobody here waits for it any more it goes on, and rig_box.py
-        ends it by that unit before it puts anything back."""
+        ends it by that unit before it puts anything back. The gateway gives up a little before this does."""
         unit = f"systemd-run --user --quiet --collect --wait --pipe --unit=vsw-rig-test --working-directory={THERE} {command}"
-        return self.follow([*CALL, str(max(1, int(timeout))), STRIH, "Shell",
-                            f"export XDG_RUNTIME_DIR=${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}; {before}{unit}"], timeout + GRACE_S)
+        return self.follow([*CALL, str(max(1, int(timeout - GRACE_S))), STRIH, "Shell",
+                            f"export XDG_RUNTIME_DIR=${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}; {before}{unit}"], timeout)
 
     def follow(self, program: list[str], timeout: float, **how) -> int:
         """A program here that drives the strih. After `stop` none begins any more."""
@@ -155,7 +161,7 @@ class Lease:
         self.wish = {"repo": "zbynekdrlik/vswitcher", "run_id": run_id, "run_url": url, "job": "load test",
                      "max_hold_s": HOLD_S, "reason": "vswitcher tests on real hardware (vswitcher#39)",
                      "resources": resources}
-        self.over = threading.Event()
+        self.over, self.wound = threading.Event(), time.monotonic()
 
     def take(self) -> None:
         """Asks again with the same run, which keeps its place in the line."""
@@ -178,10 +184,12 @@ class Lease:
     def keep(self, strih: Strih) -> None:
         """Each good heartbeat winds the guard up. One that says the lease is gone ends the test."""
         while not self.over.wait(BEAT_S):
+            asked = time.monotonic()
             try:
                 code, got = answer(f"{LEASE}/rig-lease/heartbeat", {"lease_id": self.id}, self.key)
                 if code == 200:
-                    strih.box("wind", 20)
+                    if strih.box("wind", 20) == 0:
+                        self.wound = asked
                     continue
             except (OSError, ValueError, subprocess.TimeoutExpired) as error:
                 print(f"no heartbeat: {error}", flush=True)
@@ -189,6 +197,13 @@ class Lease:
             print(f"heartbeat: {code} {json.dumps(got)[:300]}", flush=True)
             if code in (404, 409):
                 self.lost = f"the lease is gone ({code})"
+                return strih.stop()
+
+    def watch(self, strih: Strih) -> None:
+        """Ends the test before the guard does. The lease is still ours, and is kept until what cut before cuts again."""
+        while not self.over.wait(UNWOUND_S / 100):
+            if time.monotonic() - self.wound > UNWOUND_S:
+                print(f"the guard was not wound up for {UNWOUND_S} s, so the test ends", flush=True)
                 return strih.stop()
 
     def give_back(self) -> None:
@@ -228,8 +243,10 @@ def release(strih: Strih, archive: Path, left: float) -> int:
     began = time.monotonic()
     for file in (archive, Path(__file__).with_name("rig_release.py")):
         strih.put(file)
+    if left - (time.monotonic() - began) < LEAST_S:
+        raise NotToBeHad("the way to the strih took so long that no time is left for the test")
     quiet(now())
-    if strih.test(f"python3 -I {THERE}/rig_release.py over {THERE}/{archive.name}", 200):
+    if strih.test(f"python3 -I {THERE}/rig_release.py over {THERE}/{archive.name}", OVER_S):
         print("the release did not begin to cut", flush=True)
         return 1
     if looked := strih.test(LOOK, left - (time.monotonic() - began)):
@@ -259,16 +276,19 @@ def hold(lease: Lease, strih: Strih, test) -> int:
         if strih.run(f"mkdir -p {THERE}", 30):
             raise NotToBeHad("the gateway does not lead to the strih")
         strih.put(Path(__file__).with_name("rig_box.py"))
-        if (begun := strih.box("begin")) == IN_USE:
-            raise NotToBeHad("the strih is in use")
-        threading.Thread(target=lease.keep, args=(strih,), daemon=True).start()
+        lease.wound, begun = time.monotonic(), None
         try:
+            begun = strih.box("begin")
+            if begun == IN_USE:
+                raise NotToBeHad("the strih is in use")
+            for one in (lease.keep, lease.watch):
+                threading.Thread(target=one, args=(strih,), daemon=True).start()
             if begun:
-                # The answer may be all that is missing, so the guard may be there. `end` takes it away.
                 raise NotToBeHad(f"the strih did not say whether it is free ({begun})")
             result = test(TEST_S - (time.monotonic() - began))
         finally:
-            ended = back(lease, strih, began + HOLD_S)
+            # A strih in use was left alone. Else the guard may be there also when nobody heard that, and `end` ends it.
+            ended = 0 if begun == IN_USE else back(lease, strih, began + HOLD_S)
         if lease.lost:
             print(lease.lost, flush=True)
         return 1 if result or ended or lease.lost else 0
