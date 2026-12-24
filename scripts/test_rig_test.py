@@ -365,6 +365,16 @@ class Rig(unittest.TestCase):
         (self.rig / "stuck").unlink()
         self.obs_comes_back()
 
+    def test_a_gateway_that_does_not_start_any_more_does_not_give_the_strih_away(self):
+        # Not by taking it out of PATH: a real one may follow there.
+        gone = ("real = r.card\ndef card(*what):\n    code = real(*what)\n"
+                "    r.CALL = ('/no/such/gateway',)\n    return code\nr.card = card; r.HOLD_S = 5")
+        code, said = self.run_it(gone)
+        self.assertEqual(code, 1, said)
+        self.assertIn("What cut before was not put back", said)
+        self.assertNotIn("release", self.names())
+        self.obs_comes_back()
+
     def test_the_guard_does_not_touch_a_strih_that_may_be_somebody_elses(self):
         name = self.release()
         look = f"r.HOLD_S = 5; r.LOOK = 'touch {self.rig}/stuck {self.rig}/no-disable'"

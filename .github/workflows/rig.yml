@@ -11,6 +11,12 @@ permissions:
   # The archive of the release comes from the run of CI for the same commit.
   actions: read
 
+# One run at a time, with all of its jobs, and nobody ends one that holds the strih. Of the runs that wait GitHub keeps only
+# the newest.
+concurrency:
+  group: strih-snv
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -50,10 +56,6 @@ jobs:
     runs-on: [self-hosted, linux, camera-lan]
     # An hour in the line for the strih, and a quarter of an hour on it.
     timeout-minutes: 90
-    # One at a time, and nobody ends one that holds the strih.
-    concurrency:
-      group: strih-snv
-      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -74,9 +76,6 @@ jobs:
     needs: card
     runs-on: [self-hosted, linux, camera-lan]
     timeout-minutes: 90
-    concurrency:
-      group: strih-snv
-      cancel-in-progress: false
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}

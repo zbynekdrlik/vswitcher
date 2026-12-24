@@ -130,6 +130,9 @@ class Strih:
                                   start_new_session=True)
         except subprocess.TimeoutExpired:
             return 124
+        except OSError as error:
+            say(f"the gateway did not start: {error}")
+            return 126
         if done.stdout:
             say(done.stdout.rstrip())
         return done.returncode
@@ -142,7 +145,7 @@ class Strih:
         try:
             subprocess.run([*CALL, "200", STRIH, "put", str(file), f"{THERE}/{file.name}"], check=True,
                            stdout=subprocess.DEVNULL, timeout=200 + GRACE_S, start_new_session=True)
-        except subprocess.SubprocessError as error:
+        except (OSError, subprocess.SubprocessError) as error:
             raise RuntimeError(f"{file.name} did not get to the strih: {error}") from error
 
     def ready(self) -> None:
@@ -315,7 +318,8 @@ def hold(lease: Lease, strih: Strih, test) -> int:
         threading.Thread(target=lease.keep, args=(strih,), daemon=True).start()
         quiet(now())
         strih.ready()
-        lease.wound, begun = lease.good, None
+        # From here on the strih is not as it was until `back` or the strih itself says so.
+        lease.wound, begun, ended = lease.good, None, 1
         try:
             begun = strih.box(f"begin {lease.wound:.0f}")
             if begun == IN_USE:
