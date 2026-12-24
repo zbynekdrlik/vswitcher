@@ -189,12 +189,15 @@ class Lease:
         self.wish = {"repo": "zbynekdrlik/vswitcher", "run_id": run_id, "run_url": url, "job": "load test",
                      "max_hold_s": HOLD_S, "reason": "vswitcher tests on real hardware (vswitcher#39)",
                      "resources": resources}
-        self.over, self.wound = threading.Event(), time.monotonic()
+        # When the last good heartbeat was asked for, and the last one with which the guard on the strih was wound up.
+        self.good, self.wound = time.time(), 0.0
+        self.over, self.guarded = threading.Event(), False
 
     def take(self, strih: Strih) -> None:
         """Asks again with the same run, which keeps its place in the line."""
         until = time.monotonic() + WAIT_S
         while not strih.stopped:
+            self.good = time.time()
             try:
                 code, got = answer(f"{LEASE}/rig-lease/acquire", self.wish, self.key)
             except (OSError, ValueError) as error:
@@ -213,11 +216,12 @@ class Lease:
     def keep(self, strih: Strih) -> None:
         """Each good heartbeat winds the guard up. One that says the lease is gone ends the test."""
         while not self.over.wait(BEAT_S):
-            asked = time.monotonic()
+            asked = time.time()
             try:
                 code, got = answer(f"{LEASE}/rig-lease/heartbeat", {"lease_id": self.id}, self.key)
                 if code == 200:
-                    if strih.box("wind", 20) == 0:
+                    self.good = asked
+                    if self.guarded and strih.box(f"wind {asked:.0f}", 20) == 0:
                         self.wound = asked
                     continue
             except (OSError, ValueError, subprocess.TimeoutExpired) as error:
@@ -231,7 +235,7 @@ class Lease:
     def watch(self, strih: Strih) -> None:
         """Ends the test before the guard does. The lease is still ours, and is kept until what cut before cuts again."""
         while not self.over.wait(UNWOUND_S / 100):
-            if time.monotonic() - self.wound > UNWOUND_S:
+            if time.time() - self.wound > UNWOUND_S:
                 strih.stopped = True
                 return say(f"the guard was not wound up for {UNWOUND_S} s, so the test ends")
 
@@ -307,15 +311,16 @@ def hold(lease: Lease, strih: Strih, test) -> int:
     lease.take(strih)
     began, ended = time.monotonic(), 0
     try:
+        threading.Thread(target=lease.keep, args=(strih,), daemon=True).start()
         quiet(now())
         strih.ready()
-        lease.wound, begun = time.monotonic(), None
+        lease.wound, begun = lease.good, None
         try:
-            begun = strih.box("begin")
+            begun = strih.box(f"begin {lease.wound:.0f}")
             if begun == IN_USE:
                 raise NotToBeHad("the strih is in use")
-            for one in (lease.keep, lease.watch):
-                threading.Thread(target=one, args=(strih,), daemon=True).start()
+            lease.guarded = True
+            threading.Thread(target=lease.watch, args=(strih,), daemon=True).start()
             if begun:
                 raise NotToBeHad(f"the strih did not say whether it is free ({begun})")
             result = test(TEST_S - (time.monotonic() - began))

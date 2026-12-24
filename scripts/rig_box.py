@@ -1,9 +1,10 @@
 """The part of rig_test.py that runs on the strih: what cuts there, the switch between OBS and vswitcher, and the guard.
 
-    rig_box.py begin | wind | guard | use | end
+    rig_box.py begin WHEN | wind WHEN | guard | use | end
 
 `begin` writes down what cuts and starts the guard. The guard puts that back when nobody has wound it up for 90 s, so a
 test that died gives the strih back while the lease of the rig is still its own (dcontroller's terms, vswitcher#39).
+WHEN is the time of the last good heartbeat of the lease, in seconds since 1970: everything here counts from it.
 """
 
 import fcntl
@@ -32,14 +33,14 @@ PROC = Path(os.environ.get("VSW_RIG_PROC", "/proc"))
 STATUS = {"vswitcher": os.environ.get("VSW_RIG_VSWITCHER", "http://127.0.0.1:8780"),
           "obs": os.environ.get("VSW_RIG_OBS", "http://127.0.0.1:8899")}
 UNWOUND_S = float(os.environ.get("VSW_RIG_UNWOUND_S", "90"))
-# So long after the last heartbeat the strih is still ours. After 180 s somebody else may have it.
-OURS_S = float(os.environ.get("VSW_RIG_OURS_S", "170"))
 # `end` ends with this when what cut before cuts again, and something else is wrong.
 BACK = 4
 # `begin` ends with this when it left everything alone.
 IN_USE = 5
 LOOK_S = min(5.0, UNWOUND_S / 5)
 SWITCH_S = 40
+# So long after the last heartbeat a step that changes something may begin. After 180 s somebody else may have the strih.
+OURS_S = float(os.environ.get("VSW_RIG_OURS_S", 180 - SWITCH_S))
 SPARE_S = float(os.environ.get("VSW_RIG_SPARE_S", "40"))
 TESTS = "vsw-rig-test.service"
 GUARD = "vsw-rig-guard.service"
@@ -110,6 +111,21 @@ def files(program: Path) -> list[str]:
     return found
 
 
+def unwound() -> float:
+    """How many seconds ago the last heartbeat of the lease was. When the strih has started again, whoever asks for `end`
+    has the lease."""
+    try:
+        return time.time() - (HOME / "wound").stat().st_mtime
+    except FileNotFoundError:
+        return 0
+
+
+def ours() -> None:
+    """Fails before a step that changes something, when the strih may be somebody else's before that step has ended."""
+    if (ago := unwound()) > OURS_S:
+        raise RuntimeError(f"the last heartbeat was {ago:.0f} s ago, and the strih may be somebody else's")
+
+
 def use() -> list[str]:
     """Why the strih must be left alone now. What cannot be read counts as in use."""
     try:
@@ -149,6 +165,7 @@ def power(name: str, state: str) -> None:
 
 def switch(to: str) -> None:
     """Lets `to` cut, and fails when it does not say so. That one of the two does not answer stops nothing."""
+    ours()
     if to == "nothing":
         for name in STATUS:
             try:
@@ -163,6 +180,7 @@ def switch(to: str) -> None:
 
 
 def systemctl(*what: str) -> None:
+    ours()
     subprocess.run(["systemctl", "--user", *what], check=True, timeout=SWITCH_S)
 
 
@@ -232,42 +250,45 @@ def clear() -> None:
             shutil.rmtree(one) if one.is_dir() else one.unlink()
 
 
-def begin() -> int:
+def begin(when: float) -> int:
     if subprocess.run(["systemctl", "--user", "is-active", "--quiet", GUARD], check=False).returncode == 0:
         print("the guard of another run is still there", flush=True)
         return IN_USE
-    if NOTE.exists():
-        # The strih started again during another run, and nobody was there any more to put it back. Since then the people may
-        # have chosen for themselves, so it is for them to say.
-        if (owed := NOTE.read_text()) != (now := seen()):
-            print(f"another run has not put back what cut before: {owed}. Now: {now}. Choose it with strih-cutter, and delete "
-                  f"{NOTE}", flush=True)
-            return IN_USE
-        NOTE.unlink()
-    if busy := use():
+    busy = use()
+    if NOTE.exists() and (owed := NOTE.read_text()) != (now := seen()):
+        # Since then the people may have chosen for themselves, so it is for them to say.
+        busy.append(f"another run has not put back what cut before: {owed}. Now: {now}. Let {owed} cut with strih-cutter, then "
+                    "the next run clears up")
+    if busy:
         print("; ".join(busy), flush=True)
-        clear()
+        if not NOTE.exists():
+            clear()
         return IN_USE
+    if NOTE.exists():
+        # What had to cut cuts, but the units of that other run may still lie there.
+        wound(when)
+        put_back()
     clear()
     (HOME / "before").write_text(cuts())
-    wind()
+    wound(when)
     subprocess.run(["systemd-run", "--user", "--quiet", "--collect", f"--unit={GUARD}", sys.executable, "-I",
                     str(Path(__file__).resolve()), "guard"], check=True)
     print(f"{(HOME / 'before').read_text()} cuts, the guard runs", flush=True)
     return 0
 
 
-def wind() -> int:
+def wound(when: float) -> None:
+    (HOME / "wound").touch()
+    # The clock of whoever asks may be ahead.
+    os.utime(HOME / "wound", (min(when, time.time()),) * 2)
+
+
+def wind(when: float) -> int:
     if not (HOME / "before").exists():
         print("there is no guard to wind up", flush=True)
         return 1
-    (HOME / "wound").touch()
+    wound(when)
     return 0
-
-
-def unwound() -> float:
-    """For how many seconds nobody has wound the guard up."""
-    return time.time() - (HOME / "wound").stat().st_mtime
 
 
 def guard() -> None:
@@ -281,9 +302,8 @@ def guard() -> None:
         except Exception as error:  # noqa: BLE001 -- whatever it is: after this program nobody puts anything back
             print(f"not put back yet: {error!r}", flush=True)
             time.sleep(LOOK_S)
-    # The note stays, and the next `begin` says it.
+    # What cuts now may need the files here. The note stays too, and the next `begin` says it.
     print("not put back, and the strih may be somebody else's now", flush=True)
-    clear()
 
 
 def spare() -> bool:
@@ -340,7 +360,7 @@ def main() -> int:
     if what == "guard":
         guard()
         return 0
-    return {"begin": begin, "wind": wind}[what]()
+    return {"begin": begin, "wind": wind}[what](float(sys.argv[2]))
 
 
 if __name__ == "__main__":

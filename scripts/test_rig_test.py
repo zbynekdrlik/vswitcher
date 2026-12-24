@@ -23,19 +23,20 @@ import rig_test
 HERE = Path(__file__).parent
 
 GATEWAY = """#!/usr/bin/env python3
-import os, pathlib, shutil, subprocess, sys
+import os, pathlib, shutil, subprocess, sys, time
 args = sys.argv[sys.argv.index("linux-strih-snv") + 1:]
 here = lambda text: text.replace("/dev/shm/vsw-rig", os.environ["RIG"] + "/shm")
 if args[0] == "put":
+    time.sleep(float(os.environ.get("SLOW", "0")))
     shutil.copy(args[1], here(args[2]))
     sys.exit()
 refused = pathlib.Path(os.environ["RIG"], "refused")
-if refused.exists() and args[1].endswith(refused.read_text()):
+if refused.exists() and refused.read_text() in args[1]:
     sys.exit(1)
 # What was begun there goes on when nobody waits for it here any more.
 code = subprocess.run(["bash", "-c", here(args[1])], start_new_session=True).returncode
 unheard = pathlib.Path(os.environ["RIG"], "unheard")
-if unheard.exists() and args[1].endswith(unheard.read_text()):
+if unheard.exists() and unheard.read_text() in args[1]:
     unheard.unlink()
     code = 126
 sys.exit(code)
@@ -50,7 +51,7 @@ setsid "$@" > "$unit.log" 2>&1 & echo $! > "$unit"
 """
 SYSTEMCTL = """#!/usr/bin/env bash
 echo "$*" >> "$RIG/asked"
-case $2 in daemon-reload) [ ! -e "$RIG/no-reload" ]; exit;; disable) exit 0;; start)
+case $2 in daemon-reload) [ ! -e "$RIG/no-reload" ]; exit;; disable) [ ! -e "$RIG/no-disable" ]; exit;; start)
     [ "$3" = vswitcher-tray.service ] && [ -e "$RIG/no-tray" ] && exit 1
     [ "$3" = vswitcher-server.service ] && [ -e "$RIG/no-server" ] && mv "$RIG/no-server" "$RIG/no-server-once" && exit 1
     exit 0;; esac
@@ -311,6 +312,7 @@ class Rig(unittest.TestCase):
             self.assertEqual((code, self.cuts()), (1, "obs"), said)
             self.assertIn("was not wound up", said)
             self.assertEqual((self.rig / "vsw-rig-guard.service.log").read_text(), "")
+            self.calls.clear()
 
     def test_when_the_job_dies_the_strih_goes_back_by_itself(self):
         code, said = self.run_it("def dies(*_):\n"
@@ -332,8 +334,8 @@ class Rig(unittest.TestCase):
         self.note.write_text("obs")
         code, said = self.run_it(LEAVES="")
         self.assertEqual(code, 0, said)
-        self.assertNotIn("vswitcher-server", (self.rig / "asked").read_text())
-        self.assertFalse(self.note.exists())
+        self.assertNotIn("strih-cutter", (self.rig / "asked").read_text())
+        self.assertEqual((self.note.exists(), self.left_there()), (False, ["ended", "rig_box.py"]))
 
     def test_what_another_run_has_not_put_back_is_said(self):
         self.note.parent.mkdir(parents=True)
@@ -361,15 +363,49 @@ class Rig(unittest.TestCase):
         self.obs_comes_back()
 
     def test_the_guard_does_not_touch_a_strih_that_may_be_somebody_elses(self):
-        (self.rig / "stuck").touch()
-        code, said = self.run_it("r.HOLD_S = 5", VSW_RIG_OURS_S="6")
+        name = self.release()
+        look = f"r.HOLD_S = 5; r.LOOK = 'touch {self.rig}/stuck {self.rig}/no-disable'"
+        code, said = self.run_it(look, "release", name, VSW_RIG_OURS_S="6")
         self.assertEqual(code, 1, said)
         log, until = self.rig / "vsw-rig-guard.service.log", time.monotonic() + 20
-        while "somebody else's" not in log.read_text() and time.monotonic() < until:
+        while "not put back, and" not in log.read_text() and time.monotonic() < until:
             time.sleep(0.1)
-        (self.rig / "stuck").unlink()
+        for one in ("stuck", "no-disable"):
+            (self.rig / one).unlink()
         time.sleep(2)
-        self.assertEqual((self.cuts(), self.note.read_text(), self.left_there()), ("vswitcher", "obs", ["rig_box.py"]), said)
+        self.assertEqual((self.cuts(), self.note.read_text()), ("vswitcher", "obs"), said)
+        # What cuts needs the files of the release, until somebody has put OBS back.
+        units = self.rig / "run/systemd/user.control"
+        self.assertTrue((self.rig / "shm/release").exists() and list(units.iterdir()))
+        self.assertEqual(self.run_it(LEAVES="")[0], 3)
+        self.assertTrue((self.rig / "shm/release").exists() and list(units.iterdir()))
+        (self.rig / "cuts").write_text("obs")
+        code, said = self.run_it(LEAVES="")
+        self.assertEqual((code, self.cuts(), self.note.exists(), list(units.iterdir())), (0, "obs", False, []), said)
+
+    def test_the_lease_is_kept_from_the_beginning(self):
+        code, said = self.run_it(SLOW="1.5")
+        self.assertEqual(code, 0, said)
+        self.assertEqual(self.names()[:3], ["acquire", "heartbeat", "heartbeat"])
+        self.assertEqual(self.calls[1][3], "obs")
+
+    def test_everything_counts_from_the_heartbeat(self):
+        home = self.rig / "shm"
+        home.mkdir()
+        with mock.patch.object(rig_box, "HOME", home):
+            # The strih has just started, and whoever comes has the lease.
+            rig_box.ours()
+            self.assertEqual(rig_box.wind(time.time()), 1)
+            (home / "before").write_text("obs")
+            self.assertEqual(rig_box.wind(time.time() + 1000), 0)
+            self.assertAlmostEqual(rig_box.unwound(), 0, delta=1)
+            rig_box.wind(time.time() - 139)
+            rig_box.ours()
+            rig_box.wind(time.time() - 141)
+            with mock.patch.object(rig_box.subprocess, "run") as ran:
+                for step in (lambda: rig_box.systemctl("stop", "a"), lambda: rig_box.switch("obs")):
+                    self.assertRaisesRegex(RuntimeError, "somebody else's", step)
+            ran.assert_not_called()
 
     def release(self):
         """An archive as pack.sh makes it, with nothing but the units in it, and a box with settings."""
