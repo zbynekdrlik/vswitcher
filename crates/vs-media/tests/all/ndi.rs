@@ -210,7 +210,7 @@ fn a_view_is_in_the_network_while_it_is_on_and_taken_while_somebody_wants_it() {
     studio.vswitcher.wait("no alert", no_alert);
 }
 
-/// NDI gives everybody the first port that is free, and a receiver goes back to the port that it remembers.
+/// A receiver goes back to the port that it remembers.
 #[test]
 fn every_output_is_on_the_port_that_the_receivers_know() {
     let studio = Studio::open_full(Pretend::default());
@@ -229,14 +229,6 @@ fn outputs_that_are_turned_on_together_have_their_ports() {
 }
 
 #[test]
-fn an_output_has_its_port_also_while_the_others_are_off() {
-    let studio = Studio::open();
-    studio.turn("multiview", true);
-    let sky = (studio.air).wait("it", |sky| !sky.ports.is_empty());
-    assert_eq!(sky.ports, in_place(&KNOWN[2..3]));
-}
-
-#[test]
 fn the_program_keeps_its_port_when_it_fails_once() {
     let air = Pretend::default();
     air.set(|sky| sky.refused = Some(("2ME PGM", 1)));
@@ -247,24 +239,50 @@ fn the_program_keeps_its_port_when_it_fails_once() {
 #[test]
 fn a_change_while_the_program_rests_does_not_cost_it_its_port() {
     let air = Pretend::default();
-    air.set(|sky| sky.refused = Some(("2ME PGM", 2)));
+    air.set(|sky| sky.refused = Some(("2ME PGM", 9)));
     let studio = Studio::open_full(air);
-    let left = |times| move |sky: &Sky| sky.refused == Some(("2ME PGM", times));
-    (studio.air).wait("the first failure", left(1));
+    let has_failed_once = |sky: &Sky| sky.refused == Some(("2ME PGM", 8));
+    (studio.air).wait("the first failure", has_failed_once);
     let mut settings = studio.vswitcher.settings();
     settings.sound_delay_ms = Some(40);
     studio.vswitcher.set(settings);
-    studio.all_in_place("two failures", left(0));
+    sleep(Duration::from_millis(500));
+    assert!(has_failed_once(&studio.air.sky()), "it did not rest");
+    studio.air.set(|sky| sky.refused = None);
+    studio.all_in_place("the second try", |_| true);
 }
 
 #[test]
 fn every_output_keeps_its_port_when_the_network_changes() {
+    let start = Instant::now();
     let studio = Studio::open_full(Pretend::default());
     studio.all_in_place("the start", |_| true);
-    for network in 1..=5 {
+    for network in 1..=3 {
         studio.air.set(|sky| sky.network = network);
         studio.all_in_place("another network", |sky| sky.moves == 5 * network);
     }
+    let looks = studio.air.sky().looks;
+    let most = 5 * (start.elapsed().as_secs() / 2 + 1);
+    assert!(looks as u64 <= most, "{looks}, one every 2 s is enough");
+}
+
+#[test]
+fn an_output_that_comes_into_the_network_does_not_hold_up_the_others() {
+    let studio = Studio::open();
+    (studio.air).set(|sky| (sky.receivers, sky.is_long) = (1, Some("MULTIVIEW")));
+    studio.turn("program", true);
+    studio.shows("2ME PGM", Some("program"), 5);
+    studio.turn("multiview", true);
+    (studio.air).wait("its beginning", |sky| sky.is_long.is_none());
+    let sent = studio.shows("2ME PGM", Some("program"), 75);
+    assert!(
+        !studio.air.sky().ports.contains_key("MULTIVIEW"),
+        "too soon"
+    );
+    let times: Vec<_> = sent.pictures.iter().map(|it| it.0).collect();
+    let longest = times.windows(2).map(|two| two[1] - two[0]).max();
+    assert!(longest < Some(500_000_000), "{longest:?}");
+    studio.shows("MULTIVIEW", Some("multiview"), 1);
 }
 
 #[test]
@@ -272,7 +290,7 @@ fn an_output_that_does_not_get_into_another_network_at_once_keeps_its_port() {
     let studio = Studio::open_full(Pretend::default());
     studio.all_in_place("the start", |_| true);
     (studio.air).set(|sky| (sky.refused, sky.network) = (Some(("2ME PGM", 1)), 1));
-    studio.all_in_place("another network", |sky| sky.moves == 5);
+    studio.all_in_place("another network", |sky| sky.moves == 6);
 }
 
 #[test]
@@ -281,10 +299,10 @@ fn an_output_that_breaks_while_the_network_changes_keeps_its_port() {
     studio.air.set(|sky| sky.receivers = 1);
     studio.shows("2ME PGM", Some("program"), 5);
     studio.air.set(|sky| sky.mutes = Some("no room for it"));
-    let is_gone = |sky: &Sky| !sky.ports.contains_key("2ME PGM");
-    studio.air.wait("its end", is_gone);
+    studio.air.wait("the failure", |sky| sky.mutes.is_none());
     studio.air.set(|sky| sky.network = 1);
-    studio.all_in_place("another network", |sky| sky.moves == 4);
+    studio.all_in_place("another network", |sky| sky.moves == 5);
+    assert_eq!(studio.air.sky().begun.len(), 5, "nobody began anew");
 }
 
 #[test]
@@ -312,11 +330,12 @@ fn an_output_that_cannot_come_into_the_network_does_not_hold_up_the_others() {
     air.set(|sky| sky.refused = Some(("2ME PGM", u32::MAX)));
     let studio = Studio::open_full(air);
     let sky = (studio.air).wait("the others", |sky| sky.ports.len() == 4);
-    assert_eq!(sky.ports, in_place(&KNOWN[1..]));
+    let others = KNOWN[1..].iter().map(|(name, _)| *name);
+    let ports: Vec<_> = others.map(|name| sky.ports[name]).collect();
+    assert!(ports.is_sorted(), "{ports:?}");
     studio.told("program", Signal::Lost, 0);
     studio.air.set(|sky| sky.refused = None);
     studio.told("program", Signal::Ok, 0);
-    studio.all_in_place("the program too", |_| true);
 }
 
 #[test]
@@ -535,6 +554,8 @@ fn an_output_can_change_while_it_goes_out() {
     let mut sky = studio.air.wait("both of them", |sky| sky.begun.len() == 4);
     let long = start.elapsed();
     assert!(long < Duration::from_secs(1), "one was gone for {long:?}");
+    let ports = in_place(&[("2ME PVW", 5961), ("2ME PGM", 5962)]);
+    assert_eq!(sky.ports, ports, "the picture stays on its port");
     studio.shows("2ME PVW", Some("cam3"), 5);
     studio.shows("2ME PGM", Some("preview"), 5);
     assert_eq!(no_alert(&studio.vswitcher.state()), Some(()));

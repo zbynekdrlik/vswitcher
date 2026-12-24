@@ -33,10 +33,16 @@ pub struct Sky {
     pub ports: BTreeMap<String, u16>,
     /// The ports of other programs.
     pub foreign: BTreeSet<u16>,
+    /// The ports that were not free once. NDI does not try them again.
+    pub lost: BTreeSet<u16>,
     /// Another number is another network. Then everybody leaves and comes back.
     pub network: usize,
     /// How often one did that, or tried to.
     pub moves: usize,
+    /// How often one looked for that.
+    pub looks: usize,
+    /// The one with this name takes long to come. Nothing when it begins to.
+    pub is_long: Option<&'static str>,
     /// The one with this name does not get into the network so many times.
     pub refused: Option<(&'static str, u32)>,
     /// The next sound fails with this.
@@ -59,13 +65,17 @@ pub struct Sky {
 }
 
 impl Sky {
-    /// Everybody gets the first port that is free.
+    /// The lowest port that was given back, or else the next one, as the real library does it.
     fn settle(&mut self, name: &str) {
-        let is_free = |port: &u16| {
+        let is_new = |port: &u16| {
             let is_taken = self.ports.values().any(|taken| taken == port);
-            !is_taken && !self.foreign.contains(port)
+            !is_taken && !self.lost.contains(port)
         };
-        let port = (5961..).find(is_free).unwrap();
+        let port = (5961..).find(is_new).unwrap();
+        if self.foreign.contains(&port) {
+            self.lost.insert(port);
+            return self.settle(name);
+        }
         self.ports.insert(name.into(), port);
     }
 }
@@ -195,6 +205,11 @@ impl Network for Pretend {
     fn sender(&self, name: &str, rate: NonZeroU32) -> anyhow::Result<Box<dyn NdiSender>> {
         assert_eq!(rate.get(), 30);
         self.ask(name)?;
+        let mut is_long = false;
+        self.set(|sky| is_long = sky.is_long.take_if(|it| *it == name).is_some());
+        if is_long {
+            sleep(Duration::from_secs(3));
+        }
         self.set(|sky| {
             sky.settle(name);
             sky.is_mixed_up |= sky.names.iter().any(|other| other == name);
@@ -215,14 +230,18 @@ struct PretendSender {
     network: usize,
 }
 
-impl PretendSender {
+struct Voice(Pretend, String);
+
+impl NdiSender for PretendSender {
     fn follow_network(&mut self) -> anyhow::Result<()> {
         let network = self.air.sky().network;
+        self.air.set(|sky| sky.looks += 1);
         if network == self.network {
             return Ok(());
         }
-        self.network = network;
-        self.air.set(|sky| drop(sky.ports.remove(&self.name)));
+        self.air.set(|sky| {
+            sky.ports.remove(&self.name);
+        });
         sleep(Duration::from_millis(5));
         let came = self.air.ask(&self.name);
         self.air.set(|sky| {
@@ -231,19 +250,16 @@ impl PretendSender {
                 sky.settle(&self.name);
             }
         });
-        came
+        came?;
+        self.network = network;
+        Ok(())
     }
-}
 
-struct Voice(Pretend, String);
-
-impl NdiSender for PretendSender {
-    fn receivers(&mut self) -> anyhow::Result<u32> {
+    fn receivers(&self) -> u32 {
         let mut panics = false;
         self.air.set(|sky| panics = std::mem::take(&mut sky.panics));
         assert!(!panics, "it was told to");
-        self.follow_network()?;
-        Ok(self.air.sky().receivers)
+        self.air.sky().receivers
     }
 
     fn port(&self) -> Option<u16> {

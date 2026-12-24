@@ -21,6 +21,8 @@ const PATIENCE: Duration = Duration::from_secs(1);
 const REST: Duration = Duration::from_secs(2);
 /// How often it is looked whether another output has let go of the name.
 const SOON: Duration = Duration::from_millis(10);
+/// How often an output looks whether the network is another one.
+const LOOK: Duration = Duration::from_secs(2);
 /// An output that is off waits for the next wish. This is only how often it wakes up.
 const LONG: Duration = Duration::from_secs(3600);
 /// What is shown before anything came.
@@ -43,7 +45,7 @@ pub(super) struct Wanted {
 /// Something new to do.
 pub(super) struct Wish {
     pub wanted: Wanted,
-    /// For an output that was off until now.
+    /// For an output that comes into the network with it.
     pub place: Option<Place>,
 }
 
@@ -53,7 +55,7 @@ pub(super) struct Output {
     told: Arc<Mutex<NdiTold>>,
     /// Its place in the network.
     open: Option<Open>,
-    /// Its place among those who come into the network with it.
+    /// Its place among those who come into the network, or look at it again.
     place: Option<Place>,
     source: Source,
     /// When the last picture came, or since when one could come.
@@ -69,6 +71,8 @@ struct Open {
     name: Name,
     /// The port that was told in the log.
     port: Option<u16>,
+    /// When it looked at the network.
+    looked: Instant,
 }
 
 /// Where the pictures come from.
@@ -155,26 +159,33 @@ impl Output {
 
     /// Works until nobody can wish anything any more.
     pub fn run(mut self, wishes: &Receiver<Wish>) {
-        let mut pause = Duration::ZERO;
+        let mut next = Instant::now();
         loop {
-            match wishes.recv_timeout(pause) {
+            match wishes.recv_timeout(next.saturating_duration_since(Instant::now())) {
                 Ok(Wish { wanted, place }) => {
+                    // Any other change waits until it has rested after a failure.
+                    if place.is_some() || !wanted.on {
+                        next = Instant::now();
+                    }
                     self.place = place.or(self.place.take());
                     self.change(wanted);
-                    pause = Duration::ZERO;
                     continue;
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
-            pause = self.turn().unwrap_or_else(|why| {
+            let pause = self.turn().unwrap_or_else(|why| {
                 self.tell(Signal::Lost, 0);
                 self.say(&format!("{why:#}"));
-                self.open = None;
+                // It stays in the network, because its port would go to another one.
+                if let Some(open) = &mut self.open {
+                    open.voice = None;
+                }
                 self.place = self.place.take().and_then(Place::once_more);
                 self.source.let_go();
                 REST
             });
+            next = Instant::now() + pause;
         }
     }
 
@@ -209,34 +220,20 @@ impl Output {
             self.place = None;
             return Ok(LONG);
         }
-        if self.open.is_none() {
-            if (self.place.as_ref()).is_some_and(|place| !self.studio.is_first(place)) {
-                return Ok(SOON);
-            }
-            let Some(name) = Name::take(&self.wanted.name, &self.studio) else {
-                ensure!(!self.is_dark(), "another output still has this name");
-                return Ok(SOON);
-            };
-            let sender = (self.studio.network).sender(&name.name, self.studio.rate)?;
-            info!("{} is in the network over NDI", name.name);
-            self.open = Some(Open {
-                voice: None,
-                sender,
-                name,
-                port: None,
-            });
-            self.place = None;
+        let looked = self.open.as_ref().map(|open| open.looked.elapsed());
+        if looked.is_none_or(|passed| passed >= LOOK) {
+            self.come()?;
         }
         let Some(Open {
             voice,
             sender,
             name,
             port,
+            ..
         }) = &mut self.open
         else {
-            return Ok(TURN);
+            return Ok(SOON);
         };
-        let receivers = sender.receivers()?;
         // It can be another one after the network changed.
         if let Some(now) = sender.port().filter(|now| Some(*now) != *port) {
             *port = Some(now);
@@ -248,6 +245,7 @@ impl Output {
                 _ => info!("{} is on port {now}", name.name),
             }
         }
+        let receivers = sender.receivers();
         let before = held(&self.told).receivers;
         if receivers != before {
             info!("{}: {receivers} take it over NDI", name.name);
@@ -278,6 +276,38 @@ impl Output {
         };
         self.tell(signal, receivers);
         Ok(Duration::ZERO)
+    }
+
+    /// Comes into the network when it is its turn. An output that is there looks whether the network is another one; when
+    /// it is not its turn, it goes on with its pictures and tries that again.
+    fn come(&mut self) -> anyhow::Result<()> {
+        let place = (self.place).get_or_insert_with(|| self.studio.join_queue());
+        let is_first = self.studio.is_first(place);
+        match &mut self.open {
+            Some(open) if is_first => {
+                open.sender.follow_network()?;
+                open.looked = Instant::now();
+            }
+            Some(_) => {}
+            None if is_first => {
+                let Some(name) = Name::take(&self.wanted.name, &self.studio) else {
+                    ensure!(!self.is_dark(), "another output still has this name");
+                    return Ok(());
+                };
+                let sender = (self.studio.network).sender(&name.name, self.studio.rate)?;
+                info!("{} is in the network over NDI", name.name);
+                self.open = Some(Open {
+                    voice: None,
+                    sender,
+                    name,
+                    port: None,
+                    looked: Instant::now(),
+                });
+            }
+            None => return Ok(()),
+        }
+        self.place = None;
+        Ok(())
     }
 
     fn is_dark(&self) -> bool {
