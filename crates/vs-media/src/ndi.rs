@@ -218,7 +218,9 @@ impl Running {
 
     fn wish(&mut self, wanted: Wanted) {
         if self.wanted != wanted {
-            if wanted.on && wanted.is_elsewhere(&self.wanted) {
+            if !wanted.on {
+                self.berth.forget();
+            } else if wanted.is_elsewhere(&self.wanted) {
                 self.berth.expect();
             }
             self.wanted = wanted.clone();

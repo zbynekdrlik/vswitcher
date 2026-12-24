@@ -51,7 +51,7 @@ pub struct Sky {
     pub mutes: Option<&'static str>,
     /// The next sender that is asked for something panics.
     pub panics: bool,
-    /// The one with this name takes long to leave.
+    /// The one with this name takes long to leave. Nothing when it begins to.
     pub is_slow: Option<&'static str>,
     /// Who is in the network now.
     pub names: Vec<String>,
@@ -297,7 +297,9 @@ impl NdiSender for PretendSender {
 
 impl Drop for PretendSender {
     fn drop(&mut self) {
-        if self.air.sky().is_slow == Some(&self.name) {
+        let mut is_slow = false;
+        (self.air).set(|sky| is_slow = sky.is_slow.take_if(|it| *it == self.name).is_some());
+        if is_slow {
             sleep(Duration::from_secs(1));
         }
         self.air.set(|sky| {

@@ -324,6 +324,28 @@ fn an_output_with_another_name_keeps_its_port_while_another_one_comes_back() {
 }
 
 #[test]
+fn an_output_that_is_removed_leaves_its_port_to_nobody_who_just_comes_back() {
+    let studio = Studio::open_full(Pretend::default());
+    studio.all_in_place("the start", |_| true);
+    (studio.air).set(|sky| (sky.is_long, sky.network) = (Some("interkom"), 1));
+    (studio.air).wait("its way back", |sky| sky.is_long.is_none());
+    studio.change(|all| all.retain(|it| it.id != "program"));
+    let sky = (studio.air).wait("both", |sky| {
+        !sky.ports.contains_key("2ME PGM") && sky.ports.contains_key("interkom")
+    });
+    assert_eq!(sky.ports["interkom"], 5962);
+}
+
+#[test]
+fn an_output_that_waits_for_another_one_is_told_to_be_away() {
+    let air = Pretend::default();
+    air.set(|sky| sky.refused = Some(("2ME PGM", u32::MAX)));
+    let studio = Studio::open_full(air);
+    studio.told("crew", Signal::Lost, 0);
+    studio.told("crew", Signal::Ok, 0);
+}
+
+#[test]
 fn another_name_while_it_rests_does_not_cost_the_program_its_port() {
     let air = Pretend::default();
     air.set(|sky| sky.refused = Some(("2ME PGM", 9)));
@@ -669,9 +691,8 @@ fn the_end_waits_for_an_output_that_was_going_already() {
     studio.air.wait("the name", |sky| sky.names == ["2ME PGM"]);
     studio.air.set(|sky| sky.is_slow = Some("2ME PGM"));
     studio.change(|all| all.retain(|it| it.id != "program"));
-    studio.turn("preview", true);
-    let sky = studio.air.wait("another one", |sky| sky.begun.len() == 2);
-    assert_eq!(sky.names.len(), 2, "the first one is still going");
+    let sky = studio.air.wait("its end", |sky| sky.is_slow.is_none());
+    assert_eq!(sky.names.len(), 1, "it is still going");
     studio.media.take().unwrap().stop();
     assert_eq!(studio.air.sky().names.len(), 0);
 }
