@@ -48,7 +48,8 @@ impl Moment {
         if !matches!(came.signal, Signal::Ok | Signal::Late) {
             return None;
         }
-        let picture = self.shown.uncut.get(camera).or(came.picture.as_ref())?;
+        let as_it_came = self.shown.uncut.get(camera).unwrap_or(&came.picture);
+        let picture = as_it_came.as_ref()?;
         Some(Plan::cut(picture.clone()))
     }
 
@@ -69,7 +70,7 @@ impl Moment {
             let own = picture.as_ref().map(|picture| inputs.own(picture));
             *picture = own.transpose()?;
         }
-        for picture in shown.uncut.values_mut() {
+        for picture in shown.uncut.values_mut().flatten() {
             *picture = inputs.own(picture)?;
         }
         for Came { picture, .. } in &mut shown.layers {

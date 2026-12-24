@@ -376,11 +376,12 @@ fn the_previews_show_the_cameras_as_they_come_and_nothing_over_them() {
     state.previews = Some(row(&["cam1", "cam2", "cam3", "cam4"]));
     let state = Arc::new(state);
     let mut previews = gallery.wall().take(Subject::Previews);
-    let mut drawn = |frame, signal: Signal| {
+    // Camera 2 is made larger and grey, and this is how it came.
+    let mut drawn = |frame, signal: Signal, as_it_came: Option<u8>| {
         show(&mut gallery, || {
             let mut moment = moment(&mixing, frame, &state);
-            // Camera 2 is made larger, and it came black.
-            (moment.shown.uncut).insert("cam2".into(), grey(&mixing, 16));
+            let as_it_came = as_it_came.map(|level| grey(&mixing, level));
+            moment.shown.uncut.insert("cam2".into(), as_it_came);
             moment.shown.cameras[0].signal = signal;
             moment
         });
@@ -391,11 +392,14 @@ fn the_previews_show_the_cameras_as_they_come_and_nothing_over_them() {
         let first = of_first.map(|(x, y)| pixel(&drawing, x, y)[0]);
         (first, [1, 2, 3].map(|field| level(&drawing, field)[0]))
     };
-    assert_eq!(drawn(1, Signal::Ok), ([255; 5], [0; 3]));
-    assert_eq!(drawn(7, Signal::Late), ([255; 5], [0; 3]));
-    // Its last picture would look alive.
-    assert_eq!(drawn(13, Signal::Lost), ([0; 5], [0; 3]));
-    assert_eq!(drawn(19, Signal::Off), ([0; 5], [0; 3]));
+    let white = Some(235);
+    assert_eq!(drawn(1, Signal::Ok, white), ([255; 5], [255, 0, 0]));
+    assert_eq!(drawn(7, Signal::Late, white), ([255; 5], [255, 0, 0]));
+    // The larger one would look like the one that came.
+    assert_eq!(drawn(13, Signal::Ok, None), ([255; 5], [0; 3]));
+    // The last picture of a camera would look alive.
+    assert_eq!(drawn(19, Signal::Lost, white), ([0; 5], [255, 0, 0]));
+    assert_eq!(drawn(25, Signal::Off, white), ([0; 5], [255, 0, 0]));
 }
 
 #[test]
@@ -501,7 +505,7 @@ fn pictures_of_a_card_that_was_open_before_are_taken_over() {
     moment.program = Plan::fade(from, grey(&mixing, 126), Share::of(1, 2));
     moment.black = grey(&old, 16);
     moment.shown.cameras[0].picture = Some(last);
-    (moment.shown.uncut).insert("cam2".into(), grey(&old, 235));
+    (moment.shown.uncut).insert("cam2".into(), Some(grey(&old, 235)));
     moment.shown.layers = vec![
         came("bible", page(&old, 255)),
         came("ableset", page(&mixing, 32)),

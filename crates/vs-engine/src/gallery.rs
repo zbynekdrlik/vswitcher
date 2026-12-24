@@ -297,7 +297,10 @@ impl Painting {
             self.open = None;
             return;
         }
-        if rest.is_some_and(|rest| rest.is_whole) || !wanted.iter().any(Wanted::is_drawn) {
+        if rest.is_some_and(|rest| rest.is_whole) {
+            return;
+        }
+        if !wanted.iter().any(Wanted::is_drawn) {
             return;
         }
         match self.draw(&inputs, moment, &wanted) {

@@ -31,8 +31,8 @@ pub struct Due {
 #[derive(Clone, Debug, Default)]
 pub struct Shown {
     pub cameras: Vec<Came<Kept>>,
-    /// The cameras that are made larger, as they came.
-    pub uncut: BTreeMap<SourceId, Kept>,
+    /// The cameras whose picture was made larger, as they came. `None` when that picture was not kept.
+    pub uncut: BTreeMap<SourceId, Option<Kept>>,
     /// The pages and the NDI sources.
     pub layers: Vec<Came<Layer>>,
 }

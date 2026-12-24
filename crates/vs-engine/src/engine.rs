@@ -171,8 +171,8 @@ const VIEWS_PATIENCE: Duration = Duration::from_secs(1);
 const VIEWED: usize = 2;
 
 /// How many pictures of a camera that is made larger have a place as they came: the newest, the one just being
-/// written, and those that the views hold.
-const UNCUT: usize = 2 + VIEWED;
+/// written, and one in each slot that the views hold.
+const UNCUT: usize = 4;
 
 /// How many pictures have a place at once. Of every camera there are those that wait for their slot
 /// (the whole slots of the delay and the one that has begun, and one may come a slot early), the one on
@@ -203,7 +203,7 @@ fn zoom(sources: &[Source], camera: &SourceId) -> u32 {
 /// A camera as the program uses it.
 struct Input {
     id: SourceId,
-    camera: Camera<Kept>,
+    camera: Camera<Shot>,
     way: Way,
     address: String,
     /// How long after it was captured its picture is mixed, in ms.
@@ -215,7 +215,19 @@ struct Input {
     uncut: Uncut,
 }
 
-/// The newest picture of a camera as it came, while it is made larger.
+/// A picture of a camera for the mix.
+#[derive(Clone)]
+struct Shot {
+    picture: Kept,
+    /// Whether its edges were cut off.
+    is_larger: bool,
+}
+
+fn is_larger(percent: u32) -> bool {
+    percent > 100
+}
+
+/// The newest picture of a camera as it came.
 #[derive(Clone, Default)]
 struct Uncut(Arc<Mutex<Option<Kept>>>);
 
@@ -252,12 +264,17 @@ impl Input {
         let came = uncut.clone();
         let keep = move |arrived: &Arrived| {
             let percent = percent.load(Ordering::Relaxed);
-            let kept = shelf.keep_enlarged(&arrived.picture, percent, &mut enlarger);
-            let is_larger = percent > 100 && kept.is_ok();
-            // The program does without it, so a failure is none of the camera.
-            let as_it_came = is_larger.then(|| shelf.keep(&arrived.picture).ok());
-            came.set(as_it_came.flatten());
-            kept.map_err(|e| refused(&e, arrived.size))
+            let picture = shelf
+                .keep_enlarged(&arrived.picture, percent, &mut enlarger)
+                .map_err(|e| refused(&e, arrived.size))?;
+            let is_larger = is_larger(percent);
+            came.set(if is_larger {
+                // The program does without it, so a failure is none of the camera.
+                shelf.keep(&arrived.picture).ok()
+            } else {
+                Some(picture.clone())
+            });
+            Ok(Shot { picture, is_larger })
         };
         Ok(Self {
             camera: Camera::start(id.as_str(), origin, grid, keep)?,
@@ -290,18 +307,22 @@ impl Input {
         counted(empty, self.camera.counts(), self.camera.traffic())
     }
 
-    fn take(&mut self, wanted: Slot) -> Came<Kept> {
-        let picture = self.camera.take(wanted);
+    /// Adds what the camera has for this slot.
+    fn take(&mut self, wanted: Slot, shown: &mut Shown) {
+        let shot = self.camera.take(wanted);
         let signal = self.camera.signal();
         if signal != self.signal {
             info!("{}: {:?}, was {:?}", self.id, signal, self.signal);
             self.signal = signal;
         }
-        Came {
-            source: self.id.clone(),
-            picture,
-            signal,
+        if shot.as_ref().is_some_and(|shot| shot.is_larger) {
+            shown.uncut.insert(self.id.clone(), self.uncut.get());
         }
+        shown.cameras.push(Came {
+            source: self.id.clone(),
+            picture: shot.map(|shot| shot.picture),
+            signal,
+        });
     }
 }
 
@@ -336,13 +357,13 @@ impl Line {
             let tick = ticks.wait();
             let started = Instant::now();
             self.follow_state();
-            let shown = Shown {
-                cameras: self.cameras.iter_mut().map(|c| c.take(tick.slot)).collect(),
-                uncut: (self.cameras.iter())
-                    .filter_map(|c| Some((c.id.clone(), c.uncut.get()?)))
-                    .collect(),
+            let mut shown = Shown {
                 layers: self.guests.iter_mut().map(|g| g.take(tick.slot)).collect(),
+                ..Shown::default()
             };
+            for camera in &mut self.cameras {
+                camera.take(tick.slot, &mut shown);
+            }
             let slot = tick.slot.later(self.delay);
             let due = Due {
                 missed: tick.missed,
@@ -503,6 +524,11 @@ mod tests {
         // The same six of each guest, and one for each of the slots of the program and of the views.
         assert_eq!(rooms(6, 2), 6 * 6 + 6 * 4 + 6 * 8);
         assert_eq!(rooms(0, 2), 0);
+    }
+
+    #[test]
+    fn only_more_than_the_whole_picture_is_larger() {
+        assert_eq!([99, 100, 101].map(is_larger), [false, false, true]);
     }
 
     #[test]
