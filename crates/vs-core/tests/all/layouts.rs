@@ -71,9 +71,7 @@ fn a_smaller_grid_keeps_what_the_larger_one_had() {
     const CHOSEN: [&str; 9] = [
         "cam1", "cam2", "cam3", "cam4", "cam5", "cam6", "cam7", "bible", "program",
     ];
-    let field = |area: usize, field: usize, source: &str| {
-        json!({ "view": "shading", "area": area, "field": field, "source": source })
-    };
+    let field = |area: usize, field: usize, source: &str| json!({ "view": "shading", "area": area, "field": field, "source": source });
     let mut m = switcher();
     send(&mut m, 1, "divide", divide(2, 3, 3));
     for (n, source) in CHOSEN.into_iter().enumerate() {

@@ -7,11 +7,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use vs_api::{CgLayer, Layout, Settings, Show, SourceId, ViewId};
 
+use crate::PutAside;
+
 /// What vswitcher keeps on disk between two starts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stored {
     pub settings: Settings,
     pub views: BTreeMap<ViewId, Layout>,
+    /// The fields for which the grids of the views have no place now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aside: Vec<PutAside>,
     /// What each output shows. A file from before the outputs has none.
     #[serde(default)]
     pub outputs: BTreeMap<String, Show>,

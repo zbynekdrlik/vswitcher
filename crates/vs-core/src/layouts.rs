@@ -133,7 +133,7 @@ pub(crate) fn field(
     field.ok_or(CommandError::NotFound("field in this view"))
 }
 
-fn check_split(area: usize, cols: u32, rows: u32) -> Result<(), LayoutError> {
+pub(crate) fn check_split(area: usize, cols: u32, rows: u32) -> Result<(), LayoutError> {
     if [cols, rows].iter().all(|n| AREA_SPLIT.contains(n)) {
         return Ok(());
     }
@@ -142,15 +142,21 @@ fn check_split(area: usize, cols: u32, rows: u32) -> Result<(), LayoutError> {
     Err(LayoutError::Wrong(text))
 }
 
-pub(crate) fn divide(
-    number: usize,
-    area: &mut Area,
-    cols: u32,
-    rows: u32,
+/// `known` says whether there is such a source.
+pub(crate) fn check_field(
+    area: usize,
+    field: &Field,
+    known: impl Fn(&SourceId) -> bool,
 ) -> Result<(), LayoutError> {
-    check_split(number, cols, rows)?;
-    area.divide(cols, rows);
-    Ok(())
+    if field.false_color == FalseColor::Unknown {
+        let text = format!("area {area} has an unknown type of false colour");
+        return Err(LayoutError::Wrong(text));
+    }
+    let is_strange = |source: &&SourceId| !SPECIAL.contains(&source.as_str()) && !known(source);
+    match field.source.as_ref().filter(is_strange) {
+        Some(source) => Err(LayoutError::UnknownSource(source.clone())),
+        None => Ok(()),
+    }
 }
 
 pub(crate) fn check(layout: &Layout, known: impl Fn(&SourceId) -> bool) -> Result<(), LayoutError> {
@@ -184,16 +190,8 @@ pub(crate) fn check(layout: &Layout, known: impl Fn(&SourceId) -> bool) -> Resul
                 a.cols * a.rows
             ));
         }
-        if a.fields
-            .iter()
-            .any(|f| f.false_color == FalseColor::Unknown)
-        {
-            return wrong(format!("area {n} has an unknown type of false colour"));
-        }
-        for source in a.fields.iter().filter_map(|f| f.source.as_ref()) {
-            if !SPECIAL.contains(&source.as_str()) && !known(source) {
-                return Err(LayoutError::UnknownSource(source.clone()));
-            }
+        for field in &a.fields {
+            check_field(n, field, &known)?;
         }
     }
     Ok(())
