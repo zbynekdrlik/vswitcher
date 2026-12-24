@@ -147,7 +147,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 
 - `seconds` is the last minute, the newest second at the end. `longestMs` is the time that the slowest picture of the program took in it. It has to be ready within `slotMs`; when it is not, the next ones are `missed`, and the one before stays for them.
 - `missed` counts from the start of vswitcher, as `health.missed` of the state, and `missedAt` is the time of the last one. Without it there was none.
-- `reserveMs` of a camera is how long before it is mixed its picture is ready: the shortest time of the last ten seconds, under 0 when one was late, and left out when none came. `lostInHour` are the pictures of the last hour that were not seen as they were captured: `lost`, `damaged` and `dropped` of `GET /cameras` together (over NDI without `dropped`, because a camera there may send more than the program can take), without those of the first ten seconds after the camera came.
+- `reserveMs` of a camera is how long before it is mixed its picture is ready: the shortest time of the last ten seconds, under 0 when one was late, and left out when none came. `lostInHour` are the pictures of the last hour that were not seen as they were captured: `lost`, `damaged` and `dropped` of `GET /cameras` together, without what a camera sends over the slots of the program and without those of the first ten seconds after the camera came.
 - `clockLocked` says whether the clock of the strih goes with the one that all cameras go by, as dsync says it. `cardPercent` is how busy the graphics card is, and `processorPercent` all cores together. What cannot be read is left out.
 
 ## Commands

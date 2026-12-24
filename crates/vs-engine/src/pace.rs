@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use vs_api::{CameraReserve, Computer, Performance, Reception, Second, SourceId, Way};
+use vs_api::{CameraReserve, Computer, Performance, Reception, Second, SourceId};
 
 /// So many seconds of the program are told.
 const MINUTE: usize = 60;
@@ -53,10 +53,17 @@ impl Pace {
     }
 
     /// What came from a camera in this second: the age of its oldest picture when it was ready, and what is counted
-    /// since the start. The cameras are numbered as they were given.
-    pub fn camera(&mut self, number: usize, oldest: Option<Duration>, reception: &Reception) {
+    /// since the start, also how many pictures the camera sent over the slots of the program. The cameras are numbered
+    /// as they were given.
+    pub fn camera(
+        &mut self,
+        number: usize,
+        oldest: Option<Duration>,
+        reception: &Reception,
+        surplus: u64,
+    ) {
         if let Some(camera) = self.cameras.get_mut(number) {
-            camera.second(oldest, not_whole(reception));
+            camera.second(oldest, not_whole(reception, surplus));
         }
     }
 
@@ -85,14 +92,11 @@ fn ms(time: Duration) -> f64 {
     (time.as_secs_f64() * 1e4).round() / 10.0
 }
 
-/// The pictures that were not seen as they were captured. A camera over NDI can send more of them than the program
-/// has slots, and what is over is no loss.
-fn not_whole(reception: &Reception) -> u64 {
+/// The pictures that were not seen as they were captured. What a camera sends over the slots of the program is no
+/// loss.
+fn not_whole(reception: &Reception, surplus: u64) -> u64 {
     let unsaid = |count: Option<u64>| count.unwrap_or(0);
-    let dropped = match reception.way {
-        Way::Ndi => 0,
-        _ => reception.dropped,
-    };
+    let dropped = reception.dropped.saturating_sub(surplus);
     unsaid(reception.lost) + unsaid(reception.damaged) + dropped
 }
 
@@ -153,7 +157,7 @@ impl Lately {
 
 #[cfg(test)]
 mod tests {
-    use vs_api::Signal;
+    use vs_api::{Signal, Way};
 
     use super::*;
 
@@ -246,23 +250,22 @@ mod tests {
         assert_eq!(reserve(&mut pace), None);
         let whole = reception(Some(0), Some(0), 0);
         for (oldest, expected) in [(61, 19), (75, 5), (60, 5), (83, -3)] {
-            pace.camera(0, after(oldest), &whole);
+            pace.camera(0, after(oldest), &whole, 0);
             assert_eq!(reserve(&mut pace), Some(expected));
         }
         for left in (0..10).rev() {
-            pace.camera(0, None, &whole);
+            pace.camera(0, None, &whole, 0);
             assert_eq!(reserve(&mut pace).is_some(), left > 0, "{left}");
         }
-        pace.camera(2, after(1), &whole);
+        pace.camera(2, after(1), &whole, 0);
     }
 
     #[test]
     fn everything_that_was_not_seen_whole_is_lost() {
-        assert_eq!(not_whole(&reception(Some(1), Some(20), 300)), 321);
-        assert_eq!(not_whole(&reception(None, None, 4)), 4);
-        let mut faster = reception(Some(1), Some(2), 300);
-        faster.way = Way::Ndi;
-        assert_eq!(not_whole(&faster), 3, "more than the program has slots for");
+        assert_eq!(not_whole(&reception(Some(1), Some(20), 300), 0), 321);
+        assert_eq!(not_whole(&reception(None, None, 4), 0), 4);
+        let faster = reception(None, None, 300);
+        assert_eq!(not_whole(&faster, 298), 2, "a slot can take only one");
     }
 
     /// The camera after seconds in which it came, or not, with what was counted at the end of each.

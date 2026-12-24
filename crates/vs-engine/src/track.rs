@@ -12,6 +12,8 @@ pub struct Counts {
     pub repeated: u64,
     /// Pictures that were never shown: they came after their turn, or another took their place.
     pub dropped: u64,
+    /// Those of them whose slot has got a newer one: the camera sends more than the program takes.
+    pub surplus: u64,
     /// Pictures whose stamp was far from our clock.
     pub off_clock: u64,
 }
@@ -84,6 +86,7 @@ impl<P> Track<P> {
             Some(same) if same.0 == slot => {
                 same.1 = picture;
                 self.counts.dropped += 1;
+                self.counts.surplus += 1;
             }
             _ => self.waiting.insert(at, (slot, picture)),
         }

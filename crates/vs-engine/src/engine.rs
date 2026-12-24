@@ -415,7 +415,8 @@ impl Line {
         let cameras: Vec<_> = self.cameras.iter().map(Input::reception).collect();
         for (number, (input, reception)) in self.cameras.iter().zip(&cameras).enumerate() {
             let oldest = input.camera.take_oldest();
-            self.pace.camera(number, oldest, reception);
+            let surplus = input.camera.counts().surplus;
+            self.pace.camera(number, oldest, reception, surplus);
         }
         self.program.set_cameras(cameras);
         let performance = self.pace.told(self.computer.now());
@@ -509,6 +510,7 @@ mod tests {
             new: 90,
             repeated: 4,
             dropped: 3,
+            surplus: 1,
             off_clock: 1,
         };
         let traffic = Traffic {
