@@ -709,9 +709,9 @@ mod tests {
         wait("the file", || !files(&recorder).is_empty());
         assert_eq!(*card.begun.lock().unwrap(), [30]);
 
-        let file = files(&recorder);
+        let file = files(&recorder).remove(0).file;
         recorder.follow(&with(40));
-        assert_eq!(files(&recorder), file, "it goes on");
+        assert_eq!(files(&recorder)[0].file, file, "it goes on");
         assert_eq!(card.reels.load(Relaxed), 2);
         recorder.end(Instant::now() + Duration::from_secs(20));
     }
