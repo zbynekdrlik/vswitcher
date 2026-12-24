@@ -41,7 +41,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
     "cam2": { "active": true, "since": "2026-12-22T10:00:00+01:00", "file": "2026-12-22 10-00-00 cam2.mkv", "withProgram": true }
   },
   "recorder": { "programMbps": 20, "cameraMbps": 100, "withProgram": ["cam5"], "disk": { "freeGb": 347, "minutesLeft": 365 } },
-  "sound": { "signal": "ok", "delayMs": 31 },
+  "sound": { "signal": "ok", "delayMs": -43 },
   "sources": [
     { "id": "cam5", "name": "Cam 5", "kind": "camera", "signal": "ok", "zoom": 100 },
     { "id": "cam6", "name": "Cam 6", "kind": "camera", "signal": "lost", "zoom": 105 },
@@ -111,7 +111,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 `GET /api/v1/sound` says how the sound of the program comes: what the state says at `sound`, and what is counted of it.
 
 ```json sound
-{ "signal": "ok", "delayMs": 31, "packets": 6000132, "lost": 32, "gaps": 2, "underruns": 0 }
+{ "signal": "ok", "delayMs": -43, "packets": 6000132, "lost": 32, "gaps": 2, "underruns": 0 }
 ```
 
 - All numbers count from the start of the recorder, which receives the sound, and they are told once a second. When the recorder starts again, they begin at 0. When it does not run or takes no sound, the four numbers are left out.
@@ -153,7 +153,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
   ],
   "cameras": [ { "id": "cam3", "zoom": 105 } ],
   "moderatoriOver": "moderatori-page",
-  "programMbps": 20, "cameraMbps": 100, "recordWithProgram": ["cam2"], "soundDelayMs": 31,
+  "programMbps": 20, "cameraMbps": 100, "recordWithProgram": ["cam2"], "soundDelayMs": -43,
   "ndi": [ { "id": "program", "name": "2ME PGM", "show": "program", "on": true } ],
   "buttons": ["cam5", "cam6", "moderatori", "bible"]
 }
