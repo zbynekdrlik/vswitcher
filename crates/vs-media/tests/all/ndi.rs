@@ -72,6 +72,14 @@ impl Studio {
         }
     }
 
+    /// Waits until all five are in the network and something is so there. Each has to be on the port that the
+    /// receivers know.
+    fn all_in_place(&self, what: &str, is_so: impl Fn(&Sky) -> bool) {
+        let sky = (self.air).wait(what, |sky| sky.ports.len() == 5 && is_so(sky));
+        let ports: Vec<_> = ORDER.iter().map(|name| sky.ports[*name]).collect();
+        assert_eq!(ports, [5961, 5962, 5963, 5964, 5965], "{what}");
+    }
+
     fn turn(&self, output: &str, on: bool) {
         turn(&self.vswitcher, output, on);
     }
@@ -220,6 +228,49 @@ fn the_program_keeps_its_port_when_it_fails_once() {
     let sky = (studio.air).wait("all of them", |sky| sky.names.len() == 5);
     assert_eq!(sky.refused, Some(("2ME PGM", 0)));
     assert_eq!(sky.begun, ORDER);
+}
+
+#[test]
+fn a_change_while_the_program_rests_does_not_cost_it_its_port() {
+    let air = Pretend::default();
+    air.set(|sky| sky.refused = Some(("2ME PGM", 2)));
+    let studio = Studio::open_full(air);
+    let left = |times| move |sky: &Sky| sky.refused == Some(("2ME PGM", times));
+    (studio.air).wait("the first failure", left(1));
+    let mut settings = studio.vswitcher.settings();
+    settings.sound_delay_ms = Some(40);
+    studio.vswitcher.set(settings);
+    studio.all_in_place("two failures", left(0));
+}
+
+#[test]
+fn every_output_keeps_its_port_when_the_network_changes() {
+    let studio = Studio::open_full(Pretend::default());
+    studio.all_in_place("the start", |_| true);
+    for network in 1..=5 {
+        studio.air.set(|sky| sky.network = network);
+        studio.all_in_place("another network", |sky| sky.moves == 5 * network);
+    }
+}
+
+#[test]
+fn an_output_that_does_not_get_into_another_network_at_once_keeps_its_port() {
+    let studio = Studio::open_full(Pretend::default());
+    studio.all_in_place("the start", |_| true);
+    (studio.air).set(|sky| (sky.refused, sky.network) = (Some(("2ME PGM", 1)), 1));
+    studio.all_in_place("another network", |sky| sky.moves == 5);
+}
+
+#[test]
+fn an_output_that_breaks_while_the_network_changes_keeps_its_port() {
+    let studio = Studio::open_full(Pretend::default());
+    studio.air.set(|sky| sky.receivers = 1);
+    studio.shows("2ME PGM", Some("program"), 5);
+    studio.air.set(|sky| sky.mutes = Some("no room for it"));
+    let is_gone = |sky: &Sky| !sky.ports.contains_key("2ME PGM");
+    studio.air.wait("its end", is_gone);
+    studio.air.set(|sky| sky.network = 1);
+    studio.all_in_place("another network", |sky| sky.moves == 4);
 }
 
 #[test]
@@ -557,6 +608,7 @@ fn the_log_says_every_change_once() {
     let told = log.lines_with("2ME PGM");
     let expected = [
         "2ME PGM is in the network over NDI",
+        "2ME PGM is on port 5961",
         "2ME PGM: 3 take it over NDI",
         "2ME PGM does not go out over NDI: no picture comes",
         "2ME PGM does not go out over NDI: the card is away",
@@ -571,9 +623,7 @@ fn the_log_says_every_change_once() {
 #[test]
 fn the_log_says_on_which_port_an_output_is_and_when_it_is_a_wrong_one() {
     let log = Log::start();
-    let air = Pretend::default();
-    air.set(|sky| sky.port = Some(5961));
-    let studio = Studio::open_with(Vswitcher::start(), air);
+    let studio = Studio::open();
     let wrong =
         "2ME PGM is on port 5963 and not on 5961: some receivers show another output in its place";
     let says = |line: &str| {
@@ -586,17 +636,13 @@ fn the_log_says_on_which_port_an_output_is_and_when_it_is_a_wrong_one() {
     studio.turn("program", true);
     says("2ME PGM is on port 5961");
     assert!(log.lines_with("and not on").is_empty());
-    // The network changed.
-    studio.air.set(|sky| sky.port = Some(5963));
+    let foreign = [5961, 5962].into();
+    (studio.air).set(|sky| (sky.foreign, sky.network) = (foreign, 1));
     says(wrong);
-    studio.air.set(|sky| sky.port = None);
-    sleep(Duration::from_millis(300));
-    studio.air.set(|sky| sky.port = Some(5963));
     studio.turn("multiview", true);
-    says("MULTIVIEW is on port 5963");
+    says("MULTIVIEW is on port 5964 and not on 5963");
     sleep(Duration::from_millis(300));
     assert_eq!(log.lines_with("on port").len(), 3);
-    assert_eq!(log.lines_with("and not on").len(), 1);
 }
 
 #[test]
