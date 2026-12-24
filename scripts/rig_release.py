@@ -130,16 +130,29 @@ def outputs() -> list[str]:
     return [line.split()[0] for line in lines]
 
 
+def missed() -> int | None:
+    """The slots without a program since the engine began. `None` when nobody says it."""
+    try:
+        return counts()["missed"]
+    except (OSError, ValueError, KeyError):
+        return None
+
+
 def kill(part: str, as_before) -> list[str]:
     """What is bad after a part was killed. The API says nothing of the window and of the screens, so systemd is asked."""
-    killed = pid(part)
+    killed, before = pid(part), missed()
     subprocess.run(["systemctl", "--user", "kill", "--signal=KILL", part], check=True)
     # For 3 s vswitcher goes on saying what the recorder said last.
     time.sleep(4)
     bad = wait(lambda: as_before() + ([f"{part} does not run"] if pid(part) in ("0", killed) else []))
     again = pid(part)
     time.sleep(3)
-    return bad if pid(part) == again else [*bad, f"{part} does not stay"]
+    if pid(part) != again:
+        bad = [*bad, f"{part} does not stay"]
+    # The engine counts from the beginning again.
+    if part != "vswitcher-engine.service" and (after := missed()) != before:
+        bad = [*bad, f"slots without a program: {before} before, {after} after"]
+    return bad
 
 
 def packets(file: Path, stream: str) -> list[float]:

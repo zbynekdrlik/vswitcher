@@ -782,9 +782,22 @@ class Looks(unittest.TestCase):
         for pids, bad in ((["7", "8", "8", "8"], []), (["7", "7", "7", "7"], ["a.service does not run"]),
                           (["7", "0", "0", "0"], ["a.service does not run"]), (["7", "8", "8", "9"], ["a.service does not stay"])):
             with (mock.patch.object(rig_release, "pid", side_effect=pids), mock.patch.object(rig_release, "COMES_S", 0),
+                  mock.patch.object(rig_release, "counts", return_value={"missed": 0}),
                   mock.patch.object(rig_release.subprocess, "run"), mock.patch.object(rig_release.time, "sleep"),
                   mock.patch.object(rig_release.time, "monotonic", side_effect=[0, 99])):
                 self.assertEqual(rig_release.kill("a.service", list), bad, pids)
+
+    def test_a_program_that_stands_while_another_part_is_killed_is_named(self):
+        for part, counts, bad in (("a.service", (4, 4), []), ("a.service", (4, 9), ["slots without a program: 4 before, 9 after"]),
+                                  # Nobody answers any more, and the report goes on.
+                                  ("a.service", (4, None), ["slots without a program: 4 before, None after"]), ("a.service", (None, None), []),
+                                  # It counts from the beginning again.
+                                  ("vswitcher-engine.service", (4, 1), [])):
+            missed = [OSError("refused") if count is None else {"missed": count} for count in counts]
+            with (mock.patch.object(rig_release, "pid", side_effect=["7", "8", "8", "8"]), mock.patch.object(rig_release, "COMES_S", 0),
+                  mock.patch.object(rig_release, "counts", side_effect=missed), mock.patch.object(rig_release.subprocess, "run"),
+                  mock.patch.object(rig_release.time, "sleep"), mock.patch.object(rig_release.time, "monotonic", side_effect=[0, 99])):
+                self.assertEqual(rig_release.kill(part, list), bad, part)
 
     def test_what_the_operator_does_not_get_to_know_is_bad(self) -> None:
         told = {"seconds": [{"longestMs": 0.0, "missed": 0}, {"longestMs": 6.5, "missed": 0}], "missed": 2,

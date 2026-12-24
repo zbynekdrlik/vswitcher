@@ -38,5 +38,6 @@ fn main() -> anyhow::Result<()> {
         picture: ShareName::under(&args.share, &picture).context("the name of the picture")?,
         connector: args.connector,
         mode: args.mode,
-    })
+    });
+    Ok(())
 }

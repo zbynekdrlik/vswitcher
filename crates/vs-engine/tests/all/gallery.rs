@@ -366,12 +366,16 @@ fn what_nobody_takes_is_not_drawn() {
     show(&mut gallery, || moment(&mixing, 2, &state));
     assert_eq!(multiview.next(LONG).unwrap().frame, 2);
     drop((multiview, first, second));
-    // The pictures of the last slot are let go when the next one finds nobody.
-    show(&mut gallery, || Moment {
-        shown: Shown::default(),
-        ..moment(&mixing, 3, &state)
-    });
-    all_let_go(&mixing);
+    // The pictures of the last slot are let go when nobody has come for some seconds.
+    let end = Instant::now() + LONG;
+    while !are_let_go(&mixing) {
+        assert!(Instant::now() < end, "the views keep their pictures");
+        show(&mut gallery, || Moment {
+            shown: Shown::default(),
+            ..moment(&mixing, 3, &state)
+        });
+        std::thread::sleep(Duration::from_millis(33));
+    }
 }
 
 #[test]
@@ -435,14 +439,14 @@ fn the_previews_are_drawn_five_times_a_second_and_the_others_in_every_slot() {
 }
 
 /// Waits until nobody has a picture any more.
+fn are_let_go(mixing: &Mixing) -> bool {
+    let all = (0..24).map(|_| grey_or_full(mixing));
+    all.collect::<Option<Vec<_>>>().is_some()
+}
+
 fn all_let_go(mixing: &Mixing) {
-    let free = || {
-        (0..24)
-            .map(|_| grey_or_full(mixing))
-            .collect::<Option<Vec<_>>>()
-    };
     let end = Instant::now() + LONG;
-    while free().is_none() {
+    while !are_let_go(mixing) {
         assert!(Instant::now() < end, "the views keep their pictures");
         std::thread::sleep(Duration::from_millis(10));
     }
