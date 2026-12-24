@@ -13,7 +13,8 @@ use crate::held;
 const KNOWN: [&str; 5] = ["program", "crew", "multiview", "grading", "preview"];
 const FIRST: u16 = 5961;
 /// So long the others wait for one that failed, and it is tried again twice. The same for one that does not even try.
-const PATIENCE: Duration = Duration::from_secs(5);
+/// The tests in here do not wait as long.
+const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
 
 #[derive(Default)]
 pub struct Ports {
@@ -42,6 +43,8 @@ struct Place {
     has_failed: bool,
     /// When it failed for the first time. Before that, when it was heard of the last time.
     since: Instant,
+    /// The others waited for it a second time, because it was the network that had failed.
+    had_its_chance: bool,
 }
 
 impl Place {
@@ -51,8 +54,15 @@ impl Place {
         }
     }
 
+    /// Its time begins anew.
+    fn begin(&mut self) {
+        self.has_failed = false;
+        self.since = Instant::now();
+    }
+
     fn is_awaited(&self) -> bool {
-        self.is_wanted && !self.is_there && self.since.elapsed() < PATIENCE
+        let left = PATIENCE.saturating_sub(self.since.elapsed());
+        self.is_wanted && !self.is_there && !left.is_zero()
     }
 }
 
@@ -70,6 +80,7 @@ impl Berth {
             is_there: false,
             has_failed: false,
             since: Instant::now(),
+            had_its_chance: false,
         };
         held(&ports.places).insert(key, place);
         let ports = Arc::clone(ports);
@@ -85,8 +96,8 @@ impl Berth {
     pub fn want(&self, is_wanted: bool) {
         self.change(|place| {
             place.is_wanted = is_wanted;
-            place.has_failed = false;
-            place.go_on();
+            place.had_its_chance = false;
+            place.begin();
         });
     }
 
@@ -98,11 +109,35 @@ impl Berth {
             return Ok(None);
         }
         let came = come();
-        match came {
-            Ok(_) => self.change(|place| (place.is_there, place.has_failed) = (true, false)),
-            Err(_) => self.fail(),
+        if came.is_err() {
+            self.fail();
+        } else if self.lets_others_go_first() {
+            // What it opened is closed here, and the port is free again.
+            return Ok(None);
         }
         came.map(Some)
+    }
+
+    /// The network lets it in. When those below it failed for so long that it did not wait any more, it may have been
+    /// the network, and then their ports are not for this one. Each of them gets its time once more, but only once.
+    fn lets_others_go_first(&self) -> bool {
+        let mut places = held(&self.ports.places);
+        let was_away = places.get(&self.key).is_some_and(|place| !place.is_there);
+        let mut is_one = false;
+        if was_away {
+            let below = places.range_mut(..(self.key.0, 0)).map(|(_, place)| place);
+            for place in below.filter(|it| it.is_wanted && !it.is_there && !it.had_its_chance) {
+                place.had_its_chance = true;
+                place.begin();
+                is_one = true;
+            }
+        }
+        if let Some(place) = places.get_mut(&self.key) {
+            place.begin();
+            place.is_there = !is_one;
+            place.had_its_chance &= is_one;
+        }
+        is_one
     }
 
     /// It does not get into the network.
@@ -222,14 +257,17 @@ mod tests {
     #[test]
     fn after_a_long_failure_of_all_those_below_come_first() {
         let [program, crew] = two();
-        for berth in [&program, &crew] {
-            berth.want(true);
-            berth.fail();
+        program.want(true);
+        crew.want(true);
+        for _ in 0..2 {
+            program.fail();
+            crew.fail();
+            std::thread::sleep(PATIENCE);
+            // The network works again, and this one finds it out.
+            assert!(!comes(&crew));
+            assert!(!comes(&crew), "it is not its turn yet");
+            assert!(comes(&program) && comes(&crew));
         }
-        std::thread::sleep(PATIENCE);
-        // The network works again, and this one finds it out.
-        assert!(!comes(&crew));
-        assert!(comes(&program) && comes(&crew));
     }
 
     #[test]

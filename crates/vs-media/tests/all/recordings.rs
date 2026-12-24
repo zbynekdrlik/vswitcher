@@ -238,7 +238,8 @@ fn a_recording_begins_with_what_comes_after_the_encoder_is_open() {
     studio.stop();
     let pictures = studio.encoded(&"program".into());
     let opened = studio.card.play().opened;
-    assert!(pictures[0].0 > opened, "{} and {opened}", pictures[0].0);
+    let after = pictures[0].0 - opened;
+    assert!((0..2_000_000_000).contains(&after), "{after} ns");
     assert!(pictures[0].1, "it is an old one");
     studio.check(&name, &pictures);
 }

@@ -57,7 +57,12 @@ struct Args {
     program_hold_ms: u32,
     /// How many slots the program waits before it goes there. The one who takes it delays its sound to match,
     /// and this is for one that is set for a strih with a longer way. Screens, NDI and recordings do not wait.
-    #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u8).range(..=30))]
+    #[arg(
+        long,
+        env = "VSWITCHER_PROGRAM_WAITS",
+        default_value_t = 0,
+        value_parser = clap::value_parser!(u8).range(..=30)
+    )]
     program_waits: u8,
     /// The directory in which other programs on this computer find the views and the pictures to record.
     #[arg(long, default_value = "/run/vstack/share")]
