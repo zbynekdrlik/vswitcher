@@ -641,6 +641,7 @@ fn size(layout: &Layout) -> Size {
 
 #[cfg(test)]
 mod tests {
+    use vs_api::Performance;
     use vs_api::Signal;
     use vs_core::Switcher;
     use vs_gpu::{Choice, Setup};
@@ -673,11 +674,10 @@ mod tests {
         assert_eq!(places, [None, Some(1), Some(2)]);
     }
 
-    /// What is over the picture for the cameramen, after a moment was drawn for these takers.
-    fn over(painting: &mut Painting, frame: u64, state: &State, takers: &[ViewId]) -> Arc<Overlay> {
+    fn moment(painting: &Painting, frame: u64, state: &State) -> Moment {
         let picture = SIZE.split(&[128; 16 * 8 * 2]).unwrap();
         let picture = painting.shelf.keep(&picture).unwrap();
-        let moment = Moment {
+        Moment {
             frame,
             grid_ns: 0,
             state: Arc::new(state.clone()),
@@ -694,7 +694,12 @@ mod tests {
                 ..Shown::default()
             },
             has_card: true,
-        };
+        }
+    }
+
+    /// What is over the picture for the cameramen, after a moment was drawn for these takers.
+    fn over(painting: &mut Painting, frame: u64, state: &State, takers: &[ViewId]) -> Arc<Overlay> {
+        let moment = moment(painting, frame, state);
         let _takers: Vec<_> = takers.iter().map(|v| painting.wall.take(*v)).collect();
         painting.paint(&moment, None);
         let mut canvases = painting.open.as_ref().unwrap().canvases.iter();
@@ -734,6 +739,40 @@ mod tests {
         painting.rest = Some(rest);
         painting.give_up("the card is late", Some(rest));
         assert!(painting.rest().unwrap().is_whole);
+    }
+
+    #[test]
+    fn the_panel_is_painted_again_only_for_something_else() {
+        let painting = painting();
+        let mut switcher = Switcher::new(vs_desk::strih("test", "0.0.0")).unwrap();
+        let mut moment = moment(&painting, 1, &switcher.state());
+        let layout = &switcher.state().views[&ViewId::Multiview];
+        let (size, all) = (size(layout), spots(layout));
+        let mut canvas = Canvas {
+            subject: ViewId::Multiview.into(),
+            size,
+            over: None,
+            panel: None,
+        };
+        let mut paint = |moment: &Moment, spots: &[Spot]| {
+            let patch = canvas.panel(moment, spots).unwrap().unwrap();
+            patch.over
+        };
+        let first = paint(&moment, &all);
+        assert!(Arc::ptr_eq(&first, &paint(&moment, &all)));
+        moment.performance = Arc::new(Performance {
+            missed: 1,
+            ..Performance::default()
+        });
+        let missed = paint(&moment, &all);
+        assert!(!Arc::ptr_eq(&first, &missed));
+        switcher.set_signal(&"cam2".into(), Signal::Ok).unwrap();
+        moment.state = Arc::new(switcher.state());
+        let came = paint(&moment, &all);
+        assert!(!Arc::ptr_eq(&missed, &came));
+        let mut lower = all.clone();
+        lower.iter_mut().for_each(|spot| spot.y += 2);
+        assert!(!Arc::ptr_eq(&came, &paint(&moment, &lower)));
     }
 
     #[test]

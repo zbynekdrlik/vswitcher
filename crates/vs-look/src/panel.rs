@@ -28,8 +28,9 @@ const SMALL: f32 = 0.85;
 const NUMBER: f32 = 2.3;
 const NAME: f32 = 1.35;
 const DOT: f32 = 0.62;
-/// The line of the limit in the graph.
+/// The line of the limit in the graph, and its parts.
 const LIMIT: f32 = 0.05;
+const DASH: f32 = 0.16;
 /// How wide the four parts are to each other, and the words before the cameras to one camera.
 const PARTS: [f32; 4] = [1.25, 1.75, 1.0, 1.0];
 const WORDS: f32 = 1.6;
@@ -306,7 +307,7 @@ impl Panel {
             height: thick,
             ..graph
         };
-        let dash = 4 * thick;
+        let dash = page.pixels(DASH);
         page.canvas
             .fill_with(line, |x, _| match (x - line.x) / dash % 2 {
                 0 => MUTED,

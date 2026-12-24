@@ -554,6 +554,21 @@ fn who_asks_for_the_cameras_hears_how_their_pictures_come() {
 }
 
 #[test]
+fn who_asks_whether_it_keeps_up_hears_the_numbers() {
+    let mut desk = Desk::open(strih("test-box", "9.8.7"), None).unwrap();
+    let performance = Performance {
+        slot_ms: 33.3,
+        missed: 7,
+        ..Performance::default()
+    };
+    desk.set_performance(performance.clone());
+    assert_eq!(**desk.performance(), performance);
+    let (reply, answer) = oneshot::channel();
+    desk.serve(Request::Performance { reply }, 0, nothing);
+    assert_eq!(answer.blocking_recv().unwrap(), performance);
+}
+
+#[test]
 fn who_asks_for_the_sound_hears_what_the_recorder_counts_while_it_runs() {
     let mut desk = Desk::open(strih("test-box", "9.8.7"), None).unwrap();
     let ask = |desk: &mut Desk, frame| {

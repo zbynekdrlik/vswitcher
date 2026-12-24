@@ -2,7 +2,7 @@
 
 use serde_json::json;
 use vs_api::*;
-use vs_core::{CommandError, Effect, Switcher};
+use vs_core::{CommandError, Effect, PutAside, Switcher};
 
 use crate::switcher::{send, switcher, try_send};
 
@@ -143,6 +143,36 @@ fn a_grid_that_is_refused_takes_nothing_from_what_was_kept() {
     send(&mut m, 2, "divide", divide(3, 1, 1));
     send(&mut m, 2, "divide", divide(2, 8, 8));
     assert_eq!(names(&m)[63], "bible");
+}
+
+/// Somebody can have written into the file, and a source of an older version can be gone.
+#[test]
+fn what_no_grid_could_show_is_not_read() {
+    let mut m = switcher();
+    assert_eq!(m.state().views[&ViewId::Shading].areas[2].cols, 2);
+    let one = |area, row, col, source: &str| PutAside {
+        view: ViewId::Shading,
+        area,
+        row,
+        col,
+        field: Field::of(source),
+    };
+    let good = [
+        one(2, 2, 0, "cam1"),
+        one(2, 0, 2, "status"),
+        one(2, 7, 7, "program"),
+    ];
+    let bad = [
+        one(2, 1, 1, "cam1"),
+        one(2, 8, 0, "cam1"),
+        one(2, 0, 8, "cam1"),
+        one(2, 2, 2, "cam9"),
+        one(4, 2, 2, "cam1"),
+    ];
+    let mut stored = m.stored();
+    stored.aside = [&good[..], &bad[..]].concat();
+    assert_eq!(m.restore(stored), []);
+    assert_eq!(m.stored().aside, good);
 }
 
 #[test]

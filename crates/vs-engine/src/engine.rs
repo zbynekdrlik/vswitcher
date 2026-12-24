@@ -385,8 +385,8 @@ impl Line {
             let send = |picture: &Picture| output.send(slot, picture);
             let made = self.program.make(due, &shown, send);
             self.program.set_unheard(self.output.is_lost());
-            let missed = tick.missed + u64::from(made.is_err());
-            self.pace.slot(missed, started.elapsed(), Timestamp::now());
+            let (missed, took) = (tick.missed, started.elapsed());
+            self.pace.slot(missed, made.is_ok(), took, Timestamp::now());
             // Once a second is enough for people and for the rig test.
             if self.pulse.is_due(started) {
                 self.tell();

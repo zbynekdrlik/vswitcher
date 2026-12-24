@@ -42,8 +42,9 @@ impl Pace {
         }
     }
 
-    /// A picture took so long, and so many before it were not made in their time.
-    pub fn slot(&mut self, missed: u64, work: Duration, now: Timestamp) {
+    /// A picture took so long, and so many before it were not made in their time. Perhaps it was not made itself.
+    pub fn slot(&mut self, missed: u64, is_made: bool, work: Duration, now: Timestamp) {
+        let missed = missed + u64::from(!is_made);
         self.second.longest_ms = self.second.longest_ms.max(ms(work));
         self.second.missed += missed;
         self.missed += missed;
@@ -196,15 +197,15 @@ mod tests {
     fn a_minute_is_told_second_by_second() {
         let mut pace = pace();
         let now = Timestamp::UNIX_EPOCH;
-        pace.slot(0, Duration::from_micros(6_240), now);
-        pace.slot(0, Duration::from_micros(2_000), now);
+        pace.slot(0, true, Duration::from_micros(6_240), now);
+        pace.slot(0, true, Duration::from_micros(2_000), now);
         let told = pace.told(Computer::default());
         let second = |longest_ms, missed| Second { longest_ms, missed };
         assert_eq!((told.slot_ms, told.missed), (33.3, 0));
         assert_eq!(told.seconds, [second(6.2, 0)]);
         assert_eq!(told.missed_at, None);
-        pace.slot(2, Duration::from_millis(70), now);
-        pace.slot(1, Duration::from_millis(7), now);
+        pace.slot(1, false, Duration::from_millis(70), now);
+        pace.slot(1, true, Duration::from_millis(7), now);
         for _ in 0..59 {
             pace.told(Computer::default());
         }
@@ -221,7 +222,7 @@ mod tests {
         pace.zone = TimeZone::fixed(jiff::tz::offset(1));
         for (second, missed) in [(100, 1), (3_600, 2), (7_200, 0)] {
             let now = Timestamp::from_second(second).unwrap();
-            pace.slot(missed, Duration::ZERO, now);
+            pace.slot(missed, true, Duration::ZERO, now);
         }
         let told = pace.told(Computer::default());
         assert_eq!(told.missed, 3);

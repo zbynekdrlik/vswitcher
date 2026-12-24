@@ -74,6 +74,20 @@ fn what_an_older_vswitcher_does_not_count_is_not_there() {
 }
 
 #[test]
+fn a_recording_says_only_when_pictures_were_repeated() {
+    let recording = |repeated| {
+        to_value(Recording {
+            active: true,
+            repeated,
+            ..Recording::default()
+        })
+        .unwrap()
+    };
+    assert_eq!(recording(0), json!({"active": true}));
+    assert_eq!(recording(1), json!({"active": true, "repeated": 1}));
+}
+
+#[test]
 fn a_command_may_carry_what_v1_does_not_know_yet() {
     let newer = json!({"type": "command", "id": "1", "name": "take",
         "args": {"kind": "cut", "sound": "follow"}, "sentAt": 5});
