@@ -220,6 +220,7 @@ def put_back() -> None:
             print(f"{before} cuts again", flush=True)
         if trouble:
             raise RuntimeError(f"the installed vswitcher is not back: {trouble}")
+        NOTE.unlink()
 
 
 def clear() -> None:
@@ -227,13 +228,20 @@ def clear() -> None:
     for one in HOME.iterdir():
         if one.name != Path(__file__).name:
             shutil.rmtree(one) if one.is_dir() else one.unlink()
-    NOTE.unlink(missing_ok=True)
 
 
 def begin() -> int:
     if subprocess.run(["systemctl", "--user", "is-active", "--quiet", GUARD], check=False).returncode == 0:
         print("the guard of another run is still there", flush=True)
         return IN_USE
+    if NOTE.exists():
+        # The strih started again during another run, and nobody was there any more to put it back. Since then the people may
+        # have chosen for themselves, so it is for them to say.
+        if (owed := NOTE.read_text()) != (now := seen()):
+            print(f"another run has not put back what cut before: {owed}. Now: {now}. Choose it with strih-cutter, and delete "
+                  f"{NOTE}", flush=True)
+            return IN_USE
+        NOTE.unlink()
     if busy := use():
         print("; ".join(busy), flush=True)
         clear()

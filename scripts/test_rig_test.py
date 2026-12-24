@@ -328,10 +328,19 @@ class Rig(unittest.TestCase):
     def test_what_another_run_has_left_does_not_get_into_this_one(self):
         (self.rig / "shm/tests").mkdir(parents=True)
         self.note.parent.mkdir(parents=True)
-        self.note.write_text("nothing")
+        self.note.write_text("obs")
         code, said = self.run_it(LEAVES="")
         self.assertEqual(code, 0, said)
         self.assertNotIn("vswitcher-server", (self.rig / "asked").read_text())
+        self.assertFalse(self.note.exists())
+
+    def test_what_another_run_has_not_put_back_is_said(self):
+        self.note.parent.mkdir(parents=True)
+        self.note.write_text("obs")
+        (self.rig / "cuts").write_text("vswitcher")
+        code, said = self.run_it()
+        self.assertEqual((code, self.cuts(), self.note.read_text(), self.names()[-1]), (3, "vswitcher", "obs", "release"), said)
+        self.assertIn("another run has not put back what cut before: obs. Now: vswitcher", said)
 
     def test_the_lease_is_kept_until_the_strih_is_back(self):
         self.later(9, "stuck")
@@ -426,6 +435,7 @@ class Rig(unittest.TestCase):
                                      PRESSES="50")
             self.assertEqual(code, 1, said)
             self.assertIn("Ended by hand", said)
+            self.assertIn("the lease is given back", said)
             self.assertFalse(Path("/proc", browser.read_text().strip()).exists())
             self.assertEqual((self.cuts(), self.names()[-1]), ("obs", "release"), said)
             self.assertEqual((self.rig / "vsw-rig-guard.service").read_text(), "")

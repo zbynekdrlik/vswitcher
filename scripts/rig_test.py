@@ -359,6 +359,10 @@ def main() -> int:
     except RuntimeError as why:
         say(str(why))
         return 1
+    finally:
+        # All of it is done, and a late signal would only change how this run ended.
+        for one in ENDS:
+            signal.signal(one, signal.SIG_IGN)
 
 
 if __name__ == "__main__":
