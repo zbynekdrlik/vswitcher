@@ -3,7 +3,7 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use vs_engine::Mixing;
+use vs_engine::{Mixing, cards_on_the_way};
 use vs_gpu::{Choice, Kept, Picture, Plan, Setup, Share, Size};
 
 use crate::common::CardsRest;
@@ -70,7 +70,7 @@ fn a_card_that_is_too_slow_is_replaced_and_opened_again() {
         make(&mut mixing, slot, old.clone());
         slot += 1;
     }
-    assert!(!CardsRest::is_so(), "it is opened again");
+    assert_eq!(cards_on_the_way(), 1, "it is opened again");
     let by_card = slot - mixing.by_processor();
     assert!(
         mixing.by_processor() >= 3,

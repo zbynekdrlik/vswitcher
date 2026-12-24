@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -37,11 +38,39 @@ impl Shelf {
     }
 }
 
-/// Opens or closes a card, which takes longer than a slot. The threads have a name, so that a test can wait for
-/// their end: a process that ends while a driver is loaded or taken out of its memory breaks.
+static ON_THE_WAY: AtomicUsize = AtomicUsize::new(0);
+
+/// How many cards are just being opened or closed beside the program. A process that ends meanwhile breaks in the
+/// driver, so a test waits for 0.
+pub fn cards_on_the_way() -> usize {
+    ON_THE_WAY.load(Ordering::SeqCst)
+}
+
+/// One of them, from before its thread runs until its work is done.
+struct OnTheWay;
+
+impl OnTheWay {
+    fn new() -> Self {
+        ON_THE_WAY.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for OnTheWay {
+    fn drop(&mut self) {
+        ON_THE_WAY.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Opens or closes a card, which takes longer than a slot.
 fn beside_the_program(work: impl FnOnce() + Send + 'static) {
+    let one = OnTheWay::new();
     let named = thread::Builder::new().name("other card".into());
-    if let Err(e) = named.spawn(work) {
+    let spawned = named.spawn(move || {
+        let _one = one;
+        work();
+    });
+    if let Err(e) = spawned {
         error!("there is no thread for the graphics card: {e}");
     }
 }
