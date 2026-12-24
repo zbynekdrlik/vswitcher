@@ -67,6 +67,64 @@ fn a_field_stays_in_its_place_when_its_area_is_divided_again() {
 }
 
 #[test]
+fn a_smaller_grid_keeps_what_the_larger_one_had() {
+    const CHOSEN: [&str; 9] = [
+        "cam1", "cam2", "cam3", "cam4", "cam5", "cam6", "cam7", "bible", "program",
+    ];
+    let field = |area: usize, field: usize, source: &str| {
+        json!({ "view": "shading", "area": area, "field": field, "source": source })
+    };
+    let mut m = switcher();
+    send(&mut m, 1, "divide", divide(2, 3, 3));
+    for (n, source) in CHOSEN.into_iter().enumerate() {
+        send(&mut m, 1, "field", field(2, n, source));
+    }
+    let arri = json!({ "view": "shading", "area": 2, "field": 8, "falseColor": "arri" });
+    send(&mut m, 1, "false-color", arri);
+    let whole = m.state().views;
+
+    send(&mut m, 2, "divide", divide(2, 2, 2));
+    assert_eq!(names(&m), ["cam1", "cam2", "cam4", "cam5"]);
+    send(&mut m, 3, "divide", divide(2, 3, 3));
+    assert_eq!(m.state().views, whole);
+    // Through a single field, another shape and a restart.
+    send(&mut m, 4, "divide", divide(2, 1, 1));
+    send(&mut m, 4, "divide", divide(2, 2, 1));
+    let mut again = switcher();
+    assert_eq!(again.restore(m.stored()), []);
+    send(&mut again, 1, "divide", divide(2, 3, 3));
+    assert_eq!(again.state().views, whole);
+
+    // What was chosen in the smaller one counts, also that a field is empty.
+    send(&mut m, 5, "divide", divide(2, 2, 2));
+    send(&mut m, 5, "field", field(2, 0, "moderatori"));
+    let empty = json!({ "view": "shading", "area": 2, "field": 3, "source": null });
+    send(&mut m, 5, "field", empty);
+    send(&mut m, 5, "divide", divide(2, 3, 3));
+    let mut expected = CHOSEN.map(str::to_owned);
+    expected[0] = "moderatori".into();
+    expected[4] = "-".into();
+    assert_eq!(names(&m), expected);
+}
+
+#[test]
+fn a_smaller_grid_keeps_nothing_for_another_area_or_a_new_layout() {
+    let mut m = switcher();
+    let grid = |m: &Switcher, area: usize| m.state().views[&ViewId::Shading].areas[area].clone();
+    let large = grid(&m, 3);
+    send(&mut m, 1, "divide", divide(3, 1, 1));
+    send(&mut m, 1, "divide", divide(2, 3, 3));
+    assert_eq!(names(&m)[8], "-", "that was in the other one");
+    // Whoever sends a whole layout says what is in it.
+    let layout = m.state().views[&ViewId::Shading].clone();
+    m.set_view(ViewId::Shading, layout).unwrap();
+    send(&mut m, 2, "divide", divide(3, 3, 3));
+    let now = grid(&m, 3);
+    assert_eq!(now.fields[0], large.fields[0]);
+    assert_eq!(now.fields[1..], vec![Field::default(); 8]);
+}
+
+#[test]
 fn what_is_not_in_a_view_cannot_be_changed() {
     let mut m = switcher();
     let rev = m.rev();
