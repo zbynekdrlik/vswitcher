@@ -17,6 +17,9 @@ use crate::vswitcher::Vswitcher;
 /// How much later than it comes the sound belongs to the picture, on a strih that begins.
 const DELAY_MS: i64 = 31;
 
+/// The names of the outputs that every strih has, in the order in which they come into the network.
+const ORDER: [&str; 5] = ["2ME PGM", "interkom", "MULTIVIEW", "Grading", "2ME PVW"];
+
 /// The outputs, and what is around them.
 struct Studio {
     vswitcher: Vswitcher,
@@ -193,20 +196,59 @@ fn a_view_is_in_the_network_while_it_is_on_and_taken_while_somebody_wants_it() {
 fn the_outputs_come_into_the_network_in_the_order_that_the_receivers_know() {
     let studio = Studio::open_full(Pretend::default());
     let sky = (studio.air).wait("all of them", |sky| sky.names.len() == 5);
-    let order = ["2ME PGM", "interkom", "MULTIVIEW", "Grading", "2ME PVW"];
-    assert_eq!(sky.begun, order);
+    assert_eq!(sky.begun, ORDER);
+}
+
+#[test]
+fn outputs_that_are_turned_on_together_keep_the_order() {
+    let studio = Studio::open();
+    for _ in 0..5 {
+        studio.air.set(|sky| sky.begun.clear());
+        studio.change(|ndi| ndi.iter_mut().for_each(|output| output.on = true));
+        let sky = (studio.air).wait("all of them", |sky| sky.names.len() == 5);
+        assert_eq!(sky.begun, ORDER);
+        studio.change(|ndi| ndi.iter_mut().for_each(|output| output.on = false));
+        (studio.air).wait("their end", |sky| sky.names.is_empty());
+    }
+}
+
+#[test]
+fn the_program_keeps_its_port_when_it_fails_once() {
+    let air = Pretend::default();
+    air.set(|sky| sky.refused = Some(("2ME PGM", 1)));
+    let studio = Studio::open_full(air);
+    let sky = (studio.air).wait("all of them", |sky| sky.names.len() == 5);
+    assert_eq!(sky.refused, Some(("2ME PGM", 0)));
+    assert_eq!(sky.begun, ORDER);
+}
+
+#[test]
+fn another_output_with_the_program_comes_after_those_that_every_strih_has() {
+    let vswitcher = Vswitcher::start();
+    let mut settings = vswitcher.settings();
+    let ndi = settings.ndi.as_mut().unwrap();
+    ndi.iter_mut().for_each(|output| output.on = true);
+    ndi.push(NdiSetting {
+        id: "backup".into(),
+        name: "Backup".into(),
+        show: "program".into(),
+        on: true,
+    });
+    vswitcher.set(settings);
+    let studio = Studio::open_with(vswitcher, Pretend::default());
+    let sky = (studio.air).wait("all of them", |sky| sky.names.len() == 6);
+    assert_eq!(sky.begun[..5], ORDER);
 }
 
 #[test]
 fn an_output_that_cannot_come_into_the_network_does_not_hold_up_the_others() {
     let air = Pretend::default();
-    air.set(|sky| sky.is_refused = Some("2ME PGM"));
+    air.set(|sky| sky.refused = Some(("2ME PGM", u32::MAX)));
     let studio = Studio::open_full(air);
     let sky = (studio.air).wait("the others", |sky| sky.names.len() == 4);
-    let order = ["interkom", "MULTIVIEW", "Grading", "2ME PVW"];
-    assert_eq!(sky.begun, order);
+    assert_eq!(sky.begun, ORDER[1..]);
     studio.told("program", Signal::Lost, 0);
-    studio.air.set(|sky| sky.is_refused = None);
+    studio.air.set(|sky| sky.refused = None);
     studio.told("program", Signal::Ok, 0);
 }
 
