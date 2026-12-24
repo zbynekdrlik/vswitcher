@@ -64,7 +64,10 @@ fn what_an_older_vswitcher_does_not_count_is_not_there() {
     let older = json!({"camera": "cam1", "way": "jpeg-xs", "address": "0.0.0.0:7001", "signal": "ok",
         "received": 9, "damaged": 1, "lost": 2, "shown": 8, "repeated": 0, "dropped": 1, "offClock": 0});
     let read: Reception = from_value(older.clone()).unwrap();
-    assert_eq!((read.latency_ms, read.resends), (None, None));
+    assert_eq!(
+        (read.surplus, read.latency_ms, read.resends),
+        (None, None, None)
+    );
     assert_eq!(to_value(read).unwrap(), older);
     let one = json!({"source": "cam2", "since": "2026-12-22T10:00:00+01:00", "file": "a.mkv"});
     let older = json!({"wanted": [], "recordings": [one], "disk": {"freeGb": 1, "minutesLeft": 2}, "sound": "ok"});

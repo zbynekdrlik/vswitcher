@@ -102,16 +102,16 @@ The exact description is made from the code and served by vswitcher itself: a pa
 ```json cameras
 [
   { "camera": "cam1", "way": "jpeg-xs", "address": "0.0.0.0:7001", "signal": "ok",
-    "received": 107893, "damaged": 0, "lost": 2, "shown": 107892, "repeated": 3, "dropped": 1, "offClock": 0,
+    "received": 107893, "damaged": 0, "lost": 2, "shown": 107892, "repeated": 3, "dropped": 1, "surplus": 0, "offClock": 0,
     "latencyMs": 80, "resendHoldMs": 27, "asked": 14, "askedSlices": 1, "recovered": 13, "tooLate": 1 },
   { "camera": "cam6", "way": "ndi", "address": "CAM6", "signal": "off",
-    "received": 0, "shown": 0, "repeated": 0, "dropped": 0, "offClock": 0, "latencyMs": 80 }
+    "received": 0, "shown": 0, "repeated": 0, "dropped": 0, "surplus": 0, "offClock": 0, "latencyMs": 80 }
 ]
 ```
 
 - `way` and `address` say where vswitcher takes the camera from: the port where it waits for JPEG XS, or the name of the NDI source or a part of it.
 - All numbers count from the start of vswitcher. `received` are the pictures that came and were read, `damaged` those of them with a part missing, and `lost` those that should have been between them, by their times: they never came or could not be read, or the camera left them out itself. After more than ten seconds without a picture none is lost, because the camera was off or its clock was set. NDI does not say what was damaged or lost, so both are left out there.
-- `shown` counts the slots of the program with a new picture, and `repeated` those without one, in which the last picture stayed. `dropped` are pictures that came and were never shown, because they came too late, another one took their place, or vswitcher did not manage to read them; `offClock` are those whose time was far from the clock of the strih.
+- `shown` counts the slots of the program with a new picture, and `repeated` those without one, in which the last picture stayed. `dropped` are pictures that came and were never shown, because they came too late, another one took their place, or vswitcher did not manage to read them. `surplus` are those of them that are no fault: a slot has room for one picture, and the camera sends more, for example 60 in a second for a program of 30. `offClock` are those whose time was far from the clock of the strih.
 - `latencyMs` is how long after its capture a picture is mixed into the program. The stamp of the program is a little earlier than that: it is the slot two after the one of the capture.
 - What does not come over JPEG XS is asked for again, and the picture waits for it for `resendHoldMs`. `asked` are the packets asked for again and `askedSlices` the slices of which nothing came, so that nobody knows how many packets they were. `recovered` are the packets that came then, and `tooLate` the slices that were not whole in time. When vswitcher begins to listen in the middle of a picture, it asks for the rest of that one too, so a few of them right after a start mean nothing. NDI says nothing of this, so all five are left out there.
 

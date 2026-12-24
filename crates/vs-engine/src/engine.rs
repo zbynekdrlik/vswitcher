@@ -329,6 +329,7 @@ impl Input {
             shown: 0,
             repeated: 0,
             dropped: 0,
+            surplus: Some(0),
             off_clock: 0,
             latency_ms: Some(self.latency),
             resends: None,
@@ -435,8 +436,7 @@ impl Line {
         let cameras: Vec<_> = self.cameras.iter().map(Input::reception).collect();
         for (number, (input, reception)) in self.cameras.iter().zip(&cameras).enumerate() {
             let oldest = input.camera.take_oldest();
-            let surplus = input.camera.counts().surplus;
-            self.pace.camera(number, oldest, reception, surplus);
+            self.pace.camera(number, oldest, reception);
         }
         self.program.set_cameras(cameras);
         let performance = self.pace.told(self.computer.now());
@@ -490,6 +490,7 @@ fn counted(reception: Reception, counts: Counts, traffic: Traffic) -> Reception 
         shown: counts.new,
         repeated: counts.repeated,
         dropped: counts.dropped + traffic.left_out,
+        surplus: Some(counts.surplus),
         off_clock: counts.off_clock,
         resends: traffic.resends,
         ..reception
@@ -515,6 +516,7 @@ mod tests {
             shown: 0,
             repeated: 0,
             dropped: 0,
+            surplus: Some(0),
             off_clock: 0,
             latency_ms: Some(80),
             resends: None,
@@ -547,6 +549,7 @@ mod tests {
             shown: 90,
             repeated: 4,
             dropped: 7,
+            surplus: Some(1),
             off_clock: 1,
             resends,
             ..reception.clone()

@@ -63,6 +63,7 @@ fn cameras(state: &State) -> Vec<Reception> {
         shown: 0,
         repeated: 0,
         dropped: 0,
+        surplus: Some(0),
         off_clock: 0,
         latency_ms: Some(80),
         resends: Some(Resends {

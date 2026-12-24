@@ -417,6 +417,9 @@ pub struct Reception {
     /// The pictures that came and were never shown: too late, or another one took their place, or vswitcher did not
     /// manage to read them.
     pub dropped: u64,
+    /// Those of them that are no fault: a slot has room for one picture, and the camera sends more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surplus: Option<u64>,
     /// The pictures whose time was far from the clock of the box.
     pub off_clock: u64,
     /// How long after it was captured a picture is mixed, in ms.

@@ -52,6 +52,7 @@ impl Owner {
             shown: 40,
             repeated: 3,
             dropped: 2,
+            surplus: Some(1),
             off_clock: 1,
             latency_ms: Some(80),
             resends: Some(RESENDS),
