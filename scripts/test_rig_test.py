@@ -786,6 +786,16 @@ class Looks(unittest.TestCase):
                   mock.patch.object(rig_release.time, "monotonic", side_effect=[0, 99])):
                 self.assertEqual(rig_release.kill("a.service", list), bad, pids)
 
+    def test_a_program_that_stands_while_another_part_is_killed_is_named(self):
+        for part, counts, bad in (("a.service", (4, 4), []), ("a.service", (4, 9), ["the program missed 5 slots"]),
+                                  # It counts from the beginning again.
+                                  ("vswitcher-engine.service", (4, 1), [])):
+            missed = [{"missed": count} for count in counts]
+            with (mock.patch.object(rig_release, "pid", side_effect=["7", "8", "8", "8"]), mock.patch.object(rig_release, "COMES_S", 0),
+                  mock.patch.object(rig_release, "counts", side_effect=missed), mock.patch.object(rig_release.subprocess, "run"),
+                  mock.patch.object(rig_release.time, "sleep"), mock.patch.object(rig_release.time, "monotonic", side_effect=[0, 99])):
+                self.assertEqual(rig_release.kill(part, list), bad, part)
+
     def test_what_the_operator_does_not_get_to_know_is_bad(self) -> None:
         told = {"seconds": [{"longestMs": 0.0, "missed": 0}, {"longestMs": 6.5, "missed": 0}], "missed": 2,
                 "cameras": [{"camera": "cam2", "reserveMs": 0, "lostInHour": 0}, {"camera": "cam3", "lostInHour": 0}],

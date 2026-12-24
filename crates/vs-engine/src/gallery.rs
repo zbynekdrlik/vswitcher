@@ -726,6 +726,21 @@ mod tests {
         }
     }
 
+    /// One who was killed is still being cleared away by the driver, and whoever lets go of memory of the card
+    /// waits for that, together with the program (#46).
+    #[test]
+    fn the_memory_of_the_card_outlasts_the_last_one_who_took_it() {
+        let mut painting = painting();
+        let state = Switcher::new(vs_desk::strih("test", "0.0.0")).unwrap();
+        let moment = moment(&painting, 1, &state.state());
+        let taker = painting.wall.take(ViewId::Crew);
+        painting.paint(&moment, None);
+        assert!(painting.open.is_some());
+        drop(taker);
+        painting.paint(&moment, None);
+        assert!(painting.open.is_some());
+    }
+
     #[test]
     fn a_program_that_takes_longer_than_the_rest_was_still_tried_alone() {
         let mut painting = painting();

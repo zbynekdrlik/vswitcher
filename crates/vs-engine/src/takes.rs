@@ -202,6 +202,7 @@ mod tests {
         width: 16,
         height: 8,
     };
+    const LONG: Duration = Duration::from_secs(20);
 
     fn grey(inputs: &Inputs, level: u8) -> Kept {
         inputs
@@ -325,8 +326,7 @@ mod tests {
         assert!(over.load(Ordering::Relaxed));
     }
 
-    #[test]
-    fn a_card_that_shares_nothing_does_not_stop_it() {
+    fn mixing() -> Mixing {
         let setup = Setup {
             choice: Choice::Software,
             size: SIZE,
@@ -334,15 +334,36 @@ mod tests {
             layers: 0,
             slots: 1,
         };
-        let long = Duration::from_secs(20);
-        let mixing = Mixing::start(setup, long, long).unwrap();
+        Mixing::start(setup, LONG, LONG).unwrap()
+    }
+
+    /// One who was killed is still being cleared away by the driver, and whoever lets go of memory of the card
+    /// waits for that, together with the program (#46).
+    #[test]
+    fn the_memory_of_the_card_outlasts_the_last_one_who_took_it() {
+        let shelf = mixing().shelf();
+        let inputs = shelf.now();
+        let mut taking = Taking {
+            open: Some(inputs.takes(PLACES).unwrap()),
+            stand: Stand::new(None, Colours::Cameras),
+            rest: None,
+            shelf,
+        };
+        let cut = Cut::of(&moment(&inputs, state(&[])));
+        taking.take(&cut).unwrap();
+        assert!(taking.open.is_some());
+    }
+
+    #[test]
+    fn a_card_that_shares_nothing_does_not_stop_it() {
+        let mixing = mixing();
         let nowhere = Some(Sharing::under("/nowhere"));
         let mut takes = Takes::start(mixing.shelf(), nowhere).unwrap();
         let mut moment = moment(&mixing.shelf().now(), state(&["cam1"]));
         // More than can wait, so the thread has to take them.
         for has_card in [true, false, true, true, false, true] {
             moment.has_card = has_card;
-            let end = Instant::now() + long / 2;
+            let end = Instant::now() + LONG / 2;
             loop {
                 let before = takes.left_out();
                 takes.add(&moment);
