@@ -1,10 +1,9 @@
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, anyhow};
@@ -18,7 +17,7 @@ use sd_notify::NotifyState;
 use signal_hook::low_level;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::oneshot;
-use tracing::{info, warn};
+use tracing::info;
 use tracing_subscriber::EnvFilter;
 use vs_api::{Show, SourceId};
 use vs_engine::{Config, Engine, Library, Origin, Sharing};
@@ -241,35 +240,30 @@ impl Args {
     }
 }
 
-/// systemd ends it after five, and calls that a failure.
-const ENDS_WITHIN: Duration = Duration::from_secs(4);
-
-/// The process ends now, and with `code` also when a part of it does not. The limit is a thread, because it has to
-/// outlive `main`: a library can hold up the very end too.
-fn ends_in_time(code: i32) {
-    thread::spawn(move || {
-        thread::sleep(ENDS_WITHIN);
-        warn!("a part of the engine does not end, so the process ends without it");
-        // The log is written beside this.
-        thread::sleep(Duration::from_millis(100));
-        low_level::exit(code);
-    });
-}
-
 #[tokio::main(worker_threads = 2)]
-async fn main() -> anyhow::Result<()> {
+async fn main() {
     // `av_ndi` tells of each search, and a source that is off is searched for all the time.
     let usual = || EnvFilter::new("info,av_ndi=warn");
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| usual());
     // A log that nobody reads must not hold up the program: lines are lost instead.
-    let (log, _writes_the_rest_at_the_end) = tracing_appender::non_blocking(std::io::stdout());
+    let (log, writes_the_rest) = tracing_appender::non_blocking(std::io::stdout());
     tracing_subscriber::fmt()
         .with_writer(log)
         .log_internal_errors(false)
         .with_env_filter(filter)
         .with_ansi(std::io::stdout().is_terminal())
         .init();
-    let args = Args::parse();
+    let ended = run(Args::parse()).await;
+    if let Err(why) = &ended {
+        let _ = writeln!(std::io::stderr(), "Error: {why:?}");
+    }
+    drop(writes_the_rest);
+    // At once: a thread may still be in a library of NDI, which must not be taken apart around it.
+    low_level::exit(i32::from(ended.is_err()));
+}
+
+/// The engine has ended in order when this is over.
+async fn run(args: Args) -> anyhow::Result<()> {
     let socket = vs_link::bind(&args.link).context("the server cannot be let in")?;
     let path = args.link.clone();
     // Before the library of NDI is opened: what is on trial when somebody stops this process is not to blame.
@@ -292,11 +286,8 @@ async fn main() -> anyhow::Result<()> {
     });
     let library = args.library();
     let engine = Engine::start(args.config(library))
-        .inspect_err(|_| {
-            // What ends the process from here on is not the fault of a library that is on trial.
-            start_mark::take_back();
-            ends_in_time(1);
-        })
+        // What ends the process from here on is not the fault of a library that is on trial.
+        .inspect_err(|_| start_mark::take_back())
         .context("the engine does not start")?;
     runs.store(true, Ordering::SeqCst);
     info!("the server finds it at {}", path.display());
@@ -308,7 +299,6 @@ async fn main() -> anyhow::Result<()> {
     };
     start_mark::take_back();
     info!("stopping");
-    ends_in_time(i32::from(ended.is_err()));
     ended
 }
 

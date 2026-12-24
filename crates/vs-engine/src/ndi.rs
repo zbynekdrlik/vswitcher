@@ -33,31 +33,22 @@ pub fn library(wanted: NdiLibrary, mark: PathBuf) -> Library {
         let _ = fs::create_dir_all(folder);
     }
     // No receiver of this process is all there is, and that is what the monitor of a camera says too.
-    let choice = |wanted| -> Library {
-        Box::leak(Box::new(NdiLibraryChoice::new(
-            End::Monitor,
-            wanted,
-            mark.clone(),
-        )))
-    };
-    let library = choice(wanted);
+    let library: Library = Box::leak(Box::new(NdiLibraryChoice::new(End::Monitor, wanted, mark)));
     if wanted == NdiLibrary::Sdk {
         library.want(wanted);
         return library;
     }
     let used = library.for_search(|it| NdiFinder::with_library(it).map(drop));
     info!("NDI comes through {}", used.name());
-    if used != wanted {
-        // Else each search would try nstack again while the closed one is of no use either, and there is a program.
-        return choice(used);
-    }
-    let search = move || {
-        let seconds = CRASHES_WITHIN.as_secs() as u32 + 1;
-        // It ends without a source, as it should.
-        let _ = library.connect(seconds, "none", options(used), || true, |_, _| None);
-    };
-    if let Err(e) = thread::Builder::new().name("ndi".into()).spawn(search) {
-        warn!("the first search of {} is not made: {e}", used.name());
+    if used == wanted {
+        let search = move || {
+            let seconds = CRASHES_WITHIN.as_secs() as u32 + 1;
+            // It ends without a source, as it should.
+            let _ = library.connect(seconds, "none", options(used), || true, |_, _| None);
+        };
+        if let Err(e) = thread::Builder::new().name("ndi".into()).spawn(search) {
+            warn!("the first search of {} is not made: {e}", used.name());
+        }
     }
     library
 }
@@ -86,7 +77,7 @@ impl Source {
         name: &str,
         color: RecvColor,
     ) -> anyhow::Result<Self> {
-        // It is open since the start.
+        // One that hangs while it is opened here would end the program. In the search it holds up only this source.
         let used = library.for_search(|_| anyhow::Ok(()));
         let options = RecvOptions {
             color,
