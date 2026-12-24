@@ -190,14 +190,12 @@ impl Output {
     fn change(&mut self, wanted: Wanted) {
         if wanted.is_elsewhere(&self.wanted) {
             self.berth.leave(wanted.on, || self.open = None);
+            // Nothing is known of the new one yet.
+            self.tell(Signal::Ok, 0);
+            self.seen = Instant::now();
         }
-        match &self.open {
-            None => self.seen = Instant::now(),
-            Some(Open { voice, .. }) => {
-                if let Some(voice) = voice {
-                    voice.delay(wanted.delay_ms);
-                }
-            }
+        if let Some(voice) = self.open.as_mut().and_then(|open| open.voice.as_mut()) {
+            voice.delay(wanted.delay_ms);
         }
         if wanted.show != self.wanted.show || !wanted.on {
             self.source.let_go();
@@ -228,6 +226,10 @@ impl Output {
             ..
         }) = &mut self.open
         else {
+            if self.is_dark() {
+                self.tell(Signal::Lost, 0);
+                self.say("another output has to come before it");
+            }
             return Ok(SOON);
         };
         // It can be another one after the network changed.
@@ -358,6 +360,12 @@ impl Output {
                 _ => warn!("{} does not go out over NDI: {trouble}", self.wanted.name),
             }
         }
+    }
+}
+
+impl Drop for Output {
+    fn drop(&mut self) {
+        self.berth.leave(false, || self.open = None);
     }
 }
 

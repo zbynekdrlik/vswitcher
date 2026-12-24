@@ -12,16 +12,29 @@ use crate::held;
 /// The outputs that every strih has, by their ids, from the first port on. Any others come after these.
 const KNOWN: [&str; 5] = ["program", "crew", "multiview", "grading", "preview"];
 const FIRST: u16 = 5961;
-/// So long after its first failure the others wait for an output: it is tried again twice.
+/// So long the others wait for one that failed, and it is tried again twice. The same for one that does not even try.
 const PATIENCE: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub struct Ports {
     /// Held by the one that comes or leaves, so that the port of one that leaves goes to nobody who just comes.
     turn: Mutex<()>,
-    /// Those who are to be in the network and are not, and when they failed for the first time.
-    away: Mutex<BTreeMap<Key, Option<Instant>>>,
+    /// Those who are to be in the network and are not.
+    away: Mutex<BTreeMap<Key, Away>>,
     count: AtomicU64,
+}
+
+struct Away {
+    has_failed: bool,
+    /// When it failed for the first time. Before that, when it was heard of the last time.
+    since: Instant,
+}
+
+impl Away {
+    fn new(has_failed: bool) -> Self {
+        let since = Instant::now();
+        Self { has_failed, since }
+    }
 }
 
 /// Where an output belongs among the others.
@@ -56,20 +69,28 @@ impl Berth {
 
     /// From now on it is to come into the network, and those above it wait for it.
     pub fn expect(&self) {
-        held(&self.ports.away).entry(self.key).or_default();
+        held(&self.ports.away).insert(self.key, Away::new(false));
     }
 
-    /// It does not get into the network. Those above it do not wait for ever.
+    /// It is in the network, or is not to be there any more.
+    pub fn forget(&self) {
+        held(&self.ports.away).remove(&self.key);
+    }
+
+    /// It does not get into the network.
     pub fn fail(&self) {
         let mut away = held(&self.ports.away);
-        let failed = away.entry(self.key).or_default();
-        failed.get_or_insert_with(Instant::now);
+        let has_failed = away.get(&self.key).is_some_and(|it| it.has_failed);
+        if !has_failed {
+            away.insert(self.key, Away::new(true));
+        }
     }
 
     /// Comes into the network, or leaves it and comes back. `None` when it is not its turn. After an error it is away.
     pub fn come<T>(&self, come: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<Option<T>> {
         let turn = self.ports.turn.try_lock();
         if matches!(turn, Err(TryLockError::WouldBlock)) || self.has_to_wait() {
+            self.go_on();
             return Ok(None);
         }
         let came = come();
@@ -83,21 +104,25 @@ impl Berth {
     /// Leaves the network. It may be one that comes back at once, under another name.
     pub fn leave(&self, comes_back: bool, leave: impl FnOnce()) {
         let _turn = held(&self.ports.turn);
-        match comes_back {
-            true => self.expect(),
-            false => self.forget(),
+        if comes_back {
+            self.expect();
         }
         leave();
     }
 
-    fn forget(&self) {
-        held(&self.ports.away).remove(&self.key);
+    /// It still waits, and those above it for it.
+    fn go_on(&self) {
+        if let Some(away) = held(&self.ports.away).get_mut(&self.key)
+            && !away.has_failed
+        {
+            away.since = Instant::now();
+        }
     }
 
     fn has_to_wait(&self) -> bool {
         let away = held(&self.ports.away);
-        let mut below = away.iter().filter(|((port, _), _)| *port < self.key.0);
-        below.any(|(_, failed)| failed.is_none_or(|failed| failed.elapsed() < PATIENCE))
+        let mut below = away.range(..(self.key.0, 0));
+        below.any(|(_, away)| away.since.elapsed() < PATIENCE)
     }
 }
 
