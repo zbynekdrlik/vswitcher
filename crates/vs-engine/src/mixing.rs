@@ -37,6 +37,15 @@ impl Shelf {
     }
 }
 
+/// Opens or closes a card, which takes longer than a slot. The threads have a name, so that a test can wait for
+/// their end: a process that ends while a driver is loaded or taken out of its memory breaks.
+fn beside_the_program(work: impl FnOnce() + Send + 'static) {
+    let named = thread::Builder::new().name("other card".into());
+    if let Err(e) = named.spawn(work) {
+        error!("there is no thread for the graphics card: {e}");
+    }
+}
+
 /// Makes the program picture of every slot: on the graphics card, and when that fails, on the
 /// processor, from the same pictures and to the same bytes. The card is then opened again meanwhile.
 pub struct Mixing {
@@ -148,7 +157,7 @@ impl Mixing {
     fn open_again(&mut self, hanging: Option<Renderer>) {
         let (opened, opening) = channel();
         let (setup, again) = (self.setup.clone(), self.again);
-        thread::spawn(move || {
+        beside_the_program(move || {
             if let Some(hanging) = hanging {
                 hanging.close();
             }
@@ -177,7 +186,7 @@ impl Mixing {
                 // Whoever has the last picture of the old card closes it, which takes a while. A camera that
                 // is off keeps one, so this thread stays until it is the last and not the program's.
                 let again = self.again;
-                thread::spawn(move || old.close_when_last(again));
+                beside_the_program(move || old.close_when_last(again));
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {

@@ -11,7 +11,7 @@ use vs_engine::{Came, Feed, Guest, Mixing};
 use vs_gpu::{Choice, Form, Layer, Layers, Plan, Setup, Size};
 use vs_grid::{Slot, Ticks};
 
-use crate::common::grid;
+use crate::common::{CardsRest, grid};
 
 const SIZE: Size = Size {
     width: 8,
@@ -225,6 +225,7 @@ fn a_guest_that_is_gone_leaves_nothing_behind() {
 /// The pictures of a card that was given up cannot be shown on the next one.
 #[test]
 fn after_a_failure_of_the_card_new_pictures_are_awaited() {
+    let _end = CardsRest;
     let size = Size::FULL_HD;
     // Without any patience the card is given up soon.
     let mut mixing = mixing(size, Duration::ZERO);
