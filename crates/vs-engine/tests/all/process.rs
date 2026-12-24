@@ -88,8 +88,13 @@ impl Process {
 
     /// Asks it to stop, as systemd does.
     pub fn stop(&self) {
-        let id = self.child.id().to_string();
-        assert!(Command::new("kill").arg(id).status().unwrap().success());
+        self.signal("TERM");
+    }
+
+    pub fn signal(&self, name: &str) {
+        let mut kill = Command::new("kill");
+        kill.args(["-s", name, &self.child.id().to_string()]);
+        assert!(kill.status().unwrap().success());
     }
 
     pub fn stopped(mut self) -> ExitStatus {

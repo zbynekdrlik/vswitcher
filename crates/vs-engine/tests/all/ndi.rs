@@ -196,6 +196,31 @@ fn a_stop_while_the_library_is_opened_is_not_its_fault() {
     assert!(!mark.exists());
 }
 
+/// The threads of its cameras never end then.
+#[test]
+fn a_library_that_hangs_does_not_hold_up_the_stop() {
+    let folder = libraries();
+    fs::write(folder.path().join("hang"), "").unwrap();
+    let mut process = start(folder.path(), "cam1=ndi:TEST", "nstack");
+    process.said_until_ready();
+    process.stopped();
+}
+
+/// Whoever starts it in a terminal ends it so.
+#[test]
+fn an_interrupt_is_a_stop_too() {
+    let folder = libraries();
+    fs::write(folder.path().join("hang"), "").unwrap();
+    let camera = format!("cam1={}", free_port());
+    let mut process = start(folder.path(), &camera, "nstack");
+    let mark = state(folder.path()).join(MARK);
+    until(|| mark.exists());
+    process.signal("INT");
+    until(|| !mark.exists());
+    process.said_until_ready();
+    assert!(process.ended().success());
+}
+
 fn until(so: impl Fn() -> bool) {
     let start = Instant::now();
     while !so() {
