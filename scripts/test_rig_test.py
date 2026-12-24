@@ -16,6 +16,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import rig_box
 import rig_release
 import rig_test
 
@@ -89,8 +90,12 @@ class Rig(unittest.TestCase):
             (self.rig / "bin" / name).chmod(0o755)
         (self.rig / "cuts").write_text("obs")
         (self.rig / "archive.tar.zst").write_text("tests")
-        self.program(42, "obs", "/srv/other")
-        self.live, self.camera, self.acquire, self.beat, self.calls = False, False, [200], 200, []
+        self.log = self.rig / "obs-studio/logs/today.txt"
+        self.log.parent.mkdir(parents=True)
+        self.log.write_text("10:00:00.000: OBS 32.0.0\n")
+        self.program(42, "obs", "/srv/other", self.log)
+        self.live, self.camera, self.beat, self.calls = False, False, 200, []
+        self.acquire, self.gives_back = [200], [200]
         rig = self
 
         class Server(http.server.BaseHTTPRequestHandler):
@@ -113,8 +118,9 @@ class Rig(unittest.TestCase):
                 what = self.path.split("/")[-1]
                 rig.calls.append((what, body, self.headers["Authorization"], rig.cuts()))
                 code = 200
-                if what == "acquire":
-                    code = rig.acquire.pop(0) if len(rig.acquire) > 1 else rig.acquire[0]
+                if what in ("acquire", "release"):
+                    codes = rig.acquire if what == "acquire" else rig.gives_back
+                    code = codes.pop(0) if len(codes) > 1 else codes[0]
                 elif what == "heartbeat":
                     code = rig.beat
                 if not code:
@@ -135,22 +141,23 @@ class Rig(unittest.TestCase):
         self.addCleanup(server.shutdown)
         self.at = f"http://127.0.0.1:{server.server_port}"
 
-    def program(self, number, name, file):
-        """A program with an open file, as /proc shows it."""
+    def program(self, number, name, *files):
+        """A program with open files, as /proc shows it."""
         folder = self.rig / f"proc/{number}"
         (folder / "fd").mkdir(parents=True)
         (folder / "comm").write_text(name + "\n")
-        (folder / "fd/5").symlink_to(file)
+        for handle, file in enumerate(files):
+            (folder / f"fd/{handle}").symlink_to(file)
 
     def run_it(self, change="", what="card", archive="archive.tar.zst", interrupt=None, **env):
         env = os.environ | {
             "RIG": str(self.rig), "PATH": f"{self.rig}/bin:{os.environ['PATH']}", "RIG_LEASE_TOKEN": "secret\n",
             "RIG_LEASE_AT": self.at, "RIG_RESTREAMER_AT": f"{self.at}/restreamer", "VSW_RIG": f"{self.rig}/shm",
             "VSW_RIG_PROC": f"{self.rig}/proc", "VSW_RIG_VSWITCHER": f"{self.at}/vswitcher",
-            "VSW_RIG_OBS": f"{self.at}/obs", "VSW_RIG_UNWOUND_S": "4", "VSW_RIG_STREAM": "127.0.0.1",
+            "VSW_RIG_OBS": f"{self.at}/obs", "VSW_RIG_UNWOUND_S": "4", "VSW_RIG_STREAM": "127.0.0.1", "VSW_RIG_SPARE_S": "3",
             "HOME": f"{self.rig}/home", "XDG_RUNTIME_DIR": f"{self.rig}/run"} | env
         begin = (f"import os, pathlib, sys; sys.path.insert(0, {str(HERE)!r}); import rig_test as r\n"
-                 "r.ASK_S = 0.1; r.BEAT_S = 0.3; r.GRACE_S = 1; r.service = lambda at: ''\n")
+                 "r.ASK_S = 0.1; r.BEAT_S = 0.3; r.GRACE_S = 1; r.GIVE_BACK_S = 1; r.service = lambda at: ''\n")
         with subprocess.Popen([sys.executable, "-c", f"{begin}{change}\nsys.exit(r.main())", what,
                                str(self.rig / archive), "--run", "run-1"],
                               env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as ran:
@@ -370,6 +377,29 @@ class Rig(unittest.TestCase):
         self.assertIn("Zaloha kamera", said)
         self.assertEqual(self.cuts(), "obs")
 
+    def test_a_spare_picture_that_cannot_be_read_does_not_keep_the_strih(self):
+        code, said = self.run_it("r.LOOK = 'true'", "release", self.release(), VSW_RIG_STREAM="stream-snv.invalid")
+        self.assertEqual((code, self.cuts()), (1, "obs"), said)
+        self.assertIn("Zaloha kamera", said)
+        self.assertNotIn("not put back", said)
+
+    def test_nobody_presses_the_page_after_a_look_that_failed(self):
+        code, said = self.run_it("r.LOOK = 'false'", "release", self.release())
+        self.assertEqual((code, self.cuts()), (1, "obs"), said)
+        self.assertNotIn("the page at", said)
+
+    def test_a_lease_that_nobody_takes_back_at_first_is_offered_again(self):
+        self.gives_back = [0, 500, 200]
+        code, said = self.run_it()
+        self.assertEqual((code, self.names()[-3:]), (0, ["release"] * 3), said)
+        self.assertIn("the lease is given back", said)
+
+    def test_a_lease_that_nobody_takes_back_is_said_and_fails_no_test(self):
+        self.gives_back = [500]
+        code, said = self.run_it()
+        self.assertEqual(code, 0, said)
+        self.assertIn("THE LEASE WAS NOT GIVEN BACK", said)
+
     def test_a_release_with_other_bytes_does_not_cut(self):
         name = self.release()
         (self.rig / "vswitcher-v9.9.9/SHA256SUMS").write_text(f"{'0' * 64}  systemd/vswitcher.target\n")
@@ -397,12 +427,30 @@ class Rig(unittest.TestCase):
         self.camera = True
         self.assertIn("vswitcher records", self.run_it()[1])
         (self.rig / "cuts").write_text("obs")
-        self.program(43, "obs", "/srv/_REC/service.mkv")
+        self.program(43, "obs", "/srv/_REC/service.mkv", self.log)
         code, said = self.run_it()
         self.assertEqual(code, 3, said)
         self.assertIn("OBS records", said)
         self.assertEqual(self.left_there(), ["rig_box.py"])
         self.assertEqual((self.cuts(), self.names()[-1]), ("obs", "release"))
+
+    def test_a_stream_is_left_alone(self):
+        begins, ends = (f"10:00:01.000: ==== Streaming {what} {'=' * 47}\n" for what in ("Start", "Stop"))
+        for lines, code, why in ((begins, 3, "OBS streams"), (begins + ends, 0, ""), (begins + ends + begins, 3, "OBS streams")):
+            self.log.write_text(lines)
+            ran, said = self.run_it()
+            self.assertEqual((ran, self.cuts()), (code, "obs"), said)
+            self.assertIn(why, said)
+
+    def test_an_obs_whose_log_is_not_there_is_in_use(self):
+        (self.rig / "proc/42/fd/1").unlink()
+        code, said = self.run_it()
+        self.assertEqual(code, 3, said)
+        self.assertIn("its log was not found", said)
+
+    def test_a_file_that_is_closed_meanwhile_is_not_open(self):
+        with mock.patch.object(rig_box.os, "readlink", side_effect=[FileNotFoundError, "/srv/other"]):
+            self.assertEqual(rig_box.files(self.rig / "proc/42"), ["/srv/other"])
 
     def test_a_program_that_ends_meanwhile_is_none(self):
         (self.rig / "proc/41/comm").mkdir(parents=True)

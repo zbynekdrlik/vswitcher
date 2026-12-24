@@ -39,6 +39,8 @@ ASK_S = 30
 HOLD_S = 900
 TEST_S = 600
 BEAT_S = 25
+# So long the lease is offered back to a server that does not answer. Then it ends by itself.
+GIVE_BACK_S = 60
 # So much later than the gateway itself a call is given up.
 GRACE_S = 15
 # The longest that rig_box.py can take to put everything back, and what it ends with when only a smaller thing is wrong.
@@ -190,9 +192,21 @@ class Lease:
                 return strih.stop()
 
     def give_back(self) -> None:
+        """The tests are over, so nothing here changes how they ended."""
         self.over.set()
-        code = answer(f"{LEASE}/rig-lease/release", {"lease_id": self.id}, self.key)[0]
-        print(f"the lease is given back: {code}", flush=True)
+        until = time.monotonic() + GIVE_BACK_S
+        while True:
+            try:
+                code, got = answer(f"{LEASE}/rig-lease/release", {"lease_id": self.id}, self.key)
+            except (OSError, ValueError) as error:
+                code, got = 0, {"error": f"no answer: {error}"}
+            if code == 200:
+                return print("the lease is given back", flush=True)
+            if code in (404, 409):
+                return print(f"the lease was gone already ({code})", flush=True)
+            if time.monotonic() > until:
+                return print(f"THE LEASE WAS NOT GIVEN BACK, it ends by itself ({code}): {json.dumps(got)[:300]}", flush=True)
+            time.sleep(ASK_S / 6)
 
 
 def card(strih: Strih, archive: Path, left: float) -> int:
@@ -218,11 +232,12 @@ def release(strih: Strih, archive: Path, left: float) -> int:
     if strih.test(f"python3 -I {THERE}/rig_release.py over {THERE}/{archive.name}", 200):
         print("the release did not begin to cut", flush=True)
         return 1
-    looked = strih.test(LOOK, left - (time.monotonic() - began))
+    if looked := strih.test(LOOK, left - (time.monotonic() - began)):
+        # The look may go on there, or the guard may have put back what cuts for real. Nobody presses anything then.
+        return looked
     # The browsers are here, as a phone is somewhere in the network of the strih.
-    pressed = strih.follow(["npx", "playwright", "test", "--config", "rig.config.ts"],
-                           min(100, left - (time.monotonic() - began)), cwd=E2E, env=os.environ | {"VSWITCHER_AT": PAGE})
-    return looked or pressed
+    return strih.follow(["npx", "playwright", "test", "--config", "rig.config.ts"],
+                        min(100, left - (time.monotonic() - began)), cwd=E2E, env=os.environ | {"VSWITCHER_AT": PAGE})
 
 
 def back(lease: Lease, strih: Strih, until: float) -> int:

@@ -19,6 +19,9 @@ from pathlib import Path
 
 HOME = Path(os.environ.get("VSW_RIG", "/dev/shm/vsw-rig"))
 RECORDINGS = os.environ.get("VSW_RIG_RECORDINGS", "/srv/_REC/")
+# OBS keeps its log open as long as it runs, and writes there when a stream begins and ends.
+LOGS = "/obs-studio/logs/"
+STREAM_BEGINS, STREAM_ENDS = "==== Streaming Start ====", "==== Streaming Stop ===="
 PROC = Path(os.environ.get("VSW_RIG_PROC", "/proc"))
 STATUS = {"vswitcher": os.environ.get("VSW_RIG_VSWITCHER", "http://127.0.0.1:8780"),
           "obs": os.environ.get("VSW_RIG_OBS", "http://127.0.0.1:8899")}
@@ -29,6 +32,7 @@ BACK = 4
 IN_USE = 5
 LOOK_S = min(5.0, UNWOUND_S / 5)
 SWITCH_S = 40
+SPARE_S = float(os.environ.get("VSW_RIG_SPARE_S", "40"))
 TESTS = "vsw-rig-test.service"
 GUARD = "vsw-rig-guard.service"
 # The program of the strih over NDI. stream-snv holds it as its spare picture, and finds it by the port.
@@ -71,6 +75,17 @@ def programs(name: str) -> list[Path]:
     return found
 
 
+def files(program: Path) -> list[str]:
+    """What a program has open. What it closes meanwhile is not open."""
+    found = []
+    for one in (program / "fd").iterdir():
+        try:
+            found.append(os.readlink(one))
+        except FileNotFoundError:
+            continue
+    return found
+
+
 def use() -> list[str]:
     """Why the strih must be left alone now. What cannot be read counts as in use."""
     try:
@@ -86,10 +101,14 @@ def use() -> list[str]:
     if not (running := programs("obs")):
         return ["OBS is on, and its program was not found"]
     try:
-        files = [os.readlink(one) for program in running for one in (program / "fd").iterdir()]
+        opened = [name for program in running for name in files(program)]
+        logs = [Path(name).read_text(errors="replace") for name in opened if LOGS in name]
     except OSError as error:
         return [f"the files of OBS were not read: {error}"]
-    return ["OBS records"] if any(name.startswith(RECORDINGS) for name in files) else []
+    if not logs:
+        return ["OBS is on, and its log was not found"]
+    busy = ["OBS records"] if any(name.startswith(RECORDINGS) for name in opened) else []
+    return busy + (["OBS streams"] if any(log.rfind(STREAM_BEGINS) > log.rfind(STREAM_ENDS) for log in logs) else [])
 
 
 def units() -> Path:
@@ -210,14 +229,20 @@ def guard() -> None:
 
 
 def spare() -> bool:
-    """Whether stream-snv has the program of the strih as its spare picture again (camera-box, vswitcher#39)."""
-    stream, until = socket.gethostbyname(STREAM), time.monotonic() + SWITCH_S
+    """Whether stream-snv has the program of the strih as its spare picture again (camera-box, vswitcher#39). When that
+    cannot be read it is not so, but what cut before is back."""
+    until, why = time.monotonic() + SPARE_S, ""
     while time.monotonic() < until:
-        lines = subprocess.run(["ss", "-Htn", "state", "established", f"sport = :{SPARE}"], check=True,
-                               capture_output=True, text=True).stdout.splitlines()
-        if any(line.split()[-1].startswith((f"{stream}:", f"[::ffff:{stream}]:")) for line in lines):
-            return True
+        try:
+            stream, why = socket.gethostbyname(STREAM), ""
+            lines = subprocess.run(["ss", "-Htn", "state", "established", f"sport = :{SPARE}"], check=True,
+                                   capture_output=True, text=True).stdout.splitlines()
+            if any(line.split()[-1].startswith((f"{stream}:", f"[::ffff:{stream}]:")) for line in lines):
+                return True
+        except (OSError, subprocess.SubprocessError) as error:
+            why = f" ({error})"
         time.sleep(1)
+    print(f"`Zaloha kamera` of stream-snv is not connected to port {SPARE}{why}", flush=True)
     return False
 
 
@@ -235,8 +260,6 @@ def end() -> bool:
         before = (HOME / "before").read_text()
         print(f"at the end: {seen()}", flush=True)
         good = not (HOME / "over").exists() or before == "nothing" or spare()
-        if not good:
-            print(f"`Zaloha kamera` of stream-snv is not connected to port {SPARE}", flush=True)
     subprocess.run(["systemctl", "--user", "stop", GUARD], check=False, capture_output=True)
     clear()
     ended.write_text("good" if good else "bad")
