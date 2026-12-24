@@ -106,3 +106,39 @@ impl Drop for Berth {
         self.forget();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn two() -> [Berth; 2] {
+        let ports = Arc::default();
+        ["program", "crew"].map(|id| Berth::new(&ports, id))
+    }
+
+    fn comes(berth: &Berth) -> bool {
+        berth.come(|| Ok(())).unwrap().is_some()
+    }
+
+    #[test]
+    fn one_that_is_turned_on_again_before_it_left_is_waited_for() {
+        let [program, crew] = two();
+        program.expect();
+        // This is still for the time when it was turned off.
+        program.leave(false, || ());
+        assert!(!comes(&crew));
+        assert!(comes(&program) && comes(&crew));
+    }
+
+    #[test]
+    fn nobody_waits_for_ever_for_one_that_never_tries() {
+        let [program, crew] = two();
+        program.expect();
+        let start = Instant::now();
+        while !comes(&crew) {
+            assert!(start.elapsed() < 2 * PATIENCE, "it waits and waits");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(start.elapsed() >= PATIENCE);
+    }
+}
