@@ -77,13 +77,14 @@ def answer(url: str, body: dict | None = None, key: str = "") -> tuple[int, dict
     head = {"Content-Type": "application/json"} | ({"Authorization": f"Bearer {key}"} if key else {})
     ask = urllib.request.Request(url, None if body is None else json.dumps(body).encode(), head)
     try:
-        with urllib.request.urlopen(ask, timeout=10) as got:
-            return got.status, json.load(got)
-    except urllib.error.HTTPError as error:
-        with error:
-            return error.code, {"error": error.read().decode(errors="replace")[:400]}
+        try:
+            with urllib.request.urlopen(ask, timeout=10) as got:
+                return got.status, json.load(got)
+        except urllib.error.HTTPError as error:
+            with error:
+                return error.code, {"error": error.read().decode(errors="replace")[:400]}
     except http.client.HTTPException as error:
-        # A server that stops in the middle of its answer. For Python that is no OSError.
+        # A server that stops in the middle of its answer, good or bad. For Python that is no OSError.
         raise OSError(f"the answer broke off: {error!r}") from error
 
 

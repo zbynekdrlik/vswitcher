@@ -173,8 +173,11 @@ class Rig(unittest.TestCase):
                     code = codes.pop(0) if len(codes) > 1 else codes[0]
                 elif what == "heartbeat":
                     code = rig.beat
+                if code == "breaks off":
+                    self.wfile.write(b"HTTP/1.0 502 Bad Gateway\r\nContent-Length: 99\r\n\r\n{")
+                    return
                 if not code:
-                    return self.close_connection
+                    return
                 self.say(code, {"lease_id": "7"} if code == 200 else {"holder": "camera-box"})
 
             def say(self, code, body):
@@ -594,9 +597,9 @@ class Rig(unittest.TestCase):
         self.assertNotIn("the page at", said)
 
     def test_a_lease_that_nobody_takes_back_at_first_is_offered_again(self):
-        self.gives_back = [0, 500, 200]
+        self.gives_back = [0, 500, "breaks off", 200]
         code, said = self.run_it()
-        self.assertEqual((code, self.names()[-3:]), (0, ["release"] * 3), said)
+        self.assertEqual((code, self.names()[-4:]), (0, ["release"] * 4), said)
         self.assertIn("the lease is given back", said)
 
     def test_a_lease_that_nobody_takes_back_is_said_and_fails_no_test(self):
@@ -708,7 +711,7 @@ class Looks(unittest.TestCase):
     def counts(self, received=0, lost=0, gaps=0, missed=2):
         return {"cameras": {"cam2": {"way": "jpeg-xs", "received": received, "lost": lost, "damaged": 0, "repeated": 0},
                             # Over NDI some counts are not there.
-                            "cam7": {"way": "ndi", "received": received // 2, "repeated": 0}},
+                            "cam7": {"way": "ndi", "received": received // 2, "repeated": received // 2}},
                 "sound": {"lost": 0, "gaps": gaps, "underruns": 0}, "missed": missed}
 
     def test_what_went_missing_is_named(self):

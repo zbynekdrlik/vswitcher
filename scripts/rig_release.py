@@ -52,9 +52,9 @@ def lost(before: dict, after: dict, seconds: float) -> list[str]:
     bad = []
     for name, then in before["cameras"].items():
         now = after["cameras"][name]
-        # A camera over NDI has not all of the counts, and need not send 30 pictures a second.
-        bad += [f"{name}: {key} {then[key]} -> {now[key]}" for key in ("lost", "damaged", "repeated")
-                if now.get(key) != then.get(key)]
+        # A camera over NDI has not all of the counts, and need not send 30 pictures a second: then some are shown twice.
+        kept = ("lost", "damaged", "repeated") if now["way"] == "jpeg-xs" else ("lost", "damaged")
+        bad += [f"{name}: {key} {then[key]} -> {now[key]}" for key in kept if now.get(key) != then.get(key)]
         came = now["received"] - then["received"]
         if now["way"] == "jpeg-xs" and came < (seconds - 1) / SLOT_S:
             bad.append(f"{name}: only {came} pictures in {seconds:.0f} s")
