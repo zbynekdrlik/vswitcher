@@ -163,7 +163,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 
 `zoom` of a camera says how large its picture is made, 100 to 200 percent. It grows from the middle and its edges are cut off, such as the bars that some cameras send. That is done when the picture comes, so the camera looks the same everywhere, also in its own recording. A change is seen at once.
 
-`programMbps` and `cameraMbps` are the rates of the recordings, 1 to 120 Mb/s; `soundDelayMs` says how much later than it comes the sound belongs to the picture, -500 to 1000 ms. Left out, each of them stays. A recording that has its file keeps all of this until its end.
+`programMbps` and `cameraMbps` are the rates of the recordings, 1 to 120 Mb/s; `soundDelayMs` says how much later than it comes the sound belongs to the picture, -500 to 1000 ms; below zero it belongs to an earlier one. Left out, each of them stays. A recording that has its file keeps all of this until its end.
 
 `recordWithProgram` are the cameras that are recorded together with the program: their recordings begin and end with its one. Another list holds from the next beginning. A camera that is recorded already goes on when the program ends, and one that was stopped stays stopped until the next beginning. Left out, the list stays.
 

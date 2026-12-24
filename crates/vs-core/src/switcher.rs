@@ -107,8 +107,9 @@ impl Switcher {
             program_mbps: 20,
             camera_mbps: 100,
             record_with_program: Vec::new(),
-            // OBS has 34 ms with the cameras 70 ms after their capture. The program is the slot 66.7 ms after it.
-            sound_delay_ms: 31,
+            // So the sound lies in a recording as in that of OBS, which is right: 5 ms from the one of the stream.
+            // OBS shows a camera two slots later (measured on strih-snv, 24.12.2026).
+            sound_delay_ms: -43,
             buttons: Vec::new(),
             views: layouts::defaults(),
             outputs: setup.outputs,
