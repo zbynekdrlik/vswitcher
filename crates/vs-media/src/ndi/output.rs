@@ -23,8 +23,6 @@ const REST: Duration = Duration::from_secs(2);
 const SOON: Duration = Duration::from_millis(10);
 /// An output that is off waits for the next wish. This is only how often it wakes up.
 const LONG: Duration = Duration::from_secs(3600);
-/// Where the receivers on a strih know the program. They come back by the port and do not look at the name.
-const PROGRAM_PORT: u16 = 5961;
 /// What is shown before anything came.
 const FULL_HD: (u32, u32) = (1920, 1080);
 
@@ -34,10 +32,19 @@ pub(super) struct Wanted {
     pub name: String,
     pub show: SourceId,
     pub on: bool,
+    /// Where the receivers know it. They come back by the port and do not look at the name.
+    pub port: Option<u16>,
     /// Nothing came from the source yet, and that is no trouble: a camera may be left at home.
     pub may_be_dark: bool,
     /// How much later than it comes the sound belongs to the picture.
     pub delay_ms: i32,
+}
+
+/// Something new to do.
+pub(super) struct Wish {
+    pub wanted: Wanted,
+    /// For an output that was off until now.
+    pub place: Option<Place>,
 }
 
 pub(super) struct Output {
@@ -60,6 +67,8 @@ struct Open {
     voice: Option<Voice>,
     sender: Box<dyn Sender>,
     name: Name,
+    /// The port that was told in the log.
+    port: Option<u16>,
 }
 
 /// Where the pictures come from.
@@ -95,15 +104,6 @@ impl Source {
     fn let_go(&mut self) {
         self.feed = None;
     }
-}
-
-/// What is wrong with the port of an output that shows this.
-fn misplaced(show: &SourceId, port: Option<u16>) -> Option<String> {
-    let port = port.filter(|port| *port != PROGRAM_PORT)?;
-    let is_program = show.as_str() == SourceId::PROGRAM;
-    is_program.then(|| {
-        format!("on port {port} and not on {PROGRAM_PORT}: some receivers show another output in its place")
-    })
 }
 
 /// A name that nobody else has in the network.
@@ -154,11 +154,12 @@ impl Output {
     }
 
     /// Works until nobody can wish anything any more.
-    pub fn run(mut self, wishes: &Receiver<Wanted>) {
+    pub fn run(mut self, wishes: &Receiver<Wish>) {
         let mut pause = Duration::ZERO;
         loop {
             match wishes.recv_timeout(pause) {
-                Ok(wanted) => {
+                Ok(Wish { wanted, place }) => {
+                    self.place = place.or(self.place.take());
                     self.change(wanted);
                     pause = Duration::ZERO;
                     continue;
@@ -170,7 +171,7 @@ impl Output {
                 self.tell(Signal::Lost, 0);
                 self.say(&format!("{why:#}"));
                 self.open = None;
-                self.place = None;
+                self.place = self.place.take().and_then(Place::once_more);
                 self.source.let_go();
                 REST
             });
@@ -217,16 +218,12 @@ impl Output {
                 return Ok(SOON);
             };
             let sender = (self.studio.network).sender(&name.name, self.studio.rate)?;
-            let port = sender.port();
-            let at = port.map_or("an unknown port".into(), |port| format!("port {port}"));
-            info!("{} is in the network over NDI, on {at}", name.name);
-            if let Some(trouble) = misplaced(&self.wanted.show, port) {
-                warn!("{}: {trouble}", name.name);
-            }
+            info!("{} is in the network over NDI", name.name);
             self.open = Some(Open {
                 voice: None,
                 sender,
                 name,
+                port: None,
             });
             self.place = None;
         }
@@ -234,11 +231,23 @@ impl Output {
             voice,
             sender,
             name,
+            port,
         }) = &mut self.open
         else {
             return Ok(TURN);
         };
         let receivers = sender.receivers()?;
+        // It can be another one after the network changed.
+        if let Some(now) = sender.port().filter(|now| Some(*now) != *port) {
+            *port = Some(now);
+            match self.wanted.port {
+                Some(known) if known != now => warn!(
+                    "{} is on port {now} and not on {known}: some receivers show another output in its place",
+                    name.name
+                ),
+                _ => info!("{} is on port {now}", name.name),
+            }
+        }
         let before = held(&self.told).receivers;
         if receivers != before {
             info!("{}: {receivers} take it over NDI", name.name);
@@ -371,18 +380,5 @@ mod tests {
         assert_eq!(first.pixels[..5], [128, 16, 128, 16, 128]);
         black.size = (4, 2);
         assert_eq!(black.at(8).pixels, [128, 16].repeat(8));
-    }
-
-    #[test]
-    fn only_the_program_has_a_port_of_its_own() {
-        let [program, crew] = ["program", "crew"].map(SourceId::from);
-        assert_eq!(misplaced(&program, Some(5961)), None);
-        let trouble = misplaced(&program, Some(5963)).unwrap();
-        assert!(
-            trouble.starts_with("on port 5963 and not on 5961"),
-            "{trouble}"
-        );
-        assert_eq!(misplaced(&crew, Some(5963)), None);
-        assert_eq!(misplaced(&program, None), None, "nobody knows it");
     }
 }

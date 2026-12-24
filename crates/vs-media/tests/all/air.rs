@@ -29,6 +29,8 @@ pub struct Sky {
     pub fails: Option<&'static str>,
     /// Nothing gets into the network for this reason.
     pub refuses: Option<&'static str>,
+    /// Where every output is.
+    pub port: Option<u16>,
     /// The one with this name does not get into the network so many times.
     pub refused: Option<(&'static str, u32)>,
     /// The next sound fails with this.
@@ -197,7 +199,7 @@ impl NdiSender for PretendSender {
     }
 
     fn port(&self) -> Option<u16> {
-        None
+        self.air.sky().port
     }
 
     fn picture(&mut self, picture: &Packed) -> anyhow::Result<()> {

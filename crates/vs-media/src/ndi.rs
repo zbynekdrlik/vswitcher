@@ -19,7 +19,7 @@ use vs_grid::Grid;
 use crate::held;
 use crate::tape::Tape;
 pub use library::Ndi;
-use output::{Output, Wanted};
+use output::{Output, Wanted, Wish};
 
 /// Gives the pictures that go out.
 pub trait Feeds: Send + Sync {
@@ -63,9 +63,17 @@ pub trait SoundSender: Send {
     fn sound(&mut self, grid_ns: i64, planes: &[f32]) -> anyhow::Result<()>;
 }
 
-/// What the outputs show, in the order in which they come into the network. It gives them the ports that the receivers
-/// on a strih remember. Any others come after these.
-const ORDER: [&str; 5] = [SourceId::PROGRAM, "crew", "multiview", "grading", "preview"];
+/// The outputs that every strih has, by their ids, in the order in which they come into the network. NDI gives out its
+/// ports in that order, and receivers come back by the port that they remember. Any others come after these.
+const ORDER: [&str; 5] = ["program", "crew", "multiview", "grading", "preview"];
+/// The port of the first one.
+const FIRST_PORT: u16 = 5961;
+
+/// Where the receivers know an output.
+fn known_port(id: &str) -> Option<u16> {
+    let mut known = (FIRST_PORT..).zip(ORDER);
+    known.find_map(|(port, known)| (known == id).then_some(port))
+}
 
 /// What every output needs.
 #[derive(Clone)]
@@ -81,7 +89,18 @@ pub(crate) struct Studio {
 }
 
 /// A place in the queue. Whoever lets go of it waits no more.
-type Place = Arc<()>;
+struct Place {
+    ticket: Arc<()>,
+    has_failed: bool,
+}
+
+impl Place {
+    /// After a failure. One who fails keeps it once, because the next one would get its port.
+    fn once_more(self) -> Option<Self> {
+        let has_failed = true;
+        (!self.has_failed).then_some(Self { has_failed, ..self })
+    }
+}
 
 impl Studio {
     pub fn new(
@@ -100,18 +119,19 @@ impl Studio {
         }
     }
 
-    /// One comes after another, because NDI gives out its ports in that order, and a receiver goes back to the port
-    /// that it remembers, whatever is there then.
     fn join_queue(&self) -> Place {
-        let place = Place::default();
-        held(&self.queue).push_back(Arc::downgrade(&place));
-        place
+        let ticket = Arc::default();
+        held(&self.queue).push_back(Arc::downgrade(&ticket));
+        Place {
+            ticket,
+            has_failed: false,
+        }
     }
 
     fn is_first(&self, place: &Place) -> bool {
         let mut queue = held(&self.queue);
         queue.retain(|other| other.strong_count() > 0);
-        (queue.front()).is_some_and(|first| first.as_ptr() == Arc::as_ptr(place))
+        (queue.front()).is_some_and(|first| first.as_ptr() == Arc::as_ptr(&place.ticket))
     }
 
     pub fn grid(&self) -> Grid {
@@ -130,7 +150,7 @@ pub(crate) struct Outputs {
 struct Running {
     wanted: Wanted,
     /// The output ends when this is gone.
-    wishes: Wishes<Wanted>,
+    wishes: Wishes<Wish>,
     told: Arc<Mutex<NdiTold>>,
     thread: JoinHandle<()>,
 }
@@ -154,10 +174,7 @@ impl Outputs {
         let gone = self.running.extract_if(.., gone);
         self.ending.extend(gone.map(|(_, running)| running.thread));
         let mut outputs: Vec<_> = state.ndi.iter().collect();
-        outputs.sort_by_key(|(_, output)| {
-            let place = ORDER.iter().position(|show| *show == output.show.as_str());
-            place.unwrap_or(ORDER.len())
-        });
+        outputs.sort_by_key(|(id, _)| known_port(id).unwrap_or(u16::MAX));
         for (id, output) in outputs {
             let mut sources = state.sources.iter();
             let source = sources.find(|source| source.id == output.show);
@@ -165,11 +182,12 @@ impl Outputs {
                 name: output.name.clone(),
                 show: output.show.clone(),
                 on: output.on,
+                port: known_port(id),
                 may_be_dark: source.is_some_and(|source| source.signal == Signal::Off),
                 delay_ms: state.sound.delay_ms,
             };
             match self.running.get_mut(id) {
-                Some(running) => running.wish(wanted),
+                Some(running) => running.wish(&self.studio, wanted),
                 None => match Running::start(&self.studio, wanted) {
                     Ok(running) => drop(self.running.insert(id.clone(), running)),
                     Err(why) => warn!("the NDI output {id} does not start: {why}"),
@@ -225,11 +243,13 @@ impl Running {
         })
     }
 
-    fn wish(&mut self, wanted: Wanted) {
+    fn wish(&mut self, studio: &Studio, wanted: Wanted) {
         if self.wanted != wanted {
+            let is_new = wanted.on && !self.wanted.on;
+            let place = is_new.then(|| studio.join_queue());
             self.wanted = wanted.clone();
             // It is gone only after a panic, and then a new one takes its place.
-            let _ = self.wishes.send(wanted);
+            let _ = self.wishes.send(Wish { wanted, place });
         }
     }
 

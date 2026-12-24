@@ -12,7 +12,7 @@ use crate::air::{Pretend, Sent, Sky, look};
 use crate::log::Log;
 use crate::pretend;
 use crate::sound::{hum, value};
-use crate::vswitcher::Vswitcher;
+use crate::vswitcher::{LIMIT, Vswitcher};
 
 /// How much later than it comes the sound belongs to the picture, on a strih that begins.
 const DELAY_MS: i64 = 31;
@@ -556,7 +556,7 @@ fn the_log_says_every_change_once() {
     studio.shows("2ME PGM", Some("program"), 5);
     let told = log.lines_with("2ME PGM");
     let expected = [
-        "2ME PGM is in the network over NDI, on an unknown port",
+        "2ME PGM is in the network over NDI",
         "2ME PGM: 3 take it over NDI",
         "2ME PGM does not go out over NDI: no picture comes",
         "2ME PGM does not go out over NDI: the card is away",
@@ -566,6 +566,37 @@ fn the_log_says_every_change_once() {
     for (told, expected) in told.iter().zip(expected) {
         assert!(told.ends_with(expected), "{told}");
     }
+}
+
+#[test]
+fn the_log_says_on_which_port_an_output_is_and_when_it_is_a_wrong_one() {
+    let log = Log::start();
+    let air = Pretend::default();
+    air.set(|sky| sky.port = Some(5961));
+    let studio = Studio::open_with(Vswitcher::start(), air);
+    let wrong =
+        "2ME PGM is on port 5963 and not on 5961: some receivers show another output in its place";
+    let says = |line: &str| {
+        let end = Instant::now() + LIMIT;
+        while log.lines_with(line).is_empty() {
+            assert!(Instant::now() < end, "{line}");
+            sleep(Duration::from_millis(5));
+        }
+    };
+    studio.turn("program", true);
+    says("2ME PGM is on port 5961");
+    assert!(log.lines_with("and not on").is_empty());
+    // The network changed.
+    studio.air.set(|sky| sky.port = Some(5963));
+    says(wrong);
+    studio.air.set(|sky| sky.port = None);
+    sleep(Duration::from_millis(300));
+    studio.air.set(|sky| sky.port = Some(5963));
+    studio.turn("multiview", true);
+    says("MULTIVIEW is on port 5963");
+    sleep(Duration::from_millis(300));
+    assert_eq!(log.lines_with("on port").len(), 3);
+    assert_eq!(log.lines_with("and not on").len(), 1);
 }
 
 #[test]
