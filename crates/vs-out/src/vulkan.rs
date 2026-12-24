@@ -29,19 +29,42 @@ impl Vulkan {
         // SAFETY: the instance is alive, and the cards are its own.
         unsafe {
             let mut cards = self.instance.enumerate_physical_devices()?;
-            let is_built_in = |card: &vk::PhysicalDevice| {
+            cards.sort_by_key(|card| {
                 let card = self.instance.get_physical_device_properties(*card);
-                card.device_type != vk::PhysicalDeviceType::DISCRETE_GPU
-            };
-            cards.sort_by_key(is_built_in);
+                is_built_in(card.device_type)
+            });
             Ok(cards)
         }
     }
+}
+
+fn is_built_in(card: vk::PhysicalDeviceType) -> bool {
+    card != vk::PhysicalDeviceType::DISCRETE_GPU
 }
 
 impl Drop for Vulkan {
     fn drop(&mut self) {
         // SAFETY: what was made with it is gone, and nobody else has it.
         unsafe { self.instance.destroy_instance(None) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_card_of_its_own_comes_before_one_in_a_processor() {
+        use vk::PhysicalDeviceType as Type;
+        let mut cards = [Type::CPU, Type::INTEGRATED_GPU, Type::DISCRETE_GPU];
+        cards.sort_by_key(|card| is_built_in(*card));
+        assert_eq!(cards[0], Type::DISCRETE_GPU);
+    }
+
+    #[test]
+    fn it_finds_what_can_draw_here() {
+        let vulkan = Vulkan::load(&[]).unwrap();
+        let cards = vulkan.cards().unwrap();
+        assert!(!cards.is_empty(), "mesa-vulkan-drivers is missing");
     }
 }

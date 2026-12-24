@@ -17,6 +17,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 
 HOME = Path(os.environ.get("VSW_RIG", "/dev/shm/vsw-rig"))
@@ -79,6 +80,18 @@ def seen() -> str:
         return cuts()
     except UNREAD as error:
         return f"what cuts was not read ({error})"
+
+
+def on() -> set[str]:
+    """Those that say that they are on. One that does not answer is not among them."""
+    found = set()
+    for name in STATUS:
+        try:
+            if ask(f"{STATUS[name]}/api/status")["state"] == "on":
+                found.add(name)
+        except UNREAD:
+            continue
+    return found
 
 
 def comes(to: str, seconds: float) -> str:
@@ -197,10 +210,10 @@ def takes_over() -> None:
     half.replace(NOTE)
 
 
-def installed_again() -> None:
-    """Takes away the units of a release under test, so that the installed programs run. All of it can be done again when
-    it broke off, but what may cut already is stopped only once. The target is disabled too, as it was when vswitcher did
-    not cut: else it would start with the box."""
+def take_away() -> None:
+    """The units of a release under test, so that the installed programs run. All of it can be done again when it broke
+    off, but what may cut already is stopped only once. The target is disabled too, as it was when vswitcher did not cut:
+    else it would start with the box."""
     if not (HOME / "gone").exists():
         systemctl("disable", "--now", "vswitcher.target")
         systemctl("stop", "vswitcher-*.service")
@@ -208,6 +221,10 @@ def installed_again() -> None:
             file.unlink()
         systemctl("daemon-reload")
         (HOME / "gone").touch()
+
+
+def installed_again() -> None:
+    """The installed vswitcher answers and has its icon, also while OBS cuts."""
     systemctl("start", "vswitcher-server.service")
     until = time.monotonic() + SWITCH_S
     while True:
@@ -224,6 +241,13 @@ def installed_again() -> None:
         print("its icon in the bar did not start", flush=True)
 
 
+def fails(part: Callable[[], None]) -> Exception | None:
+    try:
+        return part()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        return error
+
+
 def put_back() -> None:
     """What `begin` found cuts again. The guard and `end` may come at once: the second one finds it done. A run that did
     not begin to switch leaves the switch alone: whatever cuts then is the operator's."""
@@ -232,14 +256,17 @@ def put_back() -> None:
         subprocess.run(["systemctl", "--user", "stop", TESTS], check=False, capture_output=True, timeout=SWITCH_S)
         if not NOTE.exists():
             return
-        before, trouble = NOTE.read_text(), None
-        if not (HOME / "installed").exists():
-            try:
-                installed_again()
-            except (OSError, ValueError, subprocess.SubprocessError) as error:
-                # The picture of the strih comes before the order in its units.
-                trouble = error
-        if seen() != before:
+        before, is_installed = NOTE.read_text(), (HOME / "installed").exists()
+        # The picture of the strih comes before the order in its units, so a failure there is told only at the end.
+        trouble = None if is_installed else fails(take_away)
+        # The installed server may take long or never answer, and OBS needs nothing of it.
+        if before == "obs" and on() != {before}:
+            ours()
+            subprocess.run(["strih-cutter", before], check=True, timeout=SWITCH_S)
+            print(f"{before} cuts again", flush=True)
+        if not is_installed and not trouble:
+            trouble = fails(installed_again)
+        if on() != {before} - {"nothing"}:
             switch(before)
             print(f"{before} cuts again", flush=True)
         if trouble:
