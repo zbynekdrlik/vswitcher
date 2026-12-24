@@ -135,8 +135,8 @@ impl Outputs {
         let gone = |id: &String, running: &mut Running| {
             !state.ndi.contains_key(id) || running.thread.is_finished()
         };
-        let gone = self.running.extract_if(.., gone);
-        self.ending.extend(gone.map(|(_, running)| running.thread));
+        // The others wait for one that broke until the new one has its place.
+        let gone: Vec<_> = self.running.extract_if(.., gone).collect();
         let mut outputs: Vec<_> = state.ndi.iter().collect();
         // Whoever comes has to know of those below it.
         outputs.sort_by_key(|(id, _)| ports::rank(id));
@@ -158,6 +158,10 @@ impl Outputs {
                 },
             }
         }
+        self.ending.extend(gone.into_iter().map(|(_, running)| {
+            running.berth.want(false);
+            running.thread
+        }));
     }
 
     /// How it goes with those that are on.
@@ -195,9 +199,7 @@ impl Running {
             receivers: 0,
         }));
         let berth = Arc::new(Berth::new(&studio.ports, id));
-        if wanted.on {
-            berth.expect();
-        }
+        berth.want(wanted.on);
         let output = Output::new(
             studio.clone(),
             wanted.clone(),
@@ -218,10 +220,8 @@ impl Running {
 
     fn wish(&mut self, wanted: Wanted) {
         if self.wanted != wanted {
-            if !wanted.on {
-                self.berth.forget();
-            } else if wanted.is_elsewhere(&self.wanted) {
-                self.berth.expect();
+            if wanted.is_elsewhere(&self.wanted) {
+                self.berth.want(wanted.on);
             }
             self.wanted = wanted.clone();
             // It is gone only after a panic, and then a new one takes its place.

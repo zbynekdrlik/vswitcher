@@ -19,22 +19,8 @@ const PATIENCE: Duration = Duration::from_secs(5);
 pub struct Ports {
     /// Held by the one that comes or leaves, so that the port of one that leaves goes to nobody who just comes.
     turn: Mutex<()>,
-    /// Those who are to be in the network and are not.
-    away: Mutex<BTreeMap<Key, Away>>,
+    places: Mutex<BTreeMap<Key, Place>>,
     count: AtomicU64,
-}
-
-struct Away {
-    has_failed: bool,
-    /// When it failed for the first time. Before that, when it was heard of the last time.
-    since: Instant,
-}
-
-impl Away {
-    fn new(has_failed: bool) -> Self {
-        let since = Instant::now();
-        Self { has_failed, since }
-    }
 }
 
 /// Where an output belongs among the others.
@@ -47,6 +33,29 @@ pub fn rank(id: &str) -> u16 {
 /// The port, and a number that no other output has.
 type Key = (u16, u64);
 
+/// One output, as the others see it.
+struct Place {
+    /// Whether it is to be in the network. Only the one who gives out the wishes says so.
+    is_wanted: bool,
+    /// Whether it is there. Only the output says so.
+    is_there: bool,
+    has_failed: bool,
+    /// When it failed for the first time. Before that, when it was heard of the last time.
+    since: Instant,
+}
+
+impl Place {
+    fn go_on(&mut self) {
+        if !self.has_failed {
+            self.since = Instant::now();
+        }
+    }
+
+    fn is_awaited(&self) -> bool {
+        self.is_wanted && !self.is_there && self.since.elapsed() < PATIENCE
+    }
+}
+
 /// The place of one output among the others.
 pub struct Berth {
     ports: Arc<Ports>,
@@ -55,11 +64,16 @@ pub struct Berth {
 
 impl Berth {
     pub fn new(ports: &Arc<Ports>, id: &str) -> Self {
-        let number = ports.count.fetch_add(1, Ordering::Relaxed);
-        Self {
-            ports: Arc::clone(ports),
-            key: (rank(id), number),
-        }
+        let key = (rank(id), ports.count.fetch_add(1, Ordering::Relaxed));
+        let place = Place {
+            is_wanted: false,
+            is_there: false,
+            has_failed: false,
+            since: Instant::now(),
+        };
+        held(&ports.places).insert(key, place);
+        let ports = Arc::clone(ports);
+        Self { ports, key }
     }
 
     /// Where the receivers know it.
@@ -67,68 +81,64 @@ impl Berth {
         Some(self.key.0).filter(|port| *port != u16::MAX)
     }
 
-    /// From now on it is to come into the network, and those above it wait for it.
-    pub fn expect(&self) {
-        held(&self.ports.away).insert(self.key, Away::new(false));
-    }
-
-    /// It is in the network, or is not to be there any more.
-    pub fn forget(&self) {
-        held(&self.ports.away).remove(&self.key);
-    }
-
-    /// It does not get into the network.
-    pub fn fail(&self) {
-        let mut away = held(&self.ports.away);
-        let has_failed = away.get(&self.key).is_some_and(|it| it.has_failed);
-        if !has_failed {
-            away.insert(self.key, Away::new(true));
-        }
+    /// Says that it is to come into the network now, or not to be there any more. Those above it wait for it.
+    pub fn want(&self, is_wanted: bool) {
+        self.change(|place| {
+            place.is_wanted = is_wanted;
+            place.has_failed = false;
+            place.go_on();
+        });
     }
 
     /// Comes into the network, or leaves it and comes back. `None` when it is not its turn. After an error it is away.
     pub fn come<T>(&self, come: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<Option<T>> {
         let turn = self.ports.turn.try_lock();
         if matches!(turn, Err(TryLockError::WouldBlock)) || self.has_to_wait() {
-            self.go_on();
+            self.change(Place::go_on);
             return Ok(None);
         }
         let came = come();
         match came {
-            Ok(_) => self.forget(),
+            Ok(_) => self.change(|place| (place.is_there, place.has_failed) = (true, false)),
             Err(_) => self.fail(),
         }
         came.map(Some)
     }
 
-    /// Leaves the network. It may be one that comes back at once, under another name.
-    pub fn leave(&self, comes_back: bool, leave: impl FnOnce()) {
+    /// It does not get into the network.
+    pub fn fail(&self) {
+        self.change(|place| {
+            place.is_there = false;
+            place.go_on();
+            place.has_failed = true;
+        });
+    }
+
+    /// Leaves the network.
+    pub fn leave(&self, leave: impl FnOnce()) {
         let _turn = held(&self.ports.turn);
-        if comes_back {
-            self.expect();
-        }
+        self.change(|place| {
+            place.is_there = false;
+            place.go_on();
+        });
         leave();
     }
 
-    /// It still waits, and those above it for it.
-    fn go_on(&self) {
-        if let Some(away) = held(&self.ports.away).get_mut(&self.key)
-            && !away.has_failed
-        {
-            away.since = Instant::now();
-        }
+    fn change(&self, change: impl FnOnce(&mut Place)) {
+        // It is there as long as the berth is.
+        held(&self.ports.places).entry(self.key).and_modify(change);
     }
 
     fn has_to_wait(&self) -> bool {
-        let away = held(&self.ports.away);
-        let mut below = away.range(..(self.key.0, 0));
-        below.any(|(_, away)| away.since.elapsed() < PATIENCE)
+        let places = held(&self.ports.places);
+        let mut below = places.range(..(self.key.0, 0));
+        below.any(|(_, place)| place.is_awaited())
     }
 }
 
 impl Drop for Berth {
     fn drop(&mut self) {
-        self.forget();
+        held(&self.ports.places).remove(&self.key);
     }
 }
 
@@ -148,17 +158,81 @@ mod tests {
     #[test]
     fn one_that_is_turned_on_again_before_it_left_is_waited_for() {
         let [program, crew] = two();
-        program.expect();
+        program.want(true);
         // This is still for the time when it was turned off.
-        program.leave(false, || ());
+        program.leave(|| ());
         assert!(!comes(&crew));
         assert!(comes(&program) && comes(&crew));
     }
 
     #[test]
+    fn one_that_is_off_is_not_waited_for_whatever_it_still_does() {
+        let [program, crew] = two();
+        program.want(true);
+        program.want(false);
+        // It hears of that one after the other.
+        program.leave(|| ());
+        program.leave(|| ());
+        assert!(comes(&crew));
+    }
+
+    #[test]
+    fn one_that_is_turned_off_and_on_while_it_comes_is_waited_for() {
+        let [program, crew] = two();
+        program.want(true);
+        let came = program.come(|| {
+            program.want(false);
+            program.want(true);
+            Ok(())
+        });
+        assert!(came.unwrap().is_some());
+        program.leave(|| ());
+        assert!(!comes(&crew));
+    }
+
+    #[test]
+    fn one_that_broke_is_waited_for() {
+        let [program, crew] = two();
+        program.want(true);
+        assert!(comes(&program) && comes(&crew));
+        // Nobody turned it off.
+        program.leave(|| ());
+        assert!(!comes(&crew));
+    }
+
+    #[test]
+    fn those_who_waited_for_one_that_fails_come_in_their_order() {
+        let ports = Arc::default();
+        let three = ["program", "crew", "multiview"].map(|id| Berth::new(&ports, id));
+        three.iter().for_each(|berth| berth.want(true));
+        let [program, crew, multiview] = three;
+        program.fail();
+        let start = Instant::now();
+        loop {
+            assert!(!comes(&multiview), "it did not wait for the crew");
+            if comes(&crew) {
+                break;
+            }
+            assert!(start.elapsed() < 2 * PATIENCE, "it waits and waits");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(comes(&multiview));
+    }
+
+    #[test]
+    fn one_that_is_gone_leaves_no_place() {
+        let [program, crew] = two();
+        program.want(true);
+        assert!(!comes(&crew));
+        drop(program);
+        assert!(comes(&crew));
+        assert_eq!(held(&crew.ports.places).len(), 1);
+    }
+
+    #[test]
     fn nobody_waits_for_ever_for_one_that_never_tries() {
         let [program, crew] = two();
-        program.expect();
+        program.want(true);
         let start = Instant::now();
         while !comes(&crew) {
             assert!(start.elapsed() < 2 * PATIENCE, "it waits and waits");

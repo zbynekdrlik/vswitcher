@@ -189,7 +189,7 @@ impl Output {
     /// Those who take the output keep it when only the picture is another one.
     fn change(&mut self, wanted: Wanted) {
         if wanted.is_elsewhere(&self.wanted) {
-            self.berth.leave(wanted.on, || self.open = None);
+            self.berth.leave(|| self.open = None);
             // Nothing is known of the new one yet.
             self.tell(Signal::Ok, 0);
             self.seen = Instant::now();
@@ -300,6 +300,8 @@ impl Output {
         let sender = (self.berth).come(|| network.sender(&name.name, *rate))?;
         self.open = sender.map(|sender| {
             info!("{} is in the network over NDI", name.name);
+            // Nobody missed a picture while it waited.
+            self.seen = Instant::now();
             Open {
                 voice: None,
                 sender,
@@ -365,7 +367,7 @@ impl Output {
 
 impl Drop for Output {
     fn drop(&mut self) {
-        self.berth.leave(false, || self.open = None);
+        self.berth.leave(|| self.open = None);
     }
 }
 
