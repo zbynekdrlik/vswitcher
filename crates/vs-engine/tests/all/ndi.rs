@@ -18,8 +18,8 @@ use crate::process::{LONG, Process};
 const MARK: &str = "ndi-library-starts";
 
 /// Both libraries in one folder, with the source `TEST (camera)`. The file `crash` beside them ends the process at
-/// the first receiver of nstack, `hang` holds each of its searches and the end of the process, and `closed` holds it
-/// while it is opened. With `useless` the closed one finds nothing.
+/// the first receiver of nstack, `hang` holds each of its searches, and `closed` holds it while it is opened. One
+/// that hangs ends the process also when it is taken apart around the thread that is in it. With `useless` the closed one finds nothing.
 fn libraries() -> TempDir {
     let folder = tempfile::tempdir().unwrap();
     let mut code = String::from(
@@ -39,7 +39,7 @@ fn libraries() -> TempDir {
         static source SOURCE = { "TEST (camera)", 0 };
         static uint8_t DATA[1920 * 1080 * 2];
         __attribute__((destructor)) static void end(void) {
-            while (IS("hang")) usleep(5000);
+            if (IS("hang")) kill(getpid(), SIGKILL);
         }
         void *NDIlib_find_create_v2(void *settings) {
             while (IS("closed")) usleep(5000);
@@ -259,19 +259,18 @@ fn an_interrupt_is_a_stop_too() {
     assert!(!mark.exists());
 }
 
-/// Its trial could end the program.
+/// The first may have failed only because the box had just started.
 #[test]
-fn a_library_that_comes_later_waits_for_the_next_start() {
+fn a_library_that_could_not_be_opened_is_tried_again_when_the_other_is_of_no_use() {
     let folder = libraries();
     let there = folder.path();
     let (ours, later) = (there.join("libnstack.so"), there.join("later"));
     fs::rename(&ours, &later).unwrap();
     fs::write(there.join("useless"), "").unwrap();
-    fs::write(there.join("crash"), "").unwrap();
     let mut process = start(there, "cam1=ndi:TEST", "nstack");
     process.said_until_ready();
     fs::rename(&later, &ours).unwrap();
-    std::thread::sleep(Duration::from_secs(4));
+    sees_the_camera(&process);
     assert!(process.stopped().success());
 }
 
