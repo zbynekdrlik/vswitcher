@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -75,6 +75,12 @@ fn beside_the_program(work: impl FnOnce() + Send + 'static) {
     }
 }
 
+/// A thread that opens the card. It ends when this is dropped, or when it has the card.
+struct Opening {
+    opened: Receiver<(Inputs, Renderer)>,
+    _wanted: Sender<()>,
+}
+
 /// Makes the program picture of every slot: on the graphics card, and when that fails, on the
 /// processor, from the same pictures and to the same bytes. The card is then opened again meanwhile.
 pub struct Mixing {
@@ -86,7 +92,7 @@ pub struct Mixing {
     shelf: Shelf,
     renderer: Option<Renderer>,
     /// Opens the card again.
-    opening: Option<Receiver<(Inputs, Renderer)>>,
+    opening: Option<Opening>,
     /// Slots in a row that the card did not make.
     misses: u32,
     /// For the program made by the processor.
@@ -184,29 +190,32 @@ impl Mixing {
     /// Opens the card on another thread, because the program must go on. A card that hangs is closed
     /// first: opening it again and again would only take more of its memory.
     fn open_again(&mut self, hanging: Option<Renderer>) {
-        let (opened, opening) = channel();
+        let (tell, opened) = channel();
+        let (wanted, unwanted) = channel();
         let (setup, again) = (self.setup.clone(), self.again);
         beside_the_program(move || {
             if let Some(hanging) = hanging {
                 hanging.close();
             }
-            loop {
-                thread::sleep(again);
+            while unwanted.recv_timeout(again) == Err(RecvTimeoutError::Timeout) {
                 match vs_gpu::open(&setup) {
                     // Nobody waits for the card after a stop.
-                    Ok(card) => return drop(opened.send(card)),
+                    Ok(card) => return drop(tell.send(card)),
                     Err(e) => warn!("the graphics card cannot be opened: {e}"),
                 }
             }
         });
-        self.opening = Some(opening);
+        self.opening = Some(Opening {
+            opened,
+            _wanted: wanted,
+        });
     }
 
     fn look_for_the_card(&mut self) {
         let Some(opening) = &self.opening else {
             return;
         };
-        match opening.try_recv() {
+        match opening.opened.try_recv() {
             Ok((inputs, renderer)) => {
                 info!("the graphics card {} is back", renderer.card());
                 let old = std::mem::replace(&mut *self.shelf.inputs(), inputs);
