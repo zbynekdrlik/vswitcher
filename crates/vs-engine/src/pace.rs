@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use vs_api::{CameraReserve, Computer, Performance, Reception, Second, SourceId};
+use vs_api::{CameraReserve, Computer, Performance, Reception, Second, SourceId, Way};
 
 /// So many seconds of the program are told.
 const MINUTE: usize = 60;
@@ -85,10 +85,15 @@ fn ms(time: Duration) -> f64 {
     (time.as_secs_f64() * 1e4).round() / 10.0
 }
 
-/// The pictures that were not seen as they were captured.
+/// The pictures that were not seen as they were captured. A camera over NDI can send more of them than the program
+/// has slots, and what is over is no loss.
 fn not_whole(reception: &Reception) -> u64 {
     let unsaid = |count: Option<u64>| count.unwrap_or(0);
-    unsaid(reception.lost) + unsaid(reception.damaged) + reception.dropped
+    let dropped = match reception.way {
+        Way::Ndi => 0,
+        _ => reception.dropped,
+    };
+    unsaid(reception.lost) + unsaid(reception.damaged) + dropped
 }
 
 /// What came from a camera in the last seconds.
@@ -148,7 +153,7 @@ impl Lately {
 
 #[cfg(test)]
 mod tests {
-    use vs_api::{Signal, Way};
+    use vs_api::Signal;
 
     use super::*;
 

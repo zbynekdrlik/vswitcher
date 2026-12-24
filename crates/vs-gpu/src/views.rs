@@ -553,7 +553,7 @@ impl Patch {
         (pixels(view) / 4).max(5 << 19)
     }
 
-    pub fn fits(&self, view: Size) -> bool {
+    fn fits(&self, view: Size) -> bool {
         is_inside([self.x, self.y], self.over.size, view)
             && self.over.pixels.len() <= Self::most_bytes(view)
     }

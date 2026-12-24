@@ -320,8 +320,11 @@ impl Switcher {
         let area = area.ok_or(CommandError::NotFound("area in this view"))?;
         layouts::check_split(a.area, a.cols, a.rows)?;
         let place = (a.view, a.area);
-        aside::divide(&mut self.aside, place, area, (a.cols, a.rows));
-        self.change_view(a.view, layout)
+        let mut aside = self.aside.clone();
+        aside::divide(&mut aside, place, area, (a.cols, a.rows));
+        let applied = self.change_view(a.view, layout)?;
+        self.aside = aside;
+        Ok(applied)
     }
 
     fn view(&self, view: ViewId) -> Result<Layout, CommandError> {

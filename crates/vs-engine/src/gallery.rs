@@ -242,8 +242,8 @@ struct Canvas {
     size: Size,
     /// What lies over the pictures, and what it was painted for.
     over: Option<(Vec<Face>, Arc<Overlay>)>,
-    /// The same of the panel that says whether vswitcher keeps up. `None` when its field has no room for it.
-    panel: Option<(Panel, Spot, Option<Patch>)>,
+    /// The same of the panel that says whether vswitcher keeps up. `None` when no field has room for it.
+    panel: Option<(Panel, Vec<Spot>, Option<Patch>)>,
 }
 
 /// A picture and who takes it. All of them are prepared, so that nobody's picture stands still when somebody
@@ -493,21 +493,24 @@ impl Canvas {
         }))
     }
 
-    /// Whether vswitcher keeps up, in the first field for it. It is painted again when it says something else.
+    /// Whether vswitcher keeps up, in the first field for it that has room. It is painted again when it says
+    /// something else.
     fn panel(&mut self, moment: &Moment, spots: &[Spot]) -> Result<Option<Patch>, Error> {
-        let Some(spot) = spots.iter().find(|spot| spot.shows_status()) else {
+        let fields = spots.iter().filter(|spot| spot.shows_status());
+        let fields: Vec<_> = fields.map(|spot| with_room(self.size, spot)).collect();
+        if fields.is_empty() {
             return Ok(None);
-        };
+        }
         let panel = Panel::of(&moment.state, &moment.performance);
         let patch = match self.panel.take() {
-            Some((before, place, patch)) if before == panel && place == *spot => patch,
+            Some((before, places, patch)) if before == panel && places == fields => patch,
             _ => {
-                let plate = panel.paint(self.size.width, spot);
-                let patch = plate.map(patch).transpose()?;
-                patch.filter(|patch| patch.fits(self.size))
+                let mut fields = fields.iter();
+                let plate = fields.find_map(|spot| panel.paint(self.size.width, spot));
+                plate.map(patch).transpose()?
             }
         };
-        self.panel = Some((panel, spot.clone(), patch.clone()));
+        self.panel = Some((panel, fields, patch.clone()));
         Ok(patch)
     }
 
@@ -567,6 +570,17 @@ fn meter(view: Size, moment: &Moment, faces: &[Face]) -> Result<Option<Patch>, E
     let meter = Meter::of(&moment.state, moment.level.as_ref());
     let plate = meter.and_then(|meter| programs.find_map(|spot| meter.paint(view.width, spot)));
     plate.map(patch).transpose()
+}
+
+/// The middle of a field that is higher than a small picture as wide as it can be.
+fn with_room(view: Size, field: &Spot) -> Spot {
+    let row = (field.width as usize * 4).max(1);
+    let height = (Patch::most_bytes(view) / row).min(field.height as usize) as u32;
+    Spot {
+        y: field.y + (field.height - height) / 2,
+        height,
+        ..field.clone()
+    }
 }
 
 fn patch(plate: Plate) -> Result<Patch, Error> {
