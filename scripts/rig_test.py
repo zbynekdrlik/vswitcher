@@ -1,6 +1,7 @@
 """Runs the tests of vswitcher that need real hardware on strih-snv, from CI or by hand (vswitcher#39).
 
-    rig_test.py card ARCHIVE    the tests that need a real card, from `cargo nextest archive`; what cuts goes on cutting
+    rig_test.py card ARCHIVE       the tests that need a real card, from `pack-tests.sh`; what cuts goes on cutting
+    rig_test.py release ARCHIVE    a release from `pack.sh` in the place of OBS (rig_release.py)
 
 It takes the lease of the rig in vswitcher's own name, and ends before the lease does. The terms are dcontroller's and
 camera-box's: https://github.com/zbynekdrlik/vswitcher/issues/39#issuecomment-8025888179 and -8025933468
@@ -39,6 +40,7 @@ TEST_S = 600
 BEAT_S = 25
 # So much later than the gateway itself a call is given up.
 GRACE_S = 15
+LOOK = f"python3 -I {THERE}/rig_release.py look"
 
 
 class NotToBeHad(Exception):
@@ -177,6 +179,18 @@ def card(strih: Strih, archive: Path, left: float) -> int:
         left - (time.monotonic() - began))
 
 
+def release(strih: Strih, archive: Path, left: float) -> int:
+    """Whether an event is live is read again right before the switch, and rig_release.py does so with a recording."""
+    began = time.monotonic()
+    for file in (archive, Path(__file__).with_name("rig_release.py")):
+        strih.put(file)
+    quiet(now())
+    if strih.run(f"python3 -I {THERE}/rig_release.py over {THERE}/{archive.name}", 200):
+        print("the release did not begin to cut", flush=True)
+        return 1
+    return strih.test(LOOK, left - (time.monotonic() - began))
+
+
 def hold(lease: Lease, strih: Strih, test) -> int:
     """Everything between taking the lease and giving it back. The lease goes last."""
     lease.take()
@@ -204,16 +218,18 @@ def hold(lease: Lease, strih: Strih, test) -> int:
 
 def main() -> int:
     ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ask.add_argument("what", choices=["card"])
+    ask.add_argument("what", choices=["card", "release"])
     ask.add_argument("archive", type=Path)
     ask.add_argument("--run", default=f"vswitcher-{os.getpid()}-{int(time.time())}", help="the name of this run")
     ask.add_argument("--url", default="https://github.com/zbynekdrlik/vswitcher/issues/39", help="where it is read about")
     given = ask.parse_args()
-    lease = Lease(os.environ.pop("RIG_LEASE_TOKEN").strip(), given.run, given.url, "strih-snv")
+    # Without OBS the program of stream-snv stops and changes, so its holder has to know.
+    test, needs = {"card": (card, "strih-snv"), "release": (release, "strih-snv,stream-snv")}[given.what]
+    lease = Lease(os.environ.pop("RIG_LEASE_TOKEN").strip(), given.run, given.url, needs)
     strih = Strih()
     try:
         quiet(now())
-        return hold(lease, strih, lambda left: card(strih, given.archive, left))
+        return hold(lease, strih, lambda left: test(strih, given.archive, left))
     except NotToBeHad as why:
         print(f"Not run: {why}", flush=True)
         return 3

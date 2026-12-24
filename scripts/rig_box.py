@@ -10,6 +10,7 @@ import fcntl
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -26,6 +27,9 @@ LOOK_S = min(5.0, UNWOUND_S / 5)
 SWITCH_S = 40
 TESTS = "vsw-rig-test.service"
 GUARD = "vsw-rig-guard.service"
+# The program of the strih over NDI. stream-snv holds it as its spare picture, and finds it by the port.
+SPARE = 5961
+STREAM = os.environ.get("VSW_RIG_STREAM", "stream-snv.lan")
 
 
 def ask(url: str) -> dict:
@@ -61,6 +65,11 @@ def use() -> list[str]:
     return ["OBS records"] if any(name.startswith(RECORDINGS) for name in files) else []
 
 
+def units() -> Path:
+    """Where systemd takes a unit from before it looks at the installed ones. Empty after each boot."""
+    return Path(os.environ["XDG_RUNTIME_DIR"]) / "systemd/user.control"
+
+
 def switch(to: str) -> None:
     """Lets `to` cut, and fails when it does not say so."""
     if to == "nothing":
@@ -77,11 +86,35 @@ def switch(to: str) -> None:
         time.sleep(0.5)
 
 
+def installed_again() -> None:
+    """Takes away the units of a release under test, so that the installed programs run."""
+    if not (tried := list(units().glob("vswitcher-*.service"))):
+        return
+    for unit in ("vswitcher.target", "vswitcher-*.service"):
+        subprocess.run(["systemctl", "--user", "stop", unit], check=True, timeout=SWITCH_S)
+    for file in tried:
+        file.unlink()
+    subprocess.run(["systemctl", "--user", "daemon-reload"], check=True, timeout=SWITCH_S)
+    subprocess.run(["systemctl", "--user", "start", "vswitcher-server.service", "vswitcher-tray.service"], check=True,
+                   timeout=SWITCH_S)
+    until = time.monotonic() + SWITCH_S
+    while True:
+        try:
+            ask(f"{STATUS['vswitcher']}/api/status")
+            break
+        except OSError:
+            if time.monotonic() > until:
+                raise
+            time.sleep(0.5)
+    print("the installed vswitcher is back", flush=True)
+
+
 def put_back() -> None:
     """What `begin` found cuts again. The guard and `end` may come at once: the second one finds it done."""
     with (HOME / "lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         subprocess.run(["systemctl", "--user", "stop", TESTS], check=False, capture_output=True, timeout=SWITCH_S)
+        installed_again()
         before = (HOME / "before").read_text()
         if cuts() != before:
             switch(before)
@@ -117,12 +150,28 @@ def guard() -> None:
             time.sleep(LOOK_S)
 
 
-def end() -> None:
+def spare() -> bool:
+    """Whether stream-snv has the program of the strih as its spare picture again (camera-box, vswitcher#39)."""
+    stream, until = socket.gethostbyname(STREAM), time.monotonic() + SWITCH_S
+    while time.monotonic() < until:
+        lines = subprocess.run(["ss", "-Htn", "state", "established", f"sport = :{SPARE}"], check=True,
+                               capture_output=True, text=True).stdout.splitlines()
+        if any(line.split()[-1].startswith((f"{stream}:", f"[::ffff:{stream}]:")) for line in lines):
+            return True
+        time.sleep(1)
+    return False
+
+
+def end() -> bool:
     """The guard goes last, so that it is still there when this fails."""
     put_back()
     print(f"at the end: {cuts()}", flush=True)
+    good = not (HOME / "over").exists() or spare()
+    if not good:
+        print(f"`Zaloha kamera` of stream-snv is not connected to port {SPARE}", flush=True)
     subprocess.run(["systemctl", "--user", "stop", GUARD], check=False, capture_output=True)
     shutil.rmtree(HOME)
+    return good
 
 
 def main() -> int:
@@ -132,7 +181,9 @@ def main() -> int:
         busy = use()
         print("\n".join(busy) or "free")
         return 1 if busy else 0
-    {"begin": begin, "wind": wind, "guard": guard, "end": end}[what]()
+    if what == "end":
+        return 0 if end() else 1
+    {"begin": begin, "wind": wind, "guard": guard}[what]()
     return 0
 
 

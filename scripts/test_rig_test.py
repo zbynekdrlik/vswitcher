@@ -5,6 +5,7 @@ import datetime
 import http.server
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,6 +14,7 @@ import time
 import unittest
 from pathlib import Path
 
+import rig_release
 import rig_test
 
 HERE = Path(__file__).parent
@@ -35,7 +37,10 @@ if [ -n "$wait" ]; then "$@" & echo $! > "$unit"; wait $!; code=$?; : > "$unit";
 setsid "$@" > "$unit.log" 2>&1 & echo $! > "$unit"
 """
 SYSTEMCTL = """#!/usr/bin/env bash
-unit=$RIG/${!#}; pid=$(cat "$unit" 2>/dev/null); [ -n "$pid" ] || exit 3
+echo "$*" >> "$RIG/asked"
+case $2 in daemon-reload|restart|start) exit 0;; esac
+unit=$RIG/${!#}; pid=$(cat "$unit" 2>/dev/null); 
+[ -n "$pid" ] || { [ "$2" = stop ]; exit; }
 case $2 in stop) : > "$unit"; kill "$pid" 2>/dev/null;; is-active) kill -0 "$pid" 2>/dev/null;; esac
 """
 TASKSET = """#!/usr/bin/env bash
@@ -52,8 +57,12 @@ open(os.environ["RIG"] + "/cuts", "w").write("vswitcher")
 time.sleep(float(os.environ.get("LASTS", "0")))
 sys.exit(int(os.environ.get("RESULT", "0")))
 """
+# Who takes the program of the strih over NDI.
+SS = """#!/usr/bin/env bash
+echo "0 0 10.0.0.1:5961 ${SPARE_PEER:-127.0.0.1}:50000"
+"""
 PROGRAMS = {"remoteos-call": GATEWAY, "systemd-run": SYSTEMD_RUN, "systemctl": SYSTEMCTL, "taskset": TASKSET,
-            "strih-cutter": CUTTER, "cargo-nextest": NEXTEST}
+            "strih-cutter": CUTTER, "ss": SS, "cargo-nextest": NEXTEST}
 
 
 class Rig(unittest.TestCase):
@@ -109,16 +118,17 @@ class Rig(unittest.TestCase):
         (folder / "comm").write_text(name + "\n")
         (folder / "fd/5").symlink_to(file)
 
-    def run_it(self, change="", **env):
+    def run_it(self, change="", what="card", archive="archive.tar.zst", **env):
         env = os.environ | {
             "RIG": str(self.rig), "PATH": f"{self.rig}/bin:{os.environ['PATH']}", "RIG_LEASE_TOKEN": "secret\n",
             "RIG_LEASE_AT": self.at, "RIG_RESTREAMER_AT": f"{self.at}/restreamer", "VSW_RIG": f"{self.rig}/shm",
             "VSW_RIG_PROC": f"{self.rig}/proc", "VSW_RIG_VSWITCHER": f"{self.at}/vswitcher",
-            "VSW_RIG_OBS": f"{self.at}/obs", "VSW_RIG_UNWOUND_S": "4"} | env
+            "VSW_RIG_OBS": f"{self.at}/obs", "VSW_RIG_UNWOUND_S": "4", "VSW_RIG_STREAM": "127.0.0.1",
+            "HOME": f"{self.rig}/home", "XDG_RUNTIME_DIR": f"{self.rig}/run"} | env
         begin = (f"import os, pathlib, sys; sys.path.insert(0, {str(HERE)!r}); import rig_test as r\n"
                  "r.ASK_S = 0.1; r.BEAT_S = 0.3; r.GRACE_S = 1; r.service = lambda at: ''\n")
-        ran = subprocess.run([sys.executable, "-c", f"{begin}{change}\nsys.exit(r.main())", "card",
-                              str(self.rig / "archive.tar.zst"), "--run", "run-1"],
+        ran = subprocess.run([sys.executable, "-c", f"{begin}{change}\nsys.exit(r.main())", what,
+                              str(self.rig / archive), "--run", "run-1"],
                              env=env, capture_output=True, text=True, timeout=60, check=False)
         return ran.returncode, ran.stdout + ran.stderr
 
@@ -194,6 +204,41 @@ class Rig(unittest.TestCase):
         (self.rig / "stuck").unlink()
         self.obs_comes_back()
 
+    def release(self):
+        """An archive as pack.sh makes it, with nothing but the units in it, and a box with settings."""
+        inside = self.rig / "vswitcher-v9.9.9"
+        shutil.copytree(HERE.parent / "systemd", inside / "systemd")
+        subprocess.run("sha256sum systemd/* > SHA256SUMS", shell=True, check=True, cwd=inside)
+        name = "vswitcher-v9.9.9-linux-amd64.tar.zst"
+        subprocess.run(["tar", "--create", "--zstd", "--file", name, inside.name], check=True, cwd=self.rig)
+        (self.rig / "home/.local/state/vswitcher").mkdir(parents=True)
+        (self.rig / "home/.local/state/vswitcher/vswitcher.json").write_text("{}")
+        return name
+
+    def test_a_release_cuts_only_while_it_is_looked_at(self):
+        look = f"r.LOOK = 'cat {self.rig}/cuts; cat {self.rig}/run/systemd/user.control/vswitcher-engine.service'"
+        code, said = self.run_it(look, "release", self.release())
+        self.assertEqual(code, 0, said)
+        self.assertEqual(self.calls[0][1]["resources"], "strih-snv,stream-snv")
+        self.assertIn("vswitcher", said)
+        self.assertRegex(said, r"ExecStart=\S+/shm/release/bin/vswitcher-engine .*/shm/state/vswitcher.json")
+        self.assertEqual((self.cuts(), list((self.rig / "run/systemd/user.control").iterdir())), ("obs", []))
+        self.assertIn("start vswitcher-server.service", (self.rig / "asked").read_text())
+
+    def test_a_spare_picture_on_another_port_is_said(self):
+        code, said = self.run_it("r.LOOK = 'true'", "release", self.release(), SPARE_PEER="10.0.0.9")
+        self.assertEqual(code, 1, said)
+        self.assertIn("Zaloha kamera", said)
+        self.assertEqual(self.cuts(), "obs")
+
+    def test_a_release_with_other_bytes_does_not_cut(self):
+        name = self.release()
+        (self.rig / "vswitcher-v9.9.9/SHA256SUMS").write_text(f"{'0' * 64}  systemd/vswitcher.target\n")
+        subprocess.run(["tar", "--create", "--zstd", "--file", name, "vswitcher-v9.9.9"], check=True, cwd=self.rig)
+        code, said = self.run_it("r.LOOK = 'true'", "release", name)
+        self.assertEqual(code, 1, said)
+        self.assertIn("did not begin to cut", said)
+
     def test_a_live_event_is_left_alone(self):
         for self.live, why in ((True, "an event is live"), (None, "does not say")):
             code, said = self.run_it()
@@ -221,6 +266,43 @@ class Rig(unittest.TestCase):
         code, said = self.run_it()
         self.assertEqual(code, 3, said)
         self.assertIn("its program was not found", said)
+
+
+class Looks(unittest.TestCase):
+    def test_what_is_not_there_is_named(self):
+        state = {"sources": [{"id": "bible", "address": "http://a/", "signal": "lost"}, {"id": "cam7", "signal": "off"},
+                             {"id": "presenter", "address": "http://b/", "signal": "ok"}],
+                 "ndi": {"program": {"name": "2ME PGM", "on": True, "signal": "off"},
+                         "crew": {"name": "interkom", "on": False, "signal": "off"}},
+                 "sound": {"signal": "lost"}, "alerts": [{"text": "Cam 6 nemá obraz"}]}
+        self.assertEqual(rig_release.said(state, [{"camera": "cam2", "signal": "ok"}, {"camera": "cam3", "signal": "late"}]),
+                         ["cam3 is late", "bible is lost", "NDI 2ME PGM is off", "the sound is lost", "Cam 6 nemá obraz"])
+
+    def counts(self, received=0, lost=0, gaps=0, missed=2):
+        return {"cameras": {"cam2": {"received": received, "lost": lost, "damaged": 0, "repeated": 0}},
+                "sound": {"lost": 0, "gaps": gaps, "underruns": 0}, "missed": missed}
+
+    def test_what_went_missing_is_named(self):
+        self.assertEqual(rig_release.lost(self.counts(), self.counts(300), 10), [])
+        self.assertEqual(rig_release.lost(self.counts(), self.counts(300, 1, 2, 3), 10),
+                         ["cam2: lost 0 -> 1", "sound: gaps 0 -> 2", "the program missed 1 slots"])
+        self.assertEqual(rig_release.lost(self.counts(), self.counts(200), 10), ["cam2: only 200 pictures in 10 s"])
+
+    def test_a_hole_in_a_recording_is_found(self):
+        pictures = [n / 30 for n in range(301)]
+        self.assertEqual(rig_release.holes(pictures[::-1], [0, 10], 10), [])
+        self.assertEqual(rig_release.holes(pictures[:60] + pictures[61:], [0, 10], 10), ["a hole of 0.067 s at 1.967"])
+        self.assertEqual(rig_release.holes(pictures, [0, 8], 10), ["the picture ends at 10.00 and the sound at 8.00"])
+        self.assertEqual(rig_release.holes(pictures, [0, 10], 20), ["it is only 10.0 s long"])
+        self.assertEqual(rig_release.holes(pictures, [], 10), ["it has no sound"])
+        self.assertEqual(rig_release.holes([], [0], 10), ["it has no picture"])
+
+    def test_no_unit_of_a_release_names_an_installed_folder(self):
+        for unit in (HERE.parent / "systemd").glob("vswitcher*.service"):
+            if unit.name not in ("vswitcher-sim.service", "vswitcher-tray.service"):
+                moved = rig_release.moved(unit.read_text())
+                self.assertNotIn("%h/.local", moved, unit.name)
+                self.assertNotIn("${FOLDER}", moved, unit.name)
 
 
 class Services(unittest.TestCase):
