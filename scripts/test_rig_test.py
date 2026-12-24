@@ -1,6 +1,7 @@
 """The way to the strih and back, on a rig of its own: a lease server, a gateway that runs everything here, and small
 programs in the place of systemd and of the switch of the strih."""
 
+import datetime
 import http.server
 import json
 import os
@@ -11,6 +12,8 @@ import threading
 import time
 import unittest
 from pathlib import Path
+
+import rig_test
 
 HERE = Path(__file__).parent
 
@@ -113,7 +116,7 @@ class Rig(unittest.TestCase):
             "VSW_RIG_PROC": f"{self.rig}/proc", "VSW_RIG_VSWITCHER": f"{self.at}/vswitcher",
             "VSW_RIG_OBS": f"{self.at}/obs", "VSW_RIG_UNWOUND_S": "4"} | env
         begin = (f"import os, pathlib, sys; sys.path.insert(0, {str(HERE)!r}); import rig_test as r\n"
-                 "r.ASK_S = 0.1; r.BEAT_S = 0.3; r.GRACE_S = 1\n")
+                 "r.ASK_S = 0.1; r.BEAT_S = 0.3; r.GRACE_S = 1; r.service = lambda at: ''\n")
         ran = subprocess.run([sys.executable, "-c", f"{begin}{change}\nsys.exit(r.main())", "card",
                               str(self.rig / "archive.tar.zst"), "--run", "run-1"],
                              env=env, capture_output=True, text=True, timeout=60, check=False)
@@ -197,8 +200,12 @@ class Rig(unittest.TestCase):
             self.assertEqual((code, self.calls), (3, []), said)
             self.assertIn(why, said)
 
-    def test_the_day_of_an_event_is_left_alone(self):
-        code, said = self.run_it("r.EVENTS = (r.time.strftime('%F'),)")
+    def test_the_hours_of_a_service_are_left_alone(self):
+        code, said = self.run_it("r.service = lambda at: 'a service'")
+        self.assertEqual((code, self.calls), (3, []), said)
+
+    def test_a_service_that_comes_before_the_lease_ends_is_enough(self):
+        code, said = self.run_it("r.service = lambda at: 'soon' if at > r.now() + r.datetime.timedelta(seconds=800) else ''")
         self.assertEqual((code, self.calls), (3, []), said)
 
     def test_a_recording_is_left_alone(self):
@@ -214,6 +221,16 @@ class Rig(unittest.TestCase):
         code, said = self.run_it()
         self.assertEqual(code, 3, said)
         self.assertIn("its program was not found", said)
+
+
+class Services(unittest.TestCase):
+    def test_the_strih_is_kept_for_them(self):
+        for at, kept in (("2027-01-07 11:59", False), ("2027-01-07 12:00", True), ("2027-01-07 21:59", True),
+                         ("2027-01-07 22:00", False), ("2027-01-09 19:59", False), ("2027-01-09 20:00", True),
+                         ("2027-01-10 13:59", True), ("2027-01-10 14:00", False), ("2027-01-11 13:00", False),
+                         # No service on that Thursday, and a whole day for the event of that Sunday.
+                         ("2026-12-24 18:00", False), ("2026-12-27 20:00", True)):
+            self.assertEqual(bool(rig_test.service(datetime.datetime.fromisoformat(at))), kept, at)
 
 
 if __name__ == "__main__":

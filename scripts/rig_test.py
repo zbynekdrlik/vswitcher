@@ -2,13 +2,14 @@
 
     rig_test.py card ARCHIVE    the tests that need a real card, from `cargo nextest archive`; what cuts goes on cutting
 
-It takes the lease of the rig in vswitcher's own name, and ends before the lease does. The terms are dcontroller's:
-https://github.com/zbynekdrlik/vswitcher/issues/39#issuecomment-8025888179
+It takes the lease of the rig in vswitcher's own name, and ends before the lease does. The terms are dcontroller's and
+camera-box's: https://github.com/zbynekdrlik/vswitcher/issues/39#issuecomment-8025888179 and -8025933468
 RIG_LEASE_TOKEN is the key of the lease; no program that is started here gets it.
 Ends with 0 when the tests passed, 1 when something failed, 3 when the strih was not to be had.
 """
 
 import argparse
+import datetime
 import json
 import os
 import shutil
@@ -19,13 +20,17 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 LEASE = os.environ.get("RIG_LEASE_AT", "http://127.0.0.1:8890")
 RESTREAMER = os.environ.get("RIG_RESTREAMER_AT", "http://stream-snv.lan:8910")
 THERE = "/dev/shm/vsw-rig"
 CALL = ("remoteos-call", "--project", "vswitcher", "--timeout")
 STRIH = "linux-strih-snv"
-# On these days the crew prepares and rehearses before `event_live` says so.
+# When a service is prepared or held, `event_live` comes too late. From and to, in hours since Monday 0:00.
+SERVICES = ((3 * 24 + 12, 3 * 24 + 22), (5 * 24 + 20, 6 * 24 + 14))
+# Days on which there is none after all, and days with one of their own.
+FREE = ("2026-12-24",)
 EVENTS = ("2026-12-27",)
 WAIT_S = 3600
 ASK_S = 30
@@ -51,16 +56,31 @@ def answer(url: str, body: dict | None = None, key: str = "") -> tuple[int, dict
             return error.code, {"error": error.read().decode(errors="replace")[:400]}
 
 
-def quiet(today: str) -> None:
-    """Fails on the day of an event, while one is live, and when that cannot be read."""
-    if today in EVENTS:
-        raise NotToBeHad(f"{today} is the day of an event")
+def service(at: datetime.datetime) -> str:
+    """Which service the strih is kept for then, or nothing."""
+    day, hour = at.date().isoformat(), at.weekday() * 24 + at.hour
+    if day in EVENTS:
+        return f"{day} is the day of an event"
+    if day not in FREE and any(begin <= hour < end for begin, end in SERVICES):
+        return f"{at:%A %H:%M} belongs to a service"
+    return ""
+
+
+def quiet(now: datetime.datetime) -> None:
+    """Fails when a service comes before the lease would end, while an event is live, and when that cannot be read."""
+    for at in (now, now + datetime.timedelta(seconds=HOLD_S)):
+        if why := service(at):
+            raise NotToBeHad(why)
     try:
         live = answer(f"{RESTREAMER}/api/status")[1].get("event_live")
     except (OSError, ValueError) as error:
         raise NotToBeHad(f"whether an event is live was not read: {error}") from error
     if live is not False:
         raise NotToBeHad("an event is live" if live else "restreamer does not say whether an event is live")
+
+
+def now() -> datetime.datetime:
+    return datetime.datetime.now(ZoneInfo("Europe/Bratislava"))
 
 
 class Strih:
@@ -162,7 +182,7 @@ def hold(lease: Lease, strih: Strih, test) -> int:
     lease.take()
     began = time.monotonic()
     try:
-        quiet(time.strftime("%F"))
+        quiet(now())
         if strih.run(f"mkdir -p {THERE}", 30):
             raise NotToBeHad("the gateway does not lead to the strih")
         strih.put(Path(__file__).with_name("rig_box.py"))
@@ -192,7 +212,7 @@ def main() -> int:
     lease = Lease(os.environ.pop("RIG_LEASE_TOKEN").strip(), given.run, given.url, "strih-snv")
     strih = Strih()
     try:
-        quiet(time.strftime("%F"))
+        quiet(now())
         return hold(lease, strih, lambda left: card(strih, given.archive, left))
     except NotToBeHad as why:
         print(f"Not run: {why}", flush=True)
