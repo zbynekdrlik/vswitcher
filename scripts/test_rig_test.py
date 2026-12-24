@@ -788,10 +788,12 @@ class Looks(unittest.TestCase):
                 self.assertEqual(rig_release.kill("a.service", list), bad, pids)
 
     def test_a_program_that_stands_while_another_part_is_killed_is_named(self):
-        for part, counts, bad in (("a.service", (4, 4), []), ("a.service", (4, 9), ["the program missed 5 slots"]),
+        for part, counts, bad in (("a.service", (4, 4), []), ("a.service", (4, 9), ["slots without a program: 4 before, 9 after"]),
+                                  # Nobody answers any more, and the report goes on.
+                                  ("a.service", (4, None), ["slots without a program: 4 before, None after"]), ("a.service", (None, None), []),
                                   # It counts from the beginning again.
                                   ("vswitcher-engine.service", (4, 1), [])):
-            missed = [{"missed": count} for count in counts]
+            missed = [OSError("refused") if count is None else {"missed": count} for count in counts]
             with (mock.patch.object(rig_release, "pid", side_effect=["7", "8", "8", "8"]), mock.patch.object(rig_release, "COMES_S", 0),
                   mock.patch.object(rig_release, "counts", side_effect=missed), mock.patch.object(rig_release.subprocess, "run"),
                   mock.patch.object(rig_release.time, "sleep"), mock.patch.object(rig_release.time, "monotonic", side_effect=[0, 99])):
