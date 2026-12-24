@@ -495,7 +495,7 @@ fn the_rates_and_the_delay_have_limits() {
     let mut m = switcher();
     let good = m.settings();
     let rates = (good.program_mbps, good.camera_mbps, good.sound_delay_ms);
-    assert_eq!(rates, (Some(20), Some(100), Some(-43)));
+    assert_eq!(rates, (Some(20), Some(100), Some(64)));
     let mut set = |field: &str, value: Value| {
         let mut settings = serde_json::to_value(&good).unwrap();
         settings[field] = value;

@@ -107,9 +107,8 @@ impl Switcher {
             program_mbps: 20,
             camera_mbps: 100,
             record_with_program: Vec::new(),
-            // So the sound lies in a recording as in that of OBS, which is right: 5 ms from the one of the stream.
-            // OBS shows a camera two slots later (measured on strih-snv, 24.12.2026).
-            sound_delay_ms: -43,
+            // Measured in a recording of strih-snv with the marker of camera-box (24.12.2026, camera-box#1656).
+            sound_delay_ms: 64,
             buttons: Vec::new(),
             views: layouts::defaults(),
             outputs: setup.outputs,
