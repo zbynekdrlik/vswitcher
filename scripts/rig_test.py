@@ -44,6 +44,8 @@ GRACE_S = 15
 # The longest that rig_box.py can take to put everything back, and what it ends with when only a smaller thing is wrong.
 END_S = 280
 BACK = 4
+# What it ends with when it found the strih in use and did nothing.
+IN_USE = 5
 E2E = Path(__file__).resolve().parent.parent / "e2e"
 PAGE = "http://strih.lan:8780"
 LOOK = f"python3 -I {THERE}/rig_release.py look"
@@ -113,9 +115,12 @@ class Strih:
         subprocess.run([*CALL, "200", STRIH, "put", str(file), f"{THERE}/{file.name}"], check=True,
                        stdout=subprocess.DEVNULL, timeout=200 + GRACE_S)
 
-    def test(self, command: str, timeout: float) -> int:
-        """What `stop` can end. The program there is ended by `end` of rig_box.py."""
-        return self.follow([*CALL, str(max(1, int(timeout))), STRIH, "Shell", command], timeout + GRACE_S)
+    def test(self, command: str, timeout: float, before: str = "") -> int:
+        """A program there that lasts, in a unit of its own: when nobody here waits for it any more it goes on, and rig_box.py
+        ends it by that unit before it puts anything back."""
+        unit = f"systemd-run --user --quiet --collect --wait --pipe --unit=vsw-rig-test --working-directory={THERE} {command}"
+        return self.follow([*CALL, str(max(1, int(timeout))), STRIH, "Shell",
+                            f"export XDG_RUNTIME_DIR=${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}; {before}{unit}"], timeout + GRACE_S)
 
     def follow(self, program: list[str], timeout: float, **how) -> int:
         """A program here that drives the strih. After `stop` none begins any more."""
@@ -126,9 +131,10 @@ class Strih:
         try:
             return self.testing.wait(max(1, timeout))
         except subprocess.TimeoutExpired:
-            self.end_it()
             print("the tests took too long", flush=True)
             return 124
+        finally:
+            self.end_it()
 
     def end_it(self) -> None:
         """With everything that it has started: a browser would go on pressing."""
@@ -153,12 +159,16 @@ class Lease:
         """Asks again with the same run, which keeps its place in the line."""
         until = time.monotonic() + WAIT_S
         while True:
-            code, got = answer(f"{LEASE}/rig-lease/acquire", self.wish, self.key)
+            try:
+                code, got = answer(f"{LEASE}/rig-lease/acquire", self.wish, self.key)
+            except (OSError, ValueError) as error:
+                # Its server may be starting again.
+                code, got = 0, {"error": f"no answer: {error}"}
             if code == 200:
                 self.id = got["lease_id"]
                 return
             said = json.dumps(got)[:300]
-            if code != 409 or time.monotonic() > until:
+            if code not in (0, 409) or time.monotonic() > until:
                 raise NotToBeHad(f"the lease was refused ({code}): {said}")
             print(f"the strih is held: {said}", flush=True)
             time.sleep(ASK_S)
@@ -186,7 +196,6 @@ class Lease:
 
 
 def card(strih: Strih, archive: Path, left: float) -> int:
-    """The tests get a unit of their own there, so that the guard can end them."""
     nextest = shutil.which("cargo-nextest")
     if not nextest:
         raise RuntimeError("cargo-nextest is not here")
@@ -194,12 +203,10 @@ def card(strih: Strih, archive: Path, left: float) -> int:
     for file in (archive, Path(nextest)):
         strih.put(file)
     return strih.test(
-        f"export XDG_RUNTIME_DIR=/run/user/$(id -u); cd {THERE} && chmod +x cargo-nextest && mkdir -p ws tests && "
-        f"systemd-run --user --quiet --collect --wait --pipe --unit=vsw-rig-test --working-directory={THERE} "
         f"-E DISPLAY=:0 -E TMPDIR={THERE}/tests taskset -c 4-15 ./cargo-nextest nextest run "
         f"--archive-file {archive.name} --extract-to {THERE}/tests --workspace-remap {THERE}/ws -j 1 --no-fail-fast "
         f"-E 'binary(card) or test(card::)'",
-        left - (time.monotonic() - began))
+        left - (time.monotonic() - began), f"cd {THERE} && chmod +x cargo-nextest && mkdir -p ws tests && ")
 
 
 def release(strih: Strih, archive: Path, left: float) -> int:
@@ -237,10 +244,13 @@ def hold(lease: Lease, strih: Strih, test) -> int:
         if strih.run(f"mkdir -p {THERE}", 30):
             raise NotToBeHad("the gateway does not lead to the strih")
         strih.put(Path(__file__).with_name("rig_box.py"))
-        if strih.box("begin"):
+        if (begun := strih.box("begin")) == IN_USE:
             raise NotToBeHad("the strih is in use")
         threading.Thread(target=lease.keep, args=(strih,), daemon=True).start()
         try:
+            if begun:
+                # The answer may be all that is missing, so the guard may be there. `end` takes it away.
+                raise NotToBeHad(f"the strih did not say whether it is free ({begun})")
             result = test(TEST_S - (time.monotonic() - began))
         finally:
             ended = back(lease, strih, began + HOLD_S)

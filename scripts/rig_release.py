@@ -162,7 +162,10 @@ def over(archive: Path) -> None:
     for part in (*PARTS, "vswitcher-output@"):
         (units() / f"{part}.service").write_text(moved((release / f"systemd/{part}.service").read_text()))
     subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
-    subprocess.run(["systemctl", "--user", "restart", "vswitcher-server.service"], check=True)
+    # When the installed vswitcher cuts, its programs would go on under the units of the release.
+    parts = [f"{part}.service" for part in PARTS]
+    subprocess.run(["systemctl", "--user", "stop", "vswitcher.target", *parts, "vswitcher-output@*.service"], check=True)
+    subprocess.run(["systemctl", "--user", "start", "vswitcher-server.service"], check=True)
     if bad := wait(lambda: [] if ask(f"{AT}/api/status") else ["nothing"]):
         raise RuntimeError(bad[0])
     switch("vswitcher")

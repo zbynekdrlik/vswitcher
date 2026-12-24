@@ -6,6 +6,7 @@ import http.server
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -21,13 +22,19 @@ import rig_test
 HERE = Path(__file__).parent
 
 GATEWAY = """#!/usr/bin/env python3
-import os, shutil, subprocess, sys
+import os, pathlib, shutil, subprocess, sys
 args = sys.argv[sys.argv.index("linux-strih-snv") + 1:]
 here = lambda text: text.replace("/dev/shm/vsw-rig", os.environ["RIG"] + "/shm")
 if args[0] == "put":
     shutil.copy(args[1], here(args[2]))
     sys.exit()
-sys.exit(subprocess.run(["bash", "-c", here(args[1])]).returncode)
+# What was begun there goes on when nobody waits for it here any more.
+code = subprocess.run(["bash", "-c", here(args[1])], start_new_session=True).returncode
+unheard = pathlib.Path(os.environ["RIG"], "unheard")
+if unheard.exists() and args[1].endswith(unheard.read_text()):
+    unheard.unlink()
+    code = 126
+sys.exit(code)
 """
 # A unit is a file with the number of its program, and an empty file when it does not run.
 SYSTEMD_RUN = """#!/usr/bin/env bash
@@ -49,12 +56,14 @@ shift 2; exec "$@"
 """
 CUTTER = """#!/usr/bin/env bash
 [ -e "$RIG/stuck" ] && exit 1
+# For a moment both say that they are on.
+[ -e "$RIG/slow" ] && { echo both > "$RIG/cuts"; (sleep 1; echo "$1" > "$RIG/cuts") & exit; }
 echo "$1" > "$RIG/cuts"
 """
 # In the place of the tests: they let vswitcher cut, as a test in the place of OBS does.
 NEXTEST = """#!/usr/bin/env python3
 import os, sys, time
-open(os.environ["RIG"] + "/cuts", "w").write("vswitcher")
+open(os.environ["RIG"] + "/cuts", "w").write(os.environ.get("LEAVES", "vswitcher"))
 time.sleep(float(os.environ.get("LASTS", "0")))
 sys.exit(int(os.environ.get("RESULT", "0")))
 """
@@ -63,7 +72,7 @@ SS = """#!/usr/bin/env bash
 echo "0 0 10.0.0.1:5961 ${SPARE_PEER:-127.0.0.1}:50000"
 """
 NPX = """#!/usr/bin/env bash
-echo "the page at $VSWITCHER_AT: $*"; exit "${PAGE:-0}"
+echo "the page at $VSWITCHER_AT: $*"; echo $$ > "$RIG/browser"; [ -z "$PRESSES" ] || exec sleep "$PRESSES"; exit "${PAGE:-0}"
 """
 PROGRAMS = {"remoteos-call": GATEWAY, "npx": NPX, "systemd-run": SYSTEMD_RUN, "systemctl": SYSTEMCTL, "taskset": TASKSET,
             "strih-cutter": CUTTER, "ss": SS, "cargo-nextest": NEXTEST}
@@ -91,7 +100,7 @@ class Rig(unittest.TestCase):
                     self.say(200, {"recording": {"active": False}, "cameraRecordings": {"cam2": {"active": rig.camera}}})
                 else:
                     self.say(200, {"event_live": rig.live} if name == "restreamer" else
-                             {"state": "on" if rig.cuts() == name else "off"})
+                             {"state": "on" if rig.cuts() in (name, "both") else "off"})
 
             def do_PUT(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -108,6 +117,8 @@ class Rig(unittest.TestCase):
                     code = rig.acquire.pop(0) if len(rig.acquire) > 1 else rig.acquire[0]
                 elif what == "heartbeat":
                     code = rig.beat
+                if not code:
+                    return self.close_connection
                 self.say(code, {"lease_id": "7"} if code == 200 else {"holder": "camera-box"})
 
             def say(self, code, body):
@@ -131,7 +142,7 @@ class Rig(unittest.TestCase):
         (folder / "comm").write_text(name + "\n")
         (folder / "fd/5").symlink_to(file)
 
-    def run_it(self, change="", what="card", archive="archive.tar.zst", **env):
+    def run_it(self, change="", what="card", archive="archive.tar.zst", interrupt=None, **env):
         env = os.environ | {
             "RIG": str(self.rig), "PATH": f"{self.rig}/bin:{os.environ['PATH']}", "RIG_LEASE_TOKEN": "secret\n",
             "RIG_LEASE_AT": self.at, "RIG_RESTREAMER_AT": f"{self.at}/restreamer", "VSW_RIG": f"{self.rig}/shm",
@@ -140,16 +151,22 @@ class Rig(unittest.TestCase):
             "HOME": f"{self.rig}/home", "XDG_RUNTIME_DIR": f"{self.rig}/run"} | env
         begin = (f"import os, pathlib, sys; sys.path.insert(0, {str(HERE)!r}); import rig_test as r\n"
                  "r.ASK_S = 0.1; r.BEAT_S = 0.3; r.GRACE_S = 1; r.service = lambda at: ''\n")
-        ran = subprocess.run([sys.executable, "-c", f"{begin}{change}\nsys.exit(r.main())", what,
-                              str(self.rig / archive), "--run", "run-1"],
-                             env=env, capture_output=True, text=True, timeout=60, check=False)
-        return ran.returncode, ran.stdout + ran.stderr
+        with subprocess.Popen([sys.executable, "-c", f"{begin}{change}\nsys.exit(r.main())", what,
+                               str(self.rig / archive), "--run", "run-1"],
+                              env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as ran:
+            if interrupt:
+                interrupt(ran)
+            said = ran.communicate(timeout=60)[0]
+        return ran.returncode, said
 
     def cuts(self):
         return (self.rig / "cuts").read_text().strip()
 
     def names(self):
         return [call[0] for call in self.calls]
+
+    def left_there(self):
+        return sorted(one.name for one in (self.rig / "shm").iterdir())
 
     def later(self, seconds, file):
         """What stands in the way goes after a while."""
@@ -170,7 +187,7 @@ class Rig(unittest.TestCase):
         what, wish, key, _ = self.calls[0]
         self.assertEqual((what, wish["resources"], wish["max_hold_s"], key), ("acquire", "strih-snv", 900, "Bearer secret"))
         self.assertEqual((self.calls[-1][0], self.calls[-1][3]), ("release", "obs"))
-        self.assertFalse((self.rig / "shm").exists())
+        self.assertEqual(self.left_there(), ["ended", "rig_box.py"])
         self.assertEqual((self.rig / "vsw-rig-guard.service").read_text(), "")
 
     def test_tests_that_fail_leave_the_strih_as_it_was(self):
@@ -216,9 +233,9 @@ class Rig(unittest.TestCase):
         self.assertEqual((code, self.cuts()), (9, "vswitcher"), said)
         self.obs_comes_back()
         until = time.monotonic() + 10
-        while len(list((self.rig / "shm").iterdir())) > 1 and time.monotonic() < until:
+        while len(self.left_there()) > 1 and time.monotonic() < until:
             time.sleep(0.1)
-        self.assertEqual([one.name for one in (self.rig / "shm").iterdir()], ["rig_box.py"])
+        self.assertEqual(self.left_there(), ["rig_box.py"])
 
     def test_what_another_run_has_left_does_not_get_into_this_one(self):
         (self.rig / "shm/tests").mkdir(parents=True)
@@ -254,14 +271,66 @@ class Rig(unittest.TestCase):
         return name
 
     def test_a_release_cuts_only_while_it_is_looked_at(self):
-        look = f"r.LOOK = 'cat {self.rig}/cuts; cat {self.rig}/run/systemd/user.control/vswitcher-engine.service'"
+        look = f"r.LOOK = 'cat {self.rig}/cuts {self.rig}/run/systemd/user.control/vswitcher-engine.service'"
         code, said = self.run_it(look, "release", self.release())
         self.assertEqual(code, 0, said)
         self.assertEqual(self.calls[0][1]["resources"], "strih-snv,stream-snv")
         self.assertIn("vswitcher", said)
         self.assertRegex(said, r"ExecStart=\S+/shm/release/bin/vswitcher-engine .*/shm/state/vswitcher.json")
         self.assertEqual((self.cuts(), list((self.rig / "run/systemd/user.control").iterdir())), ("obs", []))
-        self.assertIn("start vswitcher-server.service", (self.rig / "asked").read_text())
+        asked = (self.rig / "asked").read_text()
+        # An installed vswitcher that cuts would go on under the new units.
+        self.assertRegex(asked, r"(?s)daemon-reload.*stop vswitcher.target \S.* vswitcher-engine.service.*start vswitcher-server")
+
+    def test_a_release_whose_lease_is_gone_does_nothing_there_any_more(self):
+        self.beat = 409
+        look = f"r.LOOK = \"bash -c 'sleep 6; echo vswitcher > {self.rig}/cuts'\""
+        code, said = self.run_it(look, "release", self.release())
+        self.assertEqual((code, self.cuts()), (1, "obs"), said)
+        time.sleep(7)
+        self.assertEqual(self.cuts(), "obs")
+
+    def test_a_browser_does_not_outlive_a_run_that_was_stopped_by_hand(self):
+        browser = self.rig / "browser"
+
+        def interrupt(ran):
+            until = time.monotonic() + 30
+            while not (browser.exists() and browser.read_text()) and time.monotonic() < until:
+                time.sleep(0.05)
+            ran.send_signal(signal.SIGINT)
+
+        code, said = self.run_it("r.LOOK = 'true'", "release", self.release(), interrupt, PRESSES="50")
+        self.assertNotEqual(code, 0, said)
+        self.assertFalse(Path("/proc", browser.read_text().strip()).exists())
+        self.assertEqual((self.cuts(), self.names()[-1]), ("obs", "release"))
+
+    def test_both_on_at_once_does_not_keep_the_strih(self):
+        code, said = self.run_it(LEAVES="both")
+        self.assertEqual((code, self.cuts()), (0, "obs"), said)
+        self.assertNotIn("not put back yet", said)
+
+    def test_a_switch_may_take_a_moment(self):
+        (self.rig / "slow").touch()
+        code, said = self.run_it()
+        self.assertEqual((code, self.cuts()), (0, "obs"), said)
+        self.assertNotIn("not put back yet", said)
+
+    def test_an_answer_that_nobody_heard_is_asked_for_again(self):
+        (self.rig / "unheard").write_text("rig_box.py end")
+        code, said = self.run_it()
+        self.assertEqual((code, self.cuts()), (0, "obs"), said)
+
+    def test_no_guard_stays_when_nobody_heard_that_it_began(self):
+        (self.rig / "unheard").write_text("rig_box.py begin")
+        code, said = self.run_it()
+        self.assertEqual((code, self.names()[-1]), (3, "release"), said)
+        self.assertEqual((self.rig / "vsw-rig-guard.service").read_text(), "")
+
+    def test_a_lease_server_that_starts_again_is_waited_for(self):
+        self.acquire = [0, 409, 200]
+        code, said = self.run_it()
+        self.assertEqual(code, 0, said)
+        self.assertIn("no answer", said)
 
     def test_nothing_drives_the_strih_after_the_lease_is_gone(self):
         self.beat = 409
@@ -332,8 +401,13 @@ class Rig(unittest.TestCase):
         code, said = self.run_it()
         self.assertEqual(code, 3, said)
         self.assertIn("OBS records", said)
-        self.assertFalse((self.rig / "shm").exists())
+        self.assertEqual(self.left_there(), ["rig_box.py"])
         self.assertEqual((self.cuts(), self.names()[-1]), ("obs", "release"))
+
+    def test_a_program_that_ends_meanwhile_is_none(self):
+        (self.rig / "proc/41/comm").mkdir(parents=True)
+        code, said = self.run_it()
+        self.assertEqual(code, 0, said)
 
     def test_an_obs_that_cannot_be_read_is_in_use(self):
         (self.rig / "proc/42/comm").write_text("another\n")

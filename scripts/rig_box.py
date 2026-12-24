@@ -25,6 +25,8 @@ STATUS = {"vswitcher": os.environ.get("VSW_RIG_VSWITCHER", "http://127.0.0.1:878
 UNWOUND_S = float(os.environ.get("VSW_RIG_UNWOUND_S", "90"))
 # `end` ends with this when what cut before cuts again, and something else is wrong.
 BACK = 4
+# `begin` ends with this when it left everything alone.
+IN_USE = 5
 LOOK_S = min(5.0, UNWOUND_S / 5)
 SWITCH_S = 40
 TESTS = "vsw-rig-test.service"
@@ -32,6 +34,8 @@ GUARD = "vsw-rig-guard.service"
 # The program of the strih over NDI. stream-snv holds it as its spare picture, and finds it by the port.
 SPARE = 5961
 STREAM = os.environ.get("VSW_RIG_STREAM", "stream-snv.lan")
+# What can come out of a question to OBS or vswitcher when one of them does not say, or both say the same.
+UNREAD = (OSError, ValueError, KeyError, RuntimeError)
 
 
 def ask(url: str) -> dict:
@@ -47,6 +51,26 @@ def cuts() -> str:
     return on[0] if on else "nothing"
 
 
+def seen() -> str:
+    """The same, and why it was not read when it was not: none of the three then."""
+    try:
+        return cuts()
+    except UNREAD as error:
+        return f"what cuts was not read ({error})"
+
+
+def programs(name: str) -> list[Path]:
+    """The folders in /proc. A program that ends meanwhile is none."""
+    found = []
+    for one in PROC.glob("[0-9]*/comm"):
+        try:
+            if one.read_text().strip() == name:
+                found.append(one.parent)
+        except OSError:
+            continue
+    return found
+
+
 def use() -> list[str]:
     """Why the strih must be left alone now. What cannot be read counts as in use."""
     try:
@@ -55,15 +79,14 @@ def use() -> list[str]:
             state = ask(f"{STATUS['vswitcher']}/api/v1/state")
             if any(one["active"] for one in (state["recording"], *state["cameraRecordings"].values())):
                 return ["vswitcher records"]
-    except (OSError, ValueError, KeyError, RuntimeError) as error:
+    except UNREAD as error:
         return [f"what cuts was not read: {error}"]
     if found != "obs":
         return []
-    programs = [one.parent for one in PROC.glob("[0-9]*/comm") if one.read_text().strip() == "obs"]
-    if not programs:
+    if not (running := programs("obs")):
         return ["OBS is on, and its program was not found"]
     try:
-        files = [os.readlink(one) for program in programs for one in (program / "fd").iterdir()]
+        files = [os.readlink(one) for program in running for one in (program / "fd").iterdir()]
     except OSError as error:
         return [f"the files of OBS were not read: {error}"]
     return ["OBS records"] if any(name.startswith(RECORDINGS) for name in files) else []
@@ -85,17 +108,15 @@ def switch(to: str) -> None:
     """Lets `to` cut, and fails when it does not say so. That one of the two does not answer stops nothing."""
     if to == "nothing":
         for name in STATUS:
-            power(name, "off")
+            try:
+                power(name, "off")
+            except OSError as error:
+                # Whether it is off after all is seen below.
+                print(f"{name} did not take the switch: {error}", flush=True)
     else:
         subprocess.run(["strih-cutter", to], check=True, timeout=SWITCH_S)
     until = time.monotonic() + SWITCH_S
-    while True:
-        try:
-            now = cuts()
-        except (OSError, ValueError, KeyError) as error:
-            now = f"what cuts was not read ({error})"
-        if now == to:
-            return
+    while (now := seen()) != to:
         if time.monotonic() > until:
             raise RuntimeError(f"{now}, and it should be {to}")
         time.sleep(0.5)
@@ -139,7 +160,7 @@ def put_back() -> None:
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 # The picture of the strih comes before the order in its units.
                 trouble = error
-        if trouble or cuts() != before:
+        if trouble or seen() != before:
             switch(before)
             print(f"{before} cuts again", flush=True)
         if trouble:
@@ -153,22 +174,26 @@ def clear() -> None:
             shutil.rmtree(one) if one.is_dir() else one.unlink()
 
 
-def begin() -> None:
+def begin() -> int:
     if subprocess.run(["systemctl", "--user", "is-active", "--quiet", GUARD], check=False).returncode == 0:
-        raise RuntimeError("the guard of another run is still there")
+        print("the guard of another run is still there", flush=True)
+        return IN_USE
     if busy := use():
-        shutil.rmtree(HOME)
-        raise RuntimeError("; ".join(busy))
+        print("; ".join(busy), flush=True)
+        clear()
+        return IN_USE
     clear()
     (HOME / "before").write_text(cuts())
     wind()
     subprocess.run(["systemd-run", "--user", "--quiet", "--collect", f"--unit={GUARD}", sys.executable, "-I",
                     str(Path(__file__).resolve()), "guard"], check=True)
     print(f"{(HOME / 'before').read_text()} cuts, the guard runs", flush=True)
+    return 0
 
 
 def wind() -> None:
-    (HOME / "wound").touch()
+    if (HOME / "before").exists():
+        (HOME / "wound").touch()
 
 
 def guard() -> None:
@@ -179,7 +204,7 @@ def guard() -> None:
         try:
             put_back()
             return clear()
-        except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+        except (*UNREAD, subprocess.SubprocessError) as error:
             print(f"not put back yet: {error}", flush=True)
             time.sleep(LOOK_S)
 
@@ -198,19 +223,23 @@ def spare() -> bool:
 
 def end() -> bool:
     """Puts back and clears up. False when that is done and something is not as it was all the same. The guard goes last,
-    so that it is still there when this fails."""
+    so that it is still there when this fails. Asked again, because nobody heard the answer, it says the same."""
+    ended = HOME / "ended"
+    if ended.exists():
+        return ended.read_text() == "good"
     if not (HOME / "before").exists():
         print("the guard has put it back already", flush=True)
         good = False
     else:
         put_back()
         before = (HOME / "before").read_text()
-        print(f"at the end: {cuts()}", flush=True)
+        print(f"at the end: {seen()}", flush=True)
         good = not (HOME / "over").exists() or before == "nothing" or spare()
         if not good:
             print(f"`Zaloha kamera` of stream-snv is not connected to port {SPARE}", flush=True)
     subprocess.run(["systemctl", "--user", "stop", GUARD], check=False, capture_output=True)
-    shutil.rmtree(HOME)
+    clear()
+    ended.write_text("good" if good else "bad")
     return good
 
 
@@ -223,7 +252,9 @@ def main() -> int:
         return 1 if busy else 0
     if what == "end":
         return 0 if end() else BACK
-    {"begin": begin, "wind": wind, "guard": guard}[what]()
+    if what == "begin":
+        return begin()
+    {"wind": wind, "guard": guard}[what]()
     return 0
 
 
