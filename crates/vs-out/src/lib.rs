@@ -47,8 +47,12 @@ pub struct Setup {
 
 /// Shows the picture until the process ends. When there is no screen, or it goes, it tries again and again.
 /// When X ends while the connector is ours, its library ends the process, and systemd starts the next one.
-pub fn run(setup: &Setup) -> ! {
+pub fn run(setup: &Setup) {
     let _ = sd_notify::notify(&[NotifyState::Ready]);
+    attempts(setup, AGAIN);
+}
+
+fn attempts(setup: &Setup, again: Duration) {
     // What went wrong, as it was said last.
     let mut trouble = String::new();
     loop {
@@ -59,7 +63,7 @@ pub fn run(setup: &Setup) -> ! {
             trouble = why;
         }
         is_alive();
-        sleep(AGAIN);
+        sleep(again);
     }
 }
 
@@ -129,4 +133,21 @@ fn next(
 /// Tells systemd that the driver has not swallowed this process.
 fn is_alive() {
     let _ = sd_notify::notify(&[NotifyState::Watchdog]);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    #[test]
+    fn a_process_that_finds_no_screen_for_long_ends() {
+        let setup = Setup {
+            connector: "HDMI-9".into(),
+            mode: None,
+            picture: ShareName::under(Path::new("/nowhere"), "vswitcher/program").unwrap(),
+        };
+        attempts(&setup, Duration::ZERO);
+    }
 }
