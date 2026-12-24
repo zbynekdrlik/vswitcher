@@ -19,6 +19,9 @@ import urllib.request
 from pathlib import Path
 
 HOME = Path(os.environ.get("VSW_RIG", "/dev/shm/vsw-rig"))
+# What cut before a release under test. It is there from before the switch until that cuts again, and on the disk, because the
+# strih may start again meanwhile: then the installed vswitcher comes up, and HOME is empty.
+NOTE = Path.home() / ".local/state/vswitcher-rig-before"
 RECORDINGS = os.environ.get("VSW_RIG_RECORDINGS", "/srv/_REC/")
 # OBS keeps its log open as long as it runs, and writes there when a stream or a recording begins and ends. The file of a
 # recording is open in OBS or in its muxer, by the format.
@@ -161,15 +164,27 @@ def systemctl(*what: str) -> None:
     subprocess.run(["systemctl", "--user", *what], check=True, timeout=SWITCH_S)
 
 
+def takes_over() -> None:
+    """A release under test begins to cut after this."""
+    NOTE.parent.mkdir(parents=True, exist_ok=True)
+    with NOTE.open("w") as note:
+        note.write((HOME / "before").read_text())
+        note.flush()
+        os.fsync(note.fileno())
+
+
 def installed_again() -> None:
     """Takes away the units of a release under test, so that the installed programs run. All of it can be done again when
-    it broke off. The target is disabled too, as it was when vswitcher did not cut: else it would start with the box."""
-    systemctl("disable", "--now", "vswitcher.target")
-    systemctl("stop", "vswitcher-*.service")
-    for file in units().glob("vswitcher-*.service"):
-        file.unlink()
-    systemctl("daemon-reload")
-    systemctl("start", "vswitcher-server.service", "vswitcher-tray.service")
+    it broke off, but what may cut already is stopped only once. The target is disabled too, as it was when vswitcher did
+    not cut: else it would start with the box."""
+    if not (HOME / "gone").exists():
+        systemctl("disable", "--now", "vswitcher.target")
+        systemctl("stop", "vswitcher-*.service")
+        for file in units().glob("vswitcher-*.service"):
+            file.unlink()
+        systemctl("daemon-reload")
+        (HOME / "gone").touch()
+    systemctl("start", "vswitcher-server.service")
     until = time.monotonic() + SWITCH_S
     while True:
         try:
@@ -181,6 +196,8 @@ def installed_again() -> None:
             time.sleep(0.5)
     (HOME / "installed").touch()
     print("the installed vswitcher is back", flush=True)
+    if subprocess.run(["systemctl", "--user", "start", "vswitcher-tray.service"], check=False, timeout=SWITCH_S).returncode:
+        print("its icon in the bar did not start", flush=True)
 
 
 def put_back() -> None:
@@ -189,16 +206,16 @@ def put_back() -> None:
     with (HOME / "lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         subprocess.run(["systemctl", "--user", "stop", TESTS], check=False, capture_output=True, timeout=SWITCH_S)
-        if not (HOME / "over").exists():
+        if not NOTE.exists():
             return
-        before, trouble = (HOME / "before").read_text(), None
+        before, trouble = NOTE.read_text(), None
         if not (HOME / "installed").exists():
             try:
                 installed_again()
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 # The picture of the strih comes before the order in its units.
                 trouble = error
-        if trouble or seen() != before:
+        if seen() != before:
             switch(before)
             print(f"{before} cuts again", flush=True)
         if trouble:
@@ -210,6 +227,7 @@ def clear() -> None:
     for one in HOME.iterdir():
         if one.name != Path(__file__).name:
             shutil.rmtree(one) if one.is_dir() else one.unlink()
+    NOTE.unlink(missing_ok=True)
 
 
 def begin() -> int:
@@ -274,17 +292,18 @@ def end() -> bool:
     ended = HOME / "ended"
     if ended.exists():
         return ended.read_text() == "good"
-    if not (HOME / "before").exists():
+    over = NOTE.exists()
+    if not over and not (HOME / "before").exists():
         print("the guard has put it back already", flush=True)
         good = False
     else:
+        before = (NOTE if over else HOME / "before").read_text()
         put_back()
-        before = (HOME / "before").read_text()
         now = comes(before, 10)
         print(f"at the end: {now}", flush=True)
         if now != before:
             print(f"{before} cut at the beginning, and somebody else has changed that", flush=True)
-        good = now == before and (not (HOME / "over").exists() or before == "nothing" or spare())
+        good = now == before and (not over or before == "nothing" or spare())
     subprocess.run(["systemctl", "--user", "stop", GUARD], check=False, capture_output=True)
     clear()
     ended.write_text("good" if good else "bad")

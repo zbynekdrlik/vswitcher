@@ -10,7 +10,6 @@ gone after a boot, and rig_box.py takes them away again. The settings of the box
 import itertools
 import json
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -18,7 +17,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from rig_box import HOME, STATUS, ask, switch, units, use
+from rig_box import HOME, NOTE, STATUS, ask, switch, takes_over, units, use
 
 AT = STATUS["vswitcher"]
 PARTS = ("vswitcher-media", "vswitcher-pages", "vswitcher-view", "vswitcher-server", "vswitcher-engine")
@@ -36,7 +35,8 @@ def moved(unit: str) -> str:
 
 
 def said(state: dict, cameras: list[dict]) -> list[str]:
-    """What is not as it has to be while everything runs. What has no address is not wanted."""
+    """What is not as it has to be while everything runs. What has no address is not wanted. A camera that the settings have
+    and that is switched off is bad too: without it a green test would say less than it seems to."""
     bad = [f"{one['camera']} is {one['signal']}" for one in cameras if one["signal"] != "ok"]
     bad += [f"{one['id']} is {one['signal']}" for one in state["sources"] if one.get("address") and one["signal"] != "ok"]
     bad += [f"NDI {one['name']} is {one['signal']}" for one in state["ndi"].values() if one["on"] and one["signal"] != "ok"]
@@ -154,11 +154,14 @@ def over(archive: Path) -> None:
         folder.mkdir(parents=True, exist_ok=True)
     subprocess.run(["tar", "--extract", "--file", str(archive), "--directory", str(release), "--strip-components=1"], check=True)
     subprocess.run(["sha256sum", "--check", "--strict", "--quiet", "SHA256SUMS"], cwd=release, check=True)
-    shutil.copy(box, HOME / "state/vswitcher.json")
+    stored = json.loads(box.read_text())
+    # The people may have chosen their own buttons for the page. The test presses the usual ones.
+    stored["settings"]["buttons"] = []
+    (HOME / "state/vswitcher.json").write_text(json.dumps(stored))
     # Read again right before the switch: somebody may have begun to record since `begin`.
     if busy := use():
         raise RuntimeError("; ".join(busy))
-    (HOME / "over").touch()
+    takes_over()
     for part in (*PARTS, "vswitcher-output@"):
         (units() / f"{part}.service").write_text(moved((release / f"systemd/{part}.service").read_text()))
     subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
@@ -172,7 +175,7 @@ def over(archive: Path) -> None:
 
 
 def look() -> int:
-    began, report = (HOME / "over").stat().st_mtime, Report()
+    began, report = NOTE.stat().st_mtime, Report()
     version = next(HOME.glob("vswitcher-v*-linux-amd64.tar.zst")).name.split("-")[1].removeprefix("v")
     runs = ask(f"{AT}/api/status")["version"]
     report(f"version {version} runs", [] if runs == version else [f"{runs} runs"])
@@ -180,7 +183,11 @@ def look() -> int:
     def everything() -> list[str]:
         return said(state(), ask(f"{AT}/api/v1/cameras"))
 
-    report("cameras, pages, NDI, the sound and the outputs are there", wait(everything))
+    bad = wait(everything)
+    report("cameras, pages, NDI, the sound and the outputs are there", bad)
+    if bad:
+        print("The rest needs all of them: switch on what is missing, or take it out of the settings.", flush=True)
+        return 1
     cameras = [one["camera"] for one in ask(f"{AT}/api/v1/cameras")]
 
     time.sleep(3)

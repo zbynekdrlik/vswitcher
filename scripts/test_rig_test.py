@@ -50,7 +50,10 @@ setsid "$@" > "$unit.log" 2>&1 & echo $! > "$unit"
 """
 SYSTEMCTL = """#!/usr/bin/env bash
 echo "$*" >> "$RIG/asked"
-case $2 in daemon-reload) [ ! -e "$RIG/no-reload" ]; exit;; restart|start|disable) exit 0;; esac
+case $2 in daemon-reload) [ ! -e "$RIG/no-reload" ]; exit;; disable) exit 0;; start)
+    [ "$3" = vswitcher-tray.service ] && [ -e "$RIG/no-tray" ] && exit 1
+    [ "$3" = vswitcher-server.service ] && [ -e "$RIG/no-server" ] && mv "$RIG/no-server" "$RIG/no-server-once" && exit 1
+    exit 0;; esac
 unit=$RIG/${!#}; pid=$(cat "$unit" 2>/dev/null); 
 [ -n "$pid" ] || { [ "$2" = stop ]; exit; }
 case $2 in stop) : > "$unit"; kill "$pid" 2>/dev/null;; is-active) kill -0 "$pid" 2>/dev/null;; esac
@@ -75,7 +78,9 @@ if not (ws / "Cargo.toml").exists() or not all((ws / "crates" / one).is_dir() fo
     sys.exit(96)
 leaves = os.environ.get("LEAVES", "vswitcher")
 if leaves:
-    (shm / "over").touch()
+    note = pathlib.Path.home() / ".local/state/vswitcher-rig-before"
+    note.parent.mkdir(parents=True, exist_ok=True)
+    note.write_text((shm / "before").read_text())
 if cuts := leaves or os.environ.get("OPERATOR"):
     (shm.parent / "cuts").write_text(cuts)
 if os.environ.get("MUTE"):
@@ -90,7 +95,17 @@ echo "0 0 10.0.0.1:5961 ${SPARE_PEER:-127.0.0.1}:50000"
 NPX = """#!/usr/bin/env bash
 echo "the page at $VSWITCHER_AT: $*"; echo $$ > "$RIG/browser"; [ -z "$PRESSES" ] || exec sleep "$PRESSES"; exit "${PAGE:-0}"
 """
-PROGRAMS = {"remoteos-call": GATEWAY, "npx": NPX, "systemd-run": SYSTEMD_RUN, "systemctl": SYSTEMCTL, "taskset": TASKSET,
+# The strih starts again while a release cuts: only its disk is as it was, and the installed vswitcher comes up.
+RESTART = """#!/usr/bin/env python3
+import os, pathlib, shutil, signal
+rig = pathlib.Path(os.environ["RIG"])
+os.kill(int((rig / "vsw-rig-guard.service").read_text()), signal.SIGKILL)
+(rig / "vsw-rig-guard.service").write_text("")
+for memory in ("shm", "run/systemd"):
+    shutil.rmtree(rig / memory)
+raise SystemExit(1)
+"""
+PROGRAMS = {"restart": RESTART, "remoteos-call": GATEWAY, "npx": NPX, "systemd-run": SYSTEMD_RUN, "systemctl": SYSTEMCTL, "taskset": TASKSET,
             "strih-cutter": CUTTER, "ss": SS, "cargo-nextest": NEXTEST}
 
 
@@ -118,6 +133,7 @@ class Rig(unittest.TestCase):
             (self.rig / "bin" / name).chmod(0o755)
         (self.rig / "cuts").write_text("obs")
         (self.rig / "archive.tar.zst").write_text("tests")
+        self.note = self.rig / "home/.local/state/vswitcher-rig-before"
         self.log = self.rig / "obs-studio/logs/today.txt"
         self.log.parent.mkdir(parents=True)
         self.log.write_text("10:00:00.000: OBS 32.0.0\n")
@@ -297,7 +313,9 @@ class Rig(unittest.TestCase):
 
     def test_when_the_job_dies_the_strih_goes_back_by_itself(self):
         code, said = self.run_it("def dies(*_):\n"
-                                 "    rig = pathlib.Path(os.environ['RIG']); (rig / 'shm/over').touch()\n"
+                                 "    rig = pathlib.Path(os.environ['RIG'])\n"
+                                 "    (rig / 'home/.local/state').mkdir(parents=True)\n"
+                                 "    (rig / 'home/.local/state/vswitcher-rig-before').write_text('obs')\n"
                                  "    (rig / 'cuts').write_text('vswitcher'); os._exit(9)\n"
                                  "r.card = dies")
         self.assertEqual((code, self.cuts()), (9, "vswitcher"), said)
@@ -309,7 +327,8 @@ class Rig(unittest.TestCase):
 
     def test_what_another_run_has_left_does_not_get_into_this_one(self):
         (self.rig / "shm/tests").mkdir(parents=True)
-        (self.rig / "shm/over").touch()
+        self.note.parent.mkdir(parents=True)
+        self.note.write_text("nothing")
         code, said = self.run_it(LEAVES="")
         self.assertEqual(code, 0, said)
         self.assertNotIn("vswitcher-server", (self.rig / "asked").read_text())
@@ -337,17 +356,21 @@ class Rig(unittest.TestCase):
         name = "vswitcher-v9.9.9-linux-amd64.tar.zst"
         subprocess.run(["tar", "--create", "--zstd", "--file", name, inside.name], check=True, cwd=self.rig)
         (self.rig / "home/.local/state/vswitcher").mkdir(parents=True)
-        (self.rig / "home/.local/state/vswitcher/vswitcher.json").write_text("{}")
+        stored = {"settings": {"fadeMs": 500, "buttons": ["cam2"]}, "views": {}}
+        (self.rig / "home/.local/state/vswitcher/vswitcher.json").write_text(json.dumps(stored))
         return name
 
     def test_a_release_cuts_only_while_it_is_looked_at(self):
-        look = f"r.LOOK = 'cat {self.rig}/cuts {self.rig}/run/systemd/user.control/vswitcher-engine.service'"
+        look = (f"r.LOOK = 'cat {self.rig}/cuts {self.rig}/run/systemd/user.control/vswitcher-engine.service "
+                f"{self.rig}/shm/state/vswitcher.json'")
         code, said = self.run_it(look, "release", self.release())
         self.assertEqual(code, 0, said)
         self.assertEqual(self.calls[0][1]["resources"], "strih-snv,stream-snv")
         self.assertIn("vswitcher", said)
         self.assertRegex(said, r"ExecStart=\S+/shm/release/bin/vswitcher-engine .*/shm/state/vswitcher.json")
+        self.assertIn('{"settings": {"fadeMs": 500, "buttons": []}, "views": {}}', said)
         self.assertEqual((self.cuts(), list((self.rig / "run/systemd/user.control").iterdir())), ("obs", []))
+        self.assertFalse(self.note.exists())
         asked = (self.rig / "asked").read_text()
         # An installed vswitcher that cuts would go on under the new units.
         self.assertRegex(asked, r"(?s)daemon-reload.*stop vswitcher.target \S.* vswitcher-engine.service.*start vswitcher-server")
@@ -459,6 +482,21 @@ class Rig(unittest.TestCase):
         self.assertEqual((code, self.cuts()), (0, "nothing"), said)
         # Else it would start with the box.
         self.assertIn("disable --now vswitcher.target", (self.rig / "asked").read_text())
+
+    def test_a_strih_that_starts_again_meanwhile_goes_back_too(self):
+        code, said = self.run_it("r.LOOK = 'restart'", "release", self.release())
+        self.assertEqual((code, self.calls[-1][0], self.calls[-1][3]), (1, "release", "obs"), said)
+        self.assertEqual((self.note.exists(), self.left_there()), (False, ["ended", "rig_box.py"]))
+
+    def test_a_vswitcher_that_cuts_again_is_not_stopped_again(self):
+        (self.rig / "cuts").write_text("vswitcher")
+        name = self.release()
+        (self.rig / "no-tray").touch()
+        code, said = self.run_it(f"r.LOOK = 'touch {self.rig}/no-server'", "release", name)
+        self.assertEqual((code, self.cuts()), (0, "vswitcher"), said)
+        self.assertIn("not put back yet", said)
+        self.assertIn("its icon in the bar did not start", said)
+        self.assertEqual((self.rig / "asked").read_text().count("disable --now vswitcher.target"), 1)
 
     def test_obs_cuts_also_when_the_installed_vswitcher_does_not_come_back(self):
         name, obstacle = self.release(), self.rig / "no-reload"
@@ -586,6 +624,13 @@ class Looks(unittest.TestCase):
                  "sound": {"signal": "lost"}, "alerts": [{"text": "Cam 6 nemá obraz"}]}
         self.assertEqual(rig_release.said(state, [{"camera": "cam2", "signal": "ok"}, {"camera": "cam3", "signal": "late"}]),
                          ["cam3 is late", "bible is lost", "NDI 2ME PGM is off", "the sound is lost", "Cam 6 nemá obraz"])
+
+    def test_nothing_is_cut_without_all_of_it(self):
+        with tempfile.NamedTemporaryFile() as note, mock.patch.multiple(
+                rig_release, NOTE=Path(note.name), HOME=mock.Mock(**{"glob.return_value": iter([Path("vswitcher-v1-x.tar.zst")])}),
+                ask=mock.Mock(return_value={"version": "1"}), wait=mock.Mock(return_value=["cam7 is off"]), post=mock.DEFAULT) as fake:
+            self.assertEqual(rig_release.look(), 1)
+        fake["post"].assert_not_called()
 
     def counts(self, received=0, lost=0, gaps=0, missed=2):
         return {"cameras": {"cam2": {"way": "jpeg-xs", "received": received, "lost": lost, "damaged": 0, "repeated": 0},

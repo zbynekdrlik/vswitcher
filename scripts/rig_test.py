@@ -138,9 +138,17 @@ class Strih:
         return self.run(f"python3 -I {THERE}/rig_box.py {what}", timeout)
 
     def put(self, file: Path) -> None:
-        if code := self.follow([*CALL, "200", STRIH, "put", str(file), f"{THERE}/{file.name}"], 200 + GRACE_S,
-                               stdout=subprocess.DEVNULL):
-            raise RuntimeError(f"{file.name} did not get to the strih ({code})")
+        try:
+            subprocess.run([*CALL, "200", STRIH, "put", str(file), f"{THERE}/{file.name}"], check=True,
+                           stdout=subprocess.DEVNULL, timeout=200 + GRACE_S, start_new_session=True)
+        except subprocess.SubprocessError as error:
+            raise RuntimeError(f"{file.name} did not get to the strih: {error}") from error
+
+    def ready(self) -> None:
+        """Puts rig_box.py there."""
+        if self.run(f"mkdir -p {THERE}", 30):
+            raise RuntimeError("the gateway does not lead to the strih")
+        self.put(Path(__file__).with_name("rig_box.py"))
 
     def test(self, command: str, timeout: float, before: str = "") -> int:
         """A program there that lasts, in a unit of its own: when nobody here waits for it any more it goes on, and rig_box.py
@@ -286,6 +294,9 @@ def back(lease: Lease, strih: Strih, until: float) -> int:
     while (ended := strih.box("end", END_S)) not in (0, BACK) and not lease.lost and time.monotonic() + ASK_S < until:
         say("What cut before is not put back yet.")
         time.sleep(ASK_S / 6)
+        # When the strih started again, nothing is there any more but the note on its disk.
+        with contextlib.suppress(RuntimeError):
+            strih.ready()
     if ended not in (0, BACK):
         say("What cut before was not put back. The guard on the strih goes on trying.")
     return ended
@@ -297,9 +308,7 @@ def hold(lease: Lease, strih: Strih, test) -> int:
     began = time.monotonic()
     try:
         quiet(now())
-        if strih.run(f"mkdir -p {THERE}", 30):
-            raise NotToBeHad("the gateway does not lead to the strih")
-        strih.put(Path(__file__).with_name("rig_box.py"))
+        strih.ready()
         lease.wound, begun = time.monotonic(), None
         try:
             begun = strih.box("begin")
