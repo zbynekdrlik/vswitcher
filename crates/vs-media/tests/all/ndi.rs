@@ -346,6 +346,23 @@ fn an_output_that_waits_for_another_one_is_told_to_be_away() {
 }
 
 #[test]
+fn an_output_that_had_to_wait_begins_without_black() {
+    let air = Pretend::default();
+    air.set(|sky| {
+        sky.refused = Some(("2ME PGM", 1));
+        sky.receivers = 1;
+        sky.first_after = Duration::from_millis(200);
+    });
+    let studio = Studio::open_full(air);
+    let sent = studio.shows("interkom", Some("crew"), 5);
+    let is_black = |(_, shows): &(i64, Option<u8>)| shows.is_none();
+    assert!(
+        !sent.pictures.iter().any(is_black),
+        "nothing was wrong with it"
+    );
+}
+
+#[test]
 fn another_name_while_it_rests_does_not_cost_the_program_its_port() {
     let air = Pretend::default();
     air.set(|sky| sky.refused = Some(("2ME PGM", 9)));

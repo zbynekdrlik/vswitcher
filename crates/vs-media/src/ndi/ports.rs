@@ -156,6 +156,41 @@ mod tests {
     }
 
     #[test]
+    fn one_that_is_off_is_not_waited_for_whatever_it_still_does() {
+        let [program, crew] = two();
+        program.expect();
+        program.forget();
+        // It hears of that one after the other.
+        program.leave(true, || ());
+        program.leave(false, || ());
+        assert!(comes(&crew));
+    }
+
+    #[test]
+    fn one_that_is_turned_off_and_on_while_it_comes_is_waited_for() {
+        let [program, crew] = two();
+        program.expect();
+        let came = program.come(|| {
+            program.forget();
+            program.expect();
+            Ok(())
+        });
+        assert!(came.unwrap().is_some());
+        program.leave(false, || ());
+        assert!(!comes(&crew));
+    }
+
+    #[test]
+    fn one_that_broke_is_waited_for() {
+        let [program, crew] = two();
+        program.expect();
+        assert!(comes(&program) && comes(&crew));
+        // Nobody turned it off.
+        program.leave(false, || ());
+        assert!(!comes(&crew));
+    }
+
+    #[test]
     fn nobody_waits_for_ever_for_one_that_never_tries() {
         let [program, crew] = two();
         program.expect();
