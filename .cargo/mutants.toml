@@ -24,6 +24,7 @@ exclude_globs = [
     "crates/vs-engine/src/guest/ndi.rs",
     "crates/vs-engine/src/guest/page.rs",
     "crates/vs-engine/src/ndi.rs",
+    "crates/vs-engine/src/nvidia.rs",
     "crates/vs-engine/src/stand.rs",
     "crates/vs-feed/src/lib.rs",
     "crates/vs-gpu/src/canvas.rs",

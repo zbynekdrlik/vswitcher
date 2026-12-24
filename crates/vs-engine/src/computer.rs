@@ -4,11 +4,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use std::{fs, io, thread};
 
-use nvml_wrapper::Nvml;
 use serde::Deserialize;
-use tracing::info;
 use ureq::Agent;
 use vs_api::Computer;
+
+use crate::nvidia::Card;
 
 const EVERY: Duration = Duration::from_secs(1);
 /// How long the program that keeps the clock may think.
@@ -112,31 +112,6 @@ impl Cores {
         let all = self.all.checked_sub(before.all).filter(|all| *all > 0)?;
         let idle = self.idle.saturating_sub(before.idle).min(all);
         u32::try_from((all - idle) * 100 / all).ok()
-    }
-}
-
-/// The first card of NVIDIA. No other maker's card says how busy it is without more programs.
-#[derive(Default)]
-struct Card {
-    open: Option<Nvml>,
-    /// Whether the log says already that there is none.
-    is_told: bool,
-}
-
-impl Card {
-    fn percent(&mut self) -> Option<u32> {
-        if self.open.is_none() {
-            match Nvml::init() {
-                Ok(open) => self.open = Some(open),
-                Err(why) if !self.is_told => {
-                    info!("nobody says how busy the graphics card is: {why}");
-                    self.is_told = true;
-                }
-                Err(_) => {}
-            }
-        }
-        let card = self.open.as_ref()?.device_by_index(0).ok()?;
-        Some(card.utilization_rates().ok()?.gpu)
     }
 }
 

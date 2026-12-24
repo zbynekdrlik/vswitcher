@@ -51,8 +51,12 @@ fn a_field_can_show_the_status_and_nothing_else_can() {
     let field = json!({ "view": "shading", "area": 2, "field": 1, "source": "status" });
     send(&mut m, 1, "field", field);
     assert_eq!(names(&m), ["cam1", "status", "cam3", "program"]);
-    for name in ["preview", "program"] {
-        let refused = try_send(&mut m, 2, name, json!({ "source": "status" })).unwrap_err();
+    let to_program = json!({ "source": "status", "kind": "cut" });
+    for (name, args) in [
+        ("preview", json!({ "source": "status" })),
+        ("program", to_program),
+    ] {
+        let refused = try_send(&mut m, 2, name, args).unwrap_err();
         assert!(matches!(refused, CommandError::UnknownSource(_)), "{name}");
     }
     let mut settings = m.settings();

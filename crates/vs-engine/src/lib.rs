@@ -10,6 +10,7 @@ mod guest;
 mod mixing;
 mod moment;
 mod ndi;
+mod nvidia;
 mod output;
 mod pace;
 mod program;
