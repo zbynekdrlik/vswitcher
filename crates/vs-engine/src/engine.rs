@@ -171,8 +171,8 @@ const VIEWS_PATIENCE: Duration = Duration::from_secs(1);
 const VIEWED: usize = 2;
 
 /// How many pictures of a camera that is made larger have a place as they came: the newest, the one just being
-/// written, and one in each slot that the views hold.
-const UNCUT: usize = 4;
+/// written, the one in the slot whose program is made now, and one in each slot that the views hold.
+const UNCUT: usize = 5;
 
 /// How many pictures have a place at once. Of every camera there are those that wait for their slot
 /// (the whole slots of the delay and the one that has begun, and one may come a slot early), the one on
