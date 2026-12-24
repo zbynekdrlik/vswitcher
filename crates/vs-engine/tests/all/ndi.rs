@@ -214,6 +214,22 @@ fn a_library_that_hangs_does_not_hold_up_the_stop() {
     assert!(process.stopped().success());
 }
 
+/// Each search goes on for a second, whatever happens meanwhile.
+#[test]
+fn sources_that_are_off_are_all_awaited_at_once() {
+    let folder = libraries();
+    let others: Vec<_> = (2..=6).map(|n| format!("cam{n}=ndi:NOBODY {n}")).collect();
+    let more: Vec<_> = (others.iter())
+        .flat_map(|camera| ["--camera", camera])
+        .collect();
+    let mut process = start_with(folder.path(), "cam1=ndi:NOBODY 1", "sdk", &more);
+    process.said_until_ready();
+    let asked = Instant::now();
+    assert!(process.stopped().success());
+    let took = asked.elapsed();
+    assert!(took < Duration::from_secs(3), "{took:?}");
+}
+
 /// systemd starts it again only when it is gone.
 #[test]
 fn a_library_that_hangs_does_not_hold_up_the_end_of_a_failed_start() {
