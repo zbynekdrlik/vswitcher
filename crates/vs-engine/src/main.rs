@@ -55,6 +55,10 @@ struct Args {
     /// How long the one who takes the program waits for datagrams that are sent again, in ms.
     #[arg(long, default_value_t = 800)]
     program_hold_ms: u32,
+    /// How many slots the program waits before it goes there. The one who takes it delays its sound to match,
+    /// and this is for one that is set for a strih with a longer way. Screens, NDI and recordings do not wait.
+    #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u8).range(..=30))]
+    program_waits: u8,
     /// The directory in which other programs on this computer find the views and the pictures to record.
     #[arg(long, default_value = "/run/vstack/share")]
     share: PathBuf,
@@ -174,6 +178,7 @@ impl Args {
                     .with_send_nice(-5),
                 egress_mark: false,
             },
+            program_waits: self.program_waits.into(),
             store: self.store,
             feeds: vs_engine::feeds(Some(self.share.clone())),
             sharing: Some(Sharing {
@@ -251,6 +256,7 @@ mod tests {
         assert!(config.setup.outputs.is_empty());
         assert_eq!(config.patience, Duration::from_millis(10));
         assert_eq!(config.delay, Duration::from_millis(80));
+        assert_eq!(config.program_waits, 0);
         let program = config.program;
         assert_eq!(
             (program.target.as_str(), program.camera_id),
@@ -274,6 +280,11 @@ mod tests {
         for wrong in ["HDMI-1", "HDMI-1=clock"] {
             assert!(OutputOf::from_str(wrong).is_err());
         }
+    }
+
+    #[test]
+    fn the_program_can_wait_before_it_goes_out() {
+        assert_eq!(config(&["--program-waits=2"]).program_waits, 2);
     }
 
     #[test]

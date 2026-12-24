@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 use camera_box_jxs::jxs_send::LinkConfig;
 use vs_engine::{Output, Sent};
-use vs_gpu::Size;
+use vs_gpu::{Picture, Size};
 use vs_grid::{Slot, Ticks};
 
 use crate::common::*;
@@ -21,7 +21,7 @@ const LONG: Duration = Duration::from_secs(20);
 fn every_picture_is_taken_dropped_or_has_no_link() {
     let target = free_port();
     let mut viewer = JxsReceiver::bind(ReceiverConfig::new(target)).unwrap();
-    let mut output = Output::start(link(target, 100), grid(), SIZE).unwrap();
+    let mut output = Output::start(link(target, 100), grid(), SIZE, 0).unwrap();
     assert_eq!(output.sent(), Sent::default());
     let bytes = vec![128; SIZE.bytes()];
     let picture = SIZE.split(&bytes).unwrap();
@@ -61,10 +61,44 @@ fn every_picture_is_taken_dropped_or_has_no_link() {
 }
 
 #[test]
+fn a_program_that_waits_has_the_stamp_of_the_slot_in_which_it_leaves() {
+    let target = free_port();
+    let mut viewer = JxsReceiver::bind(ReceiverConfig::new(target)).unwrap();
+    let mut output = Output::start(link(target, 100), grid(), SIZE, 2).unwrap();
+    let colours = vec![128; SIZE.bytes() / 2];
+    let mut ticks = Ticks::new(grid());
+    let end = Instant::now() + LONG;
+    let mut made = Vec::new();
+    let mut seen = 0;
+    while seen < 30 {
+        assert!(Instant::now() < end, "{seen}, {:?}", output.sent());
+        let slot = ticks.wait().slot;
+        // Some slots have no program.
+        if slot.0.is_multiple_of(7) {
+            continue;
+        }
+        made.push(slot);
+        let y = vec![grey(slot); SIZE.bytes() / 2];
+        let (u, v) = colours.split_at(colours.len() / 2);
+        output.send(slot, &Picture { y: &y, u, v });
+        let counted = output.sent();
+        let gone = made.len().saturating_sub(2) as u64;
+        assert_eq!(counted.taken + counted.dropped + counted.no_link, gone);
+        while let Some(frame) = viewer.poll(Duration::ZERO).unwrap() {
+            let left = grid().slot_at(frame.timecode_100ns);
+            let at = made.iter().position(|slot| *slot == left);
+            let waited = left.0 - made[at.expect("no such slot") - 2].0;
+            assert_eq!(age(frame.planes.y()[0], left), Some(waited));
+            seen += 1;
+        }
+    }
+}
+
+#[test]
 fn a_link_that_takes_nothing_is_told_and_started_anew() {
     let target = free_port();
     let mut viewer = JxsReceiver::bind(ReceiverConfig::new(target)).unwrap();
-    let mut output = Output::start(link(target, 100), grid(), SIZE).unwrap();
+    let mut output = Output::start(link(target, 100), grid(), SIZE, 0).unwrap();
     let bytes = vec![128; SIZE.bytes()];
     let picture = SIZE.split(&bytes).unwrap();
     let half = Size {
@@ -105,7 +139,7 @@ fn a_target_that_is_not_there_holds_nothing_up() {
         target: "no-such-box.invalid:7100".into(),
         ..link(free_port(), 100)
     };
-    let mut output = Output::start(config, grid(), SIZE).unwrap();
+    let mut output = Output::start(config, grid(), SIZE, 0).unwrap();
     let bytes = vec![128; SIZE.bytes()];
     for slot in 0..3 {
         output.send(Slot(slot), &SIZE.split(&bytes).unwrap());
@@ -122,7 +156,7 @@ fn a_target_that_is_not_there_holds_nothing_up() {
 
 /// Sends the program and says after how many seconds it was lost, if it was within ten.
 fn lost_after(target: SocketAddr, mut viewer: Option<JxsReceiver>) -> Option<u64> {
-    let mut output = Output::start(link(target, 100), grid(), SIZE).unwrap();
+    let mut output = Output::start(link(target, 100), grid(), SIZE, 0).unwrap();
     let bytes = vec![128; SIZE.bytes()];
     let mut ticks = Ticks::new(grid());
     let start = Instant::now();
