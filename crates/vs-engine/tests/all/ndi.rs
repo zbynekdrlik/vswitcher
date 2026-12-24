@@ -110,13 +110,18 @@ fn state(folder: &Path) -> PathBuf {
 
 /// An engine that finds them there. `wanted` is the line in the settings of the box.
 fn start(folder: &Path, camera: &str, wanted: &str) -> Process {
+    start_with(folder, camera, wanted, &[])
+}
+
+fn start_with(folder: &Path, camera: &str, wanted: &str, more: &[&str]) -> Process {
     Process::begin(camera, "127.0.0.1:9", |command| {
         command
             .env("NSTACK_DIR", folder)
             .env("NDI_RUNTIME_DIR_V6", folder)
             .env("VSWITCHER_NDI", wanted)
             .arg("--store")
-            .arg(state(folder).join("vswitcher.json"));
+            .arg(state(folder).join("vswitcher.json"))
+            .args(more);
     })
 }
 
@@ -206,6 +211,16 @@ fn a_library_that_hangs_does_not_hold_up_the_stop() {
     let mut process = start(folder.path(), "cam1=ndi:TEST", "nstack");
     process.said_until_ready();
     assert!(process.stopped().success());
+}
+
+/// systemd starts it again only when it is gone.
+#[test]
+fn a_library_that_hangs_does_not_hold_up_the_end_of_a_failed_start() {
+    let folder = libraries();
+    fs::write(folder.path().join("hang"), "").unwrap();
+    let twice = ["--camera", "cam1=ndi:TEST"];
+    let process = start_with(folder.path(), "cam1=ndi:TEST", "nstack", &twice);
+    assert_eq!(process.ended().code(), Some(1));
 }
 
 /// Whoever starts it in a terminal ends it so.
