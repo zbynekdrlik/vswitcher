@@ -290,7 +290,9 @@ fn an_output_that_does_not_get_into_another_network_at_once_keeps_its_port() {
     let studio = Studio::open_full(Pretend::default());
     studio.all_in_place("the start", |_| true);
     (studio.air).set(|sky| (sky.refused, sky.network) = (Some(("2ME PGM", 1)), 1));
-    studio.all_in_place("another network", |sky| sky.moves == 6);
+    // It begins anew, and the others move.
+    let is_over = |sky: &Sky| (sky.begun.len(), sky.moves) == (6, 5);
+    studio.all_in_place("another network", is_over);
 }
 
 #[test]
@@ -374,7 +376,9 @@ fn an_output_that_is_out_of_the_network_is_never_told_to_be_well() {
     }
     (studio.air).set(|sky| (sky.refuses, sky.network) = (Some("no room"), 1));
     (studio.air).wait("the end of both", |sky| sky.ports.is_empty());
-    both.map(|output| studio.told(output, Signal::Lost, 0));
+    for output in both {
+        studio.told(output, Signal::Lost, 0);
+    }
     let end = Instant::now() + Duration::from_secs(5);
     while Instant::now() < end {
         let told = studio.vswitcher.state().ndi;

@@ -1,0 +1,108 @@
+//! The ports of the outputs. Receivers go back to the port that they remember and do not look at the name, and NDI
+//! cannot be asked for one: it gives out the lowest that was given back, or else the next one. So an output comes into
+//! the network only when all of those are there that belong below it.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, TryLockError};
+use std::time::{Duration, Instant};
+
+use crate::held;
+
+/// The outputs that every strih has, by their ids, from the first port on. Any others come after these.
+const KNOWN: [&str; 5] = ["program", "crew", "multiview", "grading", "preview"];
+const FIRST: u16 = 5961;
+/// So long after its first failure the others wait for an output: it is tried again twice.
+const PATIENCE: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+pub struct Ports {
+    /// Held by the one that comes or leaves, so that the port of one that leaves goes to nobody who just comes.
+    turn: Mutex<()>,
+    /// Those who are to be in the network and are not, and when they failed for the first time.
+    away: Mutex<BTreeMap<Key, Option<Instant>>>,
+    count: AtomicU64,
+}
+
+/// Where an output belongs among the others.
+pub fn rank(id: &str) -> u16 {
+    let mut known = (FIRST..).zip(KNOWN);
+    let port = known.find_map(|(port, known)| (known == id).then_some(port));
+    port.unwrap_or(u16::MAX)
+}
+
+/// The port, and a number that no other output has.
+type Key = (u16, u64);
+
+/// The place of one output among the others.
+pub struct Berth {
+    ports: Arc<Ports>,
+    key: Key,
+}
+
+impl Berth {
+    pub fn new(ports: &Arc<Ports>, id: &str) -> Self {
+        let number = ports.count.fetch_add(1, Ordering::Relaxed);
+        Self {
+            ports: Arc::clone(ports),
+            key: (rank(id), number),
+        }
+    }
+
+    /// Where the receivers know it.
+    pub fn port(&self) -> Option<u16> {
+        Some(self.key.0).filter(|port| *port != u16::MAX)
+    }
+
+    /// From now on it is to come into the network, and those above it wait for it.
+    pub fn expect(&self) {
+        held(&self.ports.away).entry(self.key).or_default();
+    }
+
+    /// It does not get into the network. Those above it do not wait for ever.
+    pub fn fail(&self) {
+        let mut away = held(&self.ports.away);
+        let failed = away.entry(self.key).or_default();
+        failed.get_or_insert_with(Instant::now);
+    }
+
+    /// Comes into the network, or leaves it and comes back. `None` when it is not its turn. After an error it is away.
+    pub fn come<T>(&self, come: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<Option<T>> {
+        let turn = self.ports.turn.try_lock();
+        if matches!(turn, Err(TryLockError::WouldBlock)) || self.has_to_wait() {
+            return Ok(None);
+        }
+        let came = come();
+        match came {
+            Ok(_) => self.forget(),
+            Err(_) => self.fail(),
+        }
+        came.map(Some)
+    }
+
+    /// Leaves the network. It may be one that comes back at once, under another name.
+    pub fn leave(&self, comes_back: bool, leave: impl FnOnce()) {
+        let _turn = held(&self.ports.turn);
+        match comes_back {
+            true => self.expect(),
+            false => self.forget(),
+        }
+        leave();
+    }
+
+    fn forget(&self) {
+        held(&self.ports.away).remove(&self.key);
+    }
+
+    fn has_to_wait(&self) -> bool {
+        let away = held(&self.ports.away);
+        let mut below = away.iter().filter(|((port, _), _)| *port < self.key.0);
+        below.any(|(_, failed)| failed.is_none_or(|failed| failed.elapsed() < PATIENCE))
+    }
+}
+
+impl Drop for Berth {
+    fn drop(&mut self) {
+        self.forget();
+    }
+}
