@@ -782,6 +782,7 @@ class Looks(unittest.TestCase):
         for pids, bad in ((["7", "8", "8", "8"], []), (["7", "7", "7", "7"], ["a.service does not run"]),
                           (["7", "0", "0", "0"], ["a.service does not run"]), (["7", "8", "8", "9"], ["a.service does not stay"])):
             with (mock.patch.object(rig_release, "pid", side_effect=pids), mock.patch.object(rig_release, "COMES_S", 0),
+                  mock.patch.object(rig_release, "counts", return_value={"missed": 0}),
                   mock.patch.object(rig_release.subprocess, "run"), mock.patch.object(rig_release.time, "sleep"),
                   mock.patch.object(rig_release.time, "monotonic", side_effect=[0, 99])):
                 self.assertEqual(rig_release.kill("a.service", list), bad, pids)

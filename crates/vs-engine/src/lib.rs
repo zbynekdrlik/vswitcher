@@ -7,6 +7,7 @@ mod computer;
 mod engine;
 mod gallery;
 mod guest;
+mod idle;
 mod mixing;
 mod moment;
 mod ndi;

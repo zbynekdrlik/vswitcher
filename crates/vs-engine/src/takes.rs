@@ -12,6 +12,7 @@ use vs_api::{SourceId, ViewId};
 use vs_gpu::{Colours, Error, Plan};
 
 use crate::gallery::is_ahead;
+use crate::idle::Idle;
 use crate::mixing::Shelf;
 use crate::moment::Moment;
 use crate::stand::{Goods, Sharing, Stand};
@@ -85,6 +86,7 @@ impl Takes {
             shelf,
             stand: Stand::new(sharing, Colours::Cameras),
             open: None,
+            idle: Idle::default(),
             rest: None,
         };
         let thread = thread::Builder::new()
@@ -126,6 +128,7 @@ struct Taking {
     /// What is offered, by its place among the plans of a slot.
     stand: Stand<usize>,
     open: Option<vs_gpu::Takes>,
+    idle: Idle,
     /// Until when nothing is tried after a failure.
     rest: Option<Instant>,
 }
@@ -158,9 +161,12 @@ impl Taking {
         self.stand.set_up(&inputs, &goods.collect::<Vec<_>>());
         let mut taken = self.stand.taken().peekable();
         if taken.peek().is_none() {
-            self.open = None;
+            if self.idle.is_long(Instant::now()) {
+                self.open = None;
+            }
             return Ok(());
         }
+        self.idle.ends();
         if self.rest.is_some_and(is_ahead) {
             return Ok(());
         }
@@ -346,12 +352,16 @@ mod tests {
         let mut taking = Taking {
             open: Some(inputs.takes(PLACES).unwrap()),
             stand: Stand::new(None, Colours::Cameras),
+            idle: Idle::default(),
             rest: None,
             shelf,
         };
         let cut = Cut::of(&moment(&inputs, state(&[])));
         taking.take(&cut).unwrap();
         assert!(taking.open.is_some());
+        taking.idle = Idle::over();
+        taking.take(&cut).unwrap();
+        assert!(taking.open.is_none());
     }
 
     #[test]
