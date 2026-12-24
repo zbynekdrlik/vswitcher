@@ -476,7 +476,7 @@ impl Page {
             width: size,
             height: size,
         };
-        self.canvas.fill_round(dot, size / 2, tone.dot());
+        self.canvas.fill_round(dot, size, tone.dot());
     }
 
     fn left(&mut self, pen: &Pen, inside: Rect, text: &str, colour: Colour) {

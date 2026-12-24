@@ -52,7 +52,7 @@ impl Canvas {
         self.fill_with(rect, |_, _| colour);
     }
 
-    /// Fills a rectangle with round corners.
+    /// Fills a rectangle with round corners. A square whose radius is its side becomes a circle.
     pub fn fill_round(&mut self, rect: Rect, radius: u32, colour: Colour) {
         let radius = radius.min(rect.width / 2).min(rect.height / 2);
         // From the middle of a pixel to the middle of the circle in its corner, along one side.
