@@ -41,7 +41,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
     "cam2": { "active": true, "since": "2026-12-22T10:00:00+01:00", "file": "2026-12-22 10-00-00 cam2.mkv", "withProgram": true }
   },
   "recorder": { "programMbps": 20, "cameraMbps": 100, "withProgram": ["cam5"], "disk": { "freeGb": 347, "minutesLeft": 365 } },
-  "sound": { "signal": "ok", "delayMs": 31 },
+  "sound": { "signal": "ok", "delayMs": 64 },
   "sources": [
     { "id": "cam5", "name": "Cam 5", "kind": "camera", "signal": "ok", "zoom": 100 },
     { "id": "cam6", "name": "Cam 6", "kind": "camera", "signal": "lost", "zoom": 105 },
@@ -111,7 +111,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 `GET /api/v1/sound` says how the sound of the program comes: what the state says at `sound`, and what is counted of it.
 
 ```json sound
-{ "signal": "ok", "delayMs": 31, "packets": 6000132, "lost": 32, "gaps": 2, "underruns": 0 }
+{ "signal": "ok", "delayMs": 64, "packets": 6000132, "lost": 32, "gaps": 2, "underruns": 0 }
 ```
 
 - All numbers count from the start of the recorder, which receives the sound, and they are told once a second. When the recorder starts again, they begin at 0. When it does not run or takes no sound, the four numbers are left out.
@@ -153,7 +153,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
   ],
   "cameras": [ { "id": "cam3", "zoom": 105 } ],
   "moderatoriOver": "moderatori-page",
-  "programMbps": 20, "cameraMbps": 100, "recordWithProgram": ["cam2"], "soundDelayMs": 31,
+  "programMbps": 20, "cameraMbps": 100, "recordWithProgram": ["cam2"], "soundDelayMs": 64,
   "ndi": [ { "id": "program", "name": "2ME PGM", "show": "program", "on": true } ],
   "buttons": ["cam5", "cam6", "moderatori", "bible"]
 }
@@ -163,7 +163,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 
 `zoom` of a camera says how large its picture is made, 100 to 200 percent. It grows from the middle and its edges are cut off, such as the bars that some cameras send. That is done when the picture comes, so the camera looks the same everywhere, also in its own recording. A change is seen at once.
 
-`programMbps` and `cameraMbps` are the rates of the recordings, 1 to 120 Mb/s; `soundDelayMs` says how much later than it comes the sound belongs to the picture, -500 to 1000 ms. Left out, each of them stays. A recording that has its file keeps all of this until its end.
+`programMbps` and `cameraMbps` are the rates of the recordings, 1 to 120 Mb/s; `soundDelayMs` says how much later than it comes the sound belongs to the picture, -500 to 1000 ms; below zero it belongs to an earlier one. Left out, each of them stays. A recording that has its file keeps all of this until its end.
 
 `recordWithProgram` are the cameras that are recorded together with the program: their recordings begin and end with its one. Another list holds from the next beginning. A camera that is recorded already goes on when the program ends, and one that was stopped stays stopped until the next beginning. Left out, the list stays.
 
@@ -225,7 +225,7 @@ These addresses follow the contract of the services on the rig, version 2 (`docs
 
 ```json status
 {
-  "app": "vswitcher", "version": "0.12.6", "run_id": "18f3d078c0198ed0",
+  "app": "vswitcher", "version": "0.12.7", "run_id": "18f3d078c0198ed0",
   "health": "warn", "problems": ["Cam 1 nemá obraz"],
   "contract": 2,
   "machine": { "name": "strih-snv", "addresses": ["10.0.0.22"] },

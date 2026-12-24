@@ -16,7 +16,7 @@ use crate::sound::{hum, value};
 use crate::vswitcher::{LIMIT, Vswitcher};
 
 /// How much later than it comes the sound belongs to the picture, on a strih that begins.
-const DELAY_MS: i64 = 31;
+const DELAY_MS: i64 = 64;
 
 /// The names of the outputs that every strih has, and the ports on which receivers know them.
 const KNOWN: [(&str, u16); 5] = [
