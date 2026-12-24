@@ -1,6 +1,7 @@
 //! The library that takes NDI. CI has neither of the two, so a stand-in with their functions gives one source.
 
 use std::fs;
+use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -218,9 +219,14 @@ fn a_library_that_hangs_does_not_hold_up_the_stop() {
 fn a_library_that_hangs_does_not_hold_up_the_end_of_a_failed_start() {
     let folder = libraries();
     fs::write(folder.path().join("hang"), "").unwrap();
-    let twice = ["--camera", "cam1=ndi:TEST"];
-    let process = start_with(folder.path(), "cam1=ndi:TEST", "nstack", &twice);
-    assert_eq!(process.ended().code(), Some(1));
+    let taken = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let in_use = format!("cam2={}", taken.local_addr().unwrap());
+    // Once before any camera has begun, and once after it.
+    for second in ["cam1=ndi:TEST", &in_use] {
+        let more = ["--camera", second];
+        let process = start_with(folder.path(), "cam1=ndi:TEST", "nstack", &more);
+        assert_eq!(process.ended().code(), Some(1), "{second}");
+    }
 }
 
 /// Whoever starts it in a terminal ends it so.
