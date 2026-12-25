@@ -43,7 +43,8 @@ pub(crate) struct Status {
     /// Whether `PUT /api/state` can turn it off and on.
     switchable: bool,
     links: Vec<Link>,
-    /// Whether pictures come from each source, by its name. Empty while vswitcher is off.
+    /// Whether pictures come from each source, by its name. Empty while vswitcher is off, and while its engine does
+    /// not answer, which is `bad`.
     sources: BTreeMap<SourceId, Signal>,
     /// The same as `app`, and the one below is the name of the machine: they were here before the contract.
     name: &'static str,
@@ -73,7 +74,7 @@ enum OnOff {
 #[derive(Debug, Serialize, JsonSchema)]
 struct Link {
     id: String,
-    /// The other machine.
+    /// The other machine. Of an NDI source the name of its stream, without the machine.
     to: String,
     kind: Way,
     /// `up` when pictures come from there, `down` when they go there.
@@ -171,11 +172,14 @@ fn machine_at(address: &str) -> &str {
     }
 }
 
-/// The name of a stream over NDI without its machine: `SP-program` of `RESOLUME-SNV (SP-program)`.
+/// The name of a stream over NDI without its machine: `SP-program` of `RESOLUME-SNV (SP-program)`. The address can be
+/// a part of the whole name.
 fn stream_of(address: &str) -> &str {
-    let inside = address.strip_suffix(')');
-    let inside = inside.and_then(|address| address.split_once(" ("));
-    inside.map_or(address, |(_, stream)| stream)
+    let after_machine = || address.split_once(" (").map(|(_, stream)| stream);
+    match address.strip_prefix('(').or_else(after_machine) {
+        Some(stream) => stream.strip_suffix(')').unwrap_or(stream),
+        None => address,
+    }
 }
 
 /// Whether a source is in the program, alone or over something.
