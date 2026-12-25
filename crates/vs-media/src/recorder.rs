@@ -656,6 +656,8 @@ mod tests {
             sleep(Duration::from_millis(5));
             recorder.tend();
         }
+        // The file may have ended after the last look.
+        recorder.tend();
         assert!(recorder.ending.is_empty() && recorder.cut.is_empty());
     }
 
