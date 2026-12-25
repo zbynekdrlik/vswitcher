@@ -38,8 +38,8 @@ card-share = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.2.0", fe
 cef = { version = "=158.1.1", default-features = false }
 clap = { version = "4.6", features = ["derive", "env"] }
 # The Dante device of our own programs.
-dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.1" }
-dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.1" }
+dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.6" }
+dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.0.6" }
 ebur128 = "0.1.11"
 fast_image_resize = { version = "6.2.0", default-features = false, features = ["std"] }
 console_error_panic_hook = "0.1"
