@@ -156,8 +156,10 @@ class Strih:
 
     def test(self, command: str, timeout: float, before: str = "") -> int:
         """A program there that lasts, in a unit of its own: when nobody here waits for it any more it goes on, and rig_box.py
-        ends it by that unit before it puts anything back. The gateway gives up a little before this does."""
-        unit = f"systemd-run --user --quiet --collect --wait --pipe --unit=vsw-rig-test --working-directory={THERE} {command}"
+        ends it by that unit before it puts anything back. The gateway gives up a little before this does. The intercom may
+        run only on the cores 0 and 1, so nothing of a test runs there."""
+        unit = (f"systemd-run --user --quiet --collect --wait --pipe --unit=vsw-rig-test --property=CPUAffinity=4-15 "
+                f"--working-directory={THERE} {command}")
         return self.follow([*CALL, str(max(1, int(timeout - GRACE_S))), STRIH, "Shell",
                             f"export XDG_RUNTIME_DIR=${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}; {before}{unit}"], timeout)
 
@@ -277,7 +279,7 @@ def card(strih: Strih, archive: Path, left: float) -> int:
     for file in (archive, Path(nextest)):
         strih.put(file)
     return strih.test(
-        f"-E PATH={THERE}/xvfb/usr/bin:/usr/bin:/bin -E DISPLAY=:0 -E TMPDIR={THERE}/tests taskset -c 4-15 ./cargo-nextest nextest run "
+        f"-E PATH={THERE}/xvfb/usr/bin:/usr/bin:/bin -E DISPLAY=:0 -E TMPDIR={THERE}/tests ./cargo-nextest nextest run "
         f"--archive-file {archive.name} --extract-to {THERE}/tests --workspace-remap {THERE}/ws -j 1 --no-fail-fast "
         f"-E 'binary(card) or test(card::)'",
         left - (time.monotonic() - began), f"cd {THERE} && chmod +x cargo-nextest && mkdir -p tests {crates} && "
