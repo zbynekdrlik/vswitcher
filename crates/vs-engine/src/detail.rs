@@ -1,56 +1,95 @@
 //! Which cameras are seen only so small that half of their width and height is enough.
 
 use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 
 use vs_api::{Signal, SourceId, State, ViewId};
 use vs_core::Look;
 use vs_gpu::Size;
 use vs_look::{Spot, spots, spots_now};
 
+use crate::engine::zoom;
+
 /// Up to so many cameras over JPEG XS come whole, whatever is seen of them: strih-snv holds them (#57).
 const ALL_WHOLE: usize = 5;
 
-/// Those of `cameras` that can be decoded in half of the size of the program. Each of them comes over JPEG XS.
-pub(crate) fn small<'a>(
-    state: &State,
-    cameras: impl Iterator<Item = &'a SourceId>,
-    program: Size,
-) -> BTreeSet<&'a SourceId> {
-    let comes = |id: &&SourceId| {
-        let source = state.sources.iter().find(|source| source.id == **id);
-        source.is_some_and(|source| matches!(source.signal, Signal::Ok | Signal::Late))
-    };
-    let mut small: BTreeSet<_> = cameras.filter(comes).collect();
-    if small.len() <= ALL_WHOLE || program.half().is_none() {
-        return BTreeSet::new();
+/// So long no more than these have to come before they are whole again. One that comes and goes would change the
+/// others each time, and whole ones cost more just when the box may have trouble.
+const CALM: Duration = Duration::from_secs(60);
+
+#[derive(Debug, Default)]
+pub(crate) struct Detail {
+    /// Whether more cameras came than can be whole.
+    is_crowded: bool,
+    /// Since when no more came than can be.
+    calm: Option<Instant>,
+}
+
+impl Detail {
+    /// Those of `cameras` that can be decoded in half of the size of the program. Each of them comes over JPEG XS.
+    ///
+    /// One that is taken to the program without having been in the preview has a few pictures in half size there:
+    /// those that were decoded before.
+    pub fn small(
+        &mut self,
+        state: &State,
+        mut cameras: BTreeSet<SourceId>,
+        program: Size,
+        now: Instant,
+    ) -> BTreeSet<SourceId> {
+        let comes = |source: &SourceId| {
+            let source = state.sources.iter().find(|one| one.id == *source);
+            source.is_some_and(|source| matches!(source.signal, Signal::Ok | Signal::Late))
+        };
+        let coming = cameras.iter().filter(|camera| comes(camera)).count();
+        if !self.are_many(coming, now) || program.half().is_none() {
+            return BTreeSet::new();
+        }
+        for camera in whole(state, program) {
+            cameras.remove(&camera);
+        }
+        cameras
     }
-    for camera in whole(state, program) {
-        small.remove(&camera);
+
+    fn are_many(&mut self, coming: usize, now: Instant) -> bool {
+        if coming > ALL_WHOLE {
+            (self.is_crowded, self.calm) = (true, None);
+        } else if self.is_crowded {
+            let since = *self.calm.get_or_insert(now);
+            self.is_crowded = now.duration_since(since) < CALM;
+        }
+        self.is_crowded
     }
-    small
 }
 
 /// The cameras that are seen large, or go to somebody who wants every pixel of them.
 fn whole(state: &State, program: Size) -> impl Iterator<Item = SourceId> {
-    let on_air = [&state.program, &state.preview, &state.grading.source];
+    let camera = |shown: &SourceId| Look::of(shown, state)?.camera;
     let outputs = state.ndi.values().filter(|output| output.on);
-    let views = ViewId::ALL.iter().flat_map(|view| spots_now(*view, state));
-    let previews = state.previews.iter().flat_map(spots);
-    let large = views
-        .chain(previews)
-        .filter(move |spot| is_large(spot, program));
-    let ids = (on_air.into_iter())
+    let wanted = [&state.program, &state.preview, &state.grading.source]
+        .into_iter()
         .chain(&state.transition.from)
         .chain(state.camera_recordings.keys())
         .chain(outputs.map(|output| &output.show))
-        .cloned();
-    ids.chain(large.filter_map(|spot| spot.source))
-        .filter_map(|id| Look::of(&id, state)?.camera)
+        .filter_map(camera);
+    let views = ViewId::ALL.iter().flat_map(|view| spots_now(*view, state));
+    let in_views = views.filter_map(move |spot| {
+        let camera = camera(spot.source.as_ref()?)?;
+        is_large(&spot, zoom(&state.sources, &camera), program).then_some(camera)
+    });
+    // They show it without the zoom.
+    let previews = state.previews.iter().flat_map(spots);
+    let in_previews = previews.filter(move |spot| is_large(spot, 100, program));
+    wanted
+        .chain(in_views)
+        .chain(in_previews.filter_map(|spot| spot.source))
 }
 
-/// Whether half of a picture has fewer pixels than the field.
-fn is_large(spot: &Spot, program: Size) -> bool {
-    spot.width > program.width / 2 || spot.height > program.height / 2
+/// Whether half of a camera, made so many percent large, has less than four of five pixels that the field has in a
+/// row or in a column. Cutting the bars off a camera takes less than that, and in a small field nobody sees it.
+fn is_large(spot: &Spot, percent: u32, program: Size) -> bool {
+    let lacks = |field: u32, program: u32| field * percent > program / 2 * 125;
+    lacks(spot.width, program.width) || lacks(spot.height, program.height)
 }
 
 #[cfg(test)]
@@ -79,10 +118,22 @@ mod tests {
     }
 
     fn small_of(state: &State) -> String {
-        let cameras: Vec<SourceId> = (1..=7).map(|n| format!("cam{n}").as_str().into()).collect();
-        let small = small(state, cameras.iter(), Size::FULL_HD);
+        said(&Detail::default().small(state, all(), Size::FULL_HD, Instant::now()))
+    }
+
+    fn all() -> BTreeSet<SourceId> {
+        (1..=7).map(|n| format!("cam{n}").as_str().into()).collect()
+    }
+
+    fn said(small: &BTreeSet<SourceId>) -> String {
         let small: Vec<_> = small.iter().map(|id| id.as_str()).collect();
         small.join(" ").replace("cam", "")
+    }
+
+    fn signal(state: &mut State, camera: &str, signal: Signal) {
+        let mut sources = state.sources.iter_mut();
+        let source = sources.find(|source| source.id.as_str() == camera);
+        source.unwrap().signal = signal;
     }
 
     /// One field of this size with camera 7.
@@ -108,22 +159,39 @@ mod tests {
     #[test]
     fn up_to_five_cameras_are_whole() {
         assert_eq!(small_of(&strih(5)), "");
-        assert_eq!(small_of(&strih(6)), "3 4 5 6");
+        // The seventh begins as it is wanted.
+        assert_eq!(small_of(&strih(6)), "3 4 5 6 7");
         assert_eq!(small_of(&strih(7)), "3 4 5 6 7");
         let mut state = strih(7);
-        for source in &mut state.sources {
-            if ["cam6", "cam7"].contains(&source.id.as_str()) {
-                source.signal = Signal::Lost;
-            }
-        }
+        signal(&mut state, "cam6", Signal::Lost);
+        signal(&mut state, "cam7", Signal::Lost);
         assert_eq!(small_of(&state), "", "two of them are gone");
-        state
-            .sources
-            .iter_mut()
-            .find(|s| s.id == "cam7".into())
-            .unwrap()
-            .signal = Signal::Late;
-        assert_eq!(small_of(&state), "3 4 5 7", "one is late and comes");
+        signal(&mut state, "cam7", Signal::Late);
+        assert_eq!(small_of(&state), "3 4 5 6 7", "one is late and comes");
+    }
+
+    #[test]
+    fn a_camera_that_comes_and_goes_does_not_change_the_others() {
+        let (mut detail, mut state, begin) = (Detail::default(), strih(6), Instant::now());
+        let mut small = |state: &State, seconds: u64| {
+            let now = begin + Duration::from_secs(seconds);
+            said(&detail.small(state, all(), Size::FULL_HD, now))
+        };
+        assert_eq!(small(&state, 0), "3 4 5 6 7");
+        signal(&mut state, "cam6", Signal::Lost);
+        assert_eq!(small(&state, 1000), "3 4 5 6 7");
+        assert_eq!(small(&state, 1059), "3 4 5 6 7");
+        signal(&mut state, "cam6", Signal::Ok);
+        assert_eq!(small(&state, 1060), "3 4 5 6 7");
+        signal(&mut state, "cam6", Signal::Lost);
+        assert_eq!(small(&state, 1061), "3 4 5 6 7");
+        assert_eq!(small(&state, 1120), "3 4 5 6 7", "it was there meanwhile");
+        assert_eq!(small(&state, 1121), "", "a minute without it");
+        assert_eq!(small(&state, 1122), "");
+        signal(&mut state, "cam6", Signal::Ok);
+        assert_eq!(small(&state, 1123), "3 4 5 6 7");
+        signal(&mut state, "cam6", Signal::Lost);
+        assert_eq!(small(&state, 1124), "3 4 5 6 7", "a minute of its own");
     }
 
     #[test]
@@ -172,8 +240,9 @@ mod tests {
     fn a_camera_in_a_large_field_is_whole() {
         for (width, height, small) in [
             (960, 540, "3 4 5 6 7"),
-            (961, 540, "3 4 5 6"),
-            (960, 541, "3 4 5 6"),
+            (1200, 675, "3 4 5 6 7"),
+            (1201, 675, "3 4 5 6"),
+            (1200, 676, "3 4 5 6"),
             (1280, 720, "3 4 5 6"),
         ] {
             let mut state = strih(7);
@@ -183,6 +252,22 @@ mod tests {
             state.previews = Some(field(width, height));
             assert_eq!(small_of(&state), small, "{width}x{height} of the previews");
         }
+    }
+
+    #[test]
+    fn of_a_camera_that_is_made_larger_less_is_left_for_the_field() {
+        let small_at = |zoom| {
+            let mut state = strih(7);
+            state.views.insert(ViewId::Crew, field(960, 540));
+            state.previews = Some(field(1200, 675));
+            let mut sources = state.sources.iter_mut();
+            sources.find(|s| s.id == "cam7".into()).unwrap().zoom = Some(zoom);
+            small_of(&state)
+        };
+        assert_eq!(small_at(110), "3 4 5 6 7");
+        assert_eq!(small_at(125), "3 4 5 6 7");
+        assert_eq!(small_at(126), "3 4 5 6");
+        assert_eq!(small_at(200), "3 4 5 6");
     }
 
     #[test]
@@ -198,12 +283,11 @@ mod tests {
 
     #[test]
     fn a_program_that_has_no_half_takes_them_whole() {
-        let state = strih(7);
-        let cameras: Vec<SourceId> = (1..=7).map(|n| format!("cam{n}").as_str().into()).collect();
         let odd = Size {
             width: 1282,
             height: 720,
         };
-        assert!(small(&state, cameras.iter(), odd).is_empty());
+        let small = Detail::default().small(&strih(7), all(), odd, Instant::now());
+        assert!(small.is_empty());
     }
 }

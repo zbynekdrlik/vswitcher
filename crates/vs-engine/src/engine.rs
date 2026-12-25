@@ -18,7 +18,7 @@ use vs_link::Link;
 
 use crate::camera::{Arrived, Camera, Origin, Refused, Traffic};
 use crate::computer::Watch;
-use crate::detail;
+use crate::detail::Detail;
 use crate::ending::Ending;
 use crate::gallery::{Gallery, Wall};
 use crate::guest::{Feeds, Guest};
@@ -153,6 +153,7 @@ impl Engine {
             known: None,
             delay,
             size: config.size,
+            detail: Detail::default(),
             program: Program::new(desk, requests, mixing, config.size),
             output,
             gallery,
@@ -226,7 +227,7 @@ fn rooms(guests: usize, delay: u64) -> usize {
 }
 
 /// How large the pictures of a camera are made, in percent.
-fn zoom(sources: &[Source], camera: &SourceId) -> u32 {
+pub(crate) fn zoom(sources: &[Source], camera: &SourceId) -> u32 {
     let source = sources.iter().find(|source| source.id == *camera);
     source.and_then(|source| source.zoom).unwrap_or(100)
 }
@@ -378,6 +379,7 @@ struct Line {
     delay: u64,
     /// Of the program.
     size: Size,
+    detail: Detail,
     program: Program,
     output: Output,
     gallery: Gallery,
@@ -465,11 +467,9 @@ impl Line {
         for camera in &self.cameras {
             (camera.zoom).store(zoom(&state.sources, &camera.id), Ordering::Relaxed);
         }
-        let over_jxs = self
-            .cameras
-            .iter()
-            .filter(|camera| camera.way == Way::JpegXs);
-        let small = detail::small(&state, over_jxs.map(|camera| &camera.id), self.size);
+        let over_jxs = (self.cameras.iter()).filter(|camera| camera.way == Way::JpegXs);
+        let over_jxs = over_jxs.map(|camera| camera.id.clone()).collect();
+        let small = (self.detail).small(&state, over_jxs, self.size, Instant::now());
         for camera in &self.cameras {
             camera.camera.be_small(small.contains(&camera.id));
         }
