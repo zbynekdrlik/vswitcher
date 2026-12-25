@@ -7,12 +7,14 @@ use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer
 
 use crate::grow::Grower;
 use crate::kept::Home;
-use crate::{Error, Inputs, Kept, Picture, PictureMut, Size};
+use crate::{Decoded, Error, Inputs, Kept, PictureMut, Size};
 
 /// Makes pictures larger, so that their edges are cut off: some cameras send bars there. It holds what one
 /// picture needs, so every camera has one of its own.
 pub struct Enlarger {
     processor: Resizer,
+    /// For a picture that comes in half size.
+    doubled: Vec<u8>,
     /// How long a picture waits for the card.
     pub(crate) patience: Duration,
     card: Option<OnCard>,
@@ -37,6 +39,7 @@ impl Enlarger {
     pub fn new(patience: Duration) -> Self {
         Self {
             processor: Resizer::default(),
+            doubled: Vec::new(),
             patience,
             card: None,
         }
@@ -47,7 +50,7 @@ impl Enlarger {
     pub(crate) fn keep_by_card(
         &mut self,
         inputs: &Inputs,
-        picture: &Picture,
+        picture: Decoded,
         percent: u32,
     ) -> Result<Option<Kept>, Error> {
         let Some(home) = inputs.home() else {
@@ -92,9 +95,17 @@ impl Enlarger {
         &mut self,
         size: Size,
         percent: u32,
-        picture: &Picture,
+        picture: Decoded,
         into: &mut PictureMut,
     ) -> Result<(), Error> {
+        let picture = match picture {
+            Decoded::Whole(picture) => picture,
+            Decoded::Half(_) => {
+                self.doubled.resize(size.bytes(), 0);
+                size.split_mut(&mut self.doubled)?.take(size, picture);
+                size.split(&self.doubled)?
+            }
+        };
         let wrong = || Error::WrongPlanes(size);
         // The colours have half of the columns.
         let of_colour = size.width / 2;

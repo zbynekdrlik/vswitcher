@@ -58,7 +58,7 @@ pub use kept::{Inputs, Kept};
 pub use layer::{Form, Layer, Layers};
 pub use offer::{Colours, Offer};
 pub use pack::Packer;
-pub use picture::{Picture, PictureMut, Size};
+pub use picture::{Decoded, Picture, PictureMut, Size};
 pub use plan::{Plan, Share, Side};
 pub use renderer::{CardTimes, Program, Renderer};
 pub use takes::Takes;

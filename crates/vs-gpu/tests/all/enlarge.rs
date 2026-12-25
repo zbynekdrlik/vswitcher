@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use vs_gpu::{Choice, Enlarger, Error, Inputs, Setup, Size};
+use vs_gpu::{Choice, Decoded, Enlarger, Error, Inputs, Setup, Size};
 
 const SIZE: Size = Size {
     width: 104,
@@ -111,6 +111,71 @@ fn a_picture_that_is_not_enlarged_stays_as_it_is() {
         assert_eq!(enlarged(percent, &bytes).concat(), bytes, "{percent}");
     }
     assert_ne!(enlarged(101, &bytes).concat(), bytes);
+}
+
+const HALF: Size = Size {
+    width: SIZE.width / 2,
+    height: SIZE.height / 2,
+};
+
+/// What a picture in half size becomes: every pixel is there twice in its row, and every row twice.
+fn doubled(bytes: &[u8]) -> [Vec<u8>; 3] {
+    let small = HALF.split(bytes).unwrap();
+    let width = HALF.width as usize;
+    [(small.y, width), (small.u, width / 2), (small.v, width / 2)].map(|(plane, width)| {
+        let twice = |row: &[u8]| row.iter().flat_map(|value| [*value; 2]).collect::<Vec<_>>();
+        let rows = plane.chunks(width).flat_map(|row| [twice(row), twice(row)]);
+        rows.collect::<Vec<_>>().concat()
+    })
+}
+
+#[test]
+fn half_of_a_picture_fills_the_whole_place() {
+    let bytes: Vec<u8> = (0..HALF.bytes()).map(|i| (i * 7 % 251) as u8).collect();
+    let half = Decoded::Half(HALF.split(&bytes).unwrap());
+    for on_card in [false, true] {
+        let kept = inputs(SIZE, 1, on_card).keep(half).unwrap();
+        let seen = kept.picture();
+        let seen = [seen.y, seen.u, seen.v].map(<[u8]>::to_vec);
+        assert_eq!(seen, doubled(&bytes), "{on_card}");
+    }
+}
+
+#[test]
+fn half_of_a_picture_is_made_larger_as_the_whole_one() {
+    // Smooth, as the picture of a camera.
+    let bytes: Vec<u8> = (0..HALF.bytes()).map(|i| (i % 26 * 8) as u8).collect();
+    let half = Decoded::Half(HALF.split(&bytes).unwrap());
+    let whole = doubled(&bytes).concat();
+    for on_card in [false, true] {
+        for percent in [100, 110] {
+            let kept = inputs(SIZE, 1, on_card).keep_enlarged(half, percent, &mut enlarger());
+            let kept = kept.unwrap();
+            let seen = kept.picture();
+            let seen = [seen.y, seen.u, seen.v].map(<[u8]>::to_vec);
+            assert_eq!(seen, enlarged_by(on_card, percent, &whole), "{percent}");
+        }
+    }
+}
+
+#[test]
+fn half_of_another_picture_is_refused() {
+    let inputs = inputs(SIZE, 1, false);
+    let bytes = vec![90; SIZE.bytes()];
+    let whole = SIZE.split(&bytes).unwrap();
+    let half = HALF.split(&bytes[..HALF.bytes()]).unwrap();
+    let refused = |picture| matches!(inputs.keep(picture), Err(Error::WrongPlanes(SIZE)));
+    assert!(refused(Decoded::Half(whole)));
+    // A camera that sends so small pictures is no camera of this strih.
+    assert!(refused(Decoded::Whole(half)));
+    assert!(!refused(Decoded::Half(half)));
+}
+
+#[test]
+fn only_an_even_picture_has_a_half() {
+    let half = |width, height| Size { width, height }.half();
+    assert_eq!(half(104, 80), Some(HALF));
+    assert_eq!([half(102, 80), half(104, 81)], [None, None]);
 }
 
 #[test]

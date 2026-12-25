@@ -17,6 +17,14 @@ pub struct Picture<'a> {
     pub v: &'a [u8],
 }
 
+/// A picture as a decoder gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decoded<'a> {
+    Whole(Picture<'a>),
+    /// Only half of the width and of the height were decoded. It is doubled while it is kept.
+    Half(Picture<'a>),
+}
+
 /// The planes of a picture to write into.
 #[derive(Debug, PartialEq, Eq)]
 pub struct PictureMut<'a> {
@@ -75,9 +83,34 @@ impl Size {
         }
     }
 
+    /// Half of the width and of the height, when that is a picture too.
+    pub fn half(self) -> Option<Self> {
+        let is_even = self.width.is_multiple_of(4) && self.height.is_multiple_of(2);
+        is_even.then_some(Self {
+            width: self.width / 2,
+            height: self.height / 2,
+        })
+    }
+
     pub(crate) fn fits(self, picture: &Picture) -> bool {
         let chroma = self.luma() / 2;
         picture.y.len() == self.luma() && picture.u.len() == chroma && picture.v.len() == chroma
+    }
+}
+
+impl<'a> From<&Picture<'a>> for Decoded<'a> {
+    fn from(picture: &Picture<'a>) -> Self {
+        Self::Whole(*picture)
+    }
+}
+
+impl Decoded<'_> {
+    /// Whether it fills a picture of this size.
+    pub(crate) fn fills(&self, size: Size) -> bool {
+        match self {
+            Self::Whole(picture) => size.fits(picture),
+            Self::Half(picture) => size.half().is_some_and(|half| half.fits(picture)),
+        }
     }
 }
 
@@ -93,6 +126,31 @@ impl PictureMut<'_> {
         self.y.copy_from_slice(picture.y);
         self.u.copy_from_slice(picture.u);
         self.v.copy_from_slice(picture.v);
+    }
+
+    /// Writes a picture that [fills](Decoded::fills) this one of `size`.
+    pub(crate) fn take(&mut self, size: Size, picture: Decoded) {
+        let half = match picture {
+            Decoded::Whole(picture) => return self.copy_from(&picture),
+            Decoded::Half(half) => half,
+        };
+        let width = size.width as usize;
+        double(half.y, self.y, width);
+        double(half.u, self.u, width / 2);
+        double(half.v, self.v, width / 2);
+    }
+}
+
+/// Every pixel becomes four, in a plane of this width.
+fn double(from: &[u8], into: &mut [u8], width: usize) {
+    let lines = into.chunks_exact_mut(width * 2);
+    for (from, lines) in from.chunks_exact(width / 2).zip(lines) {
+        let (line, next) = lines.split_at_mut(width);
+        let (pairs, _) = line.as_chunks_mut::<2>();
+        for (pixel, pair) in from.iter().zip(pairs) {
+            *pair = [*pixel; 2];
+        }
+        next.copy_from_slice(line);
     }
 }
 

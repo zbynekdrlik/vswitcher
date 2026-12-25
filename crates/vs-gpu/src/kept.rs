@@ -8,7 +8,7 @@ use ash::vk;
 use crate::card::{Card, Mapped, held};
 use crate::kit::Kit;
 use crate::layer;
-use crate::{Enlarger, Error, Picture, PictureMut, Size};
+use crate::{Decoded, Enlarger, Error, Picture, PictureMut, Size};
 
 /// The way in for the decoded pictures. Clones lead to the same places, one for every thread that has
 /// pictures.
@@ -145,21 +145,23 @@ impl Inputs {
     }
 
     /// Copies a picture into a free place.
-    pub fn keep(&self, picture: &Picture) -> Result<Kept, Error> {
+    pub fn keep<'a>(&self, picture: impl Into<Decoded<'a>>) -> Result<Kept, Error> {
+        let (picture, size) = (picture.into(), self.size());
         self.fill(picture, |into| {
-            into.copy_from(picture);
+            into.take(size, picture);
             Ok(())
         })
     }
 
     /// The same with a picture that is made so many percent large. Its edges are cut off. The card does it, and
     /// this waits for it a little. When the card does not get on, the processor does it.
-    pub fn keep_enlarged(
+    pub fn keep_enlarged<'a>(
         &self,
-        picture: &Picture,
+        picture: impl Into<Decoded<'a>>,
         percent: u32,
         enlarger: &mut Enlarger,
     ) -> Result<Kept, Error> {
+        let picture = picture.into();
         if percent <= 100 {
             enlarger.rest();
             return self.keep(picture);
@@ -176,11 +178,11 @@ impl Inputs {
     /// Lets something write into a free place for this picture.
     fn fill(
         &self,
-        picture: &Picture,
+        picture: Decoded,
         write: impl FnOnce(&mut PictureMut) -> Result<(), Error>,
     ) -> Result<Kept, Error> {
         let places = &self.places;
-        if !places.size.fits(picture) {
+        if !picture.fills(places.size) {
             return Err(Error::WrongPlanes(places.size));
         }
         // From now on the lease gives the place back, also when it is not written.

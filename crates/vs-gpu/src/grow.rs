@@ -11,7 +11,7 @@ use crate::job::{DOWNLOADING, DRAWING, DRAWN, Job, READING, UPLOADED};
 use crate::kept::Home;
 use crate::kit::Kit;
 use crate::pass::Pass;
-use crate::{Error, Inputs, Kept, Picture, Size};
+use crate::{Decoded, Error, Inputs, Kept, Size};
 
 const GROW: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/grow.spv"));
 
@@ -62,7 +62,7 @@ impl Grower {
     pub(crate) fn keep(
         &mut self,
         inputs: &Inputs,
-        picture: &Picture,
+        picture: Decoded,
         percent: u32,
         patience: Duration,
     ) -> Result<Option<Kept>, Error> {
