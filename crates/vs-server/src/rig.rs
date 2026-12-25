@@ -4,6 +4,7 @@
 
 pub(crate) mod config;
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::net::IpAddr;
 
@@ -42,6 +43,9 @@ pub(crate) struct Status {
     /// Whether `PUT /api/state` can turn it off and on.
     switchable: bool,
     links: Vec<Link>,
+    /// Whether pictures come from each source, by its name. Empty while vswitcher is off, and while its engine does
+    /// not answer, which is `bad`.
+    sources: BTreeMap<SourceId, Signal>,
     /// The same as `app`, and the one below is the name of the machine: they were here before the contract.
     name: &'static str,
     #[serde(rename = "box")]
@@ -70,7 +74,7 @@ enum OnOff {
 #[derive(Debug, Serialize, JsonSchema)]
 struct Link {
     id: String,
-    /// The other machine.
+    /// The other machine. Of an NDI source the name of its stream, without the machine.
     to: String,
     kind: Way,
     /// `up` when pictures come from there, `down` when they go there.
@@ -96,16 +100,31 @@ impl Link {
         ] {
             detail.extend(count.map(|count| format!(", {what} {count}")));
         }
-        let is_well = camera.signal == Signal::Ok;
+        let id = format!("camera/{}", camera.camera);
+        let to = camera.camera.to_string();
+        Self::coming(id, to, camera.way, camera.signal, detail)
+    }
+
+    /// From an NDI source, when it is set.
+    fn ndi(source: &Source) -> Option<Self> {
+        let address = source.address.as_ref()?;
+        let id = format!("source/{}", source.id);
+        let to = stream_of(address).into();
+        let link = || Self::coming(id, to, Way::Ndi, source.signal, address.clone());
+        (source.kind == SourceKind::Ndi).then(link)
+    }
+
+    fn coming(id: String, to: String, kind: Way, signal: Signal, detail: String) -> Self {
+        let is_well = signal == Signal::Ok;
         Self {
-            id: format!("camera/{}", camera.camera),
-            to: camera.camera.to_string(),
-            kind: camera.way,
+            id,
+            to,
+            kind,
             direction: "up",
             health: if is_well { Health::Ok } else { Health::Warn },
             problems: match is_well {
                 true => Vec::new(),
-                false => vec![vs_words::signal(camera.signal).into()],
+                false => vec![vs_words::signal(signal).into()],
             },
             detail,
         }
@@ -150,6 +169,16 @@ fn machine_at(address: &str) -> &str {
     match host.parse::<IpAddr>() {
         Ok(_) => host,
         Err(_) => host.split('.').next().unwrap_or(host),
+    }
+}
+
+/// The name of a stream over NDI without its machine: `SP-program` of `RESOLUME-SNV (SP-program)`. The address can be
+/// a part of the whole name.
+fn stream_of(address: &str) -> &str {
+    let after_machine = || address.split_once(" (").map(|(_, stream)| stream);
+    match address.strip_prefix('(').or_else(after_machine) {
+        Some(stream) => stream.strip_suffix(')').unwrap_or(stream),
+        None => address,
     }
 }
 
@@ -227,6 +256,7 @@ async fn look(app: &App) -> Status {
         }
     }
     let mut links = Vec::new();
+    let mut sources = BTreeMap::new();
     if is_on {
         let performance = performance.unwrap_or_default();
         links.extend(cameras.unwrap_or_default().iter().map(|camera| {
@@ -236,9 +266,13 @@ async fn look(app: &App) -> Status {
         }));
         let (now, why) = match state {
             Ok(watch) => {
+                let state = &watch.state;
+                links.extend(state.sources.iter().filter_map(Link::ndi));
                 let stream = performance.stream.as_ref();
-                links.extend(stream.map(|stream| Link::down(stream, &watch.state)));
-                judge(&watch.state)
+                links.extend(stream.map(|stream| Link::down(stream, state)));
+                let signal = |source: &Source| (source.id.clone(), source.signal);
+                sources = state.sources.iter().map(signal).collect();
+                judge(state)
             }
             Err(_) => (Health::Bad, vec!["Program strihu neodpovedá".into()]),
         };
@@ -263,6 +297,7 @@ async fn look(app: &App) -> Status {
         state: if is_on { OnOff::On } else { OnOff::Off },
         switchable: app.about.parts.is_some(),
         links,
+        sources,
         uptime_s: app.started.elapsed().as_secs(),
     }
 }
