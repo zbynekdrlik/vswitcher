@@ -98,3 +98,21 @@ pub struct Computer {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub processor_percent: Option<u32>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_highest_quality_is_not_a_lower_one() {
+        let is_lower = |bits_per_pixel| {
+            let lowest_in_hour = Quality::LOWEST;
+            let quality = Quality {
+                bits_per_pixel,
+                lowest_in_hour,
+            };
+            quality.is_lower()
+        };
+        assert_eq!([4, 7, 8].map(is_lower), [true, true, false]);
+    }
+}
