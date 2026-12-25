@@ -39,3 +39,4 @@ One line for each ticket: when it was live, the ticket, the pull request, the ve
 - 25.12.2026 #51 the quality of every JPEG XS stream in the API, in the panel of the multiview and in `links`: 1.2.0, cuts strih-snv since 14:31 CET
 - 25.12.2026 #53 the status says by name what comes, and has a link for each NDI source: 1.3.0, cuts strih-snv since 15:14 CET
 - 25.12.2026 #56 the 3-minute stop of strih-snv (16:04:53 to 16:07:58 CET) came from a RustDesk session and two watches tied to the same core, not from vswitcher or its load test: zbynekdrlik/camera-box#1680; no version
+- 25.12.2026 #51 closed: measured on strih-snv with 1.3.0, three and five cameras hold 8 bits a pixel, seven do not (waves of late pictures when the processor is full): #57
