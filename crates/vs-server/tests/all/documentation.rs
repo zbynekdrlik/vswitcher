@@ -44,6 +44,7 @@ async fn the_example_of_the_performance_is_whole() {
     assert!(at.is_some_and(|at| at.is_string()));
     assert_eq!(keys(&example), keys(&real));
     assert_eq!(keys(&example["computer"]), keys(&real["computer"]));
+    assert_eq!(keys(&example["stream"]), keys(&real["stream"]));
     for list in ["seconds", "cameras"] {
         assert_eq!(keys(&example[list][0]), keys(&real[list][0]));
     }
@@ -66,13 +67,17 @@ async fn the_examples_of_the_cameras_the_sound_and_the_status_are_whole() {
     assert_eq!(keys(&example), keys(&real));
     assert_eq!(keys(&example["machine"]), keys(&real["machine"]));
     assert_eq!(keys(&example["links"][0]), keys(&real["links"][0]));
-    let words = |v: &Value| {
-        v["links"][0]["detail"]
-            .as_str()
-            .unwrap()
-            .replace(char::is_numeric, "")
+    let words = |link: &Value| {
+        let detail = link["detail"].as_str().unwrap();
+        // Without its address.
+        let words = detail.split_once(": ").unwrap().1;
+        words.replace(char::is_numeric, "")
     };
-    assert_eq!(words(&example), words(&real));
+    let ends = |v: &Value| {
+        let links = v["links"].as_array().unwrap();
+        [links.first(), links.last()].map(|link| words(link.unwrap()))
+    };
+    assert_eq!(ends(&example), ends(&real));
 }
 
 #[tokio::test]

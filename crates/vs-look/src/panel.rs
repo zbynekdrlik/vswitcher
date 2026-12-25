@@ -34,8 +34,8 @@ const DASH: f32 = 0.16;
 /// How wide the four parts are to each other, and the words before the cameras to one camera.
 const PARTS: [f32; 4] = [1.25, 1.75, 1.0, 1.0];
 const WORDS: f32 = 1.6;
-/// How high the lines of a camera are to each other: its name, the dot and the two numbers.
-const LINES: [f32; 4] = [1.6, 0.9, 1.4, 1.4];
+/// How high the lines of a camera are to each other: its name, the dot and the three numbers.
+const LINES: [f32; 5] = [1.6, 0.9, 1.4, 1.4, 1.4];
 /// The graph is so many times higher than the limit.
 const ABOVE: f64 = 1.32;
 const SECONDS: usize = 60;
@@ -117,6 +117,8 @@ struct Camera {
     reserve: String,
     lost: String,
     tone: Tone,
+    /// It has a colour of its own, because a camera with a lower one still comes whole.
+    quality: Said,
 }
 
 fn said(text: impl Into<String>, tone: Tone) -> Said {
@@ -163,9 +165,14 @@ impl Panel {
                 .collect(),
             out: [
                 line("Stream", {
-                    match has_alert(AlertCode::ProgramUnheard) {
-                        false => said("ide", Tone::Good),
-                        true => said("nejde", Tone::Bad),
+                    let quality = performance.stream.as_ref().and_then(|it| it.quality);
+                    match (has_alert(AlertCode::ProgramUnheard), quality) {
+                        (true, _) => said("nejde", Tone::Bad),
+                        (false, None) => said("ide", Tone::Good),
+                        (false, Some(it)) => {
+                            let text = format!("kvalita {}", it.bits_per_pixel);
+                            said(text, Tone::near(it.is_lower()))
+                        }
                     }
                 }),
                 line("NDI výstupy", outputs(state)),
@@ -321,7 +328,10 @@ impl Panel {
         parts.resize(self.cameras.len() + 1, 1.0);
         let columns = columns(inside, page.pixels(GAP / 2.0), &parts);
         let words = rows(columns[0], &LINES);
-        for (row, text) in words.iter().zip(["Kamera", "", "rezerva ms", "stratené"]) {
+        for (row, text) in words
+            .iter()
+            .zip(["Kamera", "", "rezerva ms", "stratené", "kvalita"])
+        {
             page.left(&page.pen(SMALL), *row, text, MUTED);
         }
         for (column, camera) in columns[1..].iter().zip(&self.cameras) {
@@ -333,8 +343,10 @@ impl Panel {
             page.middle(&Pen::tag(NAME * page.unit), rows[0], &camera.name, name);
             let dot = page.pixels(DOT);
             page.dot(rows[1].x + (rows[1].width - dot) / 2, rows[1], camera.tone);
-            for (row, text) in rows[2..].iter().zip([&camera.reserve, &camera.lost]) {
-                page.middle(&page.pen(TEXT), *row, text, camera.tone.text());
+            let numbers = [&camera.reserve, &camera.lost].map(|text| (text, camera.tone));
+            let quality = (&camera.quality.text, camera.quality.tone);
+            for (row, (text, tone)) in rows[2..].iter().zip(numbers.into_iter().chain([quality])) {
+                page.middle(&page.pen(TEXT), *row, text, tone.text());
             }
         }
     }
@@ -383,6 +395,10 @@ fn camera(source: &Source, counted: Option<&CameraReserve>) -> Camera {
         reserve: number(reserve.map(|reserve| reserve.to_string())),
         lost: number(Some(lost.to_string())),
         tone,
+        quality: match counted.and_then(|counted| counted.quality) {
+            Some(it) => said(it.bits_per_pixel.to_string(), Tone::near(it.is_lower())),
+            None => said(NONE, Tone::Unknown),
+        },
     }
 }
 
@@ -548,7 +564,7 @@ fn rows(rect: Rect, parts: &[f32]) -> Vec<Rect> {
 mod tests {
     use std::path::Path;
 
-    use vs_api::{Alert, Computer, Disk, FalseColor, SourceId};
+    use vs_api::{Alert, Computer, Disk, FalseColor, Quality, SourceId, Stream};
     use vs_core::Switcher;
 
     use super::*;
@@ -580,6 +596,7 @@ mod tests {
             camera: source.id.clone(),
             reserve_ms: reserve,
             lost_in_hour: 0,
+            quality: reserve.map(|_| quality(8)),
         };
         let reserves = [None, Some(19), Some(18), None, Some(5), None, None];
         let performance = Performance {
@@ -588,6 +605,10 @@ mod tests {
             missed: 0,
             missed_at: None,
             cameras: state.sources.iter().zip(reserves).map(camera).collect(),
+            stream: Some(Stream {
+                address: "stream:7100".into(),
+                quality: Some(quality(8)),
+            }),
             computer: Computer {
                 clock_locked: Some(true),
                 card_percent: Some(84),
@@ -595,6 +616,13 @@ mod tests {
             },
         };
         (state, performance)
+    }
+
+    fn quality(bits_per_pixel: u32) -> Quality {
+        Quality {
+            bits_per_pixel,
+            lowest_in_hour: 4,
+        }
     }
 
     /// The same strih when it does not keep up.
@@ -610,7 +638,9 @@ mod tests {
         performance.missed = 1;
         performance.missed_at = Some("2026-12-24T10:41:52+01:00".into());
         performance.cameras[2].reserve_ms = Some(4);
+        performance.cameras[1].quality = None;
         performance.cameras[4].lost_in_hour = 12;
+        performance.cameras[4].quality = Some(quality(6));
         performance.computer.card_percent = Some(88);
         state.sources[1].signal = Signal::Lost;
         state.recording.repeated = 1;
@@ -732,10 +762,38 @@ mod tests {
     }
 
     #[test]
+    fn a_camera_with_a_lower_quality_says_it_and_still_comes_whole() {
+        let (state, performance) = well();
+        let one = |quality| {
+            let counted = CameraReserve {
+                quality,
+                ..performance.cameras[1].clone()
+            };
+            let camera = camera(&state.sources[1], Some(&counted));
+            assert_eq!(camera.tone, Tone::Good);
+            camera.quality
+        };
+        assert_eq!(one(Some(quality(8))), said("8", Tone::Good));
+        assert_eq!(one(Some(quality(7))), said("7", Tone::Near));
+        assert_eq!(one(Some(quality(4))), said("4", Tone::Near));
+        assert_eq!(one(None), said("–", Tone::Unknown), "it comes over NDI");
+        let nobody = camera(&state.sources[1], None);
+        assert_eq!(nobody.quality, said("–", Tone::Unknown));
+    }
+
+    #[test]
     fn what_goes_out_is_told() {
         let stream = |code| after("Stream", |state, _| alert(state, code, None));
         assert_eq!(stream(AlertCode::ProgramUnheard), is("nejde", Tone::Bad));
-        assert_eq!(stream(AlertCode::SourceLost), is("ide", Tone::Good));
+        assert_eq!(stream(AlertCode::SourceLost), is("kvalita 8", Tone::Good));
+        let quality = |bits: Option<u32>| {
+            after("Stream", |_, told| {
+                let stream = told.stream.as_mut().unwrap();
+                stream.quality = bits.map(quality);
+            })
+        };
+        assert_eq!(quality(Some(7)), is("kvalita 7", Tone::Near));
+        assert_eq!(quality(None), is("ide", Tone::Good), "it has just begun");
 
         let ndi = |change: fn(usize, &mut vs_api::NdiOutput)| {
             after("NDI výstupy", |state, _| {

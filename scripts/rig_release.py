@@ -10,6 +10,7 @@ gone after a boot, and rig_box.py takes them away again. The settings of the box
 import itertools
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -27,6 +28,10 @@ COMES_S = 30
 # What the engine writes for a slot that the card did not make, and when it has no card at all.
 BY_PROCESSOR = ("is made by the processor", "the processor makes the program")
 SLOT_S = 1 / 30
+PIXELS = 1920 * 1080
+# What the journal of the engine says every five seconds of what comes and goes over JPEG XS.
+COMES = re.compile(r"(\w+): jxs recv: fps=([\d.]+) .* mbps=([\d.]+) ")
+GOES = re.compile(r"jxs send: fps=[\d.]+ bpp=(\d+) ")
 
 
 def moved(unit: str) -> str:
@@ -75,6 +80,26 @@ def untold(told: dict, cameras: list[str], missed: int) -> list[str]:
     if told["missed"] != missed:
         bad.append(f"{told['missed']} missed slots, and the state says {missed}")
     return bad
+
+
+def qualities(engine: str) -> dict[str, list[int]]:
+    """In how many bits a pixel each stream went, the newest at the end, as the journal has it."""
+    found: dict[str, list[int]] = {}
+    for line in engine.splitlines():
+        if (comes := COMES.search(line)) and float(comes[2]) > 20:
+            found.setdefault(comes[1], []).append(round(float(comes[3]) * 1e6 / float(comes[2]) / PIXELS))
+        elif goes := GOES.search(line):
+            found.setdefault("stream", []).append(int(goes[1]))
+    return found
+
+
+def ungraded(told: dict, engine: str) -> list[str]:
+    """The streams whose quality is told in another way than in the journal. One of the last two there has to be it."""
+    says = {one["camera"]: one.get("quality") for one in told["cameras"]} | {"stream": told["stream"].get("quality")}
+    says = {name: quality and quality["bitsPerPixel"] for name, quality in says.items()}
+    written = {name: bits[-2:] for name, bits in qualities(engine).items()}
+    missing = [f"the journal says nothing of {name}" for name in says if name not in written and (says[name] or name == "stream")]
+    return missing + [f"{name}: told {says.get(name)}, written {bits}" for name, bits in written.items() if says.get(name) not in bits]
 
 
 def holes(pictures: list[float], sound: list[float], seconds: float) -> list[str]:
@@ -237,8 +262,12 @@ def look() -> int:
     post(f"recording/{cameras[0]}", {"active": False})
     report(f"nothing is lost in {length:.0f} s of cuts, fades and CG", lost(before, counts(), length))
     told = ask(f"{AT}/api/v1/performance")
-    print(f"it keeps up like this: {told['seconds'][-10:]}, {told['cameras']}, {told['computer']}", flush=True)
+    print(f"it keeps up like this: {told['seconds'][-10:]}, {told['cameras']}, {told['stream']}, "
+          f"{told['computer']}", flush=True)
     report("it is told whether vswitcher keeps up", untold(told, cameras, counts()["missed"]))
+    # The journal has the mean of five seconds, so for a moment after a change the two may differ.
+    report("the quality of each stream is the one in the journal",
+           wait(lambda: ungraded(ask(f"{AT}/api/v1/performance"), journal("vswitcher-engine", began))))
     time.sleep(3)
     for name in files:
         file = HOME / "recordings" / name

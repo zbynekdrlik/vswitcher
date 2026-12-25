@@ -811,6 +811,27 @@ class Looks(unittest.TestCase):
                          ["no clockLocked", "no cardPercent", "no reserve of cam3", "no reserve of cam5", "no time of a picture",
                           "2 missed slots, and the state says 3"])
 
+    def test_a_quality_that_is_not_the_one_in_the_journal_is_named(self) -> None:
+        def came(name: str, fps: str, mbps: str) -> str:
+            return f"INFO vs_engine::camera::jxs: {name}: jxs recv: fps={fps} frames=150 datagrams=243316 mbps={mbps} dup=0"
+
+        def went(bits: int) -> str:
+            return f"INFO camera_box_jxs::jxs_send::handoff: jxs send: fps=30.0 bpp={bits} auto=on"
+
+        engine = "\n".join((went(4), came("cam2", "30.00", "497.7"), came("cam3", "29.99", "311.0"), came("cam3", "29.99", "373.2"),
+                            went(6), came("cam5", "0.00", "0.0"), went(7), "INFO it is on"))
+        self.assertEqual(rig_release.qualities(engine), {"stream": [4, 6, 7], "cam2": [8], "cam3": [5, 6]})
+        grade = {"bitsPerPixel": 8, "lowestInHour": 4}
+        told = {"cameras": [{"camera": "cam2", "quality": grade}, {"camera": "cam3", "quality": {**grade, "bitsPerPixel": 5}},
+                            {"camera": "cam5"}], "stream": {"address": "a:1", "quality": {**grade, "bitsPerPixel": 6}}}
+        self.assertEqual(rig_release.ungraded(told, engine), [])
+        bad = {"cameras": [{"camera": "cam2"}, {"camera": "cam3", "quality": grade}], "stream": {"address": "a:1", "quality": grade}}
+        self.assertEqual(rig_release.ungraded(bad, engine), ["stream: told 8, written [6, 7]", "cam2: told None, written [8]",
+                                                             "cam3: told 8, written [5, 6]"])
+        # The words of the journal may change, and then nothing would be compared.
+        self.assertEqual(rig_release.ungraded(told, went(6)), ["the journal says nothing of cam2", "the journal says nothing of cam3"])
+        self.assertEqual(rig_release.ungraded(told, engine.replace("send", "sent")), ["the journal says nothing of stream"])
+
     def test_a_hole_in_a_recording_is_found(self):
         pictures = [n / 30 for n in range(301)]
         self.assertEqual(rig_release.holes(pictures[::-1], [0, 10], 10), [])

@@ -41,6 +41,10 @@ pub struct Output {
     lost: u64,
     /// The other end was silent in the last window of the link. It reports every second.
     silent: bool,
+    /// The bits a pixel of the encoder, from the same window.
+    bits: Option<u32>,
+    /// How many links took the place of another one.
+    renewed: u64,
     sent: Sent,
 }
 
@@ -99,6 +103,8 @@ impl Output {
             link: None,
             lost: 0,
             silent: false,
+            bits: None,
+            renewed: 0,
             sent: Sent::default(),
         })
     }
@@ -106,6 +112,16 @@ impl Output {
     /// Whether nobody has taken the program for some seconds.
     pub fn is_lost(&self) -> bool {
         self.silent || self.lost >= self.limit()
+    }
+
+    /// In how many bits a pixel the program goes. `None` while nobody takes it, and in the first seconds of a link.
+    pub fn bits(&self) -> Option<u32> {
+        self.bits.filter(|_| !self.is_lost())
+    }
+
+    /// How many times a new link took the place of one that took nothing any more. Each begins at the lowest quality.
+    pub fn renewed(&self) -> u64 {
+        self.renewed
     }
 
     fn limit(&self) -> u64 {
@@ -141,6 +157,7 @@ impl Output {
         };
         if let Some((_, window)) = link.take_window() {
             self.silent = window.reports == 0;
+            self.bits = Some(window.bpp);
         }
         let width = self.size.width as usize;
         let offered = link.offer_raw(&RawFrame {
@@ -170,6 +187,8 @@ impl Output {
     fn start_again(&mut self) {
         warn!("the link of the program takes no pictures and starts anew");
         let old = self.link.take();
+        self.bits = None;
+        self.renewed += 1;
         // Its threads may need a while to end.
         thread::spawn(move || drop(old));
         match start_link(self.config.clone()) {

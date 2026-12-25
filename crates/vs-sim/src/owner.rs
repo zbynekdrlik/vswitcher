@@ -76,10 +76,18 @@ fn cameras(state: &State) -> Vec<Reception> {
 
 /// A computer that keeps up.
 fn performance(state: &State) -> Performance {
-    let reserve = |camera: Reception| CameraReserve {
-        camera: camera.camera,
-        reserve_ms: (camera.signal == Signal::Ok).then_some(19),
-        lost_in_hour: 0,
+    let highest = Quality {
+        bits_per_pixel: Quality::HIGHEST,
+        lowest_in_hour: Quality::HIGHEST,
+    };
+    let reserve = |camera: Reception| {
+        let comes = camera.signal == Signal::Ok;
+        CameraReserve {
+            camera: camera.camera,
+            reserve_ms: comes.then_some(19),
+            lost_in_hour: 0,
+            quality: comes.then_some(highest),
+        }
     };
     Performance {
         slot_ms: 33.3,
@@ -93,6 +101,10 @@ fn performance(state: &State) -> Performance {
         missed: 0,
         missed_at: None,
         cameras: cameras(state).into_iter().map(reserve).collect(),
+        stream: Some(Stream {
+            address: "stream.lan:7100".into(),
+            quality: Some(highest),
+        }),
         computer: Computer {
             clock_locked: Some(true),
             card_percent: Some(35),

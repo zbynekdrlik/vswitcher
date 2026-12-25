@@ -138,9 +138,11 @@ The exact description is made from the code and served by vswitcher itself: a pa
   "seconds": [ { "longestMs": 6.4, "missed": 0 }, { "longestMs": 48.1, "missed": 1 } ],
   "missed": 1, "missedAt": "2026-12-24T10:41:52+01:00",
   "cameras": [
-    { "camera": "cam2", "reserveMs": 19, "lostInHour": 0 },
-    { "camera": "cam3", "reserveMs": 18, "lostInHour": 12 }
+    { "camera": "cam2", "reserveMs": 19, "lostInHour": 0, "quality": { "bitsPerPixel": 8, "lowestInHour": 8 } },
+    { "camera": "cam3", "reserveMs": 18, "lostInHour": 12, "quality": { "bitsPerPixel": 6, "lowestInHour": 4 } },
+    { "camera": "cam6", "reserveMs": 21, "lostInHour": 0 }
   ],
+  "stream": { "address": "stream-snv.lan:7100", "quality": { "bitsPerPixel": 8, "lowestInHour": 8 } },
   "computer": { "clockLocked": true, "cardPercent": 35, "processorPercent": 20 }
 }
 ```
@@ -148,6 +150,9 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - `seconds` is the last minute, the newest second at the end. `longestMs` is the time that the slowest picture of the program took in it. It has to be ready within `slotMs`; when it is not, the next ones are `missed`, and the one before stays for them.
 - `missed` counts from the start of vswitcher, as `health.missed` of the state, and `missedAt` is the time of the last one. Without it there was none.
 - `reserveMs` of a camera is how long before it is mixed its picture is ready: the shortest time of the last ten seconds, under 0 when one was late, and left out when none came. `lostInHour` are the pictures of the last hour that were not seen as they were captured: `lost`, `damaged` and `dropped` of `GET /cameras` together, without what a camera sends over the slots of the program and without those of the first ten seconds after the camera came.
+- `stream` is the program on its way out of the strih over JPEG XS, and `address` is where it goes.
+- `quality` is that of a stream over JPEG XS, and only what comes or goes that way has it. Its sender takes 4 to 8 bits a pixel: it goes down as soon as a picture is lost or late or its computer does not keep up, and up again by one after ten good seconds or more. `bitsPerPixel` is what it takes now. For a camera it is measured from what came, so a change is seen after three seconds; for the program it is told every five. `quality` is left out when no picture comes from the camera, and while nobody takes the program.
+- `lowestInHour` is the lowest of the last hour. A sender begins at 4, so its way up in the first minute after it came does not count; a fall in that minute does, and so does the way up of a camera that was away for less than ten seconds.
 - `clockLocked` says whether the clock of the strih goes with the one that all cameras go by, as dsync says it. `cardPercent` is how busy the graphics card is, and `processorPercent` all cores together. What cannot be read is left out.
 
 ## Commands
@@ -256,21 +261,27 @@ These addresses follow the contract of the services on the rig, version 2 (`docs
 
 ```json status
 {
-  "app": "vswitcher", "version": "1.1.0", "run_id": "18f3d078c0198ed0",
+  "app": "vswitcher", "version": "1.2.0", "run_id": "18f3d078c0198ed0",
   "health": "warn", "problems": ["Cam 1 nemá obraz"],
   "contract": 2,
   "machine": { "name": "strih-snv", "addresses": ["10.0.0.22"] },
   "state": "on", "switchable": true,
   "links": [
+    { "id": "camera/cam2", "to": "cam2", "kind": "jpeg-xs", "direction": "up", "health": "ok", "problems": [],
+      "detail": "0.0.0.0:7002: kvalita 8 bpp, za hodinu najmenej 6; snímky: prijaté 107892, poškodené 0, stratené 2, nezobrazené 1, zopakované 3" },
     { "id": "camera/cam1", "to": "cam1", "kind": "jpeg-xs", "direction": "up", "health": "warn",
       "problems": ["nemá obraz"],
-      "detail": "0.0.0.0:7001: snímky: prijaté 107892, poškodené 0, stratené 2, nezobrazené 1, zopakované 3" }
+      "detail": "0.0.0.0:7001: snímky: prijaté 58211, poškodené 0, stratené 0, nezobrazené 0, zopakované 49681" },
+    { "id": "program", "to": "stream-snv", "kind": "jpeg-xs", "direction": "down", "health": "ok", "problems": [],
+      "detail": "stream-snv.lan:7100: kvalita 8 bpp, za hodinu najmenej 8" }
   ],
   "name": "vswitcher", "box": "strih-snv", "uptimeS": 3600
 }
 ```
 
 - A camera that sends nothing is told at its link. It is among the `problems` only while it is in program, because between the services the cameras are off.
+- The link `program` goes to the machine that takes the program. It is `warn` while nobody takes it.
+- What comes or goes over JPEG XS has its `quality` in `detail`, in bits a pixel, now and the lowest of the last hour, as `GET /api/v1/performance` says it. A lower one alone is no `warn`.
 - `version` is the one of the server, and so of the page. The engine makes the pictures in a process of its own and can have another one: that is `version` in the state.
 - `PUT /api/state` with `{"state":"off"}` switches everything but the server off, and it stays off after a restart of the strih; `{"state":"on"}` switches it on. The answer, 202 with the status, comes when it is done. While it is off, API v1 answers 503.
 - `GET` and `PUT /api/config` are the settings above, with maps in the place of the lists, `GET /api/schema` describes them, and `GET /api/sources` has what can be chosen. `PUT` needs `If-Match` with the `ETag` of the settings that were changed, and answers 412 when somebody else has changed them meanwhile.

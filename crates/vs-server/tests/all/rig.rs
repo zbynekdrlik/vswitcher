@@ -70,14 +70,24 @@ fn about() -> About {
 
 /// A vswitcher that always answers with this state.
 fn still(state: State) -> Link {
+    with_numbers(state, Vec::new(), Performance::default())
+}
+
+/// And with these numbers.
+fn with_numbers(state: State, cameras: Vec<Reception>, performance: Performance) -> Link {
     let (link, mut requests) = Link::new();
     let (changes, _) = tokio::sync::broadcast::channel(1);
     tokio::spawn(async move {
         while let Some(request) = requests.recv().await {
-            if let Request::Watch { reply } = request {
-                let state = state.clone();
-                let changes = changes.subscribe();
-                let _ = reply.send(Watch { state, changes });
+            match request {
+                Request::Watch { reply } => {
+                    let state = state.clone();
+                    let changes = changes.subscribe();
+                    drop(reply.send(Watch { state, changes }));
+                }
+                Request::Cameras { reply } => drop(reply.send(cameras.clone())),
+                Request::Performance { reply } => drop(reply.send(performance.clone())),
+                other => panic!("the status needs no {other:?}"),
             }
         }
     });
@@ -111,12 +121,17 @@ async fn the_status_says_who_it_is_and_what_it_is_connected_to() {
         assert_eq!(status[key], *value, "{key}");
     }
     let links = status["links"].as_array().unwrap();
-    assert_eq!(links.len(), 7);
+    assert_eq!(links.len(), 8);
     let cam2 = json!({
         "id": "camera/cam2", "to": "cam2", "kind": "jpeg-xs", "direction": "up", "health": "ok", "problems": [],
-        "detail": "0.0.0.0:7002: snímky: prijaté 0, poškodené 0, stratené 0, nezobrazené 0, zopakované 0",
+        "detail": "0.0.0.0:7002: kvalita 8 bpp, za hodinu najmenej 8; snímky: prijaté 0, poškodené 0, stratené 0, nezobrazené 0, zopakované 0",
     });
     assert_eq!(links[1], cam2);
+    let program = json!({
+        "id": "program", "to": "stream", "kind": "jpeg-xs", "direction": "down", "health": "ok", "problems": [],
+        "detail": "stream.lan:7100: kvalita 8 bpp, za hodinu najmenej 8",
+    });
+    assert_eq!(links[7], program);
 
     // With every start it is another one, but not with every question.
     assert_eq!(service.get("/api/status").await["run_id"], status["run_id"]);
@@ -165,6 +180,65 @@ async fn a_camera_without_a_picture_is_a_problem_of_vswitcher_only_when_it_is_se
         .unwrap()
         .text;
     assert_eq!(status["problems"], json!([text]));
+}
+
+#[tokio::test]
+async fn the_quality_of_every_stream_over_jpeg_xs_is_at_its_link() {
+    let simulator = vs_sim::start(vs_sim::strih("test-box"), None).await;
+    let link = simulator.unwrap().link;
+    let mut state = link.watch().await.unwrap().state;
+    let mut cameras = link.cameras().await.unwrap();
+    cameras.truncate(2);
+    let mut performance = link.performance().await.unwrap();
+    // Camera 2 comes over NDI, and camera 1 went down for a while.
+    performance.cameras[1].quality = None;
+    performance.cameras[0].quality = Some(Quality {
+        bits_per_pixel: 7,
+        lowest_in_hour: 4,
+    });
+    let links = async |state: &State, performance: &Performance| {
+        let link = with_numbers(state.clone(), cameras.clone(), performance.clone());
+        let status = Service::with(about(), link).await.get("/api/status").await;
+        status["links"].as_array().unwrap().clone()
+    };
+    let told = links(&state, &performance).await;
+    let detail = |n: usize| told[n]["detail"].as_str().unwrap();
+    assert!(
+        detail(0).starts_with("0.0.0.0:7001: kvalita 7 bpp, za hodinu najmenej 4; snímky: "),
+        "{}",
+        detail(0)
+    );
+    assert!(
+        detail(1).starts_with("0.0.0.0:7002: snímky: "),
+        "{}",
+        detail(1)
+    );
+
+    // Nobody takes the program, and its target has no name.
+    state.alerts = vec![
+        Alert {
+            code: AlertCode::SourceLost,
+            source: Some("cam1".into()),
+            text: "Cam 1 nemá obraz".into(),
+        },
+        Alert {
+            code: AlertCode::ProgramUnheard,
+            source: None,
+            text: "Program nikto neprijíma".into(),
+        },
+    ];
+    performance.stream = Some(Stream {
+        address: "10.0.0.4:7100".into(),
+        quality: None,
+    });
+    let program = json!({
+        "id": "program", "to": "10.0.0.4", "kind": "jpeg-xs", "direction": "down", "health": "warn",
+        "problems": ["Program nikto neprijíma"], "detail": "10.0.0.4:7100",
+    });
+    assert_eq!(links(&state, &performance).await[2..], [program]);
+    // One from before 1.2.0 says nothing of it.
+    performance.stream = None;
+    assert_eq!(links(&state, &performance).await.len(), 2);
 }
 
 /// Between the services Resolume and the computers with the pages are off.
@@ -418,7 +492,7 @@ async fn a_vswitcher_that_was_started_by_hand_is_not_off() {
         (&json!("on"), &json!("warn"))
     );
     assert_eq!(status["problems"].as_array().unwrap().len(), 1);
-    assert_eq!(status["links"].as_array().unwrap().len(), 7);
+    assert_eq!(status["links"].as_array().unwrap().len(), 8);
 }
 
 #[tokio::test]

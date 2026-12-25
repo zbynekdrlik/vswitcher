@@ -18,6 +18,9 @@ pub struct Performance {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub missed_at: Option<String>,
     pub cameras: Vec<CameraReserve>,
+    /// The program on its way out of the strih.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub stream: Option<Stream>,
     pub computer: Computer,
 }
 
@@ -42,6 +45,43 @@ pub struct CameraReserve {
     pub reserve_ms: Option<i64>,
     /// The pictures of the last hour that never came, came with a part missing or were never shown.
     pub lost_in_hour: u64,
+    /// Left out when it does not come over JPEG XS, and when no picture comes.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub quality: Option<Quality>,
+}
+
+/// The program as it is sent over JPEG XS.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Stream {
+    /// Where it goes, as `host:port`.
+    pub address: String,
+    /// Left out while nobody takes it.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub quality: Option<Quality>,
+}
+
+/// The quality of a stream over JPEG XS. Its sender goes down as soon as a picture is lost or late or the computer
+/// does not keep up, and up again by one after ten good seconds or more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Quality {
+    /// From 4 to 8.
+    pub bits_per_pixel: u32,
+    /// The lowest of the last hour. A sender begins at 4, and its way up from there in the first minute does not
+    /// count.
+    pub lowest_in_hour: u32,
+}
+
+impl Quality {
+    /// The bits a pixel between which the sender chooses.
+    pub const LOWEST: u32 = 4;
+    pub const HIGHEST: u32 = 8;
+
+    /// Whether it cannot have the highest one now.
+    pub fn is_lower(self) -> bool {
+        self.bits_per_pixel < Self::HIGHEST
+    }
 }
 
 /// The computer that vswitcher runs on. What cannot be read is left out.
@@ -57,4 +97,22 @@ pub struct Computer {
     /// How busy all cores of the processor are together.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub processor_percent: Option<u32>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_highest_quality_is_not_a_lower_one() {
+        let is_lower = |bits_per_pixel| {
+            let lowest_in_hour = Quality::LOWEST;
+            let quality = Quality {
+                bits_per_pixel,
+                lowest_in_hour,
+            };
+            quality.is_lower()
+        };
+        assert_eq!([4, 7, 8].map(is_lower), [true, true, false]);
+    }
 }

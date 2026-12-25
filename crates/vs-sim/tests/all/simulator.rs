@@ -132,6 +132,10 @@ async fn its_computer_keeps_up_and_its_cameras_come_in_time() {
     });
     assert!(reserves.eq(expected), "{told:?}");
     assert!(told.cameras.iter().any(|it| it.reserve_ms.is_some()));
+    let in_time = |it: &CameraReserve| it.reserve_ms.is_some() == it.quality.is_some();
+    assert!(told.cameras.iter().all(in_time), "{told:?}");
+    let program = told.stream.unwrap().quality.unwrap();
+    assert_eq!((program.bits_per_pixel, program.lowest_in_hour), (8, 8));
 }
 
 #[tokio::test]

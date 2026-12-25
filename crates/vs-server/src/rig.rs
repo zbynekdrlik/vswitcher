@@ -5,6 +5,7 @@
 pub(crate) mod config;
 
 use std::fmt;
+use std::net::IpAddr;
 
 use axum::body::Bytes;
 use axum::extract::State as Shared;
@@ -72,7 +73,7 @@ struct Link {
     /// The other machine.
     to: String,
     kind: Way,
-    /// `up` when pictures come from there.
+    /// `up` when pictures come from there, `down` when they go there.
     direction: &'static str,
     health: Health,
     problems: Vec<String>,
@@ -80,8 +81,13 @@ struct Link {
 }
 
 impl Link {
-    fn of(camera: &Reception) -> Self {
-        let mut detail = format!("{}: snímky: prijaté {}", camera.address, camera.received);
+    /// From a camera, in this quality when it comes over JPEG XS.
+    fn up(camera: &Reception, quality: Option<Quality>) -> Self {
+        let quality = quality.map_or(String::new(), |it| in_words(it) + "; ");
+        let mut detail = format!(
+            "{}: {quality}snímky: prijaté {}",
+            camera.address, camera.received
+        );
         for (what, count) in [
             ("poškodené", camera.damaged),
             ("stratené", camera.lost),
@@ -103,6 +109,47 @@ impl Link {
             },
             detail,
         }
+    }
+
+    /// To the machine that takes the program.
+    fn down(stream: &Stream, state: &State) -> Self {
+        let unheard = (state.alerts.iter()).find(|alert| alert.code == AlertCode::ProgramUnheard);
+        let problems: Vec<_> = unheard
+            .map(|alert| alert.text.clone())
+            .into_iter()
+            .collect();
+        let quality = stream.quality.map(|it| format!(": {}", in_words(it)));
+        Self {
+            id: "program".into(),
+            to: machine_at(&stream.address).into(),
+            kind: Way::JpegXs,
+            direction: "down",
+            health: if problems.is_empty() {
+                Health::Ok
+            } else {
+                Health::Warn
+            },
+            problems,
+            detail: format!("{}{}", stream.address, quality.unwrap_or_default()),
+        }
+    }
+}
+
+/// With the unit that dcontroller and vstack write.
+fn in_words(quality: Quality) -> String {
+    let Quality {
+        bits_per_pixel,
+        lowest_in_hour,
+    } = quality;
+    format!("kvalita {bits_per_pixel} bpp, za hodinu najmenej {lowest_in_hour}")
+}
+
+/// The name of a machine is the first part of its name in the network.
+fn machine_at(address: &str) -> &str {
+    let host = address.rsplit_once(':').map_or(address, |(host, _)| host);
+    match host.parse::<IpAddr>() {
+        Ok(_) => host,
+        Err(_) => host.split('.').next().unwrap_or(host),
     }
 }
 
@@ -160,7 +207,12 @@ async fn look(app: &App) -> Status {
             None => Ok(true),
         }
     };
-    let (wanted, state, cameras) = tokio::join!(wanted, app.link.watch(), app.link.cameras());
+    let (wanted, state, cameras, performance) = tokio::join!(
+        wanted,
+        app.link.watch(),
+        app.link.cameras(),
+        app.link.performance()
+    );
     // One that answers holds the devices, whoever started it.
     let is_on = state.is_ok() || !matches!(wanted, Ok(false));
     match wanted {
@@ -176,13 +228,22 @@ async fn look(app: &App) -> Status {
     }
     let mut links = Vec::new();
     if is_on {
+        let performance = performance.unwrap_or_default();
+        links.extend(cameras.unwrap_or_default().iter().map(|camera| {
+            let mut told = performance.cameras.iter();
+            let told = told.find(|told| told.camera == camera.camera);
+            Link::up(camera, told.and_then(|told| told.quality))
+        }));
         let (now, why) = match state {
-            Ok(watch) => judge(&watch.state),
+            Ok(watch) => {
+                let stream = performance.stream.as_ref();
+                links.extend(stream.map(|stream| Link::down(stream, &watch.state)));
+                judge(&watch.state)
+            }
             Err(_) => (Health::Bad, vec!["Program strihu neodpovedá".into()]),
         };
         health = health.max(now);
         problems.extend(why);
-        links.extend(cameras.unwrap_or_default().iter().map(Link::of));
     }
     let machine = app.about.machine.machine().ok();
     if machine.is_none() {

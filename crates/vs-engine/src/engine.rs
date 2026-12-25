@@ -136,13 +136,14 @@ impl Engine {
                 )
             })
             .collect::<Result<_, _>>()?;
+        let target = config.program.target.clone();
         let output = Output::start(config.program, grid, config.size, config.program_waits)?;
         let gallery = Gallery::start(mixing.shelf(), VIEWS_PATIENCE, config.sharing.clone())?;
         let wall = gallery.wall().clone();
         let takes = Takes::start(mixing.shelf(), config.sharing)?;
         let (link, requests) = Link::new();
         let latencies = cameras.iter().map(|input| (input.id.clone(), config.delay));
-        let pace = Pace::new(slot, latencies);
+        let pace = Pace::new(slot, latencies, target);
         let stop = Arc::new(AtomicBool::new(false));
         let line = Line {
             grid,
@@ -436,8 +437,10 @@ impl Line {
         let cameras: Vec<_> = self.cameras.iter().map(Input::reception).collect();
         for (number, (input, reception)) in self.cameras.iter().zip(&cameras).enumerate() {
             let oldest = input.camera.take_oldest();
-            self.pace.camera(number, oldest, reception);
+            let volume = input.camera.traffic().volume;
+            self.pace.camera(number, oldest, reception, volume);
         }
+        self.pace.stream(self.output.renewed(), self.output.bits());
         self.program.set_cameras(cameras);
         let performance = self.pace.told(self.computer.now());
         self.program.set_performance(performance);
@@ -541,6 +544,7 @@ mod tests {
             lost: Some(6),
             left_out: 4,
             resends,
+            volume: None,
         };
         let expected = Reception {
             received: 98,
