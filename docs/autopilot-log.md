@@ -34,3 +34,4 @@ One line for each ticket: when it was live, the ticket, the pull request, the ve
 - 24.12.2026 #42 the new version numbers: 1.0.0 is pinned by camera-box and runs on strih-snv
 - 24.12.2026 #48 NDI can be received with nstack, our own library, and the engine ends in time: 1.1.0
 - 24.12.2026 #50 `surplus` in `GET /cameras`, for dcontroller's Map: 1.1.0
+- 25.12.2026 #7 `vswitchersnv.newlevel.media`: in the hall directly, from the internet through a login, and it can be installed; no version of its own
