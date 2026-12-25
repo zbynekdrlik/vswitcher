@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use vs_api::{CameraReserve, Computer, Performance, Reception, Second, SourceId};
+use vs_api::{CameraReserve, Computer, Performance, Reception, Second, SourceId, Stream};
+
+use crate::quality::{Grade, Measure, Volume};
 
 /// So many seconds of the program are told.
 const MINUTE: usize = 60;
@@ -25,11 +27,18 @@ pub(crate) struct Pace {
     missed: u64,
     missed_at: Option<Timestamp>,
     cameras: Vec<Lately>,
+    /// Where the program goes.
+    target: String,
+    stream: Grade,
 }
 
 impl Pace {
     /// `slot` is how long a picture may take. The cameras have the time from the capture to the mix.
-    pub fn new(slot: Duration, cameras: impl IntoIterator<Item = (SourceId, Duration)>) -> Self {
+    pub fn new(
+        slot: Duration,
+        cameras: impl IntoIterator<Item = (SourceId, Duration)>,
+        target: String,
+    ) -> Self {
         let lately = |(camera, latency)| Lately::new(camera, latency);
         Self {
             slot_ms: ms(slot),
@@ -39,6 +48,8 @@ impl Pace {
             missed: 0,
             missed_at: None,
             cameras: cameras.into_iter().map(lately).collect(),
+            target,
+            stream: Grade::default(),
         }
     }
 
@@ -55,10 +66,23 @@ impl Pace {
 
     /// What came from a camera in this second: the age of its oldest picture when it was ready, and what is counted
     /// since the start. The cameras are numbered as they were given.
-    pub fn camera(&mut self, number: usize, oldest: Option<Duration>, reception: &Reception) {
+    pub fn camera(
+        &mut self,
+        number: usize,
+        oldest: Option<Duration>,
+        reception: &Reception,
+        volume: Option<Volume>,
+    ) {
         if let Some(camera) = self.cameras.get_mut(number) {
             camera.second(oldest, not_whole(reception));
+            let bits = volume.and_then(|volume| camera.measure.second(volume));
+            camera.grade.second(bits);
         }
+    }
+
+    /// In how many bits a pixel the program went out in this second, if somebody took it.
+    pub fn stream(&mut self, bits: Option<u32>) {
+        self.stream.second(bits);
     }
 
     /// The second is over.
@@ -76,6 +100,10 @@ impl Pace {
                 at.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string()
             }),
             cameras: self.cameras.iter().map(Lately::told).collect(),
+            stream: Some(Stream {
+                address: self.target.clone(),
+                quality: self.stream.told(),
+            }),
             computer,
         }
     }
@@ -106,6 +134,8 @@ struct Lately {
     excused: u64,
     /// The faults at the end of each second.
     hour: VecDeque<u64>,
+    measure: Measure,
+    grade: Grade,
 }
 
 impl Lately {
@@ -118,6 +148,8 @@ impl Lately {
             counted: 0,
             excused: 0,
             hour: VecDeque::from([0]),
+            measure: Measure::default(),
+            grade: Grade::default(),
         }
     }
 
@@ -145,13 +177,14 @@ impl Lately {
             camera: self.camera.clone(),
             reserve_ms: oldest.map(|age| self.latency.as_millis() as i64 - age.as_millis() as i64),
             lost_in_hour: first_and_last.map_or(0, |(first, last)| last.saturating_sub(*first)),
+            quality: self.grade.told(),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use vs_api::{Signal, Way};
+    use vs_api::{Quality, Signal, Way};
 
     use super::*;
 
@@ -161,6 +194,7 @@ mod tests {
         Pace::new(
             Duration::from_nanos(33_333_333),
             [("cam2".into(), LATENCY), ("cam6".into(), LATENCY)],
+            "stream.lan:7100".into(),
         )
     }
 
@@ -245,14 +279,46 @@ mod tests {
         assert_eq!(reserve(&mut pace), None);
         let whole = reception(Some(0), Some(0), 0);
         for (oldest, expected) in [(61, 19), (75, 5), (60, 5), (83, -3)] {
-            pace.camera(0, after(oldest), &whole);
+            pace.camera(0, after(oldest), &whole, None);
             assert_eq!(reserve(&mut pace), Some(expected));
         }
         for left in (0..10).rev() {
-            pace.camera(0, None, &whole);
+            pace.camera(0, None, &whole, None);
             assert_eq!(reserve(&mut pace).is_some(), left > 0, "{left}");
         }
-        pace.camera(2, after(1), &whole);
+        pace.camera(2, after(1), &whole, None);
+    }
+
+    #[test]
+    fn every_stream_has_a_quality_of_its_own() {
+        let mut pace = pace();
+        let whole = reception(Some(0), Some(0), 0);
+        let mut told = pace.told(Computer::default());
+        // At 6 bits a pixel, and the program at 8 until nobody takes it.
+        for second in 1..=5 {
+            let volume = Volume {
+                bytes: second * 30 * 75_000,
+                pictures: second * 30,
+                pixels: 100_000,
+            };
+            pace.camera(0, after(60), &whole, Some(volume));
+            pace.camera(1, after(60), &whole, None);
+            pace.stream((second < 5).then_some(8));
+            told = pace.told(Computer::default());
+            let stream = told.stream.as_ref().unwrap();
+            assert_eq!(stream.address, "stream.lan:7100");
+            let expected = (second < 5).then_some(Quality {
+                bits_per_pixel: 8,
+                lowest_in_hour: 8,
+            });
+            assert_eq!(stream.quality, expected);
+        }
+        let expected = Quality {
+            bits_per_pixel: 6,
+            lowest_in_hour: 6,
+        };
+        assert_eq!(told.cameras[0].quality, Some(expected));
+        assert_eq!(told.cameras[1].quality, None, "it comes over NDI");
     }
 
     #[test]

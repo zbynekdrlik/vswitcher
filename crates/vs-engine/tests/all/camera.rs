@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use camera_box_jxs::jxs_recv::ReceiverConfig;
-use camera_box_jxs::jxs_send::{JxsHandoff, JxsSender};
+use camera_box_jxs::jxs_send::{BppMode, JxsHandoff, JxsSender};
 use vs_api::Signal;
 use vs_engine::{Arrived, Camera, Origin, Refused, Traffic};
 use vs_grid::{Slot, Ticks};
@@ -198,6 +198,32 @@ fn what_is_missing_is_asked_for_again() {
     assert_eq!(resends.unwrap().resend_hold_ms, 27);
 }
 
+/// The size of the pictures in bits a pixel.
+fn bits(traffic: Traffic) -> f64 {
+    let volume = traffic.volume.unwrap();
+    assert_eq!(volume.pixels, u64::from(WIDTH * HEIGHT));
+    (volume.bytes * 8) as f64 / (volume.pictures * volume.pixels) as f64
+}
+
+#[test]
+fn how_much_came_says_in_how_many_bits_a_pixel_the_camera_sends() {
+    for sent in [4, 7] {
+        let port = free_port();
+        let camera = Camera::start("cam1", jxs(port), grid(), first_byte, Arc::default()).unwrap();
+        // Without its first part none of these can be read.
+        let way = network(port, |picture, part| picture <= 5 && part == 0);
+        let mut link = link(way, 1);
+        link.opts.bpp = BppMode::Fixed(sent);
+        let sender = JxsSender::start_link(link).unwrap();
+        send_until(&sender, |_| camera.traffic().received >= 60);
+        let traffic = camera.traffic();
+        let pictures = traffic.volume.unwrap().pictures;
+        assert!(pictures >= traffic.received + 4, "{traffic:?}");
+        // One is perhaps on its way.
+        assert!((bits(traffic) - f64::from(sent)).abs() < 0.3, "{traffic:?}");
+    }
+}
+
 /// What comes from a camera while the computer is so busy that nobody reads its pictures for a while.
 fn traffic_after(pause: Duration) -> Traffic {
     let port = free_port();
@@ -220,6 +246,8 @@ fn what_nobody_read_in_time_is_not_lost() {
     let traffic = traffic_after(Duration::from_millis(600));
     assert!(traffic.left_out >= 5, "{traffic:?}");
     assert!(traffic.lost < Some(5), "{traffic:?}");
+    // Their bytes came, so they are counted with them. A few still wait.
+    assert!((bits(traffic) - 4.0).abs() < 0.5, "{traffic:?}");
 }
 
 /// After two seconds the receiver is made anew.

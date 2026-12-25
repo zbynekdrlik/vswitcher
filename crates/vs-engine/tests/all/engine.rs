@@ -10,8 +10,8 @@ use burn_geom::code_read::decode_qr_luma_all;
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 use image::GrayImage;
 use vs_api::{
-    AlertCode, Area, CgArgs, CgLayer, Command, Field, Layout, MeasurementCodeArgs, Outcome, Signal,
-    SourceAddress, SourceKind, State, Switch, TakeArgs, TransitionKind, ViewId,
+    AlertCode, Area, CgArgs, CgLayer, Command, Field, Layout, MeasurementCodeArgs, Outcome,
+    Quality, Signal, SourceAddress, SourceKind, State, Switch, TakeArgs, TransitionKind, ViewId,
 };
 use vs_engine::{Engine, Feed, RUN, Subject};
 use vs_gpu::{Choice, Form, Layer, Layers, Size};
@@ -359,7 +359,8 @@ fn vswitcher_says_whether_it_keeps_up() {
         let has_come = told
             .cameras
             .iter()
-            .all(|camera| camera.reserve_ms.is_some());
+            .all(|camera| camera.reserve_ms.is_some() && camera.quality.is_some());
+        let has_come = has_come && told.stream.as_ref().is_some_and(|it| it.quality.is_some());
         if told.seconds.len() > 2 && has_come && told.computer.processor_percent.is_some() {
             break told;
         }
@@ -372,12 +373,21 @@ fn vswitcher_says_whether_it_keeps_up() {
     let missed: u64 = told.seconds.iter().map(|second| second.missed).sum();
     assert_eq!(told.missed, missed);
     assert_eq!(told.missed_at.is_some(), missed > 0);
+    // The test sends all of them with four.
+    let four = Some(Quality {
+        bits_per_pixel: 4,
+        lowest_in_hour: 4,
+    });
     // Nobody can have more time than there is between the capture and the mix.
     let latency = (DELAY * 1000 / 30 + 10) as i64;
     for (camera, id) in told.cameras.iter().zip(["cam1", "cam2"]) {
         assert_eq!(camera.camera, id.into());
         assert!(camera.reserve_ms.unwrap() < latency, "{told:?}");
+        assert_eq!(camera.quality, four, "{told:?}");
     }
+    let stream = told.stream.unwrap();
+    assert!(stream.address.starts_with("127.0.0.1:"), "{stream:?}");
+    assert_eq!(stream.quality, four);
     assert_eq!(told.computer.clock_locked, None);
 }
 

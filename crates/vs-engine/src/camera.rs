@@ -18,6 +18,7 @@ use self::jxs::Jxs;
 use self::ndi::Ndi;
 use crate::ending::{Ending, RECEIVES};
 use crate::ndi::Library;
+use crate::quality::Volume;
 use crate::report::Times;
 use crate::track::{Counts, Track};
 
@@ -68,6 +69,8 @@ pub struct Traffic {
     /// Pictures that came and got no place on the grid: nobody read them in time, or they were refused.
     pub left_out: u64,
     pub resends: Option<Resends>,
+    /// Only JPEG XS has it.
+    pub volume: Option<Volume>,
 }
 
 impl Traffic {
@@ -84,12 +87,21 @@ impl Traffic {
                 too_late: before.too_late + next.too_late,
             }
         });
+        let volume = next.volume.map(|next| {
+            let before = self.volume.unwrap_or_default();
+            Volume {
+                bytes: before.bytes + next.bytes,
+                pictures: before.pictures + next.pictures,
+                pixels: next.pixels,
+            }
+        });
         Self {
             received: self.received + next.received,
             damaged,
             lost: None,
             left_out: self.left_out + next.left_out,
             resends,
+            volume,
         }
     }
 }
@@ -380,6 +392,11 @@ mod tests {
                 recovered: n + 5,
                 too_late: n + 6,
             }),
+            volume: Some(Volume {
+                bytes: n + 7,
+                pictures: n + 8,
+                pixels: 2_073_600,
+            }),
         };
         let both = Traffic {
             received: 101,
@@ -392,6 +409,11 @@ mod tests {
                 asked_slices: 109,
                 recovered: 111,
                 too_late: 113,
+            }),
+            volume: Some(Volume {
+                bytes: 115,
+                pictures: 117,
+                pixels: 2_073_600,
             }),
         };
         assert_eq!(traffic(1).and(traffic(100)), both);

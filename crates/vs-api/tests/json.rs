@@ -74,6 +74,11 @@ fn what_an_older_vswitcher_does_not_count_is_not_there() {
     let read: Report = from_value(older).unwrap();
     assert_eq!(read.sound_counts, None);
     assert_eq!(read.recordings[0].repeated, 0);
+    let older = json!({"slotMs": 33.3, "seconds": [], "missed": 0, "computer": {},
+        "cameras": [{"camera": "cam1", "reserveMs": 19, "lostInHour": 0}]});
+    let read: Performance = from_value(older.clone()).unwrap();
+    assert_eq!((&read.stream, read.cameras[0].quality), (&None, None));
+    assert_eq!(to_value(read).unwrap(), older);
 }
 
 #[test]

@@ -119,6 +119,15 @@ fn a_link_that_takes_nothing_is_told_and_started_anew() {
     };
     let first = other_link_than(None, &mut output);
     assert!(!output.is_lost());
+    // The link tells its quality every five seconds.
+    assert_eq!(output.bits(), None);
+    let mut ticks = Ticks::new(grid());
+    let end = Instant::now() + LONG;
+    while output.bits().is_none() {
+        assert!(Instant::now() < end, "{:?}", output.sent());
+        output.send(ticks.wait().slot, &picture);
+    }
+    assert_eq!(output.bits(), Some(4));
     let before = output.sent().dropped;
     // Three seconds, in which no picture is taken.
     for _ in 0..89 {
@@ -131,6 +140,7 @@ fn a_link_that_takes_nothing_is_told_and_started_anew() {
 
     other_link_than(first, &mut output);
     assert!(!output.is_lost());
+    assert_eq!(output.bits(), None, "of the link before");
 }
 
 #[test]
@@ -154,8 +164,9 @@ fn a_target_that_is_not_there_holds_nothing_up() {
     );
 }
 
-/// Sends the program and says after how many seconds it was lost, if it was within ten.
-fn lost_after(target: SocketAddr, mut viewer: Option<JxsReceiver>) -> Option<u64> {
+/// Sends the program and says after how many seconds it was lost, if it was within ten, and in how many bits a
+/// pixel it went at the end.
+fn lost_after(target: SocketAddr, mut viewer: Option<JxsReceiver>) -> (Option<u64>, Option<u32>) {
     let mut output = Output::start(link(target, 100), grid(), SIZE, 0).unwrap();
     let bytes = vec![128; SIZE.bytes()];
     let mut ticks = Ticks::new(grid());
@@ -166,22 +177,24 @@ fn lost_after(target: SocketAddr, mut viewer: Option<JxsReceiver>) -> Option<u64
             viewer.poll(Duration::ZERO).unwrap();
         }
         if output.is_lost() {
-            return Some(start.elapsed().as_secs());
+            return (Some(start.elapsed().as_secs()), output.bits());
         }
     }
-    None
+    (None, output.bits())
 }
 
 #[test]
 fn a_program_that_somebody_takes_is_not_lost() {
     let target = free_port();
     let viewer = JxsReceiver::bind(ReceiverConfig::new(target)).unwrap();
-    assert_eq!(lost_after(target, Some(viewer)), None);
+    assert_eq!(lost_after(target, Some(viewer)), (None, Some(4)));
 }
 
 #[test]
 fn a_program_that_nobody_takes_is_lost() {
     // The link counts for five seconds what it hears from the other end.
-    let after = lost_after(free_port(), None).expect("nobody noticed");
+    let (after, bits) = lost_after(free_port(), None);
+    let after = after.expect("nobody noticed");
     assert!((3..9).contains(&after), "{after} s");
+    assert_eq!(bits, None);
 }

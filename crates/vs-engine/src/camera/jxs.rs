@@ -9,6 +9,7 @@ use vs_api::Resends;
 use vs_gpu::{Picture, Size};
 
 use super::{Arrivals, Arrived, Traffic};
+use crate::quality::Volume;
 
 /// How long datagrams may come without a picture before the receiver is of no use.
 const NO_USE: Duration = Duration::from_secs(2);
@@ -20,6 +21,8 @@ pub(super) struct Jxs {
     receiver: JxsReceiver,
     /// How long a picture waits for what is missing, in ms.
     hold: u32,
+    /// How many pixels the last picture had.
+    pixels: u64,
     /// When the last picture came, or when there was nothing to receive.
     useful: Instant,
 }
@@ -32,6 +35,7 @@ impl Jxs {
             name: name.to_owned(),
             receiver,
             hold: config.hold_ms,
+            pixels: 0,
             useful: Instant::now(),
         })
     }
@@ -56,12 +60,14 @@ impl Arrivals for Jxs {
         };
         self.useful = Instant::now();
         let planes = &frame.planes;
+        let size = Size {
+            width: planes.width(),
+            height: planes.height(),
+        };
+        self.pixels = u64::from(size.width) * u64::from(size.height);
         Ok(Some(Arrived {
             stamp: frame.timecode_100ns,
-            size: Size {
-                width: planes.width(),
-                height: planes.height(),
-            },
+            size,
             picture: Picture {
                 y: planes.y(),
                 u: planes.u(),
@@ -86,6 +92,11 @@ impl Arrivals for Jxs {
                 asked_slices: held.asked_slices,
                 recovered: held.recovered,
                 too_late: held.too_late,
+            }),
+            volume: Some(Volume {
+                bytes: totals.bytes,
+                pictures: totals.frames + totals.undecodable_frames + totals.dropped_unread,
+                pixels: self.pixels,
             }),
         }
     }

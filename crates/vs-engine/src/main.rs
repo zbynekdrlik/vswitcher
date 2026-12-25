@@ -19,7 +19,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::oneshot;
 use tracing::info;
 use tracing_subscriber::EnvFilter;
-use vs_api::{Show, SourceId};
+use vs_api::{Quality, Show, SourceId};
 use vs_engine::{Config, Engine, Library, Origin, Sharing};
 use vs_gpu::{Choice, Size};
 
@@ -203,6 +203,10 @@ impl Args {
             };
             (camera.id, origin)
         };
+        let quality = BppMode::Auto {
+            min: Quality::LOWEST,
+            max: Quality::HIGHEST,
+        };
         Config {
             setup,
             cameras: self.cameras.into_iter().map(origin).collect(),
@@ -220,7 +224,7 @@ impl Args {
                 // The cores of this process.
                 cores: Vec::new(),
                 // As the OBS of strih-snv sends it (22.12.2026).
-                opts: SenderOptions::new(BppMode::Auto { min: 4, max: 8 }, None)
+                opts: SenderOptions::new(quality, None)
                     .with_resend(self.program_hold_ms, 512)
                     .with_picture(size.width, size.height)
                     .with_send_slice_us(300)
