@@ -29,6 +29,8 @@ pub(crate) struct Pace {
     cameras: Vec<Lately>,
     /// Where the program goes.
     target: String,
+    /// How many times its link was replaced.
+    renewed: u64,
     stream: Grade,
 }
 
@@ -49,6 +51,7 @@ impl Pace {
             missed_at: None,
             cameras: cameras.into_iter().map(lately).collect(),
             target,
+            renewed: 0,
             stream: Grade::default(),
         }
     }
@@ -82,7 +85,11 @@ impl Pace {
 
     /// In how many bits a pixel the program went out in this second, if somebody took it, and how many times its
     /// link was replaced since the start.
-    pub fn stream(&mut self, _renewed: u64, bits: Option<u32>) {
+    pub fn stream(&mut self, renewed: u64, bits: Option<u32>) {
+        if renewed != self.renewed {
+            self.renewed = renewed;
+            self.stream.anew();
+        }
         self.stream.second(bits);
     }
 

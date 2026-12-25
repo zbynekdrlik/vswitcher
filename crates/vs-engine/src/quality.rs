@@ -88,6 +88,11 @@ impl Default for Grade {
 }
 
 impl Grade {
+    /// Its sender begins again, at the lowest one.
+    pub fn anew(&mut self) {
+        (self.last, self.way_up) = (0, WAY_UP);
+    }
+
     /// The quality in this second, or nothing when no picture came.
     pub fn second(&mut self, bits: Option<u32>) {
         self.now = bits;
@@ -101,7 +106,7 @@ impl Grade {
         } else {
             self.silent += 1;
             if self.silent >= OFF {
-                (self.last, self.way_up) = (0, WAY_UP);
+                self.anew();
             }
         }
         self.hour.push_back(bits.filter(|_| self.way_up == 0));
