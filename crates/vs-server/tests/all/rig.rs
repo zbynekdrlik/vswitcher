@@ -75,6 +75,24 @@ fn still(state: State) -> Link {
 
 /// And with these numbers.
 fn with_numbers(state: State, cameras: Vec<Reception>, performance: Performance) -> Link {
+    set_up(state, cameras, performance, addresses(&[]))
+}
+
+/// Settings with these addresses.
+fn addresses(addresses: &[(&str, &str)]) -> Settings {
+    let address = |(id, address): &(&str, &str)| json!({"id": id, "address": address});
+    let addresses: Vec<_> = addresses.iter().map(address).collect();
+    let settings = json!({"names": [], "addresses": addresses, "fadeMs": 500, "cgFadeMs": 500});
+    serde_json::from_value(settings).unwrap()
+}
+
+/// And with these settings.
+fn set_up(
+    state: State,
+    cameras: Vec<Reception>,
+    performance: Performance,
+    settings: Settings,
+) -> Link {
     let (link, mut requests) = Link::new();
     let (changes, _) = tokio::sync::broadcast::channel(1);
     tokio::spawn(async move {
@@ -87,6 +105,7 @@ fn with_numbers(state: State, cameras: Vec<Reception>, performance: Performance)
                 }
                 Request::Cameras { reply } => drop(reply.send(cameras.clone())),
                 Request::Performance { reply } => drop(reply.send(performance.clone())),
+                Request::Settings { reply } => drop(reply.send(settings.clone())),
                 other => panic!("the status needs no {other:?}"),
             }
         }
@@ -121,7 +140,7 @@ async fn the_status_says_who_it_is_and_what_it_is_connected_to() {
         assert_eq!(status[key], *value, "{key}");
     }
     let links = status["links"].as_array().unwrap();
-    assert_eq!(links.len(), 8);
+    assert_eq!(links.len(), 10);
     let cam2 = json!({
         "id": "camera/cam2", "to": "cam2", "kind": "jpeg-xs", "direction": "up", "health": "ok", "problems": [],
         "detail": "0.0.0.0:7002: kvalita 8 bpp, za hodinu najmenej 8; snímky: prijaté 0, poškodené 0, stratené 0, nezobrazené 0, zopakované 0",
@@ -131,7 +150,12 @@ async fn the_status_says_who_it_is_and_what_it_is_connected_to() {
         "id": "program", "to": "stream", "kind": "jpeg-xs", "direction": "down", "health": "ok", "problems": [],
         "detail": "stream.lan:7100: kvalita 8 bpp, za hodinu najmenej 8",
     });
-    assert_eq!(links[7], program);
+    assert_eq!(links[9], program);
+    let sp_program = json!({
+        "id": "source/sp-program", "to": "SP-program", "kind": "ndi", "direction": "up", "health": "ok",
+        "problems": [], "detail": "RESOLUME (SP-program)",
+    });
+    assert_eq!(links[8], sp_program);
 
     // With every start it is another one, but not with every question.
     assert_eq!(service.get("/api/status").await["run_id"], status["run_id"]);
@@ -239,6 +263,53 @@ async fn the_quality_of_every_stream_over_jpeg_xs_is_at_its_link() {
     // One from before 1.2.0 says nothing of it.
     performance.stream = None;
     assert_eq!(links(&state, &performance).await.len(), 2);
+}
+
+#[tokio::test]
+async fn the_status_says_by_name_what_comes_and_has_a_link_for_every_ndi_source_that_is_set() {
+    let mut state = state().await;
+    let mut signal = |id: &str, signal| {
+        let source = state.sources.iter_mut().find(|s| s.id.as_str() == id);
+        source.unwrap().signal = signal;
+    };
+    signal("sp-program", Signal::Lost);
+    signal("bible", Signal::Late);
+    signal("cam3", Signal::Off);
+    let told = async |set: &[(&str, &str)]| {
+        let settings = addresses(set);
+        let link = set_up(state.clone(), vec![], Performance::default(), settings);
+        Service::with(about(), link).await.get("/api/status").await
+    };
+    let status = told(&[
+        ("bible", "http://bible.example/"),
+        ("moderatori-ndi", ""),
+        ("sp-program", "RESOLUME-SNV (SP-program)"),
+    ])
+    .await;
+    let sources = &status["sources"];
+    let of = |id: &str| sources[id].as_str().unwrap();
+    assert_eq!(
+        ["sp-program", "bible", "cam3", "cam2", "moderatori"].map(of),
+        ["lost", "late", "off", "ok", "ok"]
+    );
+    assert_eq!(sources.as_object().unwrap().len(), state.sources.len());
+    let sp_program = json!({
+        "id": "source/sp-program", "to": "SP-program", "kind": "ndi", "direction": "up", "health": "warn",
+        "problems": ["nemá obraz"], "detail": "RESOLUME-SNV (SP-program)",
+    });
+    assert_eq!(status["links"], json!([sp_program]));
+    // Nobody sees it, so it is no problem of vswitcher.
+    assert_eq!(status["health"], "ok");
+
+    // The name of a stream can have brackets of its own, and the machine can be left out.
+    for (address, to) in [
+        ("PC (Stage (left))", "Stage (left)"),
+        ("SP-program", "SP-program"),
+        ("Stage(left)", "Stage(left)"),
+    ] {
+        let status = told(&[("moderatori-ndi", address)]).await;
+        assert_eq!(status["links"][0]["to"], to);
+    }
 }
 
 /// Between the services Resolume and the computers with the pages are off.
@@ -402,6 +473,7 @@ fn while_on(folder: PathBuf, link: Link) -> Link {
                 Request::Performance { reply } => {
                     drop(reply.send(link.performance().await.unwrap()))
                 }
+                Request::Settings { reply } => drop(reply.send(link.settings().await.unwrap())),
                 other => panic!("the switch needs no {other:?}"),
             }
         }
@@ -426,7 +498,10 @@ async fn it_is_turned_off_and_on() {
         (&status["state"], &status["health"]),
         (&json!("off"), &json!("ok"))
     );
-    assert_eq!(status["links"], json!([]));
+    assert_eq!(
+        (&status["links"], &status["sources"]),
+        (&json!([]), &json!({}))
+    );
     assert_eq!(service.get("/api/status").await["state"], "off");
 
     let (code, status) = service.put("/api/state", r#"{"state":"on"}"#).await;
@@ -492,7 +567,8 @@ async fn a_vswitcher_that_was_started_by_hand_is_not_off() {
         (&json!("on"), &json!("warn"))
     );
     assert_eq!(status["problems"].as_array().unwrap().len(), 1);
-    assert_eq!(status["links"].as_array().unwrap().len(), 8);
+    assert_eq!(status["links"].as_array().unwrap().len(), 10);
+    assert_eq!(status["sources"]["sp-program"], "ok");
 }
 
 #[tokio::test]

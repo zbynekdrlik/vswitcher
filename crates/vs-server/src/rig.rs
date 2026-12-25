@@ -4,6 +4,7 @@
 
 pub(crate) mod config;
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::net::IpAddr;
 
@@ -42,6 +43,8 @@ pub(crate) struct Status {
     /// Whether `PUT /api/state` can turn it off and on.
     switchable: bool,
     links: Vec<Link>,
+    /// Whether pictures come from each source, by its name. Empty while vswitcher is off.
+    sources: BTreeMap<SourceId, Signal>,
     /// The same as `app`, and the one below is the name of the machine: they were here before the contract.
     name: &'static str,
     #[serde(rename = "box")]
@@ -96,16 +99,29 @@ impl Link {
         ] {
             detail.extend(count.map(|count| format!(", {what} {count}")));
         }
-        let is_well = camera.signal == Signal::Ok;
+        let id = format!("camera/{}", camera.camera);
+        let to = camera.camera.to_string();
+        Self::coming(id, to, camera.way, camera.signal, detail)
+    }
+
+    /// From an NDI source with this address.
+    fn ndi(source: &Source, address: &str) -> Self {
+        let id = format!("source/{}", source.id);
+        let to = stream_of(address).into();
+        Self::coming(id, to, Way::Ndi, source.signal, address.into())
+    }
+
+    fn coming(id: String, to: String, kind: Way, signal: Signal, detail: String) -> Self {
+        let is_well = signal == Signal::Ok;
         Self {
-            id: format!("camera/{}", camera.camera),
-            to: camera.camera.to_string(),
-            kind: camera.way,
+            id,
+            to,
+            kind,
             direction: "up",
             health: if is_well { Health::Ok } else { Health::Warn },
             problems: match is_well {
                 true => Vec::new(),
-                false => vec![vs_words::signal(camera.signal).into()],
+                false => vec![vs_words::signal(signal).into()],
             },
             detail,
         }
@@ -151,6 +167,23 @@ fn machine_at(address: &str) -> &str {
         Ok(_) => host,
         Err(_) => host.split('.').next().unwrap_or(host),
     }
+}
+
+/// The name of a stream over NDI without its machine: `SP-program` of `RESOLUME-SNV (SP-program)`.
+fn stream_of(address: &str) -> &str {
+    let inside = address.strip_suffix(')');
+    let inside = inside.and_then(|address| address.split_once(" ("));
+    inside.map_or(address, |(_, stream)| stream)
+}
+
+/// The NDI sources that have an address.
+fn ndi_links(state: &State, settings: &Settings) -> Vec<Link> {
+    let link = |source: &Source| {
+        let mut set = settings.addresses.iter();
+        let set = set.find(|set| set.id == source.id && !set.address.is_empty())?;
+        (source.kind == SourceKind::Ndi).then(|| Link::ndi(source, &set.address))
+    };
+    state.sources.iter().filter_map(link).collect()
 }
 
 /// Whether a source is in the program, alone or over something.
@@ -207,11 +240,12 @@ async fn look(app: &App) -> Status {
             None => Ok(true),
         }
     };
-    let (wanted, state, cameras, performance) = tokio::join!(
+    let (wanted, state, cameras, performance, settings) = tokio::join!(
         wanted,
         app.link.watch(),
         app.link.cameras(),
-        app.link.performance()
+        app.link.performance(),
+        app.link.settings()
     );
     // One that answers holds the devices, whoever started it.
     let is_on = state.is_ok() || !matches!(wanted, Ok(false));
@@ -227,6 +261,7 @@ async fn look(app: &App) -> Status {
         }
     }
     let mut links = Vec::new();
+    let mut sources = BTreeMap::new();
     if is_on {
         let performance = performance.unwrap_or_default();
         links.extend(cameras.unwrap_or_default().iter().map(|camera| {
@@ -236,9 +271,13 @@ async fn look(app: &App) -> Status {
         }));
         let (now, why) = match state {
             Ok(watch) => {
+                let state = &watch.state;
+                links.extend(settings.iter().flat_map(|it| ndi_links(state, it)));
                 let stream = performance.stream.as_ref();
-                links.extend(stream.map(|stream| Link::down(stream, &watch.state)));
-                judge(&watch.state)
+                links.extend(stream.map(|stream| Link::down(stream, state)));
+                let signal = |source: &Source| (source.id.clone(), source.signal);
+                sources = state.sources.iter().map(signal).collect();
+                judge(state)
             }
             Err(_) => (Health::Bad, vec!["Program strihu neodpovedá".into()]),
         };
@@ -263,6 +302,7 @@ async fn look(app: &App) -> Status {
         state: if is_on { OnOff::On } else { OnOff::Off },
         switchable: app.about.parts.is_some(),
         links,
+        sources,
         uptime_s: app.started.elapsed().as_secs(),
     }
 }

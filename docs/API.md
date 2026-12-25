@@ -261,7 +261,7 @@ These addresses follow the contract of the services on the rig, version 2 (`docs
 
 ```json status
 {
-  "app": "vswitcher", "version": "1.2.0", "run_id": "18f3d078c0198ed0",
+  "app": "vswitcher", "version": "1.3.0", "run_id": "18f3d078c0198ed0",
   "health": "warn", "problems": ["Cam 1 nemá obraz"],
   "contract": 2,
   "machine": { "name": "strih-snv", "addresses": ["10.0.0.22"] },
@@ -272,14 +272,19 @@ These addresses follow the contract of the services on the rig, version 2 (`docs
     { "id": "camera/cam1", "to": "cam1", "kind": "jpeg-xs", "direction": "up", "health": "warn",
       "problems": ["nemá obraz"],
       "detail": "0.0.0.0:7001: snímky: prijaté 58211, poškodené 0, stratené 0, nezobrazené 0, zopakované 49681" },
+    { "id": "source/sp-program", "to": "SP-program", "kind": "ndi", "direction": "up", "health": "ok", "problems": [],
+      "detail": "RESOLUME-SNV (SP-program)" },
     { "id": "program", "to": "stream-snv", "kind": "jpeg-xs", "direction": "down", "health": "ok", "problems": [],
       "detail": "stream-snv.lan:7100: kvalita 8 bpp, za hodinu najmenej 8" }
   ],
+  "sources": { "cam1": "lost", "cam2": "ok", "bible": "ok", "moderatori-ndi": "off", "sp-program": "ok" },
   "name": "vswitcher", "box": "strih-snv", "uptimeS": 3600
 }
 ```
 
 - A camera that sends nothing is told at its link. It is among the `problems` only while it is in program, because between the services the cameras are off.
+- `sources` has the `signal` of every source by its name, the same as in the state: `ok`, `late`, `lost` or `off`. So whoever checks one of them reads `/sources/sp-program` and needs no place in a list. It is empty while vswitcher is off.
+- An NDI source that is set has a link too, `source/<name>`. Its `to` is the name of the stream without its machine. It is `warn` while no picture comes, and among the `problems` only while it is seen.
 - The link `program` goes to the machine that takes the program. It is `warn` while nobody takes it.
 - What comes or goes over JPEG XS has its `quality` in `detail`, in bits a pixel, now and the lowest of the last hour, as `GET /api/v1/performance` says it. A lower one alone is no `warn`.
 - `version` is the one of the server, and so of the page. The engine makes the pictures in a process of its own and can have another one: that is `version` in the state.
