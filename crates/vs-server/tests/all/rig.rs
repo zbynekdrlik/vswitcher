@@ -75,24 +75,6 @@ fn still(state: State) -> Link {
 
 /// And with these numbers.
 fn with_numbers(state: State, cameras: Vec<Reception>, performance: Performance) -> Link {
-    set_up(state, cameras, performance, addresses(&[]))
-}
-
-/// Settings with these addresses.
-fn addresses(addresses: &[(&str, &str)]) -> Settings {
-    let address = |(id, address): &(&str, &str)| json!({"id": id, "address": address});
-    let addresses: Vec<_> = addresses.iter().map(address).collect();
-    let settings = json!({"names": [], "addresses": addresses, "fadeMs": 500, "cgFadeMs": 500});
-    serde_json::from_value(settings).unwrap()
-}
-
-/// And with these settings.
-fn set_up(
-    state: State,
-    cameras: Vec<Reception>,
-    performance: Performance,
-    settings: Settings,
-) -> Link {
     let (link, mut requests) = Link::new();
     let (changes, _) = tokio::sync::broadcast::channel(1);
     tokio::spawn(async move {
@@ -105,7 +87,6 @@ fn set_up(
                 }
                 Request::Cameras { reply } => drop(reply.send(cameras.clone())),
                 Request::Performance { reply } => drop(reply.send(performance.clone())),
-                Request::Settings { reply } => drop(reply.send(settings.clone())),
                 other => panic!("the status needs no {other:?}"),
             }
         }
@@ -259,10 +240,11 @@ async fn the_quality_of_every_stream_over_jpeg_xs_is_at_its_link() {
         "id": "program", "to": "10.0.0.4", "kind": "jpeg-xs", "direction": "down", "health": "warn",
         "problems": ["Program nikto neprijíma"], "detail": "10.0.0.4:7100",
     });
-    assert_eq!(links(&state, &performance).await[2..], [program]);
+    // Before it are the two cameras and the two NDI sources.
+    assert_eq!(links(&state, &performance).await[4..], [program]);
     // One from before 1.2.0 says nothing of it.
     performance.stream = None;
-    assert_eq!(links(&state, &performance).await.len(), 2);
+    assert_eq!(links(&state, &performance).await.len(), 4);
 }
 
 #[tokio::test]
@@ -275,17 +257,17 @@ async fn the_status_says_by_name_what_comes_and_has_a_link_for_every_ndi_source_
     signal("sp-program", Signal::Lost);
     signal("bible", Signal::Late);
     signal("cam3", Signal::Off);
-    let told = async |set: &[(&str, &str)]| {
-        let settings = addresses(set);
-        let link = set_up(state.clone(), vec![], Performance::default(), settings);
-        Service::with(about(), link).await.get("/api/status").await
+    let mut set = |id: &str, address: Option<&str>| {
+        let source = state.sources.iter_mut().find(|s| s.id.as_str() == id);
+        source.unwrap().address = address.map(Into::into);
     };
-    let status = told(&[
-        ("bible", "http://bible.example/"),
-        ("moderatori-ndi", ""),
-        ("sp-program", "RESOLUME-SNV (SP-program)"),
-    ])
-    .await;
+    set("moderatori-ndi", None);
+    set("sp-program", Some("RESOLUME-SNV (SP-program)"));
+    let told = async |state: &State| {
+        let service = Service::with(about(), still(state.clone())).await;
+        service.get("/api/status").await
+    };
+    let status = told(&state).await;
     let sources = &status["sources"];
     let of = |id: &str| sources[id].as_str().unwrap();
     assert_eq!(
@@ -307,8 +289,12 @@ async fn the_status_says_by_name_what_comes_and_has_a_link_for_every_ndi_source_
         ("SP-program", "SP-program"),
         ("Stage(left)", "Stage(left)"),
     ] {
-        let status = told(&[("moderatori-ndi", address)]).await;
-        assert_eq!(status["links"][0]["to"], to);
+        let source = state
+            .sources
+            .iter_mut()
+            .find(|s| s.id.as_str() == "moderatori-ndi");
+        source.unwrap().address = Some(address.into());
+        assert_eq!(told(&state).await["links"][0]["to"], to);
     }
 }
 
@@ -473,7 +459,6 @@ fn while_on(folder: PathBuf, link: Link) -> Link {
                 Request::Performance { reply } => {
                     drop(reply.send(link.performance().await.unwrap()))
                 }
-                Request::Settings { reply } => drop(reply.send(link.settings().await.unwrap())),
                 other => panic!("the switch needs no {other:?}"),
             }
         }

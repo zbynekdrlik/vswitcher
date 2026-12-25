@@ -104,11 +104,13 @@ impl Link {
         Self::coming(id, to, camera.way, camera.signal, detail)
     }
 
-    /// From an NDI source with this address.
-    fn ndi(source: &Source, address: &str) -> Self {
+    /// From an NDI source, when it is set.
+    fn ndi(source: &Source) -> Option<Self> {
+        let address = source.address.as_ref()?;
         let id = format!("source/{}", source.id);
         let to = stream_of(address).into();
-        Self::coming(id, to, Way::Ndi, source.signal, address.into())
+        let link = || Self::coming(id, to, Way::Ndi, source.signal, address.clone());
+        (source.kind == SourceKind::Ndi).then(link)
     }
 
     fn coming(id: String, to: String, kind: Way, signal: Signal, detail: String) -> Self {
@@ -176,16 +178,6 @@ fn stream_of(address: &str) -> &str {
     inside.map_or(address, |(_, stream)| stream)
 }
 
-/// The NDI sources that have an address.
-fn ndi_links(state: &State, settings: &Settings) -> Vec<Link> {
-    let link = |source: &Source| {
-        let mut set = settings.addresses.iter();
-        let set = set.find(|set| set.id == source.id && !set.address.is_empty())?;
-        (source.kind == SourceKind::Ndi).then(|| Link::ndi(source, &set.address))
-    };
-    state.sources.iter().filter_map(link).collect()
-}
-
 /// Whether a source is in the program, alone or over something.
 fn is_seen(source: &SourceId, state: &State) -> bool {
     let program = state.sources.iter().find(|s| s.id == state.program);
@@ -240,12 +232,11 @@ async fn look(app: &App) -> Status {
             None => Ok(true),
         }
     };
-    let (wanted, state, cameras, performance, settings) = tokio::join!(
+    let (wanted, state, cameras, performance) = tokio::join!(
         wanted,
         app.link.watch(),
         app.link.cameras(),
-        app.link.performance(),
-        app.link.settings()
+        app.link.performance()
     );
     // One that answers holds the devices, whoever started it.
     let is_on = state.is_ok() || !matches!(wanted, Ok(false));
@@ -272,7 +263,7 @@ async fn look(app: &App) -> Status {
         let (now, why) = match state {
             Ok(watch) => {
                 let state = &watch.state;
-                links.extend(settings.iter().flat_map(|it| ndi_links(state, it)));
+                links.extend(state.sources.iter().filter_map(Link::ndi));
                 let stream = performance.stream.as_ref();
                 links.extend(stream.map(|stream| Link::down(stream, state)));
                 let signal = |source: &Source| (source.id.clone(), source.signal);
