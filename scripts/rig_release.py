@@ -98,9 +98,8 @@ def ungraded(told: dict, engine: str) -> list[str]:
     says = {one["camera"]: one.get("quality") for one in told["cameras"]} | {"stream": told["stream"].get("quality")}
     says = {name: quality and quality["bitsPerPixel"] for name, quality in says.items()}
     written = {name: bits[-2:] for name, bits in qualities(engine).items()}
-    if "stream" not in written:
-        return ["the journal says nothing of the stream"]
-    return [f"{name}: told {says.get(name)}, written {bits}" for name, bits in written.items() if says.get(name) not in bits]
+    missing = [f"the journal says nothing of {name}" for name in says if name not in written and (says[name] or name == "stream")]
+    return missing + [f"{name}: told {says.get(name)}, written {bits}" for name, bits in written.items() if says.get(name) not in bits]
 
 
 def holes(pictures: list[float], sound: list[float], seconds: float) -> list[str]:
@@ -266,7 +265,9 @@ def look() -> int:
     print(f"it keeps up like this: {told['seconds'][-10:]}, {told['cameras']}, {told['stream']}, "
           f"{told['computer']}", flush=True)
     report("it is told whether vswitcher keeps up", untold(told, cameras, counts()["missed"]))
-    report("the quality of each stream is the one in the journal", ungraded(told, journal("vswitcher-engine", began)))
+    # The journal has the mean of five seconds, so for a moment after a change the two may differ.
+    report("the quality of each stream is the one in the journal",
+           wait(lambda: ungraded(ask(f"{AT}/api/v1/performance"), journal("vswitcher-engine", began))))
     time.sleep(3)
     for name in files:
         file = HOME / "recordings" / name

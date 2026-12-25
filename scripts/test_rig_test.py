@@ -828,7 +828,9 @@ class Looks(unittest.TestCase):
         bad = {"cameras": [{"camera": "cam2"}, {"camera": "cam3", "quality": grade}], "stream": {"address": "a:1", "quality": grade}}
         self.assertEqual(rig_release.ungraded(bad, engine), ["stream: told 8, written [6, 7]", "cam2: told None, written [8]",
                                                              "cam3: told 8, written [5, 6]"])
-        self.assertEqual(rig_release.ungraded(told, ""), ["the journal says nothing of the stream"])
+        # The words of the journal may change, and then nothing would be compared.
+        self.assertEqual(rig_release.ungraded(told, went(6)), ["the journal says nothing of cam2", "the journal says nothing of cam3"])
+        self.assertEqual(rig_release.ungraded(told, engine.replace("send", "sent")), ["the journal says nothing of stream"])
 
     def test_a_hole_in_a_recording_is_found(self):
         pictures = [n / 30 for n in range(301)]
