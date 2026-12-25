@@ -42,3 +42,4 @@ One line for each ticket: when it was live, the ticket, the pull request, the ve
 - 25.12.2026 #51 closed: measured on strih-snv with 1.3.0, three and five cameras hold 8 bits a pixel, seven do not (waves of late pictures when the processor is full): #57
 - 25.12.2026 #57 with more than five JPEG XS cameras those that are seen only small are decoded in half of their size: seven cameras hold 8 bits, 0 pictures lost in 8 minutes with 78 cuts and fades: 1.3.1, cuts strih-snv since 20:50 CET
 - 25.12.2026 #58 the Dante device takes dstack 1.0.6: 1.3.1, cuts strih-snv since 20:50 CET
+- 25.12.2026 #60 the Dante device takes dstack 1.0.7, a late record of the sound card no longer stops the sound after a start: 1.3.2, cuts strih-snv since 23:43 CET
