@@ -440,7 +440,7 @@ impl Line {
             let volume = input.camera.traffic().volume;
             self.pace.camera(number, oldest, reception, volume);
         }
-        self.pace.stream(self.output.bits());
+        self.pace.stream(self.output.renewed(), self.output.bits());
         self.program.set_cameras(cameras);
         let performance = self.pace.told(self.computer.now());
         self.program.set_performance(performance);

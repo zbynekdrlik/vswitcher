@@ -129,6 +129,7 @@ fn a_link_that_takes_nothing_is_told_and_started_anew() {
     }
     assert_eq!(output.bits(), Some(4));
     let before = output.sent().dropped;
+    assert_eq!(output.renewed(), 0);
     // Three seconds, in which no picture is taken.
     for _ in 0..89 {
         output.send(Slot(1), &wrong);
@@ -141,6 +142,7 @@ fn a_link_that_takes_nothing_is_told_and_started_anew() {
     other_link_than(first, &mut output);
     assert!(!output.is_lost());
     assert_eq!(output.bits(), None, "of the link before");
+    assert_eq!(output.renewed(), 1);
 }
 
 #[test]

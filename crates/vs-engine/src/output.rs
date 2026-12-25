@@ -43,6 +43,8 @@ pub struct Output {
     silent: bool,
     /// The bits a pixel of the encoder, from the same window.
     bits: Option<u32>,
+    /// How many links took the place of another one.
+    renewed: u64,
     sent: Sent,
 }
 
@@ -102,6 +104,7 @@ impl Output {
             lost: 0,
             silent: false,
             bits: None,
+            renewed: 0,
             sent: Sent::default(),
         })
     }
@@ -114,6 +117,11 @@ impl Output {
     /// In how many bits a pixel the program goes. `None` while nobody takes it, and in the first seconds of a link.
     pub fn bits(&self) -> Option<u32> {
         self.bits.filter(|_| !self.is_lost())
+    }
+
+    /// How many times a new link took the place of one that took nothing any more. Each begins at the lowest quality.
+    pub fn renewed(&self) -> u64 {
+        self.renewed
     }
 
     fn limit(&self) -> u64 {
@@ -180,6 +188,7 @@ impl Output {
         warn!("the link of the program takes no pictures and starts anew");
         let old = self.link.take();
         self.bits = None;
+        self.renewed += 1;
         // Its threads may need a while to end.
         thread::spawn(move || drop(old));
         match start_link(self.config.clone()) {

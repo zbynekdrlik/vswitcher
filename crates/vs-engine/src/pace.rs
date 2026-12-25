@@ -80,8 +80,9 @@ impl Pace {
         }
     }
 
-    /// In how many bits a pixel the program went out in this second, if somebody took it.
-    pub fn stream(&mut self, bits: Option<u32>) {
+    /// In how many bits a pixel the program went out in this second, if somebody took it, and how many times its
+    /// link was replaced since the start.
+    pub fn stream(&mut self, _renewed: u64, bits: Option<u32>) {
         self.stream.second(bits);
     }
 
@@ -303,7 +304,7 @@ mod tests {
             };
             pace.camera(0, after(60), &whole, Some(volume));
             pace.camera(1, after(60), &whole, None);
-            pace.stream((second < 5).then_some(8));
+            pace.stream(0, (second < 5).then_some(8));
             told = pace.told(Computer::default());
             let stream = told.stream.as_ref().unwrap();
             assert_eq!(stream.address, "stream.lan:7100");
@@ -319,6 +320,25 @@ mod tests {
         };
         assert_eq!(told.cameras[0].quality, Some(expected));
         assert_eq!(told.cameras[1].quality, None, "it comes over NDI");
+    }
+
+    #[test]
+    fn the_way_up_of_a_new_link_is_no_fall() {
+        let mut pace = pace();
+        let mut lowest = |renewed, bits: &[Option<u32>]| {
+            for bits in bits {
+                pace.stream(renewed, *bits);
+            }
+            let stream = pace.told(Computer::default()).stream;
+            stream.unwrap().quality.map(|told| told.lowest_in_hour)
+        };
+        assert_eq!(lowest(0, &[Some(8); 60]), Some(8));
+        // It takes nothing for three seconds, and the new one says its quality after five.
+        assert_eq!(lowest(0, &[None; 3]), None);
+        assert_eq!(lowest(1, &[None; 5]), None);
+        assert_eq!(lowest(1, &[Some(4), Some(5), Some(8)]), Some(8));
+        // The same link goes down.
+        assert_eq!(lowest(1, &[Some(6), Some(8)]), Some(6));
     }
 
     #[test]
