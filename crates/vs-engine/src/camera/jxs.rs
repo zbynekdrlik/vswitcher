@@ -1,12 +1,14 @@
 //! A camera that sends JPEG XS.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 use tracing::{info, warn};
 use vs_api::Resends;
-use vs_gpu::{Picture, Size};
+use vs_gpu::{Decoded, Picture, Size};
 
 use super::{Arrivals, Arrived, Traffic};
 use crate::quality::Volume;
@@ -21,20 +23,30 @@ pub(super) struct Jxs {
     receiver: JxsReceiver,
     /// How long a picture waits for what is missing, in ms.
     hold: u32,
-    /// How many pixels the last picture had.
+    /// Whether half of its size is enough now.
+    is_small: Arc<AtomicBool>,
+    /// Whether only half of the last picture was decoded.
+    was_small: bool,
+    /// How many pixels the camera sent in the last picture.
     pixels: u64,
     /// When the last picture came, or when there was nothing to receive.
     useful: Instant,
 }
 
 impl Jxs {
-    pub fn open(name: &str, config: ReceiverConfig) -> anyhow::Result<Self> {
+    pub fn open(
+        name: &str,
+        config: ReceiverConfig,
+        is_small: Arc<AtomicBool>,
+    ) -> anyhow::Result<Self> {
         let receiver = JxsReceiver::bind(config).with_context(|| config.listen.to_string())?;
         info!("{name}: {}", receiver.listen_line()?);
         Ok(Self {
             name: name.to_owned(),
             receiver,
             hold: config.hold_ms,
+            is_small,
+            was_small: false,
             pixels: 0,
             useful: Instant::now(),
         })
@@ -55,24 +67,36 @@ impl Arrivals for Jxs {
         } else if self.useful.elapsed() >= NO_USE {
             bail!("no more pictures");
         }
+        self.receiver
+            .set_small(self.is_small.load(Ordering::Relaxed));
         let Some(frame) = self.receiver.poll(within)? else {
             return Ok(None);
         };
         self.useful = Instant::now();
+        if frame.small != self.was_small {
+            self.was_small = frame.small;
+            let part = if frame.small { "half" } else { "all" };
+            info!("{}: {part} of its size is decoded", self.name);
+        }
         let planes = &frame.planes;
+        let picture = Picture {
+            y: planes.y(),
+            u: planes.u(),
+            v: planes.v(),
+        };
+        let (times, picture) = match frame.small {
+            true => (2, Decoded::Half(picture)),
+            false => (1, Decoded::Whole(picture)),
+        };
         let size = Size {
-            width: planes.width(),
-            height: planes.height(),
+            width: planes.width() * times,
+            height: planes.height() * times,
         };
         self.pixels = u64::from(size.width) * u64::from(size.height);
         Ok(Some(Arrived {
             stamp: frame.timecode_100ns,
             size,
-            picture: Picture {
-                y: planes.y(),
-                u: planes.u(),
-                v: planes.v(),
-            },
+            picture,
         }))
     }
 

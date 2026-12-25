@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use anyhow::bail;
 use av_ndi::ndi::RecvColor;
+use vs_gpu::Decoded;
 
 use super::planes::Planes;
 use super::{Arrivals, Arrived, Traffic};
@@ -40,7 +41,7 @@ impl Arrivals for Ndi {
         Ok(Some(Arrived {
             stamp: stamp(&video)?,
             size,
-            picture: self.planes.unpack(size, stride, video.data())?,
+            picture: Decoded::Whole(self.planes.unpack(size, stride, video.data())?),
         }))
     }
 

@@ -10,6 +10,7 @@ use camera_box_jxs::jxs_recv::ReceiverConfig;
 use camera_box_jxs::jxs_send::{BppMode, JxsHandoff, JxsSender};
 use vs_api::Signal;
 use vs_engine::{Arrived, Camera, Origin, Refused, Traffic};
+use vs_gpu::{Decoded, Picture, Size};
 use vs_grid::{Slot, Ticks};
 
 use crate::common::*;
@@ -19,14 +20,21 @@ fn jxs(at: SocketAddr) -> Origin {
 }
 
 fn first_byte(arrived: &Arrived) -> Result<u8, Refused> {
-    Ok(arrived.picture.y[0])
+    Ok(whole(arrived).y[0])
+}
+
+fn whole<'a>(arrived: &Arrived<'a>) -> Picture<'a> {
+    match arrived.picture {
+        Decoded::Whole(picture) => picture,
+        Decoded::Half(_) => panic!("nobody asked for half of it"),
+    }
 }
 
 #[test]
 fn the_program_shows_what_the_camera_captured_in_the_wanted_slot() {
     let at = free_port();
     // The grey returns after 50 slots, so the colour counts how often it did.
-    let keep = |arrived: &Arrived| Ok([arrived.picture.y[0], arrived.picture.u[0]]);
+    let keep = |arrived: &Arrived| Ok([whole(arrived).y[0], whole(arrived).u[0]]);
     let rounds = |slot: Slot| Slot(slot.0 / 50);
     let camera = Camera::start("cam1", jxs(at), grid(), keep, Arc::default()).unwrap();
     assert_eq!(camera.signal(), Signal::Off);
@@ -323,6 +331,50 @@ fn send_until(sender: &JxsHandoff, mut done: impl FnMut(Slot) -> bool) {
         }
         assert!(Instant::now() < end, "it did not come");
     }
+}
+
+#[test]
+fn half_of_the_size_is_decoded_as_long_as_it_is_enough() {
+    let port = free_port();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let keep = {
+        let seen = Arc::clone(&seen);
+        move |arrived: &Arrived| {
+            let (is_half, Picture { y, u, v }) = match arrived.picture {
+                Decoded::Whole(picture) => (false, picture),
+                Decoded::Half(picture) => (true, picture),
+            };
+            let size = Size {
+                width: WIDTH,
+                height: HEIGHT,
+            };
+            assert_eq!(arrived.size, size, "what the camera sends");
+            let part = if is_half { 4 } else { 1 };
+            assert_eq!(y.len() * part, (WIDTH * HEIGHT) as usize);
+            assert_eq!([u.len(), v.len()], [y.len() / 2; 2]);
+            let slot = grid().slot_of_stamp(arrived.stamp);
+            assert_eq!(age(y[0], slot), Some(0), "the picture of another slot");
+            seen.lock().unwrap().push(is_half);
+            Ok(())
+        }
+    };
+    let camera = Camera::start("cam1", jxs(port), grid(), keep, Arc::default()).unwrap();
+    let sender = sender(port, 1);
+    for is_small in [false, true, false, true] {
+        camera.be_small(is_small);
+        let before = seen.lock().unwrap().len();
+        send_until(&sender, |_| {
+            let seen = seen.lock().unwrap();
+            // Some were decoded before they were asked for.
+            seen.len() >= before + 10 && seen[seen.len() - 5..].iter().all(|half| *half == is_small)
+        });
+        let volume = camera.traffic().volume.unwrap();
+        assert_eq!(volume.pixels, u64::from(WIDTH * HEIGHT), "{is_small}");
+    }
+    // One change is one change, and what comes meanwhile can be read.
+    let changes = |seen: &[bool]| seen.windows(2).filter(|pair| pair[0] != pair[1]).count();
+    assert_eq!(changes(&seen.lock().unwrap()), 3);
+    assert_eq!(camera.traffic().damaged, Some(0));
 }
 
 #[test]

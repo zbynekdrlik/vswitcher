@@ -18,6 +18,7 @@ use vs_link::Link;
 
 use crate::camera::{Arrived, Camera, Origin, Refused, Traffic};
 use crate::computer::Watch;
+use crate::detail;
 use crate::ending::Ending;
 use crate::gallery::{Gallery, Wall};
 use crate::guest::{Feeds, Guest};
@@ -151,6 +152,7 @@ impl Engine {
             guests,
             known: None,
             delay,
+            size: config.size,
             program: Program::new(desk, requests, mixing, config.size),
             output,
             gallery,
@@ -295,12 +297,12 @@ impl Input {
         let keep = move |arrived: &Arrived| {
             let percent = percent.load(Ordering::Relaxed);
             let picture = shelf
-                .keep_enlarged(&arrived.picture, percent, &mut enlarger)
+                .keep_enlarged(arrived.picture, percent, &mut enlarger)
                 .map_err(|e| refused(&e, arrived.size))?;
             let is_larger = is_larger(percent);
             came.set(if is_larger {
                 // The program does without it, so a failure is none of the camera.
-                shelf.keep(&arrived.picture).ok()
+                shelf.keep(arrived.picture).ok()
             } else {
                 Some(picture.clone())
             });
@@ -374,6 +376,8 @@ struct Line {
     known: Option<Arc<State>>,
     /// From the slot of the cameras to the slot of the program that shows it.
     delay: u64,
+    /// Of the program.
+    size: Size,
     program: Program,
     output: Output,
     gallery: Gallery,
@@ -446,8 +450,8 @@ impl Line {
         self.program.set_performance(performance);
     }
 
-    /// Tells the pages and the NDI sources where they are now, and the cameras how large they are, when something
-    /// changed.
+    /// Tells the pages and the NDI sources where they are now, and the cameras how large they are and are seen,
+    /// when something changed.
     fn follow_state(&mut self) {
         let state = self.program.state();
         if (self.known.as_ref()).is_some_and(|known| Arc::ptr_eq(known, &state)) {
@@ -460,6 +464,14 @@ impl Line {
         }
         for camera in &self.cameras {
             (camera.zoom).store(zoom(&state.sources, &camera.id), Ordering::Relaxed);
+        }
+        let over_jxs = self
+            .cameras
+            .iter()
+            .filter(|camera| camera.way == Way::JpegXs);
+        let small = detail::small(&state, over_jxs.map(|camera| &camera.id), self.size);
+        for camera in &self.cameras {
+            camera.camera.be_small(small.contains(&camera.id));
         }
         self.known = Some(state);
     }

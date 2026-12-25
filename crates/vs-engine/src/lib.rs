@@ -4,6 +4,7 @@
 mod camera;
 mod code;
 mod computer;
+mod detail;
 mod ending;
 mod engine;
 mod gallery;
