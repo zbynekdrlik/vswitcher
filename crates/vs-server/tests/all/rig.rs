@@ -283,9 +283,11 @@ async fn the_status_says_by_name_what_comes_and_has_a_link_for_every_ndi_source_
     // Nobody sees it, so it is no problem of vswitcher.
     assert_eq!(status["health"], "ok");
 
-    // The name of a stream can have brackets of its own, and the machine can be left out.
+    // The name of a stream can have brackets of its own, and a part of the whole name is enough.
     for (address, to) in [
         ("PC (Stage (left))", "Stage (left)"),
+        ("(SP-program)", "SP-program"),
+        ("SNV (SP-prog", "SP-prog"),
         ("SP-program", "SP-program"),
         ("Stage(left)", "Stage(left)"),
     ] {
