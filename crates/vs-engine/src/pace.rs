@@ -340,10 +340,11 @@ mod tests {
             stream.unwrap().quality.map(|told| told.lowest_in_hour)
         };
         assert_eq!(lowest(0, &[Some(8); 60]), Some(8));
+        assert_eq!(lowest(0, &[Some(7), Some(8)]), Some(7));
         // It takes nothing for three seconds, and the new one says its quality after five.
         assert_eq!(lowest(0, &[None; 3]), None);
         assert_eq!(lowest(1, &[None; 5]), None);
-        assert_eq!(lowest(1, &[Some(4), Some(5), Some(8)]), Some(8));
+        assert_eq!(lowest(1, &[Some(4), Some(5), Some(8)]), Some(7));
         // The same link goes down.
         assert_eq!(lowest(1, &[Some(6), Some(8)]), Some(6));
     }
