@@ -43,8 +43,10 @@ sys.exit(code)
 """
 # A unit is a file with the number of its program, and an empty file when it does not run.
 SYSTEMD_RUN = """#!/usr/bin/env bash
-unit=; wait=
-while [[ $1 == -* ]]; do case $1 in --unit=*) unit=${1#--unit=};; --wait) wait=1;; -E) shift;; esac; shift; done
+unit=; wait=; tied=
+while [[ $1 == -* ]]; do case $1 in --unit=*) unit=${1#--unit=};; --wait) wait=1;; --property=CPUAffinity=4-15) tied=1;; -E) shift;; esac; shift; done
+# The intercom of the strih may run only on the cores 0 and 1.
+[ -n "$tied" ] || { echo "$unit may run on every core"; exit 98; }
 unit=$RIG/${unit%.service}.service
 if [ -n "$wait" ]; then "$@" & echo $! > "$unit"; wait $!; code=$?; : > "$unit"; exit $code; fi
 setsid "$@" > "$unit.log" 2>&1 & echo $! > "$unit"
@@ -60,9 +62,6 @@ case $2 in daemon-reload) [ ! -e "$RIG/no-reload" ]; exit;; disable) [ ! -e "$RI
 unit=$RIG/${!#}; pid=$(cat "$unit" 2>/dev/null); 
 [ -n "$pid" ] || { [ "$2" = stop ]; exit; }
 case $2 in stop) : > "$unit"; kill "$pid" 2>/dev/null;; is-active) kill -0 "$pid" 2>/dev/null;; esac
-"""
-TASKSET = """#!/usr/bin/env bash
-shift 2; exec "$@"
 """
 CUTTER = """#!/usr/bin/env bash
 echo "strih-cutter $1" >> "$RIG/asked"
@@ -117,7 +116,7 @@ for memory in ("shm", "run/systemd"):
     shutil.rmtree(rig / memory)
 raise SystemExit(1)
 """
-PROGRAMS = {"restart": RESTART, "remoteos-call": GATEWAY, "npx": NPX, "systemd-run": SYSTEMD_RUN, "systemctl": SYSTEMCTL, "taskset": TASKSET,
+PROGRAMS = {"restart": RESTART, "remoteos-call": GATEWAY, "npx": NPX, "systemd-run": SYSTEMD_RUN, "systemctl": SYSTEMCTL,
             "strih-cutter": CUTTER, "ss": SS, "cargo-nextest": NEXTEST, "apt-get": APT_GET, "dpkg": DPKG}
 
 

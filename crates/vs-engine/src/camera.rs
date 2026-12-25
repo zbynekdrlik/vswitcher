@@ -3,6 +3,7 @@ mod ndi;
 mod planes;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -11,7 +12,7 @@ use anyhow::{Context, anyhow};
 use camera_box_jxs::jxs_recv::ReceiverConfig;
 use tracing::{info, warn};
 use vs_api::{Resends, Signal};
-use vs_gpu::{Picture, Size};
+use vs_gpu::{Decoded, Size};
 use vs_grid::{Grid, Slot, Ticks};
 
 use self::jxs::Jxs;
@@ -40,9 +41,10 @@ pub enum Origin {
 }
 
 impl Origin {
-    fn open(&self, name: &str) -> anyhow::Result<Box<dyn Arrivals>> {
+    /// `is_small` says at any time whether half of the size is enough.
+    fn open(&self, name: &str, is_small: &Arc<AtomicBool>) -> anyhow::Result<Box<dyn Arrivals>> {
         Ok(match self {
-            Self::JpegXs(config) => Box::new(Jxs::open(name, *config)?),
+            Self::JpegXs(config) => Box::new(Jxs::open(name, *config, Arc::clone(is_small))?),
             Self::Ndi(source, library) => Box::new(Ndi::open(name, source, library)?),
         })
     }
@@ -146,8 +148,9 @@ impl Gaps {
 pub struct Arrived<'a> {
     /// When it was captured, in 100 ns since the Unix epoch.
     pub stamp: u64,
+    /// What the camera sends, however much of it was decoded.
     pub size: Size,
-    pub picture: Picture<'a>,
+    pub picture: Decoded<'a>,
 }
 
 /// Why a picture was not kept.
@@ -163,6 +166,8 @@ pub enum Refused {
 #[derive(Debug)]
 pub struct Camera<P> {
     held: Arc<Mutex<Held<P>>>,
+    /// Whether half of its size is enough.
+    is_small: Arc<AtomicBool>,
     ending: Arc<Ending>,
     thread: Option<JoinHandle<()>>,
 }
@@ -194,8 +199,13 @@ impl<P: Clone + Send + 'static> Camera<P> {
             traffic: Traffic::default(),
         }));
         // An address in use is a wrong setting, and it is told at once. A source of NDI may come later.
+        let is_small = Arc::new(AtomicBool::new(false));
         let first = match origin {
-            Origin::JpegXs(_) => Some(origin.open(name).with_context(|| name.to_owned())?),
+            Origin::JpegXs(_) => Some(
+                origin
+                    .open(name, &is_small)
+                    .with_context(|| name.to_owned())?,
+            ),
             Origin::Ndi(..) => None,
         };
         let reception = Reception {
@@ -203,6 +213,7 @@ impl<P: Clone + Send + 'static> Camera<P> {
             origin,
             grid,
             held: Arc::clone(&held),
+            is_small: Arc::clone(&is_small),
             ending: Arc::clone(&ending),
             keep,
             trouble: String::new(),
@@ -215,9 +226,16 @@ impl<P: Clone + Send + 'static> Camera<P> {
             .spawn(move || reception.run(first))?;
         Ok(Self {
             held,
+            is_small,
             ending,
             thread: Some(thread),
         })
+    }
+
+    /// From its next picture on only half of the width and of the height is decoded, or all of it again. Only
+    /// JPEG XS can do it.
+    pub fn be_small(&self, is_small: bool) {
+        self.is_small.store(is_small, Ordering::Relaxed);
     }
 
     /// The picture for a slot, see [`Track::take`].
@@ -268,6 +286,7 @@ struct Reception<P, K> {
     origin: Origin,
     grid: Grid,
     held: Arc<Mutex<Held<P>>>,
+    is_small: Arc<AtomicBool>,
     ending: Arc<Ending>,
     keep: K,
     /// Why nothing comes, so that the log tells it once.
@@ -310,7 +329,7 @@ impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
     fn receive(&mut self, open: Option<Box<dyn Arrivals>>) -> anyhow::Result<()> {
         let mut arrivals = match open {
             Some(open) => open,
-            None => self.origin.open(&self.name)?,
+            None => self.origin.open(&self.name, &self.is_small)?,
         };
         self.before = lock(&self.held).traffic;
         self.gaps.begin();

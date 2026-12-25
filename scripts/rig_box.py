@@ -302,8 +302,8 @@ def begin(when: float) -> int:
     clear()
     (HOME / "before").write_text(cuts())
     wound(when)
-    subprocess.run(["systemd-run", "--user", "--quiet", "--collect", f"--unit={GUARD}", sys.executable, "-I",
-                    str(Path(__file__).resolve()), "guard"], check=True)
+    subprocess.run(["systemd-run", "--user", "--quiet", "--collect", f"--unit={GUARD}", "--property=CPUAffinity=4-15",
+                    sys.executable, "-I", str(Path(__file__).resolve()), "guard"], check=True)
     print(f"{(HOME / 'before').read_text()} cuts, the guard runs", flush=True)
     return 0
 

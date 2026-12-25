@@ -5,7 +5,7 @@ use std::thread;
 use std::time::Duration;
 
 use tracing::{error, info, warn};
-use vs_gpu::{Enlarger, Error, Inputs, Kept, Picture, Plan, Renderer, Setup, cpu};
+use vs_gpu::{Decoded, Enlarger, Error, Inputs, Kept, Picture, Plan, Renderer, Setup, cpu};
 
 /// So many slots in a row that the card does not make in time, and it is given up.
 const MISSES: u32 = 3;
@@ -14,14 +14,14 @@ const MISSES: u32 = 3;
 pub struct Shelf(Arc<Mutex<Inputs>>);
 
 impl Shelf {
-    pub fn keep(&self, picture: &Picture) -> Result<Kept, Error> {
+    pub fn keep<'a>(&self, picture: impl Into<Decoded<'a>>) -> Result<Kept, Error> {
         self.now().keep(picture)
     }
 
     /// The same with a picture that is made so many percent large.
-    pub fn keep_enlarged(
+    pub fn keep_enlarged<'a>(
         &self,
-        picture: &Picture,
+        picture: impl Into<Decoded<'a>>,
         percent: u32,
         enlarger: &mut Enlarger,
     ) -> Result<Kept, Error> {

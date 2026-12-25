@@ -1,5 +1,5 @@
-//! It catches the log of the whole process, so it is a program of its own: what the log says about a
-//! running engine.
+//! Each of them catches the log of its whole process, so they are a program of their own: what the log says
+//! about a running engine and its cameras.
 
 #[allow(dead_code, reason = "this test needs only a part of it")]
 #[path = "all/common.rs"]
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use anyhow::ensure;
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 use tracing_subscriber::fmt::MakeWriter;
-use vs_engine::{Engine, Feed, Origin};
+use vs_engine::{Arrived, Camera, Engine, Feed, Origin};
 use vs_gpu::{Choice, Form, Layer, Layers, Size};
 use vs_grid::Ticks;
 
@@ -22,6 +22,15 @@ use common::*;
 struct Log(Arc<Mutex<Vec<u8>>>);
 
 impl Log {
+    fn of_the_process() -> Self {
+        let log = Self::default();
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(log.clone())
+            .init();
+        log
+    }
+
     fn lines_with(&self, part: &str) -> Vec<String> {
         let text = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
         let lines = text.lines().filter(|line| line.contains(part));
@@ -70,11 +79,7 @@ impl Feed for Late {
 
 #[test]
 fn the_log_says_how_the_cameras_the_guests_and_the_program_do() {
-    let log = Log::default();
-    tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_writer(log.clone())
-        .init();
+    let log = Log::of_the_process();
     let ports = [free_port(), free_port()];
     let mut config = config(&ports, free_port(), Choice::Software);
     let mut sources = config.setup.sources.iter_mut();
@@ -128,4 +133,34 @@ fn the_log_says_how_the_cameras_the_guests_and_the_program_do() {
     for port in ports {
         JxsReceiver::bind(ReceiverConfig::new(port)).unwrap();
     }
+}
+
+#[test]
+fn the_log_says_once_how_much_of_a_camera_is_decoded() {
+    let log = Log::of_the_process();
+    let port = free_port();
+    let origin = Origin::JpegXs(ReceiverConfig::new(port));
+    let keep = |_: &Arrived| Ok(());
+    let camera = Camera::start("cam1", origin, grid(), keep, Arc::default()).unwrap();
+    let (sender, mut ticks) = (sender(port, 1), Ticks::new(grid()));
+    let mut send = |pictures: u64| {
+        let (before, end) = (
+            camera.traffic().received,
+            Instant::now() + Duration::from_secs(20),
+        );
+        while camera.traffic().received < before + pictures {
+            assert!(Instant::now() < end, "nothing comes");
+            common::send(&sender, ticks.wait().slot, 128);
+        }
+    };
+    let said =
+        || ["half", "all"].map(|part| log.lines_with(&format!("cam1: {part} of its size")).len());
+    send(10);
+    assert_eq!(said(), [0, 0], "it is as it always was");
+    camera.be_small(true);
+    send(10);
+    assert_eq!(said(), [1, 0]);
+    camera.be_small(false);
+    send(10);
+    assert_eq!(said(), [1, 1]);
 }
