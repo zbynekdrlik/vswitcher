@@ -35,3 +35,5 @@ One line for each ticket: when it was live, the ticket, the pull request, the ve
 - 24.12.2026 #48 NDI can be received with nstack, our own library, and the engine ends in time: 1.1.0
 - 24.12.2026 #50 `surplus` in `GET /cameras`, for dcontroller's Map: 1.1.0
 - 25.12.2026 #7 `vswitchersnv.newlevel.media`: in the hall directly, from the internet through a login, and it can be installed; no version of its own
+- 25.12.2026 #8 vswitcher cuts strih-snv for good since 14:15:49 CET (camera-box#1676), with 1.1.0
+- 25.12.2026 #51 the quality of every JPEG XS stream in the API, in the panel of the multiview and in `links`: 1.2.0, cuts strih-snv since 14:31 CET
