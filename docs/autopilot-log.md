@@ -40,3 +40,5 @@ One line for each ticket: when it was live, the ticket, the pull request, the ve
 - 25.12.2026 #53 the status says by name what comes, and has a link for each NDI source: 1.3.0, cuts strih-snv since 15:14 CET
 - 25.12.2026 #56 the 3-minute stop of strih-snv (16:04:53 to 16:07:58 CET) came from a RustDesk session and two watches tied to the same core, not from vswitcher or its load test: zbynekdrlik/camera-box#1680; no version
 - 25.12.2026 #51 closed: measured on strih-snv with 1.3.0, three and five cameras hold 8 bits a pixel, seven do not (waves of late pictures when the processor is full): #57
+- 25.12.2026 #57 with more than five JPEG XS cameras those that are seen only small are decoded in half of their size: seven cameras hold 8 bits, 0 pictures lost in 8 minutes with 78 cuts and fades: 1.3.1, released, on strih-snv after the service of 27.12.
+- 25.12.2026 #58 the Dante device takes dstack 1.0.6: 1.3.1, released, on strih-snv after the service of 27.12.
