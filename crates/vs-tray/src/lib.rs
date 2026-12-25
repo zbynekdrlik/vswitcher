@@ -1,14 +1,8 @@
-//! What the icon of vswitcher in the bar of the strih says and opens. `main.rs` only draws it.
-
-use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+//! What the icon of vswitcher in the bar of the strih says, and its picture. The icon itself is `wstack-tray`.
 
 use serde::Deserialize;
-use ureq::Agent;
+use wstack_tray::Picture;
 
-/// How long an answer of the server is waited for. It says after half of it that the engine does not answer.
-const PATIENCE: Duration = Duration::from_secs(2);
 /// The width and the height of the icon, in pixels.
 pub const SIZE: u32 = 32;
 
@@ -34,16 +28,6 @@ pub enum Health {
     Ok,
     Warn,
     Bad,
-}
-
-/// Where the server is, as `host:port`.
-pub fn ask(server: &str) -> Result<Status, ureq::Error> {
-    let agent: Agent = Agent::config_builder()
-        .timeout_global(Some(PATIENCE))
-        .build()
-        .into();
-    let mut answer = agent.get(format!("http://{server}/api/status")).call()?;
-    answer.body_mut().read_json()
 }
 
 /// How vswitcher is. `None` when it does not answer.
@@ -80,45 +64,26 @@ pub fn colour(seen: &Seen) -> Option<[u8; 3]> {
     }
 }
 
-/// The icon as red, green, blue and alpha of each pixel: preview and program, as in the icon of the page, and a
-/// point over them.
-pub fn icon(point: Option<[u8; 3]>) -> Vec<u8> {
+/// The picture of the icon: preview and program, as in the icon of the page, and a point over them.
+pub fn picture(point: Option<[u8; 3]>) -> Picture {
+    Picture::draw(SIZE, |x, y| pixel(point, x, y))
+}
+
+/// The colour of one pixel of the picture, and none where it is clear.
+pub fn pixel(point: Option<[u8; 3]>, x: u32, y: u32) -> Option<[u8; 3]> {
     const PREVIEW: [u8; 3] = [0x36, 0xd6, 0x7a];
     const PROGRAM: [u8; 3] = [0xff, 0x3b, 0x30];
     const BUTTONS: [u8; 3] = [0x4e, 0xcd, 0xc4];
-    let pixel = |x: u32, y: u32| {
-        let is_in =
-            |left, top, right, bottom| (left..right).contains(&x) && (top..bottom).contains(&y);
-        // From the middle of the point, in halves of a pixel.
-        let far = (2 * x + 1).abs_diff(46).pow(2) + (2 * y + 1).abs_diff(46).pow(2);
-        match point {
-            Some(colour) if far <= 16 * 16 => Some(colour),
-            // A gap, so that it is seen on every colour.
-            Some(_) if far <= 20 * 20 => None,
-            _ if is_in(2, 5, 15, 16) => Some(PREVIEW),
-            _ if is_in(17, 5, 30, 16) => Some(PROGRAM),
-            _ if is_in(2, 19, 30, 27) => Some(BUTTONS),
-            _ => None,
-        }
-    };
-    let all = (0..SIZE).flat_map(|y| (0..SIZE).map(move |x| (x, y)));
-    all.flat_map(|(x, y)| match pixel(x, y) {
-        Some([red, green, blue]) => [red, green, blue, 0xff],
-        None => [0; 4],
-    })
-    .collect()
-}
-
-/// The program that opens an address, and what is written before the address. `path` is the one of this program.
-/// On a strih it is the Firefox from a snap, whose folder is not always there.
-pub fn browser(
-    path: &OsStr,
-    is_there: impl Fn(&Path) -> bool,
-) -> (PathBuf, &'static [&'static str]) {
-    let folders = std::env::split_paths(path).chain(["/snap/bin".into()]);
-    let mut firefox = folders.map(|folder| folder.join("firefox"));
-    match firefox.find(|program| is_there(program)) {
-        Some(firefox) => (firefox, &["--new-window"]),
-        None => ("xdg-open".into(), &[]),
+    let is_in = |left, top, right, bottom| (left..right).contains(&x) && (top..bottom).contains(&y);
+    // From the middle of the point, in halves of a pixel.
+    let far = (2 * x + 1).abs_diff(46).pow(2) + (2 * y + 1).abs_diff(46).pow(2);
+    match point {
+        Some(colour) if far <= 16 * 16 => Some(colour),
+        // A gap, so that it is seen on every colour.
+        Some(_) if far <= 20 * 20 => None,
+        _ if is_in(2, 5, 15, 16) => Some(PREVIEW),
+        _ if is_in(17, 5, 30, 16) => Some(PROGRAM),
+        _ if is_in(2, 19, 30, 27) => Some(BUTTONS),
+        _ => None,
     }
 }
