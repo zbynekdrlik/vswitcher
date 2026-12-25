@@ -417,9 +417,10 @@ fn its_menu_says_how_vswitcher_is_and_opens_the_page() {
     *desk.says.lock().unwrap() = Some(WELL.replace("[],\"state", "[\"A & B mešká\"],\"state"));
     first("vswitcher: A & B mešká");
 
-    // A second one ends by itself, and well: else systemd would start it for ever.
+    // A second one ends by itself, as a failure: systemd starts it again, until this one is gone.
     let mut second = start(&desk.screen, &desk.addresses, desk.folder.path());
-    assert!(second.ended().success() && desk.icons.try_recv().is_err());
+    assert_eq!(second.ended().code(), Some(1));
+    assert!(desk.icons.try_recv().is_err());
 
     click(&menu, "Otvoriť vswitcher");
     assert_eq!(desk.opened(), "--new-window https://vswitcher.example/\n");

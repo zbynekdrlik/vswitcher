@@ -1,5 +1,6 @@
 //! The icon of vswitcher in the bar of the strih: how it is, and a way to its page.
 
+use anyhow::bail;
 use clap::Parser;
 use tracing::debug;
 use tracing_subscriber::EnvFilter;
@@ -42,7 +43,8 @@ fn main() -> anyhow::Result<()> {
         .gap()
         .end("Skryť ikonu (vswitcher beží ďalej)");
     match tray.run(look)? {
-        // Also the second one ends well: else systemd would start it again and again.
-        Ended::ByHand | Ended::ThereIsOne => Ok(()),
+        Ended::ByHand => Ok(()),
+        // systemd tries it again, so the bar has an icon also when the other one, started by hand, has ended.
+        Ended::ThereIsOne => bail!("there is an icon already"),
     }
 }
