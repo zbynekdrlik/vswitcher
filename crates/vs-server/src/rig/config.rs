@@ -288,10 +288,13 @@ impl Config {
         state: &State,
         made: &BTreeSet<SourceId>,
     ) -> BTreeSet<SourceId> {
-        let others = self.of_another_kind(state);
-        let sources = state.sources.iter().map(|source| &source.id);
-        let sources = sources.filter(|id| !others.contains(id));
-        let sources: BTreeSet<_> = sources.chain(made).collect();
+        let (others_in_scenes, others) = self.of_another_kind(state);
+        let sources = |without: &BTreeSet<SourceId>| -> BTreeSet<SourceId> {
+            let ids = state.sources.iter().map(|source| &source.id);
+            let ids = ids.filter(|id| !without.contains(id));
+            ids.chain(made).cloned().collect()
+        };
+        let (in_scenes, sources) = (sources(&others_in_scenes), sources(&others));
         let pictures: BTreeSet<_> = vs_words::outputs(state)
             .into_iter()
             .map(|it| it.0)
@@ -318,10 +321,13 @@ impl Config {
             .retain(|id| is_there(id, sources.contains(id)));
         self.buttons.retain(|id| is_there(id, sources.contains(id)));
         if let Some(scenes) = &mut self.scenes {
-            scenes.retain(|id, _| is_there(id, *id == cg || sources.contains(id)));
+            scenes.retain(|id, _| is_there(id, *id == cg || in_scenes.contains(id)));
             for items in scenes.values_mut() {
                 items.retain(|it| {
-                    is_there(&it.source, it.source == cg || sources.contains(&it.source))
+                    is_there(
+                        &it.source,
+                        it.source == cg || in_scenes.contains(&it.source),
+                    )
                 });
             }
         }
@@ -348,13 +354,25 @@ impl Config {
             || self.cameras.contains_key(id)
     }
 
-    /// The sources that are something else now than in it.
-    fn of_another_kind(&self, state: &State) -> BTreeSet<SourceId> {
+    /// The sources that are something else now than in it: first as its scenes know them, and then as anything in it
+    /// does. A copy from before 1.7.0 has the scenes and the lists of now, and the rest of it is older.
+    fn of_another_kind(&self, state: &State) -> (BTreeSet<SourceId>, BTreeSet<SourceId>) {
         use SourceKind::{Camera, Composition, Ndi, Page};
+        let is_other = |(id, was): &(&SourceId, &[SourceKind])| {
+            let now = kind(state, id);
+            now.is_some_and(|now| !was.contains(&now))
+        };
         let pages = self.pages.iter().map(|id| (id, &[Page][..]));
         let ndi = self.ndi_sources.iter().map(|id| (id, &[Ndi][..]));
+        // Every camera has a scene, and may have been added since.
+        let scenes = self.scenes.iter().flat_map(BTreeMap::keys);
+        let scenes = scenes.filter(|id| !self.has_picture(id));
+        let scenes = scenes.map(|id| (id, &[Composition, Camera][..]));
+        let known = pages.chain(ndi).chain(scenes).filter(is_other);
+        let in_scenes: BTreeSet<_> = known.map(|(id, _)| id.clone()).collect();
+
         let cameras = self.cameras.keys().map(|id| (id, &[Camera][..]));
-        // An older copy has no lists, and only a page has a size.
+        // Only a page has a size.
         let addresses = self.addresses.iter().map(|(id, it)| {
             let was: &[_] = match (it.zoom, it.transparent) {
                 (Some(_), _) => &[Page],
@@ -363,16 +381,10 @@ impl Config {
             };
             (id, was)
         });
-        let scenes = self.scenes.iter().flat_map(BTreeMap::keys);
-        let compositions = scenes.filter(|id| !self.has_picture(id));
-        let compositions = compositions.map(|id| (id, &[Composition][..]));
-        let pictures = pages.chain(ndi).chain(cameras).chain(addresses);
-        let all = pictures.chain(compositions);
-        let others = all.filter(|(id, was)| {
-            let now = kind(state, id);
-            now.is_some_and(|now| !was.contains(&now))
-        });
-        others.map(|(id, _)| id.clone()).collect()
+        let others = cameras.chain(addresses).filter(is_other);
+        let others = others.map(|(id, _)| id.clone());
+        let all = others.chain(in_scenes.iter().cloned()).collect();
+        (in_scenes, all)
     }
 }
 
