@@ -1209,6 +1209,45 @@ async fn what_is_said_of_a_source_that_is_of_another_kind_now_is_left_out() {
     fits(&json!(true), transparent, &json!({}), "transparent");
 }
 
+/// dcontroller fills in the scenes and the lists that a copy from before 1.7.0 does not have with those of now. What
+/// else is in it is as old as it is, and says nothing about them.
+#[tokio::test]
+async fn an_old_copy_takes_nothing_out_of_a_scene() {
+    let service = Service::new().await;
+    service.with_guests().await;
+    let (mut old, _) = service.config().await;
+    // From before this camera was there.
+    for part in ["names", "cameras"] {
+        old[part].as_object_mut().unwrap().remove("cam7").unwrap();
+    }
+    for gone in ["scenes/guests", "sources/clock", "sources/wall"] {
+        service.change(Method::DELETE, gone, json!({})).await;
+    }
+    // Each is of the other kind now.
+    let clock = json!({"kind": "ndi", "name": "Čas", "address": "CLOCK (PC)"});
+    service.change(Method::PUT, "sources/clock", clock).await;
+    let wall = json!({"kind": "page", "name": "Stena", "address": "http://wall.example/"});
+    service.change(Method::PUT, "sources/wall", wall).await;
+    let items = ["cam7", "clock", "wall"];
+    let items = items.map(|id| json!({"source": id, "on": true}));
+    let guests = json!({"name": "Hostia", "items": items});
+    service.change(Method::PUT, "scenes/guests", guests).await;
+    let program = json!({"source": "guests", "kind": "cut"});
+    service.change(Method::POST, "program", program).await;
+
+    let (before, _) = service.config().await;
+    for key in ["scenes", "pages", "ndiSources"] {
+        old[key] = before[key].clone();
+    }
+    assert_eq!(service.put_back(&old).await, before);
+    // Whoever writes the settings may leave the cameras out.
+    let mut without = before.clone();
+    without.as_object_mut().unwrap().remove("cameras").unwrap();
+    assert_eq!(service.put_back(&without).await, before);
+    let state = service.get("/api/v1/state").await;
+    assert_eq!(state["tally"]["program"], json!(["cam7"]));
+}
+
 /// dcontroller reads the settings back, and says so when they are not those that it has put there.
 #[tokio::test]
 async fn a_source_that_is_made_again_is_where_it_was() {
