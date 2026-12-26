@@ -6124,8 +6124,8 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "wstack-view"
-version = "0.12.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.12.0#398073d21e9b812408da6fef6d1430b4e91b132e"
+version = "0.13.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.13.0#69850035ed9fd87f0a6421c5a44b65395ee4c73a"
 dependencies = [
  "axum",
  "bytes",
