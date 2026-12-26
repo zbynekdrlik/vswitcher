@@ -154,7 +154,9 @@ impl Rig {
 
         let runtime = Runtime::new().unwrap();
         let about = About::new("0.0.0", "test");
+        let inside = runtime.enter();
         let router = vs_server::router(about, engine.link.clone());
+        drop(inside);
         let listener = runtime.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
         let address = listener.local_addr().unwrap();
         runtime.spawn(async move { axum::serve(listener, router).await });
