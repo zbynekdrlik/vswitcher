@@ -24,6 +24,29 @@ test('settings are written, stored and there after the page is opened again', as
   await expect(page.getByRole('button', { name: 'Pódium' })).toBeVisible();
 });
 
+test('an NDI source covers the whole camera when its transparency is off', async ({ page, vswitcher, press }) => {
+  await press(page.getByRole('link', { name: 'Nastavenia' }));
+  await press(page.getByText('Stránky a NDI zdroje'));
+  const turn = page.getByRole('switch', { name: 'SP-program: priehľadnosť' });
+  await expect(turn).toHaveAttribute('aria-checked', 'true');
+  // A page is made to lie over a camera.
+  await expect(page.getByRole('switch', { name: 'Bible: priehľadnosť' })).toHaveCount(0);
+  await press(turn);
+  await expect(turn).toHaveText('vypnuté');
+  const transparent = async () => {
+    const { sources } = await vswitcher.state();
+    return sources.find((source: { id: string }) => source.id === 'sp-program').transparent;
+  };
+  // It is written on the screen only.
+  expect(await transparent()).toBe(true);
+  await press(page.getByRole('button', { name: 'Uložiť' }));
+  await expect(page.getByRole('status')).toHaveText('Zmeny platia');
+  expect(await transparent()).toBe(false);
+  await page.reload();
+  await press(page.getByText('Stránky a NDI zdroje'));
+  await expect(turn).toHaveAttribute('aria-checked', 'false');
+});
+
 test('a camera is made larger', async ({ page, vswitcher, press }) => {
   await press(page.getByRole('link', { name: 'Nastavenia' }));
   await press(page.getByText('Zväčšenie kamier v %'));

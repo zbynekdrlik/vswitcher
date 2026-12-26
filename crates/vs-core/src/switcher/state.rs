@@ -83,6 +83,7 @@ impl Switcher {
                     signal: self.signal(s),
                     address: (!s.def.address.is_empty()).then(|| s.def.address.clone()),
                     zoom: (s.def.is_page() || s.def.is_camera()).then_some(s.def.zoom),
+                    transparent: s.def.is_ndi().then_some(s.def.transparent),
                     reloads: s.def.is_page().then_some(s.reloads),
                 })
                 .collect(),

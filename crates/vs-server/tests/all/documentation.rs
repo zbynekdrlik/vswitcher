@@ -93,6 +93,8 @@ async fn the_example_of_the_settings_can_be_sent() {
     let bible = sources.iter().find(|s| s["id"] == "bible").unwrap();
     assert_eq!(bible["address"], "http://bible.example/");
     assert_eq!(bible["zoom"], 150);
+    let sp_program = sources.iter().find(|s| s["id"] == "sp-program").unwrap();
+    assert_eq!(sp_program["transparent"], false);
 }
 
 #[test]

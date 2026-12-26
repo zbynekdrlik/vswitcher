@@ -31,6 +31,8 @@ pub struct Address {
     pub address: String,
     /// Only a page has it.
     pub zoom: Option<String>,
+    /// Whether the camera is seen where the picture covers nothing. Only an NDI source has it.
+    pub transparent: Option<bool>,
 }
 
 impl Form {
@@ -42,6 +44,7 @@ impl Form {
             id: it.id.clone(),
             address: it.address.clone(),
             zoom: it.zoom.map(|zoom| zoom.to_string()),
+            transparent: it.transparent,
         };
         let names = settings.names.iter();
         Self {
@@ -116,6 +119,9 @@ impl Form {
             let zoom = it.zoom.as_ref();
             let zoom = zoom.filter(|_| old.is_none_or(|old| old.zoom != it.zoom));
             let zoom = zoom.map(|zoom| read(zoom, &PAGE_ZOOM).ok_or(ZOOM));
+            let transparent = it.transparent;
+            let transparent =
+                transparent.filter(|_| old.is_none_or(|old| old.transparent != it.transparent));
             let address = if old.is_none_or(|old| old.address != it.address) {
                 let address = it.address.trim();
                 if it.zoom.is_some() && !address.is_empty() && !is_of_page(address) {
@@ -132,6 +138,7 @@ impl Form {
                 id: it.id.clone(),
                 address: address.into(),
                 zoom: zoom.transpose()?,
+                transparent,
             })
         };
         Ok(Settings {

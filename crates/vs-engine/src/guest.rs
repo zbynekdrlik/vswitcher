@@ -36,6 +36,10 @@ pub trait Feed: Send {
     /// comes its stamp, in 100 ns since the Unix epoch.
     fn next(&mut self, address: &str, layers: &mut Layers) -> anyhow::Result<Option<(Layer, u64)>>;
 
+    /// Whether the camera is seen where the next pictures cover nothing. A page is made to lie over a camera, so
+    /// only NDI asks for it.
+    fn be_transparent(&mut self, _is_it: bool) {}
+
     /// Lets go of everything: it is not used now, or the card is another one.
     fn leave(&mut self);
 }
@@ -70,6 +74,7 @@ pub struct Guest {
 struct Held {
     /// Empty when the guest is not used.
     address: String,
+    is_transparent: bool,
     track: Track<Layer>,
 }
 
@@ -97,6 +102,7 @@ impl Guest {
     ) -> std::io::Result<Self> {
         let held = Arc::new(Mutex::new(Held {
             address: String::new(),
+            is_transparent: true,
             track: Track::new(grid.rate()),
         }));
         let reception = Reception {
@@ -135,6 +141,12 @@ impl Guest {
             address.clone_into(&mut held.address);
             held.track = Track::new(self.rate);
         }
+    }
+
+    /// Whether the camera is seen where its pictures cover nothing. Never waits. The picture that is awaited just now
+    /// can still be as before.
+    pub fn be_transparent(&self, is_it: bool) {
+        lock(&self.held).is_transparent = is_it;
     }
 
     /// What it has for a slot: its own picture, or the last one before it. A page paints only when
@@ -183,13 +195,16 @@ impl Reception {
     fn run(mut self) {
         let mut layers = None;
         while !self.ending.is_told() {
-            let address = lock(&self.held).address.clone();
+            let held = lock(&self.held);
+            let (address, is_transparent) = (held.address.clone(), held.is_transparent);
+            drop(held);
             if address.is_empty() {
                 self.feed.leave();
                 layers = None;
                 thread::sleep(TURN);
                 continue;
             }
+            self.feed.be_transparent(is_transparent);
             let turn = AssertUnwindSafe(|| self.turn(&address, &mut layers));
             // The panic itself is in the log already.
             let done = catch_unwind(turn).unwrap_or_else(|_| Err(anyhow!("it broke")));

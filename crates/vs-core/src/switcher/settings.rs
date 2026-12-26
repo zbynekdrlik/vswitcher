@@ -215,6 +215,7 @@ impl Switcher {
                     id: s.def.id.clone(),
                     address: s.def.address.clone(),
                     zoom: s.def.is_page().then_some(s.def.zoom),
+                    transparent: s.def.is_ndi().then_some(s.def.transparent),
                 })
                 .collect(),
             cameras: (self.sources.iter())

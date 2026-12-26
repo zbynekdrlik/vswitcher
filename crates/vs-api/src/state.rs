@@ -363,6 +363,9 @@ pub struct Source {
     /// How large a page is drawn or the picture of a camera is made, in percent.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub zoom: Option<u32>,
+    /// Whether the camera under an NDI source is seen where its picture covers nothing.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub transparent: Option<bool>,
     /// How many times a page was asked to be loaded again since vswitcher started.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub reloads: Option<u32>,

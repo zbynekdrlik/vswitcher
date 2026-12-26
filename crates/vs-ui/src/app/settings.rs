@@ -199,10 +199,26 @@ fn Addresses(paper: Paper) -> impl IntoView {
             let write = move |text| paper.now.update(|form| form.addresses[n].zoom = Some(text));
             view! { <Write label=format!("{name}: veľkosť v %") is_quiet=true text=zoom write/> }
         });
+        let transparent = it.transparent.map(|_| {
+            let get = move |form: &Form| form.addresses[n].transparent == Some(true);
+            let is_on = Signal::derive(move || paper.now.with(get));
+            let turn = move |is_on| {
+                paper
+                    .now
+                    .update(|form| form.addresses[n].transparent = Some(is_on));
+            };
+            view! {
+                <div class="switch">
+                    <span>"Priehľadnosť"</span>
+                    <Turn label=format!("{name}: priehľadnosť") is_on turn/>
+                </div>
+            }
+        });
         view! {
             <div class="address" class:zoomed=is_page>
                 <Write label=name is_exact=true text=it.address write/>
                 {zoom}
+                {transparent}
             </div>
         }
     };

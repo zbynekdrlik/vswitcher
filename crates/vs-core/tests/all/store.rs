@@ -59,6 +59,7 @@ fn what_was_set_comes_back() {
     s.names[0].name = "Ľavá".into();
     s.addresses[0].address = "http://bible.example/".into();
     s.addresses[0].zoom = Some(150);
+    s.addresses.last_mut().unwrap().transparent = Some(false);
     s.cameras[1].zoom = 105;
     s.moderatori_over = Some("sp-program".into());
     (s.program_mbps, s.camera_mbps, s.sound_delay_ms) = (Some(30), Some(60), Some(-5));
@@ -84,6 +85,8 @@ fn what_was_set_comes_back() {
     let bible = again.settings().addresses[0].clone();
     assert_eq!(bible.address, "http://bible.example/");
     assert_eq!(bible.zoom, Some(150));
+    let addresses = again.settings().addresses;
+    assert_eq!(addresses.last().unwrap().transparent, Some(false));
     assert_eq!(again.settings().cameras[1].zoom, 105);
     assert_eq!(again.settings().moderatori_over, Some("sp-program".into()));
     assert_eq!(again.state().sources[0].name, "Ľavá");

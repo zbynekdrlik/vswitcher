@@ -118,6 +118,7 @@ details[open] summary::after { content: "−"; }
 details[open] { padding-bottom: 16px; }
 .address { display: grid; gap: 6px; }
 .address.zoomed { grid-template-columns: 1fr 64px; }
+.switch { display: flex; align-items: center; justify-content: space-between; color: var(--muted); }
 .sender { display: grid; grid-template-columns: 1fr 1fr 44px; gap: 6px; align-items: center; }
 .settings .zoomed label:last-child > input, .settings .sender input { width: 100%; }
 .save { position: sticky; bottom: 0; background: var(--page); padding: 8px 0; margin: 0; }

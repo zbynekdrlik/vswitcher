@@ -90,6 +90,7 @@ fn give(m: &mut Switcher, addresses: &[(&str, &str)]) -> Result<Applied, Command
             id: (*id).into(),
             address: (*address).into(),
             zoom: None,
+            transparent: None,
         })
         .collect();
     m.set_settings(settings)
@@ -999,6 +1000,7 @@ fn a_page_can_be_drawn_larger() {
             id: id.into(),
             address: "http://ableset.example/".into(),
             zoom,
+            transparent: None,
         }];
         let answer = m.set_settings(settings).map(|_| ());
         let set = m.settings().addresses.into_iter();
@@ -1023,6 +1025,40 @@ fn a_page_can_be_drawn_larger() {
         assert_eq!((set, shown), (Some(360), Some(360)));
     }
     assert_eq!(source(&m, "sp-program").zoom, None);
+}
+
+#[test]
+fn an_ndi_source_can_cover_the_whole_camera() {
+    let mut m = switcher();
+    let mut set = |id: &str, transparent| {
+        let mut settings = m.settings();
+        settings.addresses = vec![SourceAddress {
+            id: id.into(),
+            address: "http://a.example/".into(),
+            zoom: None,
+            transparent,
+        }];
+        let answer = m.set_settings(settings).map(|_| ());
+        let set = m.settings().addresses.into_iter();
+        let set: Vec<_> = set.map(|a| (a.id.0, a.transparent)).collect();
+        assert_eq!(set[2], ("ableset".into(), None), "it is a page");
+        assert_eq!(set[5].0, "sp-program");
+        (answer, set[5].1, source(&m, "sp-program").transparent)
+    };
+    let (seen, covered) = (Some(true), Some(false));
+    // A client that does not know it changes nothing.
+    assert_eq!(set("sp-program", None), (Ok(()), seen, seen));
+    assert_eq!(set("sp-program", covered), (Ok(()), covered, covered));
+    assert_eq!(set("sp-program", None), (Ok(()), covered, covered));
+    for id in ["ableset", "presenter"] {
+        let (answer, set, shown) = set(id, covered);
+        let why = format!("'{id}' has a transparency, but is no NDI source");
+        assert_eq!(answer.unwrap_err().to_string(), why);
+        assert_eq!((set, shown), (covered, covered));
+    }
+    assert_eq!(set("sp-program", seen), (Ok(()), seen, seen));
+    let others = ["ableset", "cam1", "moderatori"].map(|id| source(&m, id).transparent);
+    assert_eq!(others, [None; 3]);
 }
 
 #[test]

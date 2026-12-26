@@ -11,6 +11,7 @@ pub(crate) struct Ndi {
     library: Library,
     /// With the address it was looked for with.
     open: Option<(String, Source)>,
+    is_transparent: bool,
 }
 
 impl Ndi {
@@ -18,6 +19,7 @@ impl Ndi {
         Self {
             library,
             open: None,
+            is_transparent: true,
         }
     }
 }
@@ -39,7 +41,12 @@ impl Feed for Ndi {
             return Ok(None);
         };
         let stamp = stamp(&video)?;
-        Ok(layer(&video, layers)?.map(|layer| (layer, stamp)))
+        let layer = layer(&video, self.is_transparent, layers)?;
+        Ok(layer.map(|layer| (layer, stamp)))
+    }
+
+    fn be_transparent(&mut self, is_it: bool) {
+        self.is_transparent = is_it;
     }
 
     fn leave(&mut self) {
@@ -49,15 +56,39 @@ impl Feed for Ndi {
 
 /// `None` when the card is too busy for this one. The next one is there soon, and to look for the source anew
 /// would take much longer.
-fn layer(video: &HeldVideo, layers: &mut Layers) -> anyhow::Result<Option<Layer>> {
-    let form = match &video.fourcc().to_le_bytes() {
-        b"BGRA" => Form::BgraStraight,
-        b"BGRX" => Form::Bgrx,
-        other => bail!("pictures of the kind {}", other.escape_ascii()),
-    };
+fn layer(
+    video: &HeldVideo,
+    is_transparent: bool,
+    layers: &mut Layers,
+) -> anyhow::Result<Option<Layer>> {
+    let form = form(video.fourcc().to_le_bytes(), is_transparent)?;
     let size = size(video);
     match layers.make(size, form, video.stride() as usize, video.data()) {
         Err(Error::Late) => Ok(None),
         made => Ok(Some(made.with_context(|| format!("a picture of {size}"))?)),
+    }
+}
+
+/// Without transparency the colours are taken as they are, also where the picture says that it covers nothing.
+fn form(kind: [u8; 4], is_transparent: bool) -> anyhow::Result<Form> {
+    match &kind {
+        b"BGRA" if is_transparent => Ok(Form::BgraStraight),
+        b"BGRA" | b"BGRX" => Ok(Form::Bgrx),
+        other => bail!("pictures of the kind {}", other.escape_ascii()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_covers_everything_when_it_is_not_to_be_transparent() {
+        let forms = |kind: &[u8; 4]| [true, false].map(|is_it| form(*kind, is_it).ok());
+        assert_eq!(forms(b"BGRA"), [Some(Form::BgraStraight), Some(Form::Bgrx)]);
+        // This one has nothing that could say what it covers.
+        assert_eq!(forms(b"BGRX"), [Some(Form::Bgrx); 2]);
+        let why = form(*b"UYVY", false).unwrap_err().to_string();
+        assert_eq!(why, "pictures of the kind UYVY");
     }
 }
