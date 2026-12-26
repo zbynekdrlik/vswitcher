@@ -287,8 +287,13 @@ impl Config {
         &mut self,
         state: &State,
         made: &BTreeSet<SourceId>,
+        has_scenes_of_now: bool,
     ) -> BTreeSet<SourceId> {
-        let (others_in_scenes, others) = self.of_another_kind(state);
+        let others = self.of_another_kind(state);
+        let others_in_scenes = match has_scenes_of_now {
+            true => BTreeSet::new(),
+            false => others.clone(),
+        };
         let sources = |without: &BTreeSet<SourceId>| -> BTreeSet<SourceId> {
             let ids = state.sources.iter().map(|source| &source.id);
             let ids = ids.filter(|id| !without.contains(id));
@@ -354,23 +359,11 @@ impl Config {
             || self.cameras.contains_key(id)
     }
 
-    /// The sources that are something else now than in it: first as its scenes know them, and then as anything in it
-    /// does. A copy from before 1.7.0 has the scenes and the lists of now, and the rest of it is older.
-    fn of_another_kind(&self, state: &State) -> (BTreeSet<SourceId>, BTreeSet<SourceId>) {
+    /// The sources that are something else now than in it.
+    fn of_another_kind(&self, state: &State) -> BTreeSet<SourceId> {
         use SourceKind::{Camera, Composition, Ndi, Page};
-        let is_other = |(id, was): &(&SourceId, &[SourceKind])| {
-            let now = kind(state, id);
-            now.is_some_and(|now| !was.contains(&now))
-        };
         let pages = self.pages.iter().map(|id| (id, &[Page][..]));
         let ndi = self.ndi_sources.iter().map(|id| (id, &[Ndi][..]));
-        // Every camera has a scene, and may have been added since.
-        let scenes = self.scenes.iter().flat_map(BTreeMap::keys);
-        let scenes = scenes.filter(|id| !self.has_picture(id));
-        let scenes = scenes.map(|id| (id, &[Composition, Camera][..]));
-        let known = pages.chain(ndi).chain(scenes).filter(is_other);
-        let in_scenes: BTreeSet<_> = known.map(|(id, _)| id.clone()).collect();
-
         let cameras = self.cameras.keys().map(|id| (id, &[Camera][..]));
         // Only a page has a size.
         let addresses = self.addresses.iter().map(|(id, it)| {
@@ -381,10 +374,24 @@ impl Config {
             };
             (id, was)
         });
-        let others = cameras.chain(addresses).filter(is_other);
-        let others = others.map(|(id, _)| id.clone());
-        let all = others.chain(in_scenes.iter().cloned()).collect();
-        (in_scenes, all)
+        let scenes = self.scenes.iter().flat_map(BTreeMap::keys);
+        let scenes = scenes.filter(|id| !self.has_picture(id));
+        // Every camera has a scene, and whoever writes the settings may leave the cameras out.
+        let was: &[_] = match self.cameras.is_empty() {
+            true => &[Composition, Camera],
+            false => &[Composition],
+        };
+        let scenes = scenes.map(|id| (id, was));
+        let all = pages
+            .chain(ndi)
+            .chain(cameras)
+            .chain(addresses)
+            .chain(scenes);
+        let others = all.filter(|(id, was)| {
+            let now = kind(state, id);
+            now.is_some_and(|now| !was.contains(&now))
+        });
+        others.map(|(id, _)| id.clone()).collect()
     }
 }
 
@@ -481,7 +488,8 @@ async fn change(app: &App, headers: &HeaderMap, body: &Bytes) -> Result<(Tagged,
     };
     let (read, state) = now(app).await?;
     let (mut commands, made) = config.missing(&state);
-    let gone = config.leave_out_deleted(&state, &made);
+    let has_scenes_of_now = config.scenes == Config::from(read.clone()).scenes;
+    let gone = config.leave_out_deleted(&state, &made, has_scenes_of_now);
     if !gone.is_empty() {
         warn!("left out of the settings, because it is not there: {gone:?}");
     }
