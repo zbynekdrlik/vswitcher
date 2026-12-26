@@ -3,6 +3,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -552,16 +553,23 @@ fn every_page_and_ndi_source_comes_from_its_own_address() {
 }
 
 /// White that covers nothing, as NDI sends it, until it is told not to be transparent.
-struct Clear(bool);
+struct Clear {
+    is_transparent: bool,
+    /// What it was told before its first picture.
+    first: Option<mpsc::Sender<bool>>,
+}
 
 impl Feed for Clear {
     fn next(&mut self, _: &str, layers: &mut Layers) -> anyhow::Result<Option<(Layer, u64)>> {
+        if let Some(first) = self.first.take() {
+            let _ = first.send(self.is_transparent);
+        }
         thread::sleep(Duration::from_millis(20));
         let size = Size {
             width: WIDTH,
             height: HEIGHT,
         };
-        let form = match self.0 {
+        let form = match self.is_transparent {
             true => Form::BgraStraight,
             false => Form::Bgrx,
         };
@@ -571,7 +579,7 @@ impl Feed for Clear {
     }
 
     fn be_transparent(&mut self, is_it: bool) {
-        self.0 = is_it;
+        self.is_transparent = is_it;
     }
 
     fn leave(&mut self) {}
@@ -581,17 +589,21 @@ impl Feed for Clear {
 fn an_ndi_source_without_transparency_covers_the_camera_also_after_a_start() {
     let folder = tempfile::tempdir().unwrap();
     let store = folder.path().join("vswitcher.json");
-    let target = free_port();
-    let mut viewer = JxsReceiver::bind(ReceiverConfig::new(target)).unwrap();
+    // Each has a viewer of its own, so that no picture of the one before is taken for its own.
     let open = || {
+        let target = free_port();
+        let viewer = JxsReceiver::bind(ReceiverConfig::new(target)).unwrap();
+        let (tell, first) = mpsc::channel();
         let mut config = config(&[], target, Choice::Software);
         config.store = Some(store.clone());
-        config.feeds = Box::new(|source| match source.kind {
-            // As a feed that nobody has told anything.
-            SourceKind::Ndi => Some(Box::new(Clear(true))),
+        config.feeds = Box::new(move |source| match source.kind {
+            SourceKind::Ndi => Some(Box::new(Clear {
+                is_transparent: true,
+                first: Some(tell.clone()),
+            })),
             _ => None,
         });
-        Engine::start(config).unwrap()
+        (Engine::start(config).unwrap(), viewer, first)
     };
     let set = |engine: &Engine, is_it| {
         let mut settings = block_on(engine.link.settings()).unwrap();
@@ -601,7 +613,7 @@ fn an_ndi_source_without_transparency_covers_the_camera_also_after_a_start() {
         let outcome = block_on(engine.link.set_settings(settings));
         assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
     };
-    let mut until = |what: &str, wanted: u8| {
+    let until = |viewer: &mut JxsReceiver, what: &str, wanted: u8| {
         let end = Instant::now() + LONG;
         loop {
             let frame = viewer.poll(LONG).unwrap().expect("no program");
@@ -612,7 +624,7 @@ fn an_ndi_source_without_transparency_covers_the_camera_also_after_a_start() {
             assert!(Instant::now() < end, "never {what}, the last was {seen}");
         }
     };
-    let engine = open();
+    let (engine, mut viewer, _) = open();
     let on = Command::Cg(CgArgs {
         layer: CgLayer::SpProgram,
         on: Switch::Set(true),
@@ -621,14 +633,15 @@ fn an_ndi_source_without_transparency_covers_the_camera_also_after_a_start() {
     let outcome = block_on(engine.link.command(on));
     assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
     set(&engine, false);
-    until("the source over the whole camera", 235);
+    until(&mut viewer, "the source over the whole camera", 235);
     set(&engine, true);
-    until("the camera under it", 16);
+    until(&mut viewer, "the camera under it", 16);
     set(&engine, false);
-    until("the source again", 235);
+    until(&mut viewer, "the source again", 235);
     drop(engine);
-    let _engine = open();
-    until("the source after a start", 235);
+    let (_engine, mut viewer, first) = open();
+    until(&mut viewer, "the source after a start", 235);
+    assert_eq!(first.recv(), Ok(false), "told after its first picture");
 }
 
 #[test]

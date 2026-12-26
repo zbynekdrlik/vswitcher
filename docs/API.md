@@ -198,7 +198,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 
 `PUT` always needs `fadeMs`, `cgFadeMs` and `names`, which may be empty. What is left out of `names`, `addresses` or `cameras` keeps what it has, and so do `addresses`, `cameras` and `moderatoriOver`, the page or the NDI source that lies over the camera in Moderatori. An address of a page starts with `http://` or `https://` and has no password in it; of an NDI source it is its name or a part of it; an empty one means that the source is not used. `zoom` says how large a page is drawn, 25 to 500 percent, as in a browser; left out, it stays.
 
-`transparent` of an NDI source says whether the camera under it is seen where its picture covers nothing. With `false` the picture covers the whole camera, and what covered nothing has the colour that the sender gives it, mostly black. Left out, it stays; it is `true` until somebody changes it. A change is seen from the next picture of the source. It came in 1.5.0.
+`transparent` of an NDI source says whether the camera under it is seen where its picture covers nothing. With `false` the picture covers the whole camera and every pixel has the colour that the sender gives it: what covered nothing is mostly black, and what covered a part, as a soft edge, is as bright as the sender made it. Left out, it stays; it is `true` until somebody changes it. A change is seen within a picture or two of the source. It came in 1.5.0.
 
 `zoom` of a camera says how large its picture is made, 100 to 200 percent. It grows from the middle and its edges are cut off, such as the bars that some cameras send. That is done when the picture comes, so the camera looks the same everywhere, also in its own recording. A change is seen at once.
 

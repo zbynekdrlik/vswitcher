@@ -863,7 +863,7 @@ async fn the_schema_describes_every_setting() {
 
 /// dcontroller keeps settings from an older vswitcher, which knew nothing of transparency.
 #[tokio::test]
-async fn an_ndi_source_covers_the_camera_until_it_is_told_otherwise() {
+async fn the_camera_is_seen_under_an_ndi_source_until_it_is_told_otherwise() {
     let service = Service::new().await;
     let (mut config, tag) = service.config().await;
     let own = |config: &Value| config["addresses"]["sp-program"]["transparent"].clone();
