@@ -17,6 +17,7 @@ const PATIENCE: u64 = 3;
 /// With less room than for so many minutes the operator is told.
 const LITTLE: u32 = 60;
 
+#[derive(Clone)]
 pub(crate) struct Recordings {
     /// [`PATIENCE`] in frames.
     patience: u64,
@@ -32,7 +33,7 @@ pub(crate) struct Recordings {
 }
 
 /// What came before the first report. Until then nobody knows what is recorded already.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Early {
     /// What somebody asked for or stopped.
     asked: BTreeSet<SourceId>,

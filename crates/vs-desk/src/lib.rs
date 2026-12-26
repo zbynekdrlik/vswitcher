@@ -14,7 +14,7 @@ use tokio::sync::broadcast;
 use tracing::{error, info, warn};
 use vs_api::{Change, Done, Failed, Health, Outcome, Performance, Reception, Signal, SourceId};
 use vs_core::{Applied, CommandError, Effect, Setup, StoreError, Stored, Switcher};
-use vs_link::{Request, Watch};
+use vs_link::{Kept, Request, Watch};
 
 use saves::Saves;
 
@@ -133,7 +133,7 @@ impl Desk {
             Request::Command { command, reply } => {
                 // What ended by this frame is told also when the command is refused.
                 self.step(frame);
-                let applied = self.switcher.apply(command, frame);
+                let applied = self.switcher.apply(command, frame).map(|one| vec![one]);
                 self.finish(applied, |outcome| reply.send(outcome).is_ok(), act);
             }
             Request::SetView {
@@ -141,18 +141,34 @@ impl Desk {
                 layout,
                 reply,
             } => {
-                let applied = self.switcher.set_view(view, layout);
+                let applied = self.switcher.set_view(view, layout).map(|one| vec![one]);
                 self.finish(applied, |outcome| reply.send(outcome).is_ok(), act);
             }
             Request::Settings { reply } => {
                 let _ = reply.send(self.switcher.settings());
             }
-            Request::Replace { read, new, reply } => {
-                if *read != self.switcher.settings() {
+            Request::Replace {
+                read,
+                commands,
+                reply,
+            } => {
+                self.step(frame);
+                let now = Kept {
+                    settings: self.switcher.settings(),
+                    scenes: self.switcher.state().scenes,
+                };
+                if *read != now {
                     let _ = reply.send(None);
                     return;
                 }
-                let applied = self.switcher.set_settings(*new);
+                // Nothing of it is there when one of them is refused.
+                let mut new = self.switcher.clone();
+                let commands = commands.into_iter();
+                let applied = commands.map(|command| new.apply(command, frame));
+                let applied: Result<Vec<_>, _> = applied.collect();
+                if applied.is_ok() {
+                    self.switcher = new;
+                }
                 self.finish(applied, |outcome| reply.send(Some(outcome)).is_ok(), act);
             }
             Request::Cameras { reply } => {
@@ -184,7 +200,7 @@ impl Desk {
 
     fn finish(
         &mut self,
-        applied: Result<Applied, CommandError>,
+        applied: Result<Vec<Applied>, CommandError>,
         reply: impl FnOnce(Outcome) -> bool,
         mut act: impl FnMut(Effect) -> Option<(SourceId, Signal)>,
     ) {
@@ -195,8 +211,14 @@ impl Desk {
                 return;
             }
         };
-        self.tell(applied.change);
-        for effect in applied.effects {
+        let mut warning = None;
+        let mut effects = Vec::new();
+        for one in applied {
+            self.tell(one.change);
+            warning = warning.or(one.done.warning);
+            effects.extend(one.effects);
+        }
+        for effect in effects {
             if effect == Effect::Store {
                 if let Some(saves) = &mut self.saves {
                     saves.save(self.switcher.stored());
@@ -209,8 +231,9 @@ impl Desk {
         }
         // The one who waits hears the number of the state that has everything in it.
         let done = Done {
+            ok: true,
             rev: self.switcher.rev(),
-            ..applied.done
+            warning,
         };
         reply(Outcome::Done(done));
     }

@@ -27,6 +27,7 @@ struct Fade {
 }
 
 /// The switcher: what is in program and preview, which layers lie over it, who is seen.
+#[derive(Clone)]
 pub struct Switcher {
     box_name: String,
     version: String,

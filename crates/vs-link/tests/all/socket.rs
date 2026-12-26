@@ -13,7 +13,7 @@ use tokio::time::{Instant, sleep, timeout};
 use vs_api::*;
 use vs_core::Switcher;
 use vs_desk::{Desk, strih};
-use vs_link::{Link, Request, bind, serve};
+use vs_link::{Kept, Link, Request, bind, serve};
 
 use crate::log::Log;
 
@@ -154,9 +154,14 @@ async fn everything_that_is_asked_gets_there_and_back() {
         fade_ms: 1234,
         ..settings.clone()
     };
-    let replaced = link.replace_settings(settings.clone(), new.clone()).await;
+    let read = Kept {
+        settings: settings.clone(),
+        scenes: link.watch().await.unwrap().state.scenes,
+    };
+    let change = |to: Settings| vec![Command::Settings(Box::new(to))];
+    let replaced = link.replace(read.clone(), change(new.clone())).await;
     assert!(matches!(replaced, Some(Outcome::Done(_))), "{replaced:?}");
-    let again = link.replace_settings(settings.clone(), settings).await;
+    let again = link.replace(read, change(settings)).await;
     assert_eq!(again, None, "they are others now");
     assert_eq!(link.settings().await.unwrap(), new);
     let done = link.set_view(ViewId::Crew, layout).await;

@@ -14,7 +14,7 @@ const MAX_OUTPUTS: usize = 32;
 pub(crate) type Told = BTreeMap<String, NdiTold>;
 
 /// The outputs by their ids.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Outputs(BTreeMap<String, NdiSetting>);
 
 impl Outputs {

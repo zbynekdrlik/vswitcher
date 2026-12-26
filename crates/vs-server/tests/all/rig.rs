@@ -715,8 +715,12 @@ async fn a_change_that_is_faster_than_the_writing_is_kept() {
                         there.set_settings(settings).await;
                     }
                 }
-                Request::Replace { read, new, reply } => {
-                    drop(reply.send(there.replace_settings(*read, *new).await));
+                Request::Replace {
+                    read,
+                    commands,
+                    reply,
+                } => {
+                    drop(reply.send(there.replace(*read, commands).await));
                 }
                 Request::Watch { reply } => {
                     drop(reply.send(there.watch().await.unwrap()));
@@ -795,8 +799,10 @@ async fn wrong_settings_are_refused_with_the_reason() {
     let (link, mut requests) = Link::new();
     tokio::spawn(async move {
         while let Some(request) = requests.recv().await {
-            if let Request::Settings { reply } = request {
-                drop(reply.send(own.settings().await.unwrap()));
+            match request {
+                Request::Settings { reply } => drop(reply.send(own.settings().await.unwrap())),
+                Request::Watch { reply } => drop(reply.send(own.watch().await.unwrap())),
+                _ => {}
             }
         }
     });
@@ -902,12 +908,14 @@ async fn the_schema_takes_a_source_that_is_not_there_now() {
     }
 }
 
-/// dcontroller puts back what it has kept, and somebody may have deleted a source since.
+/// dcontroller puts back what it has kept, and somebody may have deleted a source since. A copy from before the scenes
+/// were in it does not say enough to make it again.
 #[tokio::test]
 async fn what_is_said_of_a_deleted_source_is_left_out() {
     let service = Service::new().await;
     let (before, tag) = service.config().await;
     let mut kept = before.clone();
+    kept.as_object_mut().unwrap().remove("scenes").unwrap();
     kept["names"]["old"] = json!("Stará");
     kept["names"]["bible"] = json!("Biblia");
     kept["addresses"]["old"] = json!({"address": "http://old/", "zoom": 100});
@@ -933,6 +941,155 @@ async fn what_is_said_of_a_deleted_source_is_left_out() {
     assert_eq!(wanted["ndi"]["program"]["show"], "program");
     wanted["ndi"]["program"]["name"] = json!("PGM 2");
     assert_eq!(now, wanted);
+}
+
+impl Service {
+    async fn change(&self, method: Method, path: &str, body: Value) {
+        let url = format!("{}/api/v1/{path}", self.url);
+        let answer = self.http.request(method, url).json(&body).send();
+        let answer = answer.await.unwrap();
+        let code = answer.status();
+        assert_eq!(
+            code,
+            StatusCode::OK,
+            "{path}: {}",
+            answer.text().await.unwrap()
+        );
+    }
+
+    /// Puts it back over what is there now.
+    async fn put_back(&self, kept: &Value) -> Value {
+        let (_, tag) = self.config().await;
+        let (code, answer) = self.set_config(kept, &tag).await;
+        assert_eq!(code, StatusCode::OK, "{answer}");
+        self.config().await.0
+    }
+
+    /// A scene that was added, with a page and an NDI source that were added.
+    async fn with_guests(&self) {
+        let page = json!({"kind": "page", "name": "Hodiny", "address": "http://clock.example/", "zoom": 150});
+        let ndi = json!({"kind": "ndi", "name": "Plátno", "address": "WALL (PC)"});
+        self.change(Method::PUT, "sources/clock", page).await;
+        self.change(Method::PUT, "sources/wall", ndi).await;
+        let items = json!([
+            {"source": "cam2", "on": true},
+            {"source": "clock", "on": false},
+            {"source": "cg", "on": true},
+            {"source": "wall", "on": true},
+        ]);
+        let guests = json!({"name": "Hostia", "items": items});
+        self.change(Method::PUT, "scenes/guests", guests).await;
+    }
+}
+
+/// A strih with a new disk gets everything back at once.
+#[tokio::test]
+async fn an_empty_vswitcher_gets_the_scenes_and_the_sources_back() {
+    let old = Service::new().await;
+    old.with_guests().await;
+    let over = json!({"items": [{"source": "cam4", "on": true}, {"source": "wall", "on": true}]});
+    old.change(Method::PUT, "scenes/moderatori", over).await;
+    let cg =
+        json!({"items": [{"source": "wall", "on": false}, {"source": "presenter", "on": true}]});
+    old.change(Method::PUT, "scenes/cg", cg).await;
+    old.change(Method::DELETE, "scenes/bible", json!({})).await;
+    let (kept, _) = old.config().await;
+    assert_eq!(
+        kept["scenes"]["guests"][1],
+        json!({"source": "clock", "on": false})
+    );
+    assert_eq!(kept["scenes"]["cg"][0], json!({"source": "wall"}));
+    assert_eq!(kept["moderatoriOver"], "wall");
+
+    let new = Service::new().await;
+    let now = new.put_back(&kept).await;
+    let schema = new.get("/api/schema").await;
+    fits(&now, &schema, &new.get("/api/sources").await, "");
+    // Nothing is deleted: that the page has no scene of its own is not said there.
+    let mut wanted = kept.clone();
+    wanted["scenes"]["bible"] = now["scenes"]["bible"].clone();
+    assert_eq!(now, wanted);
+    let state = new.get("/api/v1/state").await;
+    let sources = state["sources"].as_array().unwrap().iter();
+    let made = sources.filter(|s| ["clock", "wall", "guests"].contains(&s["id"].as_str().unwrap()));
+    let made: Vec<_> = made.map(|s| (&s["id"], &s["kind"], &s["name"])).collect();
+    assert_eq!(
+        json!(made),
+        json!([
+            ["clock", "page", "Hodiny"],
+            ["wall", "ndi", "Plátno"],
+            ["guests", "composition", "Hostia"]
+        ])
+    );
+    // CG is switched by nobody: it was off here.
+    assert_eq!(state["cg"]["presenter"]["state"], "off");
+    // And once more, with nothing to change.
+    assert_eq!(new.put_back(&kept).await, wanted);
+}
+
+/// Six of them are the most that can lie over each other, and what is there now counts too.
+#[tokio::test]
+async fn what_is_there_now_does_not_stand_in_the_way() {
+    let service = Service::new().await;
+    service.with_guests().await;
+    let full = json!({"items": [
+        {"source": "bible", "on": true}, {"source": "ableset", "on": true}, {"source": "clock", "on": true},
+        {"source": "wall", "on": true}, {"source": "cg", "on": true},
+    ]});
+    service.change(Method::PUT, "scenes/guests", full).await;
+    let (mut kept, _) = service.config().await;
+    kept["scenes"]["guests"] =
+        json!([{"source": "cam1", "on": true}, {"source": "cg", "on": true}]);
+    let cg = ["bible", "ableset", "clock", "wall", "presenter"];
+    kept["scenes"]["cg"] = cg.map(|id| json!({"source": id})).to_vec().into();
+    assert_eq!(service.put_back(&kept).await, kept);
+}
+
+#[tokio::test]
+async fn what_somebody_has_added_since_stays_and_an_old_copy_makes_nothing() {
+    let service = Service::new().await;
+    let (kept, _) = service.config().await;
+    service.with_guests().await;
+    let (with_guests, _) = service.config().await;
+    // It has every scene but the new one.
+    assert_eq!(service.put_back(&kept).await, with_guests);
+
+    // From before the scenes were in it.
+    let mut old = with_guests.clone();
+    old.as_object_mut().unwrap().remove("scenes").unwrap();
+    old["names"]["gone"] = json!("Preč");
+    old["addresses"]["gone"] = json!({"address": "http://gone/", "zoom": 100});
+    assert_eq!(service.put_back(&old).await, with_guests);
+    // A camera is never made.
+    let mut other = with_guests.clone();
+    other["names"]["cam9"] = json!("Cam 9");
+    other["cameras"]["cam9"] = json!({"zoom": 100});
+    other["scenes"]["cam9"] = json!([{"source": "cam9", "on": true}]);
+    let items = other["scenes"]["cam1"].as_array_mut().unwrap();
+    items.push(json!({"source": "cam9", "on": true}));
+    assert_eq!(service.put_back(&other).await, with_guests);
+}
+
+/// The source over the camera in Moderatori is said twice, and only one of the two was changed.
+#[tokio::test]
+async fn either_way_to_change_moderatori_counts() {
+    let service = Service::new().await;
+    let (mut config, _) = service.config().await;
+    assert_eq!(config["moderatoriOver"], "moderatori-page");
+    config["moderatoriOver"] = json!("bible");
+    let mut config = service.put_back(&config).await;
+    let bible = json!({"source": "bible", "on": true});
+    assert_eq!(
+        config["scenes"]["moderatori"].as_array().unwrap().last(),
+        Some(&bible)
+    );
+    let ableset = json!({"source": "ableset", "on": true});
+    *config["scenes"]["moderatori"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap() = ableset;
+    assert_eq!(service.put_back(&config).await["moderatoriOver"], "ableset");
 }
 
 /// People can take everything that lies over the camera out of Moderatori.

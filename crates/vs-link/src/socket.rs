@@ -19,9 +19,9 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::sleep;
 use tracing::{debug, info, warn};
-use vs_api::{Command, ErrorCode, Failed, Layout, Level, Outcome, Settings, ViewId};
+use vs_api::{Command, ErrorCode, Failed, Layout, Level, Outcome, ViewId};
 
-use crate::{Link, Request, Watch};
+use crate::{Kept, Link, Request, Watch};
 
 /// The first line of a connection.
 #[derive(Debug, Serialize, Deserialize)]
@@ -34,8 +34,8 @@ enum Ask {
     },
     Settings,
     Replace {
-        read: Box<Settings>,
-        new: Box<Settings>,
+        read: Box<Kept>,
+        commands: Vec<Command>,
     },
     Cameras,
     Performance,
@@ -121,8 +121,8 @@ async fn reply(line: &str, link: Link, to: &mut OwnedWriteHalf) -> io::Result<()
             Ok(settings) => return say(to, &settings).await,
             Err(failed) => Outcome::Failed(failed),
         },
-        Ok(Ask::Replace { read, new }) => {
-            let outcome = link.replace_settings(*read, *new).await;
+        Ok(Ask::Replace { read, commands }) => {
+            let outcome = link.replace(*read, commands).await;
             return say(to, &outcome).await;
         }
         Ok(Ask::Cameras) => match link.cameras().await {
@@ -186,9 +186,11 @@ pub(crate) async fn carry(path: PathBuf, mut requests: mpsc::Receiver<Request>) 
                     reply,
                 } => way.ask(&Ask::SetView { view, layout }, reply).await,
                 Request::Settings { reply } => way.ask(&Ask::Settings, reply).await,
-                Request::Replace { read, new, reply } => {
-                    way.ask(&Ask::Replace { read, new }, reply).await;
-                }
+                Request::Replace {
+                    read,
+                    commands,
+                    reply,
+                } => way.ask(&Ask::Replace { read, commands }, reply).await,
                 Request::Cameras { reply } => way.ask(&Ask::Cameras, reply).await,
                 Request::Performance { reply } => way.ask(&Ask::Performance, reply).await,
                 Request::Sound { reply } => way.ask(&Ask::Sound, reply).await,
