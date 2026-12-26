@@ -39,8 +39,12 @@ pub enum Command {
     Divide(DivideArgs),
     /// Says what is in a scene, and makes it when there is none.
     Scene(SceneArgs),
-    /// Switches a source in a scene on or off.
+    /// Switches a source in a scene on or off, or moves it.
     SceneItem(SceneItemArgs),
+    /// Puts a source over the others in a scene. One that is there already stays as it is.
+    AddSceneItem(AddSceneItemArgs),
+    /// Takes a source out of a scene.
+    DeleteSceneItem(DeleteSceneItemArgs),
     /// Deletes a scene. The sources in it stay.
     DeleteScene(DeleteSceneArgs),
     /// Changes a source, or adds a page or an NDI source.
@@ -119,6 +123,9 @@ pub struct SceneArgs {
     pub name: Option<String>,
     /// From below, each source once.
     pub items: Vec<SceneItem>,
+    /// Only when there is no such scene yet, so that two who add one at once do not overwrite each other.
+    #[serde(skip_serializing_if = "is_false", default)]
+    pub new: bool,
 }
 
 /// The body of `PUT /scenes/{id}`, where the scene is in the address.
@@ -129,13 +136,43 @@ pub struct SceneBody {
     pub name: Option<String>,
     /// From below, each source once.
     pub items: Vec<SceneItem>,
+    /// Only when there is no such scene yet.
+    #[serde(skip_serializing_if = "is_false", default)]
+    pub new: bool,
 }
 
+/// What is left out stays.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SceneItemArgs {
     pub scene: SourceId,
     pub source: SourceId,
-    pub on: Switch,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub on: Option<Switch>,
+    #[serde(rename = "move", skip_serializing_if = "Option::is_none", default)]
+    pub step: Option<Step>,
+}
+
+/// One place in a scene.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Step {
+    Up,
+    Down,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AddSceneItemArgs {
+    pub scene: SourceId,
+    pub source: SourceId,
+    /// Left out, it is on, but in the scene `cg` off.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub on: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DeleteSceneItemArgs {
+    pub scene: SourceId,
+    pub source: SourceId,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -169,6 +206,9 @@ pub struct SourceChange {
     /// Of an NDI source.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub transparent: Option<bool>,
+    /// Only when there is no such source yet.
+    #[serde(skip_serializing_if = "is_false", default)]
+    pub new: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -500,6 +540,10 @@ pub enum ErrorCode {
     ForeignPage,
     /// What was to be deleted is on air or somewhere else in use. It came in 1.6.0.
     InUse,
+    /// What was to be added as new is there already. It came in 1.6.0, and so did the next one.
+    Exists,
+    /// There is no room for another source or scene, or for another source over the others.
+    Full,
     /// Nothing is at this address: no such command, layout, scene or CG layer.
     NotFound,
     /// A fade is running and another one cannot start. A cut can.
@@ -512,4 +556,12 @@ pub enum ErrorCode {
     #[serde(other)]
     #[schemars(skip)]
     Unknown,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde asks for it like this"
+)]
+fn is_false(is_so: &bool) -> bool {
+    !is_so
 }

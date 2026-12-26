@@ -11,6 +11,10 @@ pub fn refused(code: ErrorCode) -> &'static str {
         ErrorCode::TransitionActive => "Prelínačka ešte beží",
         ErrorCode::Unavailable => "vswitcher neodpovedá",
         ErrorCode::InUse => "Nedá sa zmazať, ešte sa používa",
+        ErrorCode::Exists => "Medzitým to pridal niekto iný, skús to znova",
+        ErrorCode::Full => {
+            "Viac sa nezmestí: cez seba leží najviac 6 zdrojov, spolu je 12 stránok a NDI zdrojov a 32 pridaných scén"
+        }
         _ => "Príkaz sa nepodaril",
     }
 }
@@ -143,6 +147,8 @@ mod tests {
             refused(ErrorCode::TransitionActive),
             refused(ErrorCode::Unavailable),
             refused(ErrorCode::InUse),
+            refused(ErrorCode::Exists),
+            refused(ErrorCode::Full),
             refused(ErrorCode::BadRequest),
             warned(Warning::NoSignal),
             warned(Warning::Unknown),
@@ -168,6 +174,14 @@ mod tests {
         use FalseColor::{Arri, RedVideo, Spectrum, Unknown};
         differ(&[FalseColor::Off, RedVideo, Arri, Spectrum, Unknown].map(false_color));
         assert_eq!(view(ViewId::Unknown), "Neznámy obraz");
+        let kinds = [
+            SourceKind::Camera,
+            SourceKind::Page,
+            SourceKind::Ndi,
+            SourceKind::Composition,
+            SourceKind::Unknown,
+        ];
+        differ(&kinds.map(kind));
     }
 
     fn state() -> State {

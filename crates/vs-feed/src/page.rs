@@ -29,6 +29,15 @@ pub fn take(source: &str) -> String {
     format!("vswitcher/take-{source}")
 }
 
+/// The same for a recording: the program, or a camera as it is, without what lies over it in its scene. An output over
+/// NDI of the same camera shows the scene.
+pub fn recorded(source: &str) -> String {
+    match source {
+        "program" => take(source),
+        camera => format!("vswitcher/camera-{camera}"),
+    }
+}
+
 /// FNV-1a with 64 bits. The one of the standard library may be another one in the next version of Rust.
 fn hash(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
@@ -43,8 +52,21 @@ mod tests {
     #[test]
     fn other_programs_find_the_pictures_by_their_names() {
         assert_eq!(take("cam2"), "vswitcher/take-cam2");
+        assert_eq!(recorded("cam2"), "vswitcher/camera-cam2");
+        assert_eq!(recorded("program"), take("program"));
         assert_eq!(view(ViewId::Crew), "vswitcher/crew");
         assert_eq!(screen("HDMI-1"), "vswitcher/hdmi-1");
+    }
+
+    /// The sockets of the pictures lie in the folder of the shares, and the system takes 107 bytes for the path of one.
+    #[test]
+    fn a_source_with_the_longest_id_can_be_offered() {
+        let id = "a".repeat(vs_api::LONGEST_ID);
+        let base = Path::new("/run/vstack/share");
+        for name in [take(&id), recorded(&id)] {
+            ShareName::under(base, &name).unwrap();
+        }
+        page(base, &id, "http://a/").unwrap();
     }
 
     #[test]

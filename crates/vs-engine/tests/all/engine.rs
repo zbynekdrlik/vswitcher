@@ -695,19 +695,22 @@ fn sources_and_scenes_come_and_go_while_the_program_runs() {
         scene: "both".into(),
         name: Some("Both".into()),
         items: vec![SceneItem::on("clock"), SceneItem::on("stream")],
+        new: false,
     }));
     cut("both");
     until("the new sources in the new scene", [235, 235]);
     run(Command::SceneItem(SceneItemArgs {
         scene: "both".into(),
         source: "clock".into(),
-        on: Switch::Set(false),
+        on: Some(Switch::Set(false)),
+        step: None,
     }));
     until("the scene without one of them", [16, 235]);
     run(Command::Scene(SceneArgs {
         scene: "both".into(),
         name: None,
         items: vec![SceneItem::on("stream")],
+        new: false,
     }));
     run(Command::DeleteSource(DeleteSourceArgs {
         source: "clock".into(),

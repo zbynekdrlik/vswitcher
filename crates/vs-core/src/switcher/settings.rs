@@ -58,15 +58,30 @@ impl Switcher {
         }
         if let Some(over) = moderatori_over {
             match self.check_over(&over) {
-                Ok(_) => self.put_in_moderatori(&over, None),
+                Ok(_) => self.put_over_moderatori(&over),
                 Err(e) => left_out.push(e),
             }
         }
         if let Some(mut scenes) = stored.scenes {
             // The others count the sources of CG.
             let cg = scenes.remove_entry(&SourceId::new(SourceId::CG));
-            // One that was deleted is not to come back with the start.
-            self.scenes.retain(|id, _| scenes.contains_key(id));
+            // The one of a page that was deleted is not to come back with the start.
+            let sources = &self.sources;
+            let is_of_guest = |id: &SourceId| {
+                let mut all = sources.iter();
+                all.any(|s| s.def.id == *id && s.def.has_address())
+            };
+            self.scenes
+                .retain(|id, _| scenes.contains_key(id) || !is_of_guest(id));
+            for source in &self.sources {
+                let id = &source.def.id;
+                let is_added = source.def.kind == SourceKind::Composition
+                    && id.as_str() != SourceId::MODERATORI;
+                if is_added && !scenes.contains_key(id) {
+                    let text = format!("nothing says what is in the scene '{id}'");
+                    left_out.push(CommandError::BadValue(text));
+                }
+            }
             for (scene, items) in cg.into_iter().chain(scenes) {
                 let is_known = || self.find(&scene).map(drop);
                 let known = (scene.as_str() != SourceId::CG).then(is_known);
@@ -179,7 +194,7 @@ impl Switcher {
             }
         }
         if camera && is_before_scenes {
-            self.put_in_moderatori(&chosen.moderatori, Some(true));
+            self.put_in_moderatori(&chosen.moderatori);
         }
         for (id, layer) in &mut self.cg {
             *layer = Layer::still(chosen.cg.contains(id));
@@ -302,7 +317,7 @@ impl Switcher {
             self.enlarge(camera);
         }
         if let Some(over) = settings.moderatori_over {
-            self.put_in_moderatori(&over, None);
+            self.put_over_moderatori(&over);
         }
         self.program_mbps = settings.program_mbps.unwrap_or(self.program_mbps);
         self.camera_mbps = settings.camera_mbps.unwrap_or(self.camera_mbps);
@@ -316,8 +331,14 @@ impl Switcher {
         if let Some(buttons) = settings.buttons {
             self.buttons = buttons;
         }
+        let effects = vec![self.repaired()];
+        Ok(self.applied(None, effects))
+    }
+
+    /// People have set something, and the file will have it as it is now. What could not be used of it is over.
+    pub(super) fn repaired(&mut self) -> Effect {
         self.settings_incomplete = false;
-        Ok(self.applied(None, vec![Effect::Store]))
+        Effect::Store
     }
 
     /// A whole new layout. What the smaller grids of the one before it had put aside belongs to nothing any more.
@@ -331,8 +352,8 @@ impl Switcher {
     fn change_view(&mut self, view: ViewId, layout: Layout) -> Result<Applied, CommandError> {
         self.check_view(view, &layout)?;
         self.views.insert(view, layout);
-        self.settings_incomplete = false;
-        Ok(self.applied(None, vec![Effect::Store]))
+        let effects = vec![self.repaired()];
+        Ok(self.applied(None, effects))
     }
 
     pub(super) fn set_field(&mut self, a: FieldArgs) -> Result<Applied, CommandError> {

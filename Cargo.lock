@@ -5336,6 +5336,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "vs-api",
+ "vs-core",
  "vs-link",
  "vs-sim",
  "vs-words",

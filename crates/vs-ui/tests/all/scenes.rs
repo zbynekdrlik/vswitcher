@@ -64,25 +64,29 @@ fn the_highest_source_of_a_scene_is_on_the_top() {
     assert_eq!(all, expected);
 }
 
+fn add(scene: &str, source: &str) -> Command {
+    Command::AddSceneItem(AddSceneItemArgs {
+        scene: scene.into(),
+        source: source.into(),
+        on: None,
+    })
+}
+
+/// The operator reads the list while somebody else cuts.
 #[test]
-fn a_source_goes_up_and_down_until_the_end() {
-    let items = ["a", "b", "c"].map(SceneItem::on);
-    let step = |id: &str, is_up| moved(&items, &id.into(), is_up).map(|items| said(&items));
-    assert_eq!(step("a", true).unwrap(), "b a c");
-    assert_eq!(step("b", true).unwrap(), "a c b");
-    assert_eq!(step("c", true), None);
-    assert_eq!(step("c", false).unwrap(), "a c b");
-    assert_eq!(step("a", false), None);
-    assert_eq!(step("d", true), None);
-    assert_eq!(said(&without(&items, &"b".into())), "a c");
-    let added = |scene: &str, id: &str| said(&with(&scene.into(), &items, &id.into()));
-    assert_eq!(added("cam1", "d"), "a b c d");
-    assert_eq!(added("cam1", "a"), "b c a", "it is there once");
-    assert_eq!(
-        added("cg", "d"),
-        "a b c -d",
-        "nothing gets on air by itself"
-    );
+fn the_open_scene_stays_until_another_one_is_picked_or_it_is_deleted() {
+    let state = state();
+    let mut rows = list(&state, &state.scenes);
+    let [bible, cam7]: [SourceId; 2] = ["bible", "cam7"].map(SourceId::from);
+    assert_eq!(open(&rows, None, None), Some(state.program.clone()));
+    assert_eq!(open(&rows, None, Some(&cam7)), Some(cam7.clone()));
+    assert_eq!(open(&rows, Some(&bible), Some(&cam7)), Some(bible.clone()));
+    rows.retain(|row| row.id != bible);
+    assert_eq!(open(&rows, Some(&bible), Some(&cam7)), Some(cam7));
+    assert_eq!(open(&rows, Some(&bible), Some(&bible)), Some(state.program));
+    rows.iter_mut().for_each(|row| row.place = None);
+    assert_eq!(open(&rows, None, None), Some("cam1".into()));
+    assert_eq!(open(&[], None, None), None);
 }
 
 #[test]
@@ -97,13 +101,15 @@ fn what_can_be_added_is_what_vswitcher_takes() {
         assert!(is_there("bible") && !is_there("moderatori"));
         assert_eq!(is_there("presenter"), scene != "cg", "{scene}");
         for (id, _) in all {
-            let items = with(&scene.into(), &at(&state, scene), &id);
-            let scene = SceneArgs {
-                scene: scene.into(),
-                name: None,
-                items,
-            };
-            send(&mut switcher, Command::Scene(scene));
+            send(&mut switcher, add(scene, id.as_str()));
+            let source = id;
+            send(
+                &mut switcher,
+                Command::DeleteSceneItem(DeleteSceneItemArgs {
+                    scene: scene.into(),
+                    source,
+                }),
+            );
         }
     }
     let names = free(&state, &"cam1".into(), &[]);
@@ -168,16 +174,8 @@ fn a_new_source_is_taken_and_can_be_deleted_until_it_is_used() {
         assert_eq!(kind_of(&state, &id.into()), Some(kind));
         assert!(is_deletable(&state, &id.into()));
     }
-    let items = with(&"cam2".into(), &[], &"ndi-1".into());
-    let scene = |scene: &str| {
-        Command::Scene(SceneArgs {
-            scene: scene.into(),
-            name: None,
-            items: items.clone(),
-        })
-    };
-    send(&mut switcher, scene("cam2"));
-    send(&mut switcher, scene("moderatori"));
+    send(&mut switcher, add("cam2", "ndi-1"));
+    send(&mut switcher, add("moderatori", "ndi-1"));
     let state = switcher.state();
     assert!(!is_deletable(&state, &"ndi-1".into()));
     assert_eq!(used(&state, &"ndi-1".into()), ["Cam 2", "Moderatori"]);
@@ -199,7 +197,12 @@ fn what_is_always_there_or_seen_now_is_not_deleted() {
     }
     assert!(!source(&state, "presenter"), "it is in CG");
     type Seen = fn(&mut State);
-    let seen: [Seen; 3] = [
+    let send: Seen = |s| {
+        let output = s.ndi.values_mut().next().unwrap();
+        (output.name, output.show) = ("Čistá".into(), "bible".into());
+    };
+    let seen: [Seen; 4] = [
+        send,
         |s| s.program = "bible".into(),
         |s| s.preview = "bible".into(),
         |s| s.transition.from = Some("bible".into()),
@@ -209,6 +212,79 @@ fn what_is_always_there_or_seen_now_is_not_deleted() {
         change(&mut state);
         assert!(!source(&state, "bible") && !scene(&state, "bible"));
         state = before.clone();
+    }
+    send(&mut state);
+    assert_eq!(sent(&state, &"bible".into()), ["Čistá"]);
+    let text = "stránka · len vo svojej scéne · cez NDI: Čistá";
+    assert_eq!(about(&state, &"bible".into()), text);
+}
+
+#[test]
+fn the_list_of_sources_says_where_each_of_them_is() {
+    let mut switcher = switcher();
+    send(&mut switcher, add("cam2", "bible"));
+    send(&mut switcher, add("moderatori", "bible"));
+    let told = |switcher: &Switcher, id: &str| about(&switcher.state(), &id.into());
+    let text = "stránka · v scénach: Cam 2, Moderatori";
+    assert_eq!(told(&switcher, "bible"), text);
+    assert_eq!(told(&switcher, "sp-program"), "NDI zdroj · v scénach: CG");
+    assert_eq!(told(&switcher, "cam3"), "kamera · v scénach: Moderatori");
+    assert_eq!(told(&switcher, "cam1"), "kamera · len vo svojej scéne");
+    let new = new_source(&switcher.state(), SourceKind::Page);
+    let id = new.source.clone();
+    send(&mut switcher, Command::Source(new));
+    let text = "stránka · v žiadnej scéne";
+    assert_eq!(told(&switcher, id.as_str()), text);
+
+    // It gets a scene, and then it has one.
+    assert!(is_without_scene(&switcher.state(), &id));
+    send(&mut switcher, Command::Scene(own_scene(&id)));
+    let state = switcher.state();
+    assert!(!is_without_scene(&state, &id));
+    assert_eq!(said(&at(&state, id.as_str())), format!("{id} cg"));
+    assert!(!is_without_scene(&state, &"nobody".into()));
+}
+
+#[test]
+fn a_scene_is_full_when_vswitcher_takes_no_other_source() {
+    let mut switcher = switcher();
+    let all = [
+        "bible",
+        "camera-info",
+        "ableset",
+        "moderatori-page",
+        "moderatori-ndi",
+        "presenter",
+        "sp-program",
+    ];
+    // Without CG there is room for six, with it for so many less as are in it.
+    for (scene, room) in [("moderatori", 5), ("cam1", 4), ("cg", 3)] {
+        let id = SourceId::from(scene);
+        let mut added = 0;
+        for source in all {
+            let state = switcher.state();
+            let items = at(&state, scene);
+            if items.iter().any(|item| item.source.as_str() == source) {
+                continue;
+            }
+            let is_taken = switcher.apply(add(scene, source), 1).is_ok();
+            assert_eq!(
+                is_taken,
+                !is_full(&state, &id, &items),
+                "{source} to {scene}"
+            );
+            added += usize::from(is_taken);
+        }
+        assert_eq!(added, room, "{scene}");
+        if scene != "cg" {
+            let empty = SceneArgs {
+                scene: id,
+                name: None,
+                items: ["bible", "cg"].map(SceneItem::on).into(),
+                new: false,
+            };
+            send(&mut switcher, Command::Scene(empty));
+        }
     }
 }
 
@@ -265,33 +341,44 @@ fn what_cannot_be_written_is_said() {
 fn the_page_does_to_the_scenes_what_vswitcher_does() {
     let mut switcher = switcher();
     let mut scenes = switcher.state().scenes;
-    let item = |scene: &str, source: &str, on| {
+    let item = |scene: &str, source: &str, on, step| {
         Command::SceneItem(SceneItemArgs {
             scene: scene.into(),
             source: source.into(),
             on,
+            step,
         })
     };
-    let new = SceneArgs {
-        name: Some("Hostia".into()),
-        items: ["cam2", "cg"].map(SceneItem::on).into(),
-        ..new_scene(&switcher.state())
+    let take_out = |scene: &str, source: &str| {
+        Command::DeleteSceneItem(DeleteSceneItemArgs {
+            scene: scene.into(),
+            source: source.into(),
+        })
     };
+    let off = Some(Switch::Set(false));
     for command in [
-        item("moderatori", "cam3", Switch::Set(false)),
-        item("cg", "presenter", Switch::TOGGLE),
-        Command::Scene(new),
-        item("scene-1", "cg", Switch::TOGGLE),
+        item("moderatori", "cam3", off, None),
+        item("cg", "presenter", Some(Switch::TOGGLE), None),
+        item("moderatori", "cam3", None, Some(Step::Up)),
+        item("moderatori", "cam3", None, Some(Step::Up)),
+        item("cg", "presenter", off, Some(Step::Down)),
+        add("moderatori", "bible"),
+        add("moderatori", "bible"),
+        add("cg", "bible"),
+        take_out("moderatori", "moderatori-page"),
+        take_out("cg", "sp-program"),
         // It is none of a scene.
         Command::Preview(PreviewArgs {
-            source: "scene-1".into(),
+            source: "cam4".into(),
         }),
     ] {
         change(&mut scenes, &command);
         send(&mut switcher, command);
         assert_eq!(scenes, switcher.state().scenes);
     }
+    assert_eq!(said(&scenes[&"moderatori".into()]), "-cam3 bible");
+    assert_eq!(said(&scenes[&"cg".into()]), "-presenter -bible");
     let before = scenes.clone();
-    change(&mut scenes, &item("nobody", "cam1", Switch::TOGGLE));
+    change(&mut scenes, &take_out("nobody", "cam1"));
     assert_eq!(scenes, before);
 }

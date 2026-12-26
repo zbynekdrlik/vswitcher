@@ -32,6 +32,21 @@ struct ItemPlace {
     source: SourceId,
 }
 
+/// What is left out stays.
+#[derive(Deserialize, JsonSchema)]
+struct ItemBody {
+    on: Option<Switch>,
+    /// One place higher or lower.
+    #[serde(rename = "move")]
+    step: Option<Step>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct NewItemBody {
+    /// Left out, it is on, but in the scene `cg` off.
+    on: Option<bool>,
+}
+
 #[derive(Deserialize, JsonSchema)]
 struct OutputPlace {
     output: String,
@@ -169,7 +184,18 @@ pub(crate) fn routes(app: App) -> Router {
             "/scenes/{id}/{source}",
             post_with(
                 switch_item,
-                about("Commands", "Switches a source in a scene on or off"),
+                about(
+                    "Commands",
+                    "Switches a source in a scene on or off, or moves it",
+                ),
+            )
+            .put_with(
+                add_item,
+                about("Settings", "Puts a source over the others in a scene"),
+            )
+            .delete_with(
+                delete_item,
+                about("Settings", "Takes a source out of a scene"),
             ),
         )
         .api_route(
@@ -370,12 +396,13 @@ async fn set_scene(
     Shared(app): Shared<App>,
     who: Who,
     Place(SourcePlace { id }): Place<SourcePlace>,
-    Body(SceneBody { name, items }): Body<SceneBody>,
+    Body(SceneBody { name, items, new }): Body<SceneBody>,
 ) -> Answer {
     let scene = SceneArgs {
         scene: id,
         name,
         items,
+        new,
     };
     Answer(run(&app, &who, Command::Scene(scene)).await)
 }
@@ -393,14 +420,38 @@ async fn switch_item(
     Shared(app): Shared<App>,
     who: Who,
     Place(ItemPlace { id, source }): Place<ItemPlace>,
-    Body(OnBody { on }): Body<OnBody>,
+    Body(ItemBody { on, step }): Body<ItemBody>,
 ) -> Answer {
     let item = SceneItemArgs {
         scene: id,
         source,
         on,
+        step,
     };
     Answer(run(&app, &who, Command::SceneItem(item)).await)
+}
+
+async fn add_item(
+    Shared(app): Shared<App>,
+    who: Who,
+    Place(ItemPlace { id, source }): Place<ItemPlace>,
+    Body(NewItemBody { on }): Body<NewItemBody>,
+) -> Answer {
+    let item = AddSceneItemArgs {
+        scene: id,
+        source,
+        on,
+    };
+    Answer(run(&app, &who, Command::AddSceneItem(item)).await)
+}
+
+async fn delete_item(
+    Shared(app): Shared<App>,
+    who: Who,
+    Place(ItemPlace { id, source }): Place<ItemPlace>,
+) -> Answer {
+    let item = DeleteSceneItemArgs { scene: id, source };
+    Answer(run(&app, &who, Command::DeleteSceneItem(item)).await)
 }
 
 async fn set_source(

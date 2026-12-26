@@ -5,8 +5,9 @@ use leptos::attr::custom::custom_attribute;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use vs_api::{
-    Command, DeleteSceneArgs, DeleteSourceArgs, SceneArgs, SceneItem, SceneItemArgs, SourceArgs,
-    SourceChange, SourceId, SourceKind, Switch,
+    AddSceneItemArgs, Command, DeleteSceneArgs, DeleteSceneItemArgs, DeleteSourceArgs, MAX_LAYERS,
+    SceneArgs, SceneItem, SceneItemArgs, SourceArgs, SourceChange, SourceId, SourceKind, Step,
+    Switch,
 };
 use web_sys::HtmlInputElement;
 
@@ -59,13 +60,10 @@ fn AllScenes() -> impl IntoView {
             .unwrap_or_default()
     });
     let picked = RwSignal::new(None::<SourceId>);
-    // The one in program until another one is picked, and again when that is deleted.
-    let scene = Memo::new(move |_| {
+    // At first the one in program. It stays when somebody cuts, until another one is picked or it is deleted.
+    let scene = Memo::new(move |before: Option<&Option<SourceId>>| {
         let (rows, picked) = (rows.read(), picked.get());
-        let find = |is_it: &dyn Fn(&Row) -> bool| rows.iter().find(|row| is_it(row));
-        let row = find(&|row| Some(&row.id) == picked.as_ref());
-        let row = row.or_else(|| find(&|row| row.place == Some(Place::Program)));
-        row.or(rows.first()).map(|row| row.id.clone())
+        scenes::open(&rows, picked.as_ref(), before.and_then(Option::as_ref))
     });
     let ids = Memo::new(move |_| {
         rows.read()
@@ -158,13 +156,6 @@ fn OneScene(
             view! { <Written id=id.get_value() part=Part::Name label="Názov scény"/> }.into_any()
         }
     };
-    let put = Callback::new(move |items: Vec<SceneItem>| {
-        remote.change_scene(Command::Scene(SceneArgs {
-            scene: id.get_value(),
-            name: None,
-            items,
-        }));
-    });
     let copy = move |_| {
         if let Some(state) = remote.state.get_untracked() {
             let new = scenes::copy(&state, &id.get_value(), &stored.get_untracked());
@@ -183,8 +174,14 @@ fn OneScene(
             .map(|it| it.id.clone())
             .collect::<Vec<_>>()
     });
-    let line =
-        move |source: SourceId| view! { <Line scene=id.get_value() source stored items put/> };
+    let line = move |source: SourceId| view! { <Line scene=id.get_value() source items/> };
+    let outputs = remote.show(move |state| scenes::sent(state, &id.get_value()));
+    let sent = move || {
+        let names = outputs.get().filter(|names| !names.is_empty())?;
+        let names = names.join(", ");
+        let text = format!("Ukazuje ju výstup cez NDI: {names}. Dovtedy sa nedá zmazať.");
+        Some(view! { <p class="hint">{text}</p> })
+    };
     let hint = match is_cg {
         true => {
             "Čo leží cez program, keď je zapnuté. Zapína sa to s prelínačkou. Hore je to, čo leží navrchu."
@@ -201,7 +198,7 @@ fn OneScene(
             <Show when=move || items.read().is_empty()>
                 <p class="hint">"Scéna je prázdna, v programe by bola čierna."</p>
             </Show>
-            <Add scene=id.get_value() stored put/>
+            <Add scene=id.get_value() stored/>
             <Show when=move || !is_cg>
                 <div class="pair">
                     <button on:click=copy>"Kopírovať scénu"</button>
@@ -211,6 +208,7 @@ fn OneScene(
                         delete
                     />
                 </div>
+                {sent}
             </Show>
         </section>
     }
@@ -218,13 +216,7 @@ fn OneScene(
 
 /// A source in a scene.
 #[component]
-fn Line(
-    scene: SourceId,
-    source: SourceId,
-    stored: Memo<Vec<SceneItem>>,
-    items: Memo<Vec<Item>>,
-    put: Callback<Vec<SceneItem>>,
-) -> impl IntoView {
+fn Line(scene: SourceId, source: SourceId, items: Memo<Vec<Item>>) -> impl IntoView {
     let remote = expect_context::<Remote>();
     let is_open = RwSignal::new(false);
     let item = {
@@ -232,43 +224,52 @@ fn Line(
         Memo::new(move |_| items.read().iter().find(|it| it.id == source).cloned())
     };
     let name = move || item.get().map(|item| item.name).unwrap_or_default();
-    let step = |is_up: bool, sign: &'static str, does: &'static str| {
-        let source = source.clone();
-        let to = move || scenes::moved(&stored.read(), &source, is_up);
-        let can = {
-            let to = to.clone();
-            Memo::new(move |_| to().is_some())
-        };
+    let change = {
+        let (scene, source) = (scene.clone(), source.clone());
+        move |on, step| {
+            remote.change_scene(Command::SceneItem(SceneItemArgs {
+                scene: scene.clone(),
+                source: source.clone(),
+                on,
+                step,
+            }));
+        }
+    };
+    let step = |to: Step, sign: &'static str, does: &'static str| {
+        let (source, change) = (source.clone(), change.clone());
+        let is_last = Memo::new(move |_| {
+            let items = items.read();
+            let end = match to {
+                Step::Up => items.first(),
+                Step::Down => items.last(),
+            };
+            end.is_none_or(|item| item.id == source)
+        });
         view! {
             <button
                 class="small"
                 aria-label=move || format!("{}: {does}", name())
-                disabled=move || !can.get()
-                on:click=move |_| {
-                    if let Some(new) = untrack(&to) {
-                        put.run(new);
-                    }
-                }
+                disabled=move || is_last.get()
+                on:click=move |_| change(None, Some(to))
             >
                 {sign}
             </button>
         }
     };
-    let steps = (step(true, "▲", "vyššie"), step(false, "▼", "nižšie"));
+    let steps = (
+        step(Step::Up, "▲", "vyššie"),
+        step(Step::Down, "▼", "nižšie"),
+    );
     let is_on = Signal::derive(move || item.get().is_some_and(|item| item.is_on));
-    let turn = {
-        let source = source.clone();
-        move |on| {
-            remote.change_scene(Command::SceneItem(SceneItemArgs {
-                scene: scene.clone(),
-                source: source.clone(),
-                on: Switch::Set(on),
-            }));
-        }
-    };
+    let turn = move |on| change(Some(Switch::Set(on)), None);
     let remove = {
         let source = source.clone();
-        move |_| put.run(scenes::without(&stored.read_untracked(), &source))
+        move |_| {
+            remote.change_scene(Command::DeleteSceneItem(DeleteSceneItemArgs {
+                scene: scene.clone(),
+                source: source.clone(),
+            }));
+        }
     };
     view! {
         <li class:is-off=move || !is_on.get()>
@@ -415,11 +416,7 @@ fn Transparency(id: SourceId) -> impl IntoView {
 
 /// Puts another source over the others in a scene, also one that is not there yet.
 #[component]
-fn Add(
-    scene: SourceId,
-    stored: Memo<Vec<SceneItem>>,
-    put: Callback<Vec<SceneItem>>,
-) -> impl IntoView {
+fn Add(scene: SourceId, stored: Memo<Vec<SceneItem>>) -> impl IntoView {
     const NEW: [(&str, &str, SourceKind); 2] = [
         ("+page", "Nová stránka…", SourceKind::Page),
         ("+ndi", "Nový NDI zdroj…", SourceKind::Ndi),
@@ -434,26 +431,34 @@ fn Add(
         all.extend(NEW.map(|(id, name, _)| (id.into(), name.into())));
         all
     });
+    let is_full = Memo::new(move |_| {
+        let state = remote.state.read();
+        let is_full = |state| scenes::is_full(state, &scene.get_value(), &stored.read());
+        state.as_deref().is_some_and(is_full)
+    });
     let select = NodeRef::<leptos::html::Select>::new();
     let add = move |_| {
         let value = select.get_untracked().map(|it| it.value());
         let (Some(value), Some(state)) = (value, remote.state.get_untracked()) else {
             return;
         };
-        let put_in = move |id: &SourceId| {
-            // The screen may be gone by now.
-            if let Some((scene, stored)) = scene.try_get_value().zip(stored.try_get_untracked()) {
-                put.run(scenes::with(&scene, &stored, id));
-            }
+        let put_in = move |source: SourceId| {
+            Command::AddSceneItem(AddSceneItemArgs {
+                scene: scene.get_value(),
+                source,
+                on: None,
+            })
         };
         match NEW.iter().find(|(id, ..)| *id == value) {
-            None => put_in(&SourceId::new(value)),
+            None => remote.change_scene(put_in(SourceId::new(value))),
             Some((_, _, kind)) => {
                 let new = scenes::new_source(&state, *kind);
+                let source = new.source.clone();
+                let put_in = put_in(source.clone());
                 spawn_local(async move {
-                    let id = new.source.clone();
-                    if remote.ask(Command::Source(new)).await {
-                        put_in(&id);
+                    // When there is no room in the scene, nothing is left behind.
+                    if remote.ask(Command::Source(new)).await && !remote.ask(put_in).await {
+                        remote.send(Command::DeleteSource(DeleteSourceArgs { source }));
                     }
                 });
             }
@@ -469,6 +474,9 @@ fn Add(
             </select>
             <button class="big" on:click=add>"Pridať"</button>
         </div>
+        <Show when=move || is_full.get()>
+            <p class="hint">{format!("Cez seba leží najviac {MAX_LAYERS} stránok a NDI zdrojov aj s tými z CG. Pridať sa dá ešte kamera.")}</p>
+        </Show>
     }
 }
 
@@ -524,7 +532,7 @@ fn AllSources() -> impl IntoView {
         sources.map(|source| source.id.clone()).collect::<Vec<_>>()
     });
     view! {
-        <p class="hint">"Zdroj môže byť vo viacerých scénach. Zmazať sa dá ten, ktorý nie je v žiadnej inej a nie je v programe ani v náhľade."</p>
+        <p class="hint">"Zdroj môže byť vo viacerých scénach. Zmazať sa dá ten, ktorý nie je v žiadnej inej ani v programe, v náhľade alebo vo výstupe cez NDI."</p>
         <ul class="scene edit">
             <For
                 each=move || ids.get().unwrap_or_default()
@@ -560,14 +568,15 @@ fn OneSource(id: SourceId) -> impl IntoView {
         Signal::derive(move || text.get().unwrap_or_default())
     };
     let name = show(vs_words::picture);
-    let about = show(|state, id| {
-        let kind = scenes::kind_of(state, id).map_or("", vs_words::kind);
-        match scenes::used(state, id) {
-            used if !used.is_empty() => format!("{kind} · v scénach: {}", used.join(", ")),
-            _ if state.scenes.contains_key(id) => format!("{kind} · len vo svojej scéne"),
-            _ => format!("{kind} · v žiadnej scéne"),
-        }
-    });
+    let about = show(scenes::about);
+    let is_without_scene = {
+        let id = id.clone();
+        remote.show(move |state| scenes::is_without_scene(state, &id))
+    };
+    let own_scene = {
+        let id = StoredValue::new(id.clone());
+        move |_| remote.send(Command::Scene(scenes::own_scene(&id.get_value())))
+    };
     let is_deletable = {
         let id = id.clone();
         remote.show(move |state| scenes::is_deletable(state, &id))
@@ -605,6 +614,9 @@ fn OneSource(id: SourceId) -> impl IntoView {
             </div>
             <Show when=move || is_open.get()>
                 <Fields id=id.clone()/>
+                <Show when=move || is_without_scene.get() == Some(true)>
+                    <button class="wide" on:click=own_scene>"Urobiť z neho aj scénu"</button>
+                </Show>
             </Show>
         </li>
     }

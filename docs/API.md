@@ -192,18 +192,20 @@ What can be cut is a source, and what is seen then is its scene: a list of sourc
 |---|---|---|
 | `PUT /scenes/moderatori` | `{"items":[{"source":"cam3","on":true},{"source":"bible","on":true},{"source":"cg","on":false}]}` | what is in a scene, from below |
 | `PUT /scenes/guests` | `{"name":"Hostia","items":[{"source":"cam2","on":true}]}` | adds a scene, which has to have a name |
-| `POST /scenes/moderatori/bible` | `{"on":"toggle"}` or `{"on":true}` | switches a source in a scene on or off |
+| `PUT /scenes/moderatori/ableset` | `{}` or `{"on":false}` | puts a source over the others in a scene |
+| `POST /scenes/moderatori/bible` | `{"on":"toggle"}` or `{"move":"up"}` | switches a source in a scene on or off, or moves it one place `up` or `down` |
+| `DELETE /scenes/moderatori/ableset` | | takes a source out of a scene |
 | `DELETE /scenes/guests` | | deletes a scene that was added |
 | `PUT /sources/clock` | `{"kind":"page","name":"Hodiny","address":"http://clock.example/","zoom":150}` | adds a page or an NDI source |
 | `PUT /sources/clock` | `{"name":"Čas"}` | changes what is said and leaves the rest |
 | `DELETE /sources/clock` | | deletes a page or an NDI source |
 
-- The list is sent whole and replaces the one before. A source is in a scene once. A camera covers everything under it.
-- `cg` in a scene is the place of CG in it. What is not under it is over it, and a scene without it has no CG. In the scene `cg` itself, `on` is the switch of `POST /cg/<source>`, and it fades.
-- An id has small letters, digits and `-`, and none of the words that already mean something, such as `program`. `PUT` with an id that is not there yet adds it.
-- `POST /moderatori` puts another camera in the place of the highest one in Moderatori, and `moderatoriOver` of the settings another page or NDI source.
-- The scenes of the cameras, `moderatori` and `cg` are always there, but can be empty. The scene of a page or an NDI source can be deleted alone: then the source is seen alone, with CG over it. A deleted source is out of its own scene, the buttons and the views too. A source that is in program, in preview, in another scene or in an output over NDI is not deleted.
-- There is room for 12 pages and NDI sources, 6 of them over each other with those of CG, and 32 compositions.
+- A list is sent whole and replaces the one before. Whoever changes one source in it asks for that alone, and what somebody else changes at the same time stays. A source is in a scene once; added again, it stays as it is. A camera covers everything under it.
+- `cg` in a scene is the place of CG in it. What is not under it is over it, and a scene without it has no CG. In the scene `cg` itself, `on` is the switch of `POST /cg/<source>`, and it fades. A source that is added there is off when `on` does not say it, because CG is seen at once.
+- An id has at most 32 small letters, digits and `-`, and is none of the words that already mean something, such as `program`. `PUT` with an id that is not there yet adds it. With `"new":true` it only adds: a scene or a source that is there already is refused with `exists`, so two people who add one at once do not overwrite each other.
+- `POST /moderatori` puts another camera in the place of the highest one in Moderatori, switched on, and `moderatoriOver` of the settings another page or NDI source. `moderatori.camera` of the state is the highest camera that is on there, and without one the last that was.
+- The scenes of the cameras, `moderatori` and `cg` are always there, but can be empty. The scene of a page or an NDI source can be deleted alone: then the source is seen alone, with CG over it. A deleted source is out of its own scene, the buttons and the views too. A source that is in program, in preview, in another scene or in an output over NDI is not deleted. When the last of the chosen `buttons` goes with it, the usual ones are back.
+- There is room for 12 pages and NDI sources, 6 of them over each other with those of CG, and 32 compositions. More is refused with `full`.
 
 ## Layouts and settings
 
@@ -277,6 +279,8 @@ client: { "type": "command", "id": "25", "name": "settings", "args": { "fadeMs":
 client: { "type": "level", "channels": [ { "peakDb": -14.2, "heldDb": -9.8 }, { "peakDb": -15.0, "heldDb": -10.1 } ], "lufs": -18.4 }
 client: { "type": "command", "id": "27", "name": "scene", "args": { "scene": "moderatori", "items": [ { "source": "cam3", "on": true }, { "source": "cg", "on": true } ] } }
 client: { "type": "command", "id": "28", "name": "scene-item", "args": { "scene": "moderatori", "source": "cg", "on": "toggle" } }
+client: { "type": "command", "id": "32", "name": "add-scene-item", "args": { "scene": "moderatori", "source": "ableset" } }
+client: { "type": "command", "id": "33", "name": "delete-scene-item", "args": { "scene": "moderatori", "source": "ableset" } }
 client: { "type": "command", "id": "29", "name": "delete-scene", "args": { "scene": "guests" } }
 client: { "type": "command", "id": "30", "name": "source", "args": { "source": "clock", "kind": "page", "name": "Hodiny" } }
 client: { "type": "command", "id": "31", "name": "delete-source", "args": { "source": "clock" } }

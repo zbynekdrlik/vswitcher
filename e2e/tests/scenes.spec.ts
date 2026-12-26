@@ -194,6 +194,64 @@ test('quick changes of a scene on a slow line are all kept', async ({ page, vswi
   await expect.poll(() => scene(vswitcher, 'moderatori')).toBe('moderatori-page -cam3 bible');
 });
 
+test('two people change one scene, and nothing of either is lost', async ({ page, vswitcher, press }) => {
+  await page.goto(`${vswitcher.address}/#sceny`);
+  await slow(page, () => pause(600));
+  await press(inList(page, 'Moderatori'));
+  await page.getByLabel('Zdroj, ktorý sa pridá').selectOption('Bible (stránka)');
+  await press(page.getByRole('button', { name: 'Pridať', exact: true }));
+  // It is still on the way when somebody else is faster.
+  await vswitcher.command('scenes/moderatori/cam3', { on: false });
+  expect(await scene(vswitcher, 'moderatori')).toBe('-cam3 moderatori-page');
+  await expect.poll(() => scene(vswitcher, 'moderatori')).toBe('-cam3 moderatori-page bible');
+  await expect(lines(page)).toHaveText(['Bible', 'Moderatori – stránka', 'Cam 3']);
+  await expect(page.getByRole('switch', { name: 'Cam 3' })).toHaveText('vypnuté');
+});
+
+test('the open scene stays when somebody cuts', async ({ page, vswitcher }) => {
+  await page.goto(`${vswitcher.address}/#sceny`);
+  const name = page.getByLabel('Názov scény');
+  await expect(name).toHaveValue('Cam 1');
+  await expect(page.getByText('v programe')).toBeVisible();
+  await vswitcher.command('program', { source: 'cam4', kind: 'cut' });
+  await expect(page.getByText('v programe')).toHaveCount(0);
+  await expect(name).toHaveValue('Cam 1');
+});
+
+test('a new page gets a scene of its own and is cut with it', async ({ page, vswitcher, press }) => {
+  await page.goto(`${vswitcher.address}/#sceny`);
+  await press(page.getByRole('button', { name: 'Všetky zdroje' }));
+  await press(page.getByRole('button', { name: '+ Nová stránka' }));
+  await press(page.getByRole('button', { name: /^Nová stránka stránka · v žiadnej scéne/ }));
+  const make = page.getByRole('button', { name: 'Urobiť z neho aj scénu' });
+  await press(make);
+  await expect(make).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Nová stránka stránka · len vo svojej scéne/ })).toBeVisible();
+  expect(await scene(vswitcher, 'page-1')).toBe('page-1 cg');
+  await press(page.getByRole('button', { name: 'Scény', exact: true }));
+  await expect(inList(page, 'Nová stránka')).toBeVisible();
+});
+
+test('a full scene takes no other page, and nothing of it is left behind', async ({ page, vswitcher, press }) => {
+  await vswitcher.command('scenes/cam1/bible', {}, 'PUT');
+  await vswitcher.command('scenes/cam1/ableset', {}, 'PUT');
+  await vswitcher.command('scenes/cam1/camera-info', {}, 'PUT');
+  await page.goto(`${vswitcher.address}/#sceny`);
+  const full = page.getByText('Cez seba leží najviac 6 stránok a NDI zdrojov');
+  await expect(lines(page)).toHaveCount(5);
+  await expect(full).toHaveCount(0);
+  const which = page.getByLabel('Zdroj, ktorý sa pridá');
+  const add = page.getByRole('button', { name: 'Pridať', exact: true });
+  await which.selectOption('Moderatori – stránka (stránka)');
+  await press(add);
+  await expect(full).toBeVisible();
+  await which.selectOption('Nová stránka…');
+  await press(add);
+  await expect(page.getByRole('status')).toContainText('Viac sa nezmestí');
+  await expect.poll(() => source(vswitcher, 'page-1')).toBeUndefined();
+  await expect(lines(page)).toHaveCount(6);
+});
+
 test('what somebody else changes in a scene is seen at once', async ({ page, vswitcher, press }) => {
   await page.goto(`${vswitcher.address}/#sceny`);
   await press(inList(page, 'Moderatori'));

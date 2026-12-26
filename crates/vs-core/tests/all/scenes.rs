@@ -1,5 +1,7 @@
 //! The scenes and the sources in them, as people put them together.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 use vs_api::*;
 use vs_core::*;
@@ -277,7 +279,7 @@ fn what_cannot_be_in_a_scene_is_refused() {
     }
     // Four pages and the two sources of CG are all that fit.
     let five = ["cam1", "bible", "ableset", "bible-2", "clock", "third"];
-    assert_eq!(refused("cam1", &[&five[..], &["cg"]].concat()), BadRequest);
+    assert_eq!(refused("cam1", &[&five[..], &["cg"]].concat()), Full);
     assert_eq!(refused("cg", &["presenter"]), BadRequest, "it has no name");
     let mut refused = |items: &[&str]| why(try_send(&mut m, 1, "scene", scene("cg", items))).0;
     assert_eq!(refused(&["cam1"]), WrongKind);
@@ -294,14 +296,14 @@ fn what_cannot_be_in_a_scene_is_refused() {
         "scene",
         scene("cg", &["presenter", "sp-program", "third"]),
     ));
-    assert_eq!(cg.0, BadRequest, "too many over camera 1");
+    assert_eq!(cg.0, Full, "too many over camera 1");
     put(&mut m, "cam1", &["cam1", "bible", "cg"]);
     let most = ["presenter", "sp-program", "third", "clock", "bible-2"];
     put(&mut m, "cg", &most);
     let more = [&most[..], &["ableset"]].concat();
     put(&mut m, "cam1", &["cam1"]);
     let own = why(try_send(&mut m, 1, "scene", scene("cg", &more)));
-    assert_eq!(own.0, BadRequest, "a page without a scene has CG over it");
+    assert_eq!(own.0, Full, "a page without a scene has CG over it");
 }
 
 #[test]
@@ -435,21 +437,15 @@ fn there_is_room_for_so_many_sources_and_scenes() {
     }
     assert_eq!(guests(&m), MAX_GUESTS);
     let more = json!({"source": "more", "kind": "ndi", "name": "Viac"});
-    assert_eq!(
-        why(try_send(&mut m, 1, "source", more)).0,
-        ErrorCode::BadRequest
-    );
+    assert_eq!(why(try_send(&mut m, 1, "source", more)).0, ErrorCode::Full);
     // Those that are there can still be changed.
     send(&mut m, 1, "source", json!({"source": "bible", "zoom": 50}));
-    for n in 1..32 {
+    for n in 1..MAX_SCENES {
         let new = scene(&format!("scene-{n}"), &["cam1"]);
         send(&mut m, 1, "scene", named(new, "Scéna"));
     }
     let more = named(scene("more", &[]), "Viac");
-    assert_eq!(
-        why(try_send(&mut m, 1, "scene", more)).0,
-        ErrorCode::BadRequest
-    );
+    assert_eq!(why(try_send(&mut m, 1, "scene", more)).0, ErrorCode::Full);
     put(&mut m, "scene-1", &["cam2"]);
 }
 
@@ -490,12 +486,198 @@ fn the_camera_for_moderatori_takes_the_place_of_the_highest_one() {
     };
     // Settings that are sent back as they were read change nothing.
     assert_eq!(over("ableset"), ["cam4", "bible", "-ableset"]);
-    assert_eq!(over("bible"), ["cam4", "-bible"]);
+    // Another one is there to be seen.
+    assert_eq!(over("bible"), ["cam4", "bible"]);
     put(&mut m, "moderatori", &["cam4", "cg"]);
     let settings = m.settings();
     assert_eq!(settings.moderatori_over, None);
     m.set_settings(settings).unwrap();
     assert_eq!(items(&m, "moderatori"), ["cam4", "cg"]);
+    put(&mut m, "moderatori", &["cam4"]);
+    let mut settings = m.settings();
+    settings.moderatori_over = Some("bible".into());
+    m.set_settings(settings).unwrap();
+    assert_eq!(items(&m, "moderatori"), ["cam4", "bible"]);
+}
+
+/// Who asks for the camera of Moderatori wants the one that is seen, and so does 1.5.0 when it comes back.
+#[test]
+fn the_camera_of_moderatori_is_the_highest_one_that_is_on() {
+    let mut m = switcher();
+    put(&mut m, "moderatori", &["cam1", "cam2", "-cam4"]);
+    assert_eq!(m.state().moderatori.camera, "cam2".into());
+    let chosen = |m: &Switcher| m.stored().chosen.unwrap().moderatori;
+    assert_eq!(chosen(&m), "cam2".into());
+    turn(&mut m, 2, "moderatori", "cam2", json!(false));
+    assert_eq!(chosen(&m), "cam1".into());
+    turn(&mut m, 3, "moderatori", "cam1", json!(false));
+    assert_eq!(m.state().moderatori.camera, "cam1".into(), "the last one");
+    assert_eq!(chosen(&m), "cam1".into());
+}
+
+#[test]
+fn a_source_is_moved_added_and_taken_out_alone() {
+    let mut m = switcher();
+    put(&mut m, "cam1", &["cam1", "-bible", "cg"]);
+    let step = |m: &mut Switcher, source: &str, to: &str| {
+        let args = json!({"scene": "cam1", "source": source, "move": to});
+        assert_eq!(send(m, 2, "scene-item", args).effects, [Effect::Store]);
+        items(m, "cam1")
+    };
+    assert_eq!(step(&mut m, "bible", "up"), ["cam1", "cg", "-bible"]);
+    assert_eq!(step(&mut m, "bible", "up"), ["cam1", "cg", "-bible"]);
+    assert_eq!(step(&mut m, "cg", "down"), ["cg", "cam1", "-bible"]);
+    assert_eq!(step(&mut m, "cg", "down"), ["cg", "cam1", "-bible"]);
+    let both = json!({"scene": "cam1", "source": "bible", "on": true, "move": "down"});
+    send(&mut m, 2, "scene-item", both);
+    assert_eq!(items(&m, "cam1"), ["cg", "bible", "cam1"]);
+
+    let add = |m: &mut Switcher, scene: &str, source: &str, on: Value| {
+        let mut args = json!({"scene": scene, "source": source});
+        if !on.is_null() {
+            args["on"] = on;
+        }
+        try_send(m, 3, "add-scene-item", args)
+    };
+    let done = add(&mut m, "cam1", "ableset", Value::Null).unwrap();
+    assert_eq!(done.effects, [Effect::Store]);
+    add(&mut m, "cam1", "cam2", json!(false)).unwrap();
+    let all = ["cg", "bible", "cam1", "ableset", "-cam2"];
+    assert_eq!(items(&m, "cam1"), all);
+    // Two who add the same one at once.
+    add(&mut m, "cam1", "cam2", json!(true)).unwrap();
+    assert_eq!(items(&m, "cam1"), all);
+    // Nothing gets on air by itself.
+    add(&mut m, "cg", "bible", Value::Null).unwrap();
+    assert_eq!(items(&m, "cg"), ["-sp-program", "-presenter", "-bible"]);
+    add(&mut m, "cg", "ableset", json!(true)).unwrap();
+    assert_eq!(items(&m, "cg").last().unwrap(), "ableset");
+    let wrong =
+        |m: &mut Switcher, scene: &str, source: &str| why(add(m, scene, source, Value::Null)).0;
+    assert_eq!(wrong(&mut m, "presenter", "bible"), ErrorCode::NotFound);
+    assert_eq!(wrong(&mut m, "cam1", "cam9"), ErrorCode::UnknownSource);
+    assert_eq!(wrong(&mut m, "cg", "cam1"), ErrorCode::WrongKind);
+    assert_eq!(wrong(&mut m, "cam1", "presenter"), ErrorCode::Full);
+
+    let take_out = |m: &mut Switcher, source: &str| {
+        let args = json!({"scene": "cam1", "source": source});
+        try_send(m, 4, "delete-scene-item", args)
+    };
+    let done = take_out(&mut m, "bible").unwrap();
+    assert_eq!(done.effects, [Effect::Store]);
+    assert_eq!(items(&m, "cam1"), ["cg", "cam1", "ableset", "-cam2"]);
+    assert_eq!(why(take_out(&mut m, "bible")).0, ErrorCode::NotFound);
+}
+
+/// Two who add something at once find the same free id.
+#[test]
+fn what_is_added_as_new_does_not_overwrite_another_one() {
+    let mut m = switcher();
+    let new = |mut args: Value| {
+        args["new"] = true.into();
+        args
+    };
+    let guests = || new(named(scene("guests", &["cam2"]), "Hostia"));
+    send(&mut m, 1, "scene", guests());
+    assert_eq!(
+        why(try_send(&mut m, 1, "scene", guests())).0,
+        ErrorCode::Exists
+    );
+    let of_camera = new(scene("cam1", &[]));
+    assert_eq!(
+        why(try_send(&mut m, 1, "scene", of_camera)).0,
+        ErrorCode::Exists
+    );
+    // A page without a scene gets one.
+    send(
+        &mut m,
+        1,
+        "scene",
+        new(scene("presenter", &["presenter", "cg"])),
+    );
+    assert_eq!(items(&m, "presenter"), ["presenter", "cg"]);
+    let clock = || new(json!({"source": "clock", "kind": "page", "name": "Hodiny"}));
+    send(&mut m, 1, "source", clock());
+    assert_eq!(
+        why(try_send(&mut m, 1, "source", clock())).0,
+        ErrorCode::Exists
+    );
+}
+
+#[test]
+fn an_id_is_not_longer_than_the_names_made_of_it_can_be() {
+    let mut m = switcher();
+    add_page(&mut m, &"a".repeat(LONGEST_ID));
+    let long = "a".repeat(LONGEST_ID + 1);
+    let args = json!({"source": long, "kind": "page", "name": "a"});
+    assert_eq!(
+        why(try_send(&mut m, 1, "source", args)).0,
+        ErrorCode::BadRequest
+    );
+    let args = named(scene(&long, &[]), "a");
+    assert_eq!(
+        why(try_send(&mut m, 1, "scene", args)).0,
+        ErrorCode::BadRequest
+    );
+}
+
+#[test]
+fn a_change_of_a_scene_or_a_source_ends_the_alert_about_the_settings() {
+    let is_told = |m: &Switcher| {
+        let alerts = m.state().alerts;
+        alerts
+            .iter()
+            .any(|it| it.code == AlertCode::SettingsIncomplete)
+    };
+    let mut m = switcher();
+    for (name, args) in [
+        (
+            "source",
+            json!({"source": "clock", "kind": "page", "name": "Hodiny"}),
+        ),
+        ("scene", named(scene("guests", &["cam2"]), "Hostia")),
+        (
+            "add-scene-item",
+            json!({"scene": "guests", "source": "clock"}),
+        ),
+        (
+            "scene-item",
+            json!({"scene": "guests", "source": "clock", "on": false}),
+        ),
+        (
+            "delete-scene-item",
+            json!({"scene": "guests", "source": "clock"}),
+        ),
+        ("delete-scene", json!({"scene": "guests"})),
+        ("delete-source", json!({"source": "clock"})),
+    ] {
+        m.settings_lost();
+        assert!(is_told(&m));
+        send(&mut m, 1, name, args);
+        assert!(!is_told(&m), "{name}");
+    }
+}
+
+/// A field that is put aside, because its area has fewer of them now, comes back when there are more again.
+#[test]
+fn a_deleted_source_does_not_come_back_with_a_field() {
+    let mut m = switcher();
+    let divide = |cols: u32| json!({"view": "crew", "area": 0, "cols": cols, "rows": 1});
+    send(&mut m, 1, "divide", divide(3));
+    let field = |n: u32, id: &str| json!({"view": "crew", "area": 0, "field": n, "source": id});
+    send(&mut m, 1, "field", field(1, "camera-info"));
+    send(&mut m, 1, "field", field(2, "cam7"));
+    send(&mut m, 1, "divide", divide(1));
+    send(&mut m, 1, "delete-source", json!({"source": "camera-info"}));
+    let is_known = |m: &Switcher| {
+        let stored = serde_json::to_string(&m.stored()).unwrap();
+        stored.contains("camera-info")
+    };
+    assert!(!is_known(&m));
+    send(&mut m, 1, "divide", divide(3));
+    let fields = &m.state().views[&ViewId::Crew].areas[0].fields;
+    let shown = |n: usize| fields.get(n).and_then(|field| field.source.clone());
+    assert_eq!((shown(1), shown(2)), (None, Some("cam7".into())));
 }
 
 #[test]
@@ -615,4 +797,42 @@ fn what_does_not_fit_after_a_stop_is_left_out() {
     assert!(state.sources.iter().all(|s| s.id.as_str() != "ableset"));
     let is_told = |alert: &Alert| alert.code == AlertCode::SettingsIncomplete;
     assert!(state.alerts.iter().any(is_told));
+}
+
+/// Somebody may write the file by hand, or a version that is still to come leaves something out.
+#[test]
+fn a_file_that_says_nothing_of_a_scene_leaves_it_as_it_is() {
+    let mut m = switcher();
+    send(
+        &mut m,
+        1,
+        "scene",
+        named(scene("guests", &["cam2"]), "Hostia"),
+    );
+    let mut stored = m.stored();
+    stored.scenes = Some(BTreeMap::new());
+    let (mut m, left_out) = restarted(stored);
+    let text = "nothing says what is in the scene 'guests'";
+    assert_eq!(left_out, [CommandError::BadValue(text.into())]);
+    assert_eq!(items(&m, "moderatori"), ["cam3", "moderatori-page"]);
+    assert_eq!(items(&m, "cam1"), ["cam1", "cg"]);
+    assert_eq!(items(&m, "cg"), ["-sp-program", "-presenter"]);
+    assert!(
+        !m.state().scenes.contains_key(&"bible".into()),
+        "it was deleted"
+    );
+    // It is empty, and can be filled or deleted.
+    assert!(m.state().scenes[&"guests".into()].is_empty());
+    send(&mut m, 1, "delete-scene", json!({"scene": "guests"}));
+}
+
+#[test]
+fn a_source_that_the_file_does_not_have_is_in_no_scene() {
+    let mut stored = switcher().stored();
+    let sources = stored.sources.as_mut().unwrap();
+    sources.retain(|it| it.id.as_str() != "moderatori-page");
+    stored.scenes = None;
+    let (m, _) = restarted(stored);
+    assert_eq!(items(&m, "moderatori"), ["cam3"]);
+    assert_eq!(items(&m, "bible"), ["bible", "cg"]);
 }
