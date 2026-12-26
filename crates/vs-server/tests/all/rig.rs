@@ -875,6 +875,33 @@ async fn the_schema_describes_every_setting() {
     assert_eq!(sources["errors"], json!([]));
 }
 
+/// Without that dcontroller takes a copy with a source that was deleted since for one of another vswitcher, and puts
+/// back nothing of it.
+#[tokio::test]
+async fn the_schema_takes_a_source_that_is_not_there_now() {
+    let service = Service::new().await;
+    let known = &service.get("/api/schema").await["properties"];
+    let sources = service.get("/api/sources").await;
+    let gone = json!({"address": "http://old/", "zoom": 100});
+    let ndi = json!({"address": "OLD (PC)", "transparent": true});
+    for (part, value) in [
+        ("names", json!("Stará")),
+        ("addresses", gone),
+        ("addresses", ndi),
+        ("cameras", json!({"zoom": 105})),
+        (
+            "ndi",
+            json!({"name": "STARY", "show": "program", "on": true}),
+        ),
+    ] {
+        let schema = &known[part]["additionalProperties"];
+        assert!(schema.is_object(), "{part}");
+        for (key, value) in value.as_object().into_iter().flatten() {
+            fits(value, &schema["properties"][key], &sources, key);
+        }
+    }
+}
+
 /// dcontroller puts back what it has kept, and somebody may have deleted a source since.
 #[tokio::test]
 async fn what_is_said_of_a_deleted_source_is_left_out() {
