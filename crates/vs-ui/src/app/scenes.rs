@@ -5,9 +5,8 @@ use leptos::attr::custom::custom_attribute;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use vs_api::{
-    AddSceneItemArgs, Command, DeleteSceneArgs, DeleteSceneItemArgs, DeleteSourceArgs, MAX_LAYERS,
-    SceneArgs, SceneItem, SceneItemArgs, SourceArgs, SourceChange, SourceId, SourceKind, Step,
-    Switch,
+    AddSceneItemArgs, Command, DeleteSceneArgs, DeleteSceneItemArgs, DeleteSourceArgs, SceneArgs,
+    SceneItem, SceneItemArgs, SourceArgs, SourceChange, SourceId, SourceKind, Step, Switch,
 };
 use web_sys::HtmlInputElement;
 
@@ -175,11 +174,9 @@ fn OneScene(
             .collect::<Vec<_>>()
     });
     let line = move |source: SourceId| view! { <Line scene=id.get_value() source items/> };
-    let outputs = remote.show(move |state| scenes::sent(state, &id.get_value()));
+    let sent = remote.show(move |state| scenes::sent_words(state, &id.get_value()));
     let sent = move || {
-        let names = outputs.get().filter(|names| !names.is_empty())?;
-        let names = names.join(", ");
-        let text = format!("Ukazuje ju výstup cez NDI: {names}. Dovtedy sa nedá zmazať.");
+        let text = sent.get().flatten()?;
         Some(view! { <p class="hint">{text}</p> })
     };
     let hint = match is_cg {
@@ -475,7 +472,7 @@ fn Add(scene: SourceId, stored: Memo<Vec<SceneItem>>) -> impl IntoView {
             <button class="big" on:click=add>"Pridať"</button>
         </div>
         <Show when=move || is_full.get()>
-            <p class="hint">{format!("Cez seba leží najviac {MAX_LAYERS} stránok a NDI zdrojov aj s tými z CG. Pridať sa dá ešte kamera.")}</p>
+            <p class="hint">{scenes::full_words(&scene.get_value())}</p>
         </Show>
     }
 }

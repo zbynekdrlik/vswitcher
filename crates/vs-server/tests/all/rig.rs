@@ -891,6 +891,8 @@ async fn what_is_said_of_a_deleted_source_is_left_out() {
     let mut outputs = before["ndi"].clone();
     outputs["old"] = json!({"name": "STARY", "show": "old", "on": false});
     outputs["clean"] = json!({"name": "CISTY", "show": "multiview", "on": false});
+    outputs["program"]["show"] = json!("old");
+    outputs["program"]["name"] = json!("PGM 2");
     kept["ndi"] = outputs;
     let (code, answer) = service.set_config(&kept, &tag).await;
     assert_eq!(code, StatusCode::OK, "{answer}");
@@ -900,6 +902,9 @@ async fn what_is_said_of_a_deleted_source_is_left_out() {
     wanted["recordWithProgram"] = json!(["cam5"]);
     wanted["buttons"] = json!(["cam1", "cam2"]);
     wanted["ndi"]["clean"] = json!({"name": "CISTY", "show": "multiview", "on": false});
+    // Whoever takes it does not lose it.
+    assert_eq!(wanted["ndi"]["program"]["show"], "program");
+    wanted["ndi"]["program"]["name"] = json!("PGM 2");
     assert_eq!(now, wanted);
 }
 

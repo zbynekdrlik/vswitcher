@@ -157,3 +157,31 @@ async fn it_has_the_seven_cameras_at_their_ports() {
         .map(|it| it.resends.map(|it| it.resend_hold_ms));
     assert!(holds.eq([Some(27); 7]), "{cameras:?}");
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_source_that_was_added_has_a_picture() {
+    let simulator = start(strih("test"), None).await.unwrap();
+    let control = Control::from(&simulator);
+    let bible = SourceId::from("bible");
+    control
+        .set_signal(bible.clone(), Signal::Lost)
+        .await
+        .unwrap();
+    let new = Command::Source(SourceArgs {
+        source: "clock".into(),
+        change: SourceChange {
+            kind: Some(SourceKind::Page),
+            name: Some("Hodiny".into()),
+            address: Some("http://clock/".into()),
+            ..SourceChange::default()
+        },
+    });
+    done(simulator.link.command(new).await);
+    let state = simulator.link.watch().await.unwrap().state;
+    let signal = |id: &str| {
+        let source = state.sources.iter().find(|s| s.id.as_str() == id);
+        source.unwrap().signal
+    };
+    assert_eq!(signal("clock"), Signal::Ok);
+    assert_eq!(signal("bible"), Signal::Lost, "it was there before");
+}

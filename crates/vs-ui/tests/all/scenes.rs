@@ -169,6 +169,7 @@ fn a_new_source_is_taken_and_can_be_deleted_until_it_is_used() {
         let new = new_source(&switcher.state(), kind);
         assert_eq!(new.source.as_str(), id);
         assert_eq!(new.change.name.as_deref(), Some(name));
+        assert!(new.change.new, "somebody else may add one at the same time");
         send(&mut switcher, Command::Source(new));
         let state = switcher.state();
         assert_eq!(kind_of(&state, &id.into()), Some(kind));
@@ -215,6 +216,19 @@ fn what_is_always_there_or_seen_now_is_not_deleted() {
     }
     send(&mut state);
     assert_eq!(sent(&state, &"bible".into()), ["Čistá"]);
+    let words = |state: &State, id: &str| sent_words(state, &id.into());
+    assert_eq!(
+        words(&state, "bible").unwrap(),
+        "Ukazuje ju výstup cez NDI: Čistá. Dovtedy sa nedá zmazať."
+    );
+    let mut other = state.clone();
+    other.ndi.values_mut().next().unwrap().show = "moderatori".into();
+    assert_eq!(words(&other, "bible"), None);
+    assert_eq!(
+        words(&other, "moderatori").unwrap(),
+        "Ukazuje ju výstup cez NDI: Čistá.",
+        "it is never deleted"
+    );
     let text = "stránka · len vo svojej scéne · cez NDI: Čistá";
     assert_eq!(about(&state, &"bible".into()), text);
 }
@@ -381,4 +395,12 @@ fn the_page_does_to_the_scenes_what_vswitcher_does() {
     let before = scenes.clone();
     change(&mut scenes, &take_out("nobody", "cam1"));
     assert_eq!(scenes, before);
+}
+
+#[test]
+fn a_full_scene_says_what_can_still_be_added() {
+    let words = |id: &str| full_words(&id.into());
+    let full = "Cez seba leží najviac 6 stránok a NDI zdrojov aj s tými z CG.";
+    assert_eq!(words("cg"), full);
+    assert_eq!(words("cam1"), format!("{full} Pridať sa dá ešte kamera."));
 }

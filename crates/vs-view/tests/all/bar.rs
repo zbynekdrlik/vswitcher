@@ -359,6 +359,23 @@ fn as_many_sources_of_cg_as_there_can_be_have_their_place() {
     }
 }
 
+/// The letters are as large as the bar, so on a small one as many of them fit.
+#[test]
+fn a_long_name_of_cg_is_cut_at_the_same_place_in_every_size() {
+    let mut state = state();
+    for source in &mut state.sources {
+        source.name = "Odpočet do začiatku bohoslužby".into();
+    }
+    let letters = |width, height| {
+        let bar = Bar::new(width, height, &shown(&state, &now()));
+        bar.buttons[0].label.chars().count()
+    };
+    let large = letters(2560, 160);
+    assert!((8..28).contains(&large), "{large}");
+    let small = letters(320, 20);
+    assert!(large.abs_diff(small) <= 1, "{large} and {small}");
+}
+
 struct Painted {
     width: u32,
     pixels: Vec<u8>,
