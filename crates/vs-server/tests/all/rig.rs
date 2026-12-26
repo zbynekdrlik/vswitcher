@@ -1272,14 +1272,19 @@ async fn an_old_copy_takes_nothing_out_of_a_scene() {
         old[key] = before[key].clone();
     }
     assert_eq!(service.put_back(&old).await, before);
-    // Whoever writes the settings may leave these out.
+    // Whoever writes the settings may leave these out, and change a scene too.
     let mut without = before.clone();
+    without["scenes"]["cam1"] = json!([{"source": "cam1", "on": true}]);
+    let mut wanted = without.clone();
     without["addresses"] = json!({});
-    assert_eq!(service.put_back(&without).await, before);
+    assert_eq!(service.put_back(&without).await, wanted);
     without["addresses"] = before["addresses"].clone();
-    for key in ["cameras", "pages", "ndiSources"] {
+    for (n, key) in ["cameras", "pages", "ndiSources"].into_iter().enumerate() {
         without.as_object_mut().unwrap().remove(key).unwrap();
-        assert_eq!(service.put_back(&without).await, before, "{key}");
+        let on = json!([{"source": "cam1", "on": n % 2 == 0}]);
+        without["scenes"]["cam1"] = on.clone();
+        wanted["scenes"]["cam1"] = on;
+        assert_eq!(service.put_back(&without).await, wanted, "{key}");
     }
     let state = service.get("/api/v1/state").await;
     assert_eq!(state["tally"]["program"], json!(["cam7"]));
