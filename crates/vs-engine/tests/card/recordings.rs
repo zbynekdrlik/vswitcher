@@ -100,7 +100,7 @@ impl NdiSender for Sends {
         Ok(())
     }
 
-    fn voice(&self) -> Box<dyn SoundSender> {
+    fn voice(&mut self) -> Box<dyn SoundSender> {
         Box::new(Mute)
     }
 }
