@@ -61,7 +61,7 @@ test('presses that waited for a busy page are as far apart as the fingers were',
       const send = (event: Event, value: number) => field.dispatchEvent(Object.defineProperty(event, 'timeStamp', { value }));
       for (const down of [now - apart, now]) {
         send(new PointerEvent('pointerdown', { bubbles: true }), down);
-        send(new MouseEvent('click', { bubbles: true }), now);
+        send(new MouseEvent('click', { bubbles: true, detail: 1 }), now);
       }
     }, apart);
   await press(800);
@@ -70,6 +70,38 @@ test('presses that waited for a busy page are as far apart as the fingers were',
   expect((await vswitcher.state()).program).toBe('cam1');
   await press(200);
   await expect.poll(async () => (await vswitcher.state()).program).toBe('cam5');
+});
+
+// Only a click that a finger or the mouse has made has the time when it was put down.
+test('a key has its own time, also after a press that made no click', async ({ page, vswitcher }) => {
+  const field = page.getByRole('region', { name: 'Multiview' }).getByRole('button', { name: 'Obraz Cam 5', exact: true });
+  await field.click();
+  await field.click({ button: 'right' });
+  await page.waitForTimeout(APART);
+  await field.press('Enter');
+  await page.waitForTimeout(APART);
+  expect(await vswitcher.state()).toMatchObject({ program: 'cam1', preview: 'cam5' });
+  await field.click({ button: 'right' });
+  await field.press('Enter');
+  await field.press('Enter');
+  await expect.poll(async () => (await vswitcher.state()).program).toBe('cam5');
+});
+
+test('a double click on a camera for Moderatori does nothing else', async ({ page, vswitcher, press }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const row = page.getByRole('button', { name: /^Kamera Moderatori/ });
+  const cameras = page.getByRole('group', { name: 'Kamera Moderatori' });
+  for (const name of ['Cam 1', 'Cam 2', 'Cam 6']) {
+    await press(row);
+    const place = (await cameras.getByRole('button', { name, exact: true }).boundingBox())!;
+    const at = [place.x + place.width / 2, place.y + place.height / 2] as const;
+    await page.mouse.click(...at);
+    await page.waitForTimeout(120);
+    await page.mouse.click(...at);
+    await expect(row).toContainText(name);
+    await expect(cameras).toHaveCount(0);
+    expect(await vswitcher.state()).toMatchObject({ program: 'cam1', preview: 'cam2' });
+  }
 });
 
 test('what the multiview shows changes with its layout, and its fields stay inside it', async ({ page, vswitcher }) => {

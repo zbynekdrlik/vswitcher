@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use futures_util::StreamExt;
+use futures_util::{SinkExt, StreamExt};
 use reqwest::StatusCode;
 use serde_json::json;
 use tempfile::TempDir;
@@ -16,7 +16,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 use vs_api::Change;
 use vs_link::{Link, Request, Watch};
 use vs_server::About;
-use wstack_view::message::{Codec, Message, PictureHead, State};
+use wstack_view::message::{Ask, Codec, Message, PictureHead, State};
 use wstack_view::socket::Server;
 
 async fn server(multiview: Option<PathBuf>) -> SocketAddr {
@@ -119,17 +119,26 @@ async fn only_so_many_pages_get_it_and_the_next_one_when_one_of_them_goes() {
     }
     let mut more = connect_async(&url).await.unwrap().0;
     assert_eq!(first(&mut more).await, State::Refused);
+    // A page whose questions nobody answers takes the server for gone, and says that instead of the reason.
+    for asked in [5, 6] {
+        let question = Ask::Clock(asked).encode();
+        more.send(tungstenite::Message::binary(question))
+            .await
+            .unwrap();
+        let answer = timeout(Duration::from_secs(20), more.next()).await.unwrap();
+        let answer = answer.unwrap().unwrap().into_data();
+        let answer = Message::decode(&answer).unwrap();
+        assert!(
+            matches!(answer, Message::Clock { asked: it, .. } if it == asked),
+            "{answer:?}"
+        );
+    }
+    // It comes again by itself, and now there is a place.
     drop(pages.pop());
-    let came = async {
-        loop {
-            let mut page = connect_async(&url).await.unwrap().0;
-            if first(&mut page).await == State::Off {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    };
-    timeout(Duration::from_secs(20), came).await.unwrap();
+    let ended = async { while more.next().await.is_some_and(|word| word.is_ok()) {} };
+    timeout(Duration::from_secs(20), ended).await.unwrap();
+    let mut page = connect_async(&url).await.unwrap().0;
+    assert_eq!(first(&mut page).await, State::Off);
 }
 
 /// The card encodes only so many pictures at once.

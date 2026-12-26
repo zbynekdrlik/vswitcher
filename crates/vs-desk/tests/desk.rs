@@ -290,6 +290,33 @@ fn settings_are_replaced_only_when_they_are_those_that_were_read() {
 }
 
 #[test]
+fn nobody_is_told_of_a_step_between_several_commands() {
+    let mut desk = desk(None);
+    let Watch { state, mut changes } = watch(&mut desk);
+    let program = state.program;
+    let on_air = state.tally.program;
+    assert!(!on_air.is_empty());
+    let read = kept(&mut desk);
+    let items = |items: Vec<SceneItem>| {
+        Command::Scene(SceneArgs {
+            scene: program.clone(),
+            name: None,
+            items,
+            new: false,
+        })
+    };
+    // Empty for a moment, to make room.
+    let camera = SceneItem::on(program.clone());
+    let commands = vec![items(Vec::new()), items(vec![camera])];
+    let done = replace(&mut desk, &read, commands);
+    assert!(matches!(done, Some(Outcome::Done(_))), "{done:?}");
+    let change = changes.try_recv().unwrap();
+    assert_eq!(change.set.get("tally"), None);
+    assert!(changes.try_recv().is_err(), "it comes in steps");
+    assert_eq!(watch(&mut desk).state.tally.program, on_air);
+}
+
+#[test]
 fn of_several_commands_all_are_done_or_none() {
     let folder = Folder::new("several");
     let mut desk = desk(Some(folder.store()));
@@ -313,9 +340,9 @@ fn of_several_commands_all_are_done_or_none() {
     let Some(Outcome::Done(done)) = done else {
         panic!("{done:?}");
     };
-    // Whoever follows the state gets every step of it, in its order.
-    let told = [changes.try_recv().unwrap(), changes.try_recv().unwrap()];
-    assert_eq!([told[0].rev + 1, told[1].rev], [done.rev; 2]);
+    // Whoever follows the state gets it as one change.
+    assert_eq!(changes.try_recv().unwrap().rev, done.rev);
+    assert!(changes.try_recv().is_err(), "it comes in steps");
     let now = kept(&mut desk);
     assert_eq!(now.settings.fade_ms, 700);
     assert_eq!(now.scenes[&"guests".into()], [SceneItem::on("cam2")]);

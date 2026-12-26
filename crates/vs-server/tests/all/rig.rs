@@ -1004,6 +1004,14 @@ async fn an_empty_vswitcher_gets_the_scenes_and_the_sources_back() {
     );
     assert_eq!(kept["scenes"]["cg"][0], json!({"source": "wall"}));
     assert_eq!(kept["moderatoriOver"], "wall");
+    assert_eq!(
+        kept["pages"].as_array().unwrap().last(),
+        Some(&json!("clock"))
+    );
+    assert_eq!(
+        kept["ndiSources"].as_array().unwrap().last(),
+        Some(&json!("wall"))
+    );
 
     let new = Service::new().await;
     let now = new.put_back(&kept).await;
@@ -1025,8 +1033,10 @@ async fn an_empty_vswitcher_gets_the_scenes_and_the_sources_back() {
             ["guests", "composition", "Hostia"]
         ])
     );
-    // CG is switched by nobody: it was off here.
+    // CG is switched by nobody: it was off here. And no other camera is in Moderatori.
     assert_eq!(state["cg"]["presenter"]["state"], "off");
+    let items = json!([{"source": "cam3", "on": true}, {"source": "wall", "on": true}]);
+    assert_eq!(state["scenes"]["moderatori"], items);
     // And once more, with nothing to change.
     assert_eq!(new.put_back(&kept).await, wanted);
 }
@@ -1058,11 +1068,18 @@ async fn what_somebody_has_added_since_stays_and_an_old_copy_makes_nothing() {
     // It has every scene but the new one.
     assert_eq!(service.put_back(&kept).await, with_guests);
 
-    // From before the scenes were in it.
+    // From before the scenes were in it. dcontroller fills in what the copy does not have with what is there now.
     let mut old = with_guests.clone();
-    old.as_object_mut().unwrap().remove("scenes").unwrap();
+    let without = ["scenes", "pages", "ndiSources"];
+    for key in without {
+        old.as_object_mut().unwrap().remove(key);
+    }
     old["names"]["gone"] = json!("Preč");
     old["addresses"]["gone"] = json!({"address": "http://gone/", "zoom": 100});
+    assert_eq!(service.put_back(&old).await, with_guests);
+    for key in without {
+        old[key] = with_guests[key].clone();
+    }
     assert_eq!(service.put_back(&old).await, with_guests);
     // A camera is never made.
     let mut other = with_guests.clone();
@@ -1072,6 +1089,78 @@ async fn what_somebody_has_added_since_stays_and_an_old_copy_makes_nothing() {
     let items = other["scenes"]["cam1"].as_array_mut().unwrap();
     items.push(json!({"source": "cam9", "on": true}));
     assert_eq!(service.put_back(&other).await, with_guests);
+}
+
+/// The operator chooses the camera in Moderatori with a button, while it is on air too. That is no setting.
+#[tokio::test]
+async fn the_camera_in_moderatori_stays_when_settings_are_put_back() {
+    let service = Service::new().await;
+    let (kept, tag) = service.config().await;
+    let first = json!([{"source": "moderatori"}, {"source": "moderatori-page", "on": true}]);
+    assert_eq!(kept["scenes"]["moderatori"], first);
+    let program = json!({"source": "moderatori", "kind": "cut"});
+    service.change(Method::POST, "program", program).await;
+    let camera = json!({"camera": "cam4"});
+    service.change(Method::POST, "moderatori", camera).await;
+    // Who has the settings open can still save them.
+    assert_eq!(service.config().await, (kept.clone(), tag));
+    let mut other = kept.clone();
+    other["scenes"]["moderatori"] = json!([
+        {"source": "cam4", "on": false}, {"source": "moderatori"}, {"source": "bible", "on": true}
+    ]);
+    service.put_back(&other).await;
+    let state = service.get("/api/v1/state").await;
+    let items = json!([{"source": "cam4", "on": true}, {"source": "bible", "on": true}]);
+    assert_eq!(state["scenes"]["moderatori"], items);
+    assert_eq!(state["tally"]["program"], json!(["cam4"]));
+    // Somebody has taken it out meanwhile, and the copy has one there.
+    let empty = json!({"items": []});
+    service
+        .change(Method::PUT, "scenes/moderatori", empty)
+        .await;
+    assert_eq!(service.put_back(&kept).await, kept);
+    let state = service.get("/api/v1/state").await;
+    assert_eq!(state["moderatori"]["camera"], "cam4");
+}
+
+/// Somebody has deleted a source and made another one with the same id.
+#[tokio::test]
+async fn what_is_said_of_a_source_that_is_of_another_kind_now_is_left_out() {
+    let service = Service::new().await;
+    service.with_guests().await;
+    let (kept, _) = service.config().await;
+    let nothing = || json!({});
+    service
+        .change(Method::DELETE, "scenes/guests", nothing())
+        .await;
+    service
+        .change(Method::DELETE, "sources/wall", nothing())
+        .await;
+    service
+        .change(Method::DELETE, "sources/clock", nothing())
+        .await;
+    let wall = json!({"name": "Stena", "items": [{"source": "cam5", "on": true}]});
+    service.change(Method::PUT, "scenes/wall", wall).await;
+    let clock = json!({"kind": "ndi", "name": "Čas", "address": "CLOCK (PC)"});
+    service.change(Method::PUT, "sources/clock", clock).await;
+    let (before, _) = service.config().await;
+    let now = service.put_back(&kept).await;
+    for (part, id) in [
+        ("names", "wall"),
+        ("names", "clock"),
+        ("addresses", "clock"),
+        ("scenes", "wall"),
+    ] {
+        assert_eq!(now[part][id], before[part][id], "{part} {id}");
+    }
+    let guests = json!([{"source": "cam2", "on": true}, {"source": "cg", "on": true}]);
+    assert_eq!(now["scenes"]["guests"], guests);
+    // An older copy does not say what kind it was, but it has a size only for a page.
+    let mut old = kept.clone();
+    for key in ["scenes", "pages", "ndiSources"] {
+        old[key] = now[key].clone();
+    }
+    assert_eq!(service.put_back(&old).await, now);
 }
 
 /// The source over the camera in Moderatori is said twice, and only one of the two was changed.
