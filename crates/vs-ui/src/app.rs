@@ -8,7 +8,10 @@ mod scenes;
 mod settings;
 mod status;
 
+use leptos::ev::KeyboardEvent;
 use leptos::prelude::*;
+use leptos::wasm_bindgen::JsCast;
+use web_sys::HtmlButtonElement;
 
 use crate::away;
 use crate::remote::Remote;
@@ -64,6 +67,7 @@ pub fn App() -> impl IntoView {
     provide_context(remote);
     let screen = RwSignal::new(Screen::asked());
     window_event_listener(leptos::ev::hashchange, move |_| screen.set(Screen::asked()));
+    window_event_listener(leptos::ev::keydown, press_once);
     load_new_version(remote);
 
     let box_name = remote.show(|state| state.box_name.clone());
@@ -110,6 +114,15 @@ pub fn App() -> impl IntoView {
     }
 }
 
+/// A browser presses a button again and again while Enter is held. Here every press can change the program.
+fn press_once(event: KeyboardEvent) {
+    let target = event.target();
+    let is_button = target.is_some_and(|it| it.has_type::<HtmlButtonElement>());
+    if event.repeat() && is_button {
+        event.prevent_default();
+    }
+}
+
 /// What is wrong now.
 #[component]
 fn News() -> impl IntoView {
@@ -122,6 +135,12 @@ fn News() -> impl IntoView {
         let is_lost = remote.is_away.get() && remote.state.with(Option::is_some);
         is_lost.then(|| view! { <li>{away::lost(remote.is_off.get())}</li> })
     };
+    // Where only the first one has room, as in the operator's window.
+    let others = move || {
+        let is_lost = remote.is_away.get() && remote.state.with(Option::is_some);
+        let all = usize::from(is_lost) + alerts.with(|all| all.as_ref().map_or(0, Vec::len));
+        (all > 1).then(|| view! { <li class="others">{format!("+{}", all - 1)}</li> })
+    };
     let alerts = move || {
         let one = |text| view! { <li>{text}</li> };
         alerts
@@ -132,7 +151,7 @@ fn News() -> impl IntoView {
             .collect_view()
     };
     view! {
-        <ul class="alerts" role="alert">{away} {alerts}</ul>
+        <ul class="alerts" role="alert">{away} {alerts} {others}</ul>
     }
 }
 

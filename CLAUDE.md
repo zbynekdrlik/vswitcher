@@ -22,7 +22,7 @@ A Rust workspace, version in the root `Cargo.toml` (`dev` must be above `main`).
 | `vs-server` | `vswitcher-server`, a process of its own on the strih: HTTP, WebSocket and their description, on port 8780. Reaches vswitcher only through `Link`. With the feature `ui` the page for a browser is in it. `rig.rs` is dcontroller's contract: status, settings, and the switch, which is the target `vswitcher.target` of systemd (`parts.rs`) |
 | `vs-ui` | That page: control, status, settings and layouts (Leptos, WASM). What it shows and sends is in plain modules with tests; `app/` only draws |
 | `vs-words` | The Slovak words that the window and the page share |
-| `vs-hand` | What a click, a double click, a button and a key ask for, for the window and the page. It has no clock of its own, because a browser has none that Rust knows |
+| `vs-hand` | What a click and a double click on a field ask for, for the window and the page, and what a button and a key do in the window. It has no clock of its own, because a browser has none that Rust knows |
 | `vs-client` | A connection to API v1 that comes back by itself, with the last state. For `vs-view` and `vs-pages` |
 | `vs-feed` | Follows one of those pictures: connects again and again, says when it is too old to be shown. For `vs-view`, `vs-out`, the pages in the engine and NDI |
 | `vs-view` | `vswitcher-view`: the operator's window with the multiview and the control bar. A client of API v1 like any other (`winit`, `wgpu`); the picture comes over the card (`feed.rs`) |

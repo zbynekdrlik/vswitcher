@@ -93,7 +93,8 @@ test('the live multiview is seen and moves, and a click in it is preview', async
     }
     return seen.size;
   });
-  expect(different).toBeGreaterThan(20);
+  // It gives 30 a second.
+  expect(different).toBeGreaterThan(45);
   const delay = Number(await multiview.getAttribute('data-delay-ms'));
   console.log(`the live multiview is ${delay} ms old, ${different} pictures in 2 s`);
   expect(delay).toBeGreaterThan(0);

@@ -2,7 +2,7 @@
 
 use vs_api::*;
 use vs_ui::control::Look;
-use vs_ui::multiview::{Field, delay_ms, is_live, multiview, shows_on_air, without_picture};
+use vs_ui::multiview::{Field, comes, delay_ms, is_live, multiview, shows_on_air, without_picture};
 use wstack_view::page::{Shown, Stream};
 use wstack_view::rules::{Numbers, Why};
 
@@ -141,9 +141,9 @@ fn a_picture_is_live_only_while_pictures_come() {
 #[test]
 fn people_are_told_why_there_is_no_picture_when_they_can_do_something_or_it_should_be_there() {
     for silent in [Why::Connecting, Why::Starting, Why::NotThere, Why::Off] {
-        assert_eq!(without_picture(silent, ""), None, "{silent:?}");
+        assert_eq!(without_picture(silent, "", false), None, "{silent:?}");
     }
-    let told = |why| without_picture(why, "no key").unwrap();
+    let told = |why| without_picture(why, "no key", false).unwrap();
     assert!(told(Why::NotSecure).contains("https://"));
     assert!(told(Why::Refused).ends_with(": no key"));
     let all = [
@@ -160,6 +160,22 @@ fn people_are_told_why_there_is_no_picture_when_they_can_do_something_or_it_shou
     ];
     let different: std::collections::BTreeSet<_> = all.map(told).into();
     assert_eq!(different.len(), all.len());
+}
+
+#[test]
+fn a_picture_that_does_not_come_for_long_is_missed() {
+    for coming in [Why::Connecting, Why::Starting] {
+        assert!(comes(Some(coming)));
+        assert!(without_picture(coming, "", true).is_some(), "{coming:?}");
+    }
+    // Nothing is to come here, however long it takes.
+    for never in [Why::NotThere, Why::Off] {
+        assert!(!comes(Some(never)));
+        assert_eq!(without_picture(never, "", true), None, "{never:?}");
+    }
+    assert!(!comes(None));
+    let known = |is_long| without_picture(Why::NoWriter, "", is_long);
+    assert_eq!(known(true), known(false));
 }
 
 #[test]

@@ -4,6 +4,8 @@
 Description=vswitcher: the live picture for the page
 PartOf=vswitcher.target
 StartLimitIntervalSec=0
+# This unit stays when an older version is put back, which has no such program.
+ConditionPathExists=%h/.local/lib/vswitcher/bin/vswitcher-live
 
 [Service]
 RuntimeDirectory=vswitcher-live

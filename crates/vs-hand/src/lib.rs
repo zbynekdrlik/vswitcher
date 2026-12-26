@@ -1,5 +1,5 @@
 //! What the operator does over the multiview, made into commands. The window on the strih and the page in a browser
-//! ask the same [`Hand`], so a click means the same in both.
+//! ask the same [`Hand`], so a click on a field means the same in both. The keys and the bar are the window's.
 //!
 //! It has no clock of its own: a browser has no [`std::time::Instant`]. Every time is how long it is since some moment,
 //! always the same one.
@@ -74,7 +74,8 @@ impl Hand {
         // field that shows something else by now.
         let is_second = self.last.take().is_some_and(|(before, shown, at)| {
             let is_same = before == field && shown == *source;
-            is_same && now.saturating_sub(at) <= DOUBLE_CLICK
+            let apart = now.checked_sub(at);
+            is_same && apart.is_some_and(|apart| apart <= DOUBLE_CLICK)
         });
         if is_second {
             return Some(to_program(source));

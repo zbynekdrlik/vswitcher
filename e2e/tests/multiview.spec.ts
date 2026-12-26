@@ -1,4 +1,6 @@
-import { expect, pause, test } from '../vswitcher.ts';
+import type { Page } from '@playwright/test';
+
+import { expect, test } from '../vswitcher.ts';
 
 // Two presses that belong together are at most 300 ms apart (vs-hand).
 const APART = 600;
@@ -50,26 +52,24 @@ test('a key that is held down is one press', async ({ page, vswitcher }) => {
   expect(await vswitcher.state()).toMatchObject({ program: 'cam5', preview: 'cam1' });
 });
 
-// Not every browser says when a finger was there. Some say when the page got to know of it.
-test('two presses that waited for a busy page cut nothing', async ({ page, vswitcher }) => {
+// On an iPhone the click has the time when the page got to it. When the finger was there, only `pointerdown` says.
+test('presses that waited for a busy page are as far apart as the fingers were', async ({ page, vswitcher }) => {
   const field = page.getByRole('region', { name: 'Multiview' }).getByRole('button', { name: 'Obraz Cam 5', exact: true });
-  const { x, y, width, height } = (await field.boundingBox())!;
-  await page.evaluate(() => {
-    Object.defineProperty(Event.prototype, 'timeStamp', { get: () => performance.now() });
-    setTimeout(() => {
-      const end = performance.now() + 2500;
-      while (performance.now() < end);
-    }, 50);
-  });
-  // Nothing that asks the page: it would wait for it too.
-  await pause(300);
-  const press = () => page.mouse.click(x + width / 2, y + height / 2);
-  const first = press();
-  await pause(1000);
-  await Promise.all([first, press()]);
+  const press = (apart: number) =>
+    field.evaluate((field, apart) => {
+      const now = performance.now();
+      const send = (event: Event, value: number) => field.dispatchEvent(Object.defineProperty(event, 'timeStamp', { value }));
+      for (const down of [now - apart, now]) {
+        send(new PointerEvent('pointerdown', { bubbles: true }), down);
+        send(new MouseEvent('click', { bubbles: true }), now);
+      }
+    }, apart);
+  await press(800);
   await expect.poll(async () => (await vswitcher.state()).preview).toBe('cam5');
   await page.waitForTimeout(APART);
   expect((await vswitcher.state()).program).toBe('cam1');
+  await press(200);
+  await expect.poll(async () => (await vswitcher.state()).program).toBe('cam5');
 });
 
 test('what the multiview shows changes with its layout, and its fields stay inside it', async ({ page, vswitcher }) => {
@@ -97,19 +97,62 @@ test('what the multiview shows changes with its layout, and its fields stay insi
 
 test('a wide screen shows the multiview with the whole bar under it, without scrolling', async ({ page, vswitcher }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
-  for (const what of [page.getByRole('region', { name: 'Multiview' }), page.getByRole('button', { name: 'Strih', exact: true })]) {
-    await expect(what).toBeInViewport({ ratio: 1 });
-  }
+  await isWhole(page, /^(Strih|Prelínačka|CG .*|Kamera Moderatori.*|Nahrávať program.*)$/, 6);
+  // The cameras for Moderatori lie over the multiview, and the bar stays where it is.
+  const strih = page.getByRole('button', { name: 'Strih', exact: true });
+  const before = await strih.boundingBox();
+  await page.getByRole('button', { name: /^Kamera Moderatori/ }).click();
+  await expect(page.getByRole('group', { name: 'Kamera Moderatori' })).toBeInViewport({ ratio: 1 });
+  expect(await strih.boundingBox()).toEqual(before);
+  await page.getByRole('group', { name: 'Kamera Moderatori' }).getByRole('button', { name: 'Cam 4', exact: true }).click();
+  await expect.poll(async () => (await vswitcher.state()).moderatori.camera).toBe('cam4');
   await vswitcher.signal('cam3', 'lost');
   await vswitcher.signal('cam4', 'lost');
   const alert = page.getByRole('alert').getByText('Cam 3 nemá obraz');
   await expect(alert).toBeInViewport({ ratio: 1 });
+  // The first one can be read whole, and that there are others.
+  const isCut = await alert.evaluate((alert) => alert.scrollWidth > alert.clientWidth);
+  expect(isCut).toBe(false);
+  await expect(page.getByRole('alert').getByText('+1', { exact: true })).toBeInViewport({ ratio: 1 });
   const [over, under] = [await alert.boundingBox(), await page.getByRole('region', { name: 'Multiview' }).boundingBox()];
   expect(over!.y + over!.height).toBeLessThanOrEqual(under!.y);
   // The multiview says it itself.
   await expect(page.getByLabel('Program', { exact: true })).toBeHidden();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByLabel('Program', { exact: true })).toBeVisible();
+});
+
+test('a phone that lies shows the whole multiview and what cuts beside it', async ({ page }) => {
+  // What Safari leaves of an iPhone 15, and a larger one.
+  for (const [width, height] of [[734, 343], [932, 400]] as const) {
+    await page.setViewportSize({ width, height });
+    await isWhole(page, /^(Strih|Prelínačka|CG .*)$/, 4);
+  }
+});
+
+test('a multiview of another shape fits in a wide screen too', async ({ page, vswitcher }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const { multiview } = (await vswitcher.state()).views;
+  await vswitcher.setView('multiview', { ...multiview, width: 2560, height: 1920 });
+  const box = async () => (await page.getByRole('region', { name: 'Multiview' }).boundingBox())!;
+  await expect.poll(async () => (await box()).width / (await box()).height).toBeCloseTo(4 / 3, 1);
+  await isWhole(page, /^(Strih|Prelínačka)$/, 2);
+});
+
+/** The multiview and these buttons are seen without scrolling. */
+async function isWhole(page: Page, buttons: RegExp, count: number): Promise<void> {
+  await expect(page.getByRole('region', { name: 'Multiview' })).toBeInViewport({ ratio: 1 });
+  const all = page.getByRole('button', { name: buttons });
+  await expect(all).toHaveCount(count);
+  for (const button of await all.all()) await expect(button).toBeInViewport({ ratio: 1 });
+}
+
+test('a page that is not on https says where the live picture is', async ({ page }) => {
+  // Only the browser's own computer is as good as https, and there the tests run.
+  await page.addInitScript(() => Object.defineProperty(window, 'isSecureContext', { value: false }));
+  await page.reload();
+  const why = page.getByRole('region', { name: 'Multiview' }).getByRole('note');
+  await expect(why).toHaveText('Živý obraz ide len na adrese, ktorá sa začína https://.');
 });
 
 test.describe('with a live picture', () => {
@@ -121,7 +164,7 @@ test.describe('with a live picture', () => {
     const cam5 = multiview.getByRole('button', { name: 'Obraz Cam 5', exact: true });
     const colour = () => cam5.evaluate((field) => getComputedStyle(field).color);
     const hidden = 'rgba(0, 0, 0, 0)';
-    await expect(why).toHaveText('Program pre živý obraz na strihu nebeží.');
+    await expect(why).toHaveText('Živý obraz na strihu nie je spustený.');
     expect(await colour()).not.toBe(hidden);
 
     const card = await vswitcher.card();
@@ -140,8 +183,15 @@ test.describe('with a live picture', () => {
     await expect.poll(async () => (await vswitcher.state()).preview).toBe('cam5');
 
     card.close();
-    await expect(why).toHaveText('Program pre živý obraz na strihu nebeží.');
+    await expect(why).toHaveText('Živý obraz na strihu nie je spustený.');
     expect(await colour()).not.toBe(hidden);
+  });
+
+  test('a picture that does not come is missed after a while', async ({ page, vswitcher }) => {
+    const card = await vswitcher.deadCard();
+    const why = page.getByRole('region', { name: 'Multiview' }).getByRole('note');
+    await expect(why).toHaveText('Na živý obraz sa stále čaká.', { timeout: 15_000 });
+    card.close();
   });
 
   test('the card works only while the control screen is open', async ({ page, press, vswitcher }) => {

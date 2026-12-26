@@ -7,11 +7,11 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use reqwest::StatusCode;
 use tempfile::TempDir;
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
-use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{self, Bytes};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 use vs_server::About;
 use wstack_view::message::{Codec, Message, PictureHead, State};
 use wstack_view::socket::Server;
@@ -50,6 +50,19 @@ async fn until(address: SocketAddr, mut is_wanted: impl FnMut(&Message) -> bool)
     came.expect("it never came");
 }
 
+/// How the picture stands, as a page hears it first.
+async fn first(page: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> State {
+    while let Some(message) = page.next().await {
+        let bytes: Bytes = message.unwrap().into_data();
+        if let Ok(Message::Status(state, _)) = Message::decode(&bytes)
+            && state != State::Starting
+        {
+            return state;
+        }
+    }
+    panic!("the server let the page go");
+}
+
 #[tokio::test]
 async fn a_page_is_told_that_there_is_no_live_picture() {
     let address = server(None).await;
@@ -84,6 +97,32 @@ async fn a_page_gets_what_the_program_at_the_card_gives() {
     let address = server(Some(socket)).await;
     let is_it = |m: &Message| matches!(m, Message::Picture(head, b"picture") if head.width == 2560);
     until(address, is_it).await;
+}
+
+/// Each takes a part of the network that the cameras need.
+#[tokio::test]
+async fn only_so_many_pages_get_it_and_the_next_one_when_one_of_them_goes() {
+    let address = server(None).await;
+    let url = format!("ws://{}", path(address));
+    let mut pages = Vec::new();
+    for _ in 0..16 {
+        let mut page = connect_async(&url).await.unwrap().0;
+        assert_eq!(first(&mut page).await, State::Off);
+        pages.push(page);
+    }
+    let mut more = connect_async(&url).await.unwrap().0;
+    assert_eq!(first(&mut more).await, State::Refused);
+    drop(pages.pop());
+    let came = async {
+        loop {
+            let mut page = connect_async(&url).await.unwrap().0;
+            if first(&mut page).await == State::Off {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    timeout(Duration::from_secs(20), came).await.unwrap();
 }
 
 /// People may not see it through a page from elsewhere either.

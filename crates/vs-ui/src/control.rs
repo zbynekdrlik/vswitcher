@@ -196,3 +196,11 @@ pub fn recorded(state: &State) -> Vec<Choice> {
         state.camera_recordings.get(id).is_some_and(|r| r.active)
     })
 }
+
+/// The names of those that are recorded alone now, after what is said of the program.
+pub fn recorded_too(state: &State) -> String {
+    let all = recorded(state)
+        .into_iter()
+        .filter(|camera| camera.is_chosen);
+    all.map(|camera| format!(" + {}", camera.name)).collect()
+}

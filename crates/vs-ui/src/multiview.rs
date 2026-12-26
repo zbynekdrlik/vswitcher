@@ -68,13 +68,13 @@ pub fn multiview(state: &State) -> Option<Multiview> {
 /// Whether the multiview says itself what is in program and in preview.
 pub fn shows_on_air(state: &State) -> bool {
     let layout = state.views.get(&ViewId::Multiview);
-    let areas = layout.into_iter().flat_map(|layout| &layout.areas);
-    let shown: Vec<_> = areas
-        .flat_map(|area| &area.fields)
-        .filter_map(|field| field.source.as_ref())
-        .map(SourceId::as_str)
-        .collect();
-    shown.contains(&"program") && shown.contains(&"preview")
+    let spots = layout.map(spots).unwrap_or_default();
+    let shows = |what: &str| {
+        // One of many in its area says only that it is the program.
+        let mut alone = spots.iter().filter(|spot| spot.is_alone);
+        alone.any(|spot| spot.source.as_ref().is_some_and(|id| id.as_str() == what))
+    };
+    shows("program") && shows("preview")
 }
 
 /// Whether what is drawn in the fields is the picture of now.
@@ -88,20 +88,26 @@ pub fn delay_ms(shown: &Shown) -> Option<f64> {
     Some(middle.round())
 }
 
+/// Whether the picture is on its way, which takes a moment.
+pub fn comes(why: Option<Why>) -> bool {
+    matches!(why, Some(Why::Connecting | Why::Starting))
+}
+
 /// What people are told while there is no live picture. `None` when there is nothing to tell: it comes in a moment, or
-/// this vswitcher has none.
-pub fn without_picture(why: Why, detail: &str) -> Option<String> {
+/// this vswitcher has none. `is_long` when it should have come already.
+pub fn without_picture(why: Why, detail: &str, is_long: bool) -> Option<String> {
     let words = match why {
+        why if is_long && comes(Some(why)) => "Na živý obraz sa stále čaká.",
         Why::Connecting | Why::Starting | Why::NotThere | Why::Off => return None,
-        Why::NotSecure => "Živý obraz ide len na stránke otvorenej cez https://.",
+        Why::NotSecure => "Živý obraz ide len na adrese, ktorá sa začína https://.",
         Why::NoDecoder => "Tento prehliadač nevie ukázať živý obraz, treba novší.",
         Why::NotThisCodec => "Tento prehliadač nevie rozbaliť živý obraz.",
         Why::OtherVersion => "Stránka je z inej verzie, treba ju načítať znova.",
         Why::NoServer => "Živý obraz neprichádza, skúša sa to znova.",
         Why::NotLoggedIn => "Na živý obraz sa treba znova prihlásiť.",
-        Why::NoProgram => "Program pre živý obraz na strihu nebeží.",
+        Why::NoProgram => "Živý obraz na strihu nie je spustený.",
         Why::NoWriter => "vswitcher teraz multiview nedáva.",
-        Why::Refused => return Some(format!("Živý obraz sa nedá pripraviť: {detail}")),
+        Why::Refused => return Some(format!("Živý obraz sa nedá ukázať: {detail}")),
         Why::Stalled => "Živý obraz stojí.",
     };
     Some(words.into())

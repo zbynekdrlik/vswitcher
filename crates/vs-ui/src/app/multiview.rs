@@ -6,10 +6,12 @@ use vs_hand::Hand;
 
 use wstack_view::page::{Player, Shown};
 
-use crate::multiview::{Field, delay_ms, is_live, multiview, without_picture};
+use crate::multiview::{Field, comes, delay_ms, is_live, multiview, without_picture};
 use crate::remote::Remote;
 
 const PICTURE: &str = "/api/v1/views/multiview/live";
+/// The picture usually comes sooner. After this it is said that it does not.
+const LONG: Duration = Duration::from_secs(6);
 
 /// The multiview as on the strih: a click on a field is preview, a double click is program.
 #[component]
@@ -24,6 +26,13 @@ pub fn Multiview() -> impl IntoView {
         now.as_ref()
             .map(|it| format!("{} / {}", it.width, it.height))
     };
+    let width_to_height = move || {
+        let now = now.read();
+        now.as_ref()
+            .map(|it| (f64::from(it.width) / f64::from(it.height.max(1))).to_string())
+    };
+    // When the finger or the mouse was put down, until its click comes.
+    let pressed = StoredValue::new(None);
     let field = move |number: usize| {
         let field = Memo::new(move |_| {
             let now = now.read();
@@ -34,8 +43,10 @@ pub fn Multiview() -> impl IntoView {
             let (Some(source), Some(state)) = (source, remote.state.get_untracked()) else {
                 return;
             };
-            // When it was pressed, also when the page had no time until now.
-            let at = Duration::from_secs_f64(event.time_stamp().max(0.0) / 1000.0);
+            // The click of a finger on an iPhone has the time when the page got to it, which may have been busy. A key
+            // only clicks.
+            let down = pressed.try_update_value(Option::take).flatten();
+            let at = ms(down.unwrap_or_else(|| event.time_stamp()));
             let command = hand.try_update_value(|hand| hand.field(number, &source, &state, at, at));
             if let Some(command) = command.flatten() {
                 remote.send(command);
@@ -46,9 +57,23 @@ pub fn Multiview() -> impl IntoView {
     let shown = RwSignal::new(Shown::default());
     let is_live = Memo::new(move |_| shown.with(is_live));
     let delay = Memo::new(move |_| shown.with(delay_ms));
+    let comes = Memo::new(move |_| shown.with(|shown| comes(shown.why)));
+    let is_long = RwSignal::new(false);
+    Effect::new(move |before: Option<Option<TimeoutHandle>>| {
+        if let Some(before) = before.flatten() {
+            before.clear();
+        }
+        is_long.set(false);
+        // The page may show something else by then.
+        let late = move || {
+            let _ = is_long.try_set(true);
+        };
+        let wait = comes.get().then(|| set_timeout_with_handle(late, LONG));
+        wait.and_then(Result::ok)
+    });
     let why = Memo::new(move |_| {
         let shown = shown.read();
-        without_picture(shown.why?, &shown.detail)
+        without_picture(shown.why?, &shown.detail, is_long.get())
     });
     view! {
         <Show when=move || now.read().is_some()>
@@ -57,7 +82,9 @@ pub fn Multiview() -> impl IntoView {
                 class:live=is_live
                 aria-label="Multiview"
                 style:aspect-ratio=ratio
+                style=("--ratio", width_to_height)
                 data-delay-ms=move || delay.get()
+                on:pointerdown=move |event| pressed.set_value(Some(event.time_stamp()))
             >
                 <Picture shown/>
                 <For each=numbers key=|number| *number children=field/>
@@ -65,6 +92,10 @@ pub fn Multiview() -> impl IntoView {
             </section>
         </Show>
     }
+}
+
+fn ms(time: f64) -> Duration {
+    Duration::from_secs_f64(time.max(0.0) / 1000.0)
 }
 
 /// The live picture. It is taken from the strih as long as this is on the screen.

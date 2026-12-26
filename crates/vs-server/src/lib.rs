@@ -26,7 +26,6 @@ use tokio::sync::oneshot;
 use tokio::time::sleep;
 use tracing::{info, warn};
 use vs_link::Link;
-use wstack_view::View;
 
 pub use machine::{Identity, Machine};
 pub use page::Files;
@@ -63,7 +62,7 @@ impl About {
 pub(crate) struct Shared {
     link: Link,
     about: About,
-    multiview: View,
+    multiview: live::Live,
     /// Another one with every start.
     run_id: String,
     started: Instant,
@@ -76,7 +75,7 @@ pub fn router(about: About, link: Link) -> Router {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     let app: App = Arc::new(Shared {
         link,
-        multiview: live::view(about.multiview.as_deref()),
+        multiview: live::Live::new(about.multiview.as_deref()),
         about,
         run_id: format!("{:x}", since.unwrap_or_default().as_nanos()),
         started: Instant::now(),

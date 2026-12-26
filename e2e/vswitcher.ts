@@ -33,13 +33,22 @@ export class Vswitcher {
     await this.ask('PUT', '/api/v1/settings', settings);
   }
 
+  async setView(view: string, layout: object): Promise<void> {
+    await this.ask('PUT', `/api/v1/views/${view}`, layout);
+  }
+
   async signal(source: string, signal: 'ok' | 'late' | 'lost' | 'off'): Promise<void> {
     await this.ask('PUT', `/sim/sources/${source}/signal`, { signal });
   }
 
   /** Begins to give the live picture of the multiview. */
   async card(): Promise<Card> {
-    return Card.at(path.join(this.folder, 'multiview.sock'));
+    return Card.at(this.folder);
+  }
+
+  /** The same, but no picture ever comes. */
+  async deadCard(): Promise<Card> {
+    return Card.at(this.folder, false);
   }
 
   /** From now on nothing gets to its disk. */
@@ -165,17 +174,17 @@ export async function slow(page: Page, wait: () => Promise<void>): Promise<void>
   await page.reload();
 }
 
-/** This many milliseconds. */
 /** What `vswitcher-live` does on a strih: gives a picture that it has encoded, always the same one here. */
 export class Card {
   private readonly open = new Set<Socket>();
-  private readonly server: Server;
+  /** One for the whole picture and one for that in fewer bits, which a page gets when its line or its computer is slow. */
+  private readonly servers: Server[];
 
-  constructor(private readonly picture: Buffer) {
-    this.server = createServer((socket) => {
+  private constructor(private readonly picture: Buffer, gives: boolean) {
+    const serve = (socket: Socket) => {
       this.open.add(socket);
       let number = 0n;
-      const send = () => socket.write(this.message((number += 1n)));
+      const send = () => gives && socket.write(this.message((number += 1n)));
       const again = setInterval(send, 1000 / 30);
       // It has nothing to answer.
       socket.on('data', () => {});
@@ -184,24 +193,28 @@ export class Card {
         clearInterval(again);
         this.open.delete(socket);
       });
+      if (!gives) return;
       const live = Buffer.from([2, 1, LIVE]);
       socket.write(Buffer.concat([length(live), live]));
-    });
+    };
+    this.servers = [createServer(serve), createServer(serve)];
   }
 
-  static async at(socket: string): Promise<Card> {
-    const card = new Card(await readFile(path.join(import.meta.dirname, 'live-picture.h264')));
-    await new Promise<void>((resolve) => card.server.listen(socket, resolve));
+  static async at(folder: string, gives = true): Promise<Card> {
+    const card = new Card(await readFile(path.join(import.meta.dirname, 'live-picture.h264')), gives);
+    for (const [n, name] of ['multiview.sock', 'multiview-small.sock'].entries()) {
+      await new Promise<void>((resolve) => card.servers[n]!.listen(path.join(folder, name), resolve));
+    }
     return card;
   }
 
-  /** How many take it: one while a page watches. */
+  /** How many connections take it: some while a page watches. */
   get takers(): number {
     return this.open.size;
   }
 
   close(): void {
-    this.server.close();
+    for (const server of this.servers) server.close();
     for (const socket of this.open) socket.destroy();
   }
 
@@ -228,6 +241,7 @@ function length(message: Buffer): Buffer {
   return length;
 }
 
+/** This many milliseconds. */
 export const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 const program = path.resolve(import.meta.dirname, process.env.VSWITCHER_SIM ?? '../target/debug/vswitcher-sim');

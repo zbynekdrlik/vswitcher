@@ -33,20 +33,24 @@ pub fn Control() -> impl IntoView {
                 <Source id/>
             </For>
         </section>
-        <section class="pair">
-            <button class="big take" on:click=move |_| take(TransitionKind::Cut)>"Strih"</button>
-            <button class="big" on:click=move |_| take(TransitionKind::Fade)>"Prelínačka"</button>
-            <Cg/>
-        </section>
-        <section class="more">
-            <Choose
-                label="Kamera Moderatori"
-                choices=remote.show(control::moderatori)
-                choose=move |choice: Choice| {
-                    remote.send(Command::Moderatori(ModeratoriArgs { camera: choice.id }))
-                }
-            />
-        </section>
+        // Under the multiview of a wide screen, it is the bar of the operator's window.
+        <div class="bar">
+            <section class="pair">
+                <button class="big take" on:click=move |_| take(TransitionKind::Cut)>"Strih"</button>
+                <button class="big" on:click=move |_| take(TransitionKind::Fade)>"Prelínačka"</button>
+                <Cg/>
+            </section>
+            <section class="more quick">
+                <Choose
+                    label="Kamera Moderatori"
+                    choices=remote.show(control::moderatori)
+                    choose=move |choice: Choice| {
+                        remote.send(Command::Moderatori(ModeratoriArgs { camera: choice.id }))
+                    }
+                />
+                <Record/>
+            </section>
+        </div>
         // Under what changes the program, so that nothing of that moves under the finger when one comes or goes.
         <News/>
         <section class="more">
@@ -58,7 +62,6 @@ pub fn Control() -> impl IntoView {
                 }
             />
             <Crew/>
-            <Record/>
             <Choose
                 label="Nahrávať samotnú kameru"
                 many=true
@@ -303,6 +306,7 @@ fn Crew() -> impl IntoView {
 fn Record() -> impl IntoView {
     let remote = expect_context::<Remote>();
     let recording = remote.show(|state| state.recording.clone());
+    let cameras = remote.show(control::recorded_too);
     let stop = Twice::new();
     let now = RwSignal::new(js_sys::Date::now());
     let ticking = set_interval_with_handle(
@@ -338,7 +342,10 @@ fn Record() -> impl IntoView {
             on:click=press
         >
             <span>{words}</span>
-            <b>{move || clock().unwrap_or_else(|| if is_active() { "začína" } else { "nie" }.into())}</b>
+            <b>
+                {move || clock().unwrap_or_else(|| if is_active() { "začína" } else { "nie" }.into())}
+                {move || cameras.get().filter(|_| is_active())}
+            </b>
         </button>
     }
 }

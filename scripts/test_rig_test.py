@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import signal
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -847,6 +848,24 @@ class Looks(unittest.TestCase):
         self.assertEqual(rig_release.holes(pictures, [0, 10], 20), ["it is only 10.0 s long"])
         self.assertEqual(rig_release.holes(pictures, [], 10), ["it has no sound"])
         self.assertEqual(rig_release.holes([], [0], 10), ["it has no picture"])
+
+    def test_a_page_with_the_live_multiview_counts_what_comes(self):
+        asked: list[bytes] = []
+
+        class Live(socketserver.StreamRequestHandler):
+            def handle(self):
+                asked.extend(iter(self.rfile.readline, b"\r\n"))
+                self.wfile.write(b"x" * 400_000 if gives else b"off")
+                self.rfile.read()
+
+        with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Live) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            for gives in (True, False):
+                with mock.patch.object(rig_release, "AT", f"http://127.0.0.1:{server.server_address[1]}"):
+                    self.assertEqual(rig_release.unseen(), [] if gives else ["only 3 bytes of the live multiview in 2 s"])
+            server.shutdown()
+        self.assertEqual(asked[0], b"GET /api/v1/views/multiview/live HTTP/1.1\r\n")
+        self.assertIn(b"Upgrade: websocket\r\n", asked)
 
     def test_no_unit_of_a_release_names_an_installed_folder(self):
         for unit in (HERE.parent / "systemd").glob("vswitcher*.service"):

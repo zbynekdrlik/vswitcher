@@ -163,6 +163,7 @@ fn only_cameras_can_be_chosen_for_moderatori_shading_and_a_recording() {
 
     assert_eq!(recorded(&state).len(), 7);
     assert_eq!(names(&recorded(&state)), [""; 0]);
+    assert_eq!(recorded_too(&state), "");
     let recording = |active| Recording {
         active,
         ..state.recording.clone()
@@ -173,4 +174,5 @@ fn only_cameras_can_be_chosen_for_moderatori_shading_and_a_recording() {
     ];
     state.camera_recordings = recordings.into();
     assert_eq!(names(&recorded(&state)), ["Cam 2"]);
+    assert_eq!(recorded_too(&state), " + Cam 2");
 }

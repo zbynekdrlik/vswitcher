@@ -115,6 +115,11 @@ test('more cameras are recorded alone', async ({ page, vswitcher, press }) => {
   await press(cameras.getByRole('button', { name: 'Cam 2' }));
   await expect(row).toContainText(/kameru\s*Cam 4$/);
   await expect.poll(async () => (await vswitcher.state()).cameraRecordings.cam4.active).toBe(true);
+  // Beside the time of the program it is seen without looking for it.
+  const program = page.getByRole('button', { name: /^(Nahrávať program|Program sa nahráva)/ });
+  await expect(program).not.toContainText('Cam 4');
+  await press(program);
+  await expect(program).toContainText(/00:00:0\d \+ Cam 4$/);
 });
 
 test('the buttons are arranged for everybody', async ({ page, vswitcher, press }) => {
