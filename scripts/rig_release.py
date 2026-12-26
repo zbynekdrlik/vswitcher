@@ -9,6 +9,7 @@ gone after a boot, and rig_box.py takes them away again. The settings of the box
 
 import itertools
 import json
+import math
 import os
 import re
 import subprocess
@@ -165,9 +166,10 @@ def missed() -> int | None:
 
 def longest(seconds: float) -> float | None:
     """What the longest picture of the last seconds took, in ms, of a minute at most. `None` when nobody says it."""
+    # The last second that is told may have ended a second ago.
     try:
         told = ask(f"{AT}/api/v1/performance")["seconds"]
-        return max(one["longestMs"] for one in told[-round(seconds):])
+        return max(one["longestMs"] for one in told[-math.ceil(seconds) - 1:])
     except (OSError, ValueError, KeyError):
         return None
 

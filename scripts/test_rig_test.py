@@ -782,7 +782,7 @@ class Looks(unittest.TestCase):
     def test_the_longest_picture_is_one_of_the_last_seconds(self):
         told = {"seconds": [{"longestMs": ms, "missed": 0} for ms in (33.9, 5.0, 6.4, 5.5)]}
         with mock.patch.object(rig_release, "ask", return_value=told):
-            self.assertEqual([rig_release.longest(seconds) for seconds in (1.2, 3.1, 7.9)], [5.5, 6.4, 33.9])
+            self.assertEqual([rig_release.longest(seconds) for seconds in (0.3, 1.2, 2.1, 7.9)], [6.4, 6.4, 33.9, 33.9])
         for nothing in ({"return_value": {"seconds": []}}, {"side_effect": OSError("refused")}):
             with mock.patch.object(rig_release, "ask", **nothing):
                 self.assertIsNone(rig_release.longest(7))
