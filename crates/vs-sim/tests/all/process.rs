@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use futures_util::StreamExt;
 use serde_json::{Value, json};
+use tokio_tungstenite::connect_async;
+use wstack_view::message::{Message, State};
 
 struct Process {
     child: Child,
@@ -17,6 +20,7 @@ impl Process {
         let mut child = Command::new(env!("CARGO_BIN_EXE_vswitcher-sim"))
             .args(["--listen", "127.0.0.1:0", "--box", "sim-test", "--store"])
             .arg(store)
+            .args(["--multiview", "/proc/vswitcher/live.sock"])
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
@@ -94,6 +98,27 @@ async fn a_camera_is_lost_and_comes_back() {
     assert_eq!(p.state().await["alerts"], json!([]));
     let unknown = "/sim/sources/cam9/signal";
     assert_eq!(p.put(unknown, json!({"signal": "ok"})).await, 400);
+}
+
+/// The page in the browser tests gets its picture like that.
+#[tokio::test]
+async fn the_live_picture_is_looked_for_at_the_given_socket() {
+    let store = Store::new("live");
+    let p = Process::start(&store.0);
+    let url = p.url.replace("http", "ws") + "/api/v1/views/multiview/live";
+    let mut page = connect_async(url).await.unwrap().0;
+    let said = async {
+        loop {
+            let said = page.next().await.unwrap().unwrap().into_data();
+            match Message::decode(&said).unwrap() {
+                Message::Status(State::Starting, _) => {}
+                other => break format!("{other:?}"),
+            }
+        }
+    };
+    let said = tokio::time::timeout(Duration::from_secs(20), said).await;
+    let said = said.unwrap();
+    assert!(said.contains("/proc/vswitcher/live.sock"), "{said}");
 }
 
 #[tokio::test]

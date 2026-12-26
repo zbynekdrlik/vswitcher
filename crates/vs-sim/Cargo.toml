@@ -28,9 +28,12 @@ vs-link.workspace = true
 vs-server.workspace = true
 
 [dev-dependencies]
+futures-util.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+tokio-tungstenite.workspace = true
+wstack-view.workspace = true
 
 [lints]
 workspace = true

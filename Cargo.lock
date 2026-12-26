@@ -5371,11 +5371,13 @@ dependencies = [
  "anyhow",
  "axum",
  "clap",
+ "futures-util",
  "jiff",
  "reqwest",
  "serde",
  "serde_json",
  "tokio",
+ "tokio-tungstenite 0.30.0",
  "tracing",
  "tracing-subscriber",
  "vs-api",
@@ -5383,6 +5385,7 @@ dependencies = [
  "vs-desk",
  "vs-link",
  "vs-server",
+ "wstack-view",
 ]
 
 [[package]]

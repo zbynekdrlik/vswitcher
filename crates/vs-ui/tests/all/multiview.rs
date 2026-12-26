@@ -63,6 +63,26 @@ fn a_field_says_what_is_in_it_and_whether_it_is_on_air() {
     assert!(cam5.iter().all(|field| field.look == Look::Plain));
 }
 
+/// For who does not see the picture. The field with the state has no name in the picture either.
+#[test]
+fn the_field_with_the_state_has_a_name_and_an_empty_one_has_none() {
+    let mut state = state();
+    let layout = state.views.get_mut(&ViewId::Multiview).unwrap();
+    let field = |source: Option<&str>| vs_api::Field {
+        source: source.map(SourceId::new),
+        ..vs_api::Field::default()
+    };
+    layout.areas = vec![Area {
+        cols: 2,
+        rows: 1,
+        fields: vec![field(Some(SourceId::STATUS)), field(None)],
+        ..layout.areas[0].clone()
+    }];
+    let fields = multiview(&state).unwrap().fields;
+    let names: Vec<_> = fields.iter().map(|field| field.name.as_str()).collect();
+    assert_eq!(names, ["Stav", ""]);
+}
+
 /// The program, the preview and the state of vswitcher are no sources that could be chosen.
 #[test]
 fn only_what_can_be_chosen_is_a_button() {
@@ -89,17 +109,22 @@ fn a_vswitcher_without_a_multiview_has_none_on_the_page() {
 
 #[test]
 fn program_and_preview_are_said_beside_a_multiview_that_lacks_one_of_them() {
-    for lacks in ["program", "preview"] {
+    for (lacks, there) in [
+        ("program", None),
+        ("preview", None),
+        ("program", Some("cam1")),
+        ("preview", Some("cam1")),
+    ] {
         let mut state = state();
         let layout = state.views.get_mut(&ViewId::Multiview).unwrap();
         for area in &mut layout.areas {
             for field in &mut area.fields {
                 if field.source.as_ref().is_some_and(|id| id.as_str() == lacks) {
-                    field.source = None;
+                    field.source = there.map(SourceId::new);
                 }
             }
         }
-        assert!(!shows_on_air(&state), "{lacks}");
+        assert!(!shows_on_air(&state), "{lacks} {there:?}");
     }
 }
 
