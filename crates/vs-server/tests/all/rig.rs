@@ -1004,14 +1004,9 @@ async fn an_empty_vswitcher_gets_the_scenes_and_the_sources_back() {
     );
     assert_eq!(kept["scenes"]["cg"][0], json!({"source": "wall"}));
     assert_eq!(kept["moderatoriOver"], "wall");
-    assert_eq!(
-        kept["pages"].as_array().unwrap().last(),
-        Some(&json!("clock"))
-    );
-    assert_eq!(
-        kept["ndiSources"].as_array().unwrap().last(),
-        Some(&json!("wall"))
-    );
+    for (list, id) in [("pages", "clock"), ("ndiSources", "wall")] {
+        assert!(kept[list].as_array().unwrap().contains(&json!(id)), "{id}");
+    }
 
     let new = Service::new().await;
     let now = new.put_back(&kept).await;
@@ -1179,7 +1174,10 @@ async fn what_is_said_of_a_source_that_is_of_another_kind_now_is_left_out() {
     for key in ["scenes", "pages", "ndiSources"] {
         old[key] = now[key].clone();
     }
-    assert_eq!(service.put_back(&old).await, now);
+    // Whose name it has, a page or a scene, it does not say.
+    let mut wanted = now.clone();
+    wanted["names"]["studio"] = json!("Štúdio");
+    assert_eq!(service.put_back(&old).await, wanted);
 
     // dcontroller sends only what the schema knows, and else puts back nothing at all.
     let schema = service.get("/api/schema").await;

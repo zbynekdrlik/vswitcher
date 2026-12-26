@@ -33,9 +33,9 @@ struct Config {
     /// Which of them are pages, and which come over NDI. Only from a copy that says it a source is made again. An older
     /// one does not, and dcontroller fills in those that are there now.
     #[serde(default)]
-    pages: Vec<SourceId>,
+    pages: BTreeSet<SourceId>,
     #[serde(default)]
-    ndi_sources: Vec<SourceId>,
+    ndi_sources: BTreeSet<SourceId>,
     /// What dcontroller has kept from an older vswitcher does not have it.
     #[serde(default)]
     cameras: BTreeMap<SourceId, Camera>,
@@ -221,10 +221,8 @@ impl Config {
         let pages = self.pages.iter().map(|id| (id, SourceKind::Page));
         let ndi = self.ndi_sources.iter().map(|id| (id, SourceKind::Ndi));
         let guests = pages.chain(ndi).filter(|(id, _)| is_missing(id));
-        let has_picture =
-            |id: &SourceId| self.addresses.contains_key(id) || self.cameras.contains_key(id);
         let compositions = self.scenes.iter().flat_map(BTreeMap::keys);
-        let compositions = compositions.filter(|id| is_missing(id) && !has_picture(id));
+        let compositions = compositions.filter(|id| is_missing(id) && !self.has_picture(id));
         let ids = guests.clone().map(|it| it.0).chain(compositions.clone());
         let ids = ids.cloned().collect();
         let commands = guests.map(guest).chain(compositions.map(composition));
@@ -298,6 +296,7 @@ impl Config {
         let pictures: BTreeSet<_> = vs_words::outputs(state)
             .into_iter()
             .map(|it| it.0)
+            .filter(|id| !others.contains(id))
             .chain(made.iter().cloned())
             .collect();
         let cg = SourceId::new(SourceId::CG);
@@ -342,9 +341,17 @@ impl Config {
 }
 
 impl Config {
+    /// Whether it has a source with this id that is no scene of its own.
+    fn has_picture(&self, id: &SourceId) -> bool {
+        self.pages.contains(id)
+            || self.ndi_sources.contains(id)
+            || self.addresses.contains_key(id)
+            || self.cameras.contains_key(id)
+    }
+
     /// The sources that are something else now than in it.
     fn of_another_kind(&self, state: &State) -> BTreeSet<SourceId> {
-        use SourceKind::{Camera, Ndi, Page};
+        use SourceKind::{Camera, Composition, Ndi, Page};
         let pages = self.pages.iter().map(|id| (id, &[Page][..]));
         let ndi = self.ndi_sources.iter().map(|id| (id, &[Ndi][..]));
         let cameras = self.cameras.keys().map(|id| (id, &[Camera][..]));
@@ -357,7 +364,11 @@ impl Config {
             };
             (id, was)
         });
-        let all = pages.chain(ndi).chain(cameras).chain(addresses);
+        let scenes = self.scenes.iter().flat_map(BTreeMap::keys);
+        let compositions = scenes.filter(|id| !self.has_picture(id));
+        let compositions = compositions.map(|id| (id, &[Composition][..]));
+        let pictures = pages.chain(ndi).chain(cameras).chain(addresses);
+        let all = pictures.chain(compositions);
         let others = all.filter(|(id, was)| {
             let now = kind(state, id);
             now.is_some_and(|now| !was.contains(&now))
@@ -532,11 +543,24 @@ pub(crate) async fn schema(Shared(app): Shared<App>) -> Result<Json<Value>, Refu
         json!({"type": "boolean", "title": "Priehľadnosť"}),
     );
     let addresses = settings.addresses.iter().map(|it| {
-        let parts = match it.zoom {
-            Some(_) => json!({"address": text("Adresa stránky"), "zoom": zoom}),
-            None => json!({"address": text("Meno NDI zdroja"), "transparent": transparent}),
+        // What a source of the other kind has is in a copy when it was one then. Without `additionalProperties`
+        // dcontroller puts back nothing of that copy.
+        let (parts, other) = match it.zoom {
+            Some(_) => (
+                json!({"address": text("Adresa stránky"), "zoom": zoom}),
+                &transparent,
+            ),
+            None => (
+                json!({"address": text("Meno NDI zdroja"), "transparent": transparent}),
+                &zoom,
+            ),
         };
-        let fields = json!({"type": "object", "title": name(&it.id), "properties": parts});
+        let fields = json!({
+            "type": "object",
+            "title": name(&it.id),
+            "properties": parts,
+            "additionalProperties": other,
+        });
         (it.id.to_string(), fields)
     });
     let addresses: Map<_, _> = addresses.collect();
