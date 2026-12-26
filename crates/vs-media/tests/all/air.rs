@@ -295,7 +295,7 @@ impl NdiSender for PretendSender {
         Ok(())
     }
 
-    fn voice(&self) -> Box<dyn SoundSender> {
+    fn voice(&mut self) -> Box<dyn SoundSender> {
         Box::new(Voice(self.air.clone(), self.name.clone()))
     }
 }

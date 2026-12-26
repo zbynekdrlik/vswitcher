@@ -2,9 +2,11 @@
 //! make two that only write down what they are asked for.
 
 use std::fs;
+use std::mem::replace;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::thread::{self, sleep};
 use std::time::Instant;
 
 use anyhow::Context;
@@ -60,6 +62,14 @@ impl Ndi {
             library
         };
         let is_settled = library == NdiLibrary::Sdk;
+        if !is_settled {
+            // It has threads of its own from now on, and there may be no output that is on.
+            let trial = Ours(mark).on_trial();
+            thread::spawn(move || {
+                sleep(CRASHES_WITHIN);
+                drop(trial);
+            });
+        }
         Self {
             used: Mutex::new(Used {
                 library,
@@ -100,6 +110,7 @@ impl Network for Ndi {
             ours,
             trial,
             has_shown: false,
+            has_spoken: false,
         }))
     }
 }
@@ -142,6 +153,7 @@ struct Source {
     /// Of its start or of its first picture.
     trial: Option<Trial>,
     has_shown: bool,
+    has_spoken: bool,
 }
 
 impl Sender for Source {
@@ -150,7 +162,7 @@ impl Sender for Source {
         if self.sender.maybe_reannounce()? {
             // It is another one now, and its receivers come back.
             self.trial = self.ours.and_then(Ours::on_trial);
-            self.has_shown = false;
+            (self.has_shown, self.has_spoken) = (false, false);
         }
         Ok(())
     }
@@ -164,7 +176,7 @@ impl Sender for Source {
     }
 
     fn picture(&mut self, picture: &Packed) -> anyhow::Result<()> {
-        if !std::mem::replace(&mut self.has_shown, true) {
+        if !replace(&mut self.has_shown, true) {
             self.trial = self.ours.and_then(Ours::on_trial);
         }
         self.sender.send_frame_data_with_timecode(
@@ -177,10 +189,12 @@ impl Sender for Source {
         )
     }
 
-    fn voice(&self) -> Box<dyn SoundSender> {
+    fn voice(&mut self) -> Box<dyn SoundSender> {
+        let is_first = !replace(&mut self.has_spoken, true);
+        let ours = self.ours.filter(|_| is_first);
         Box::new(Voice {
             handle: self.sender.handle(),
-            trial: self.ours.and_then(Ours::on_trial),
+            trial: ours.and_then(Ours::on_trial),
         })
     }
 }

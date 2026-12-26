@@ -14,12 +14,13 @@ use crate::vswitcher::{LIMIT, Vswitcher};
 
 /// Both libraries in one folder. They add to the file `sent` there, each with its name first. A file beside them
 /// changes nstack: with `picture` or `sound` the first one ends the process, with `stuck` a picture does not come back,
-/// with `closed` it is not opened to the end, and with `none` it makes no sender. With `away` nobody takes what goes
+/// with `closed` it is not opened to the end, with `later` it ends the process a second after that, and with `none` it makes no sender. With `away` nobody takes what goes
 /// out.
 fn libraries() -> TempDir {
     let folder = tempfile::tempdir().unwrap();
     let mut code = String::from(
         r#"
+        #include <pthread.h>
         #include <signal.h>
         #include <stdint.h>
         #include <stdio.h>
@@ -39,7 +40,14 @@ fn libraries() -> TempDir {
         } picture;
         typedef struct { int rate, channels, samples; int64_t timecode; } sound;
         void *NDIlib_send_create(settings *s) { return IS("none") ? 0 : strdup(s->name); }
+        static void *end(void *nothing) {
+            sleep(1);
+            kill(getpid(), SIGKILL);
+            return 0;
+        }
         long NDIlib_find_create_v2(void *settings) {
+            pthread_t thread;
+            if (IS("later")) pthread_create(&thread, 0, end, 0);
             while (IS("closed")) usleep(5000);
             return 1;
         }
@@ -89,7 +97,7 @@ fn libraries() -> TempDir {
     folder
 }
 
-/// The program with an output on. As on a new box, nothing is there yet where it keeps things.
+/// The program with some outputs on. As on a new box, nothing is there yet where it keeps things.
 struct Process {
     child: Child,
     folder: PathBuf,
@@ -99,12 +107,14 @@ struct Process {
 impl Process {
     /// `wanted` is the line in the settings of the box.
     fn start(folder: &Path, wanted: &str) -> Self {
-        Self::start_with(folder, wanted, "program")
+        Self::start_with(folder, wanted, &["program"])
     }
 
-    fn start_with(folder: &Path, wanted: &str, output: &str) -> Self {
+    fn start_with(folder: &Path, wanted: &str, outputs: &[&str]) -> Self {
         let vswitcher = Vswitcher::start();
-        turn(&vswitcher, output, true);
+        for output in outputs {
+            turn(&vswitcher, output, true);
+        }
         let _ = fs::remove_file(folder.join("sent"));
         let child = Command::new(env!("CARGO_BIN_EXE_vswitcher-media"))
             .arg(folder.join("recordings"))
@@ -181,16 +191,19 @@ fn until(what: &str, is_so: impl Fn() -> bool) {
     }
 }
 
-/// Its trial takes three seconds, and an output looks every two whether it is over.
+/// An output looks every two seconds whether the trial is over.
 fn until_it_is_trusted(folder: &Path) {
     until("the mark goes", || !mark(folder).exists());
 }
 
-/// Whether it is the time of a slot, as NDI counts it, and not long ago.
-fn is_now(stamp: &str) -> bool {
+/// The seconds since a time as NDI counts it.
+fn ago(stamp: &str) -> f64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-    let ago = now.as_nanos() as i64 / 100 - stamp.parse::<i64>().unwrap();
-    (-10_000_000..600_000_000).contains(&ago)
+    (now.as_nanos() as i64 / 100 - stamp.parse::<i64>().unwrap()) as f64 / 1e7
+}
+
+fn is_now(stamp: &str) -> bool {
+    (-1.0..60.0).contains(&ago(stamp))
 }
 
 #[test]
@@ -248,7 +261,7 @@ fn a_library_that_ends_the_program_at_its_first_receiver_is_found_out_too() {
     let there = folder.path();
     for (output, breaks) in [("program", "sound"), ("multiview", "picture")] {
         fs::write(there.join("away"), "").unwrap();
-        let mut process = Process::start_with(there, "nstack", output);
+        let mut process = Process::start_with(there, "nstack", &[output]);
         until("it comes into the network", || {
             process.log().contains("is in the network over NDI")
         });
@@ -267,8 +280,9 @@ fn a_library_that_works_is_not_blamed_for_what_comes_later() {
     let folder = libraries();
     let there = folder.path();
     let mut process = Process::start(there, "nstack");
-    process.sends("nstack", "picture");
+    let picture = process.sends("nstack", "picture");
     until_it_is_trusted(there);
+    assert!(ago(&picture[4]) >= 3.0, "it was on trial for too short");
     process.child.kill().unwrap();
     process.ended();
     assert!(!mark(there).exists());
@@ -285,7 +299,7 @@ fn the_closed_library_takes_the_place_of_one_that_is_of_no_use() {
     assert!(said.contains("NDI goes out through nstack"), "{said}");
     let why = "nstack makes no output, and the closed library takes its place: Failed to create";
     assert!(said.contains(why), "{said}");
-    assert!(!mark(there).exists(), "it is not on trial any more");
+    until_it_is_trusted(there);
     assert!(process.stopped().success());
 
     fs::remove_file(there.join("libnstack.so")).unwrap();
@@ -319,6 +333,17 @@ fn one_output_that_fails_does_not_bring_the_other_library() {
     assert!(!sent.contains("closed"), "{sent}");
 }
 
+/// It has threads of its own from the start, and nobody has to want an output.
+#[test]
+fn a_library_that_ends_the_program_without_any_output_is_found_out_too() {
+    let folder = libraries();
+    let there = folder.path();
+    fs::write(there.join("later"), "").unwrap();
+    let mut process = Process::start_with(there, "nstack", &[]);
+    assert!(!process.ended().success());
+    assert!(mark(there).exists());
+}
+
 /// The recordings go on, and nobody has to wait for the output. The next start leaves the library alone.
 #[test]
 fn a_library_that_does_not_come_back_stays_on_trial() {
@@ -326,10 +351,12 @@ fn a_library_that_does_not_come_back_stays_on_trial() {
     let there = folder.path();
     fs::write(there.join("stuck"), "").unwrap();
     let mut process = Process::start(there, "nstack");
-    // What is sent goes past it.
+    // The sound goes past it.
     process.sends("nstack", "sound");
-    sleep(Duration::from_secs(8));
-    assert!(mark(there).exists());
+    until("it is told", || {
+        process.log().contains("2ME PGM stands still")
+    });
+    assert!(mark(there).exists(), "every other trial is over by then");
     assert!(process.child.try_wait().unwrap().is_none(), "it goes on");
 }
 

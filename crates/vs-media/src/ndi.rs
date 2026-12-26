@@ -13,15 +13,18 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use tracing::warn;
+use tracing::{info, warn};
 use vs_api::{NdiTold, Signal, SourceId, State};
 use vs_grid::Grid;
 
-use crate::held;
 use crate::tape::Tape;
+use crate::{Said, held};
 pub use library::Ndi;
 use output::{Output, Wanted};
 use ports::{Berth, Ports};
+
+/// An output is lost when it does not come back to say how it goes for so long.
+const STILL: Duration = Duration::from_secs(5);
 
 /// Gives the pictures that go out.
 pub trait Feeds: Send + Sync {
@@ -60,7 +63,7 @@ pub trait Sender: Send {
     fn port(&self) -> Option<u16>;
     fn picture(&mut self, picture: &Packed) -> anyhow::Result<()>;
     /// What sends the sound. It goes before the sender does.
-    fn voice(&self) -> Box<dyn SoundSender>;
+    fn voice(&mut self) -> Box<dyn SoundSender>;
 }
 
 pub trait SoundSender: Send {
@@ -115,8 +118,17 @@ struct Running {
     /// The output ends when this is gone.
     wishes: Wishes<Wanted>,
     berth: Arc<Berth>,
-    told: Arc<Mutex<NdiTold>>,
+    told: Arc<Mutex<Told>>,
+    /// Whether it stands still.
+    trouble: Said,
     thread: JoinHandle<()>,
+}
+
+/// How an output says that it goes.
+struct Told {
+    now: NdiTold,
+    /// When it was not in anything that may not come back.
+    lived: Instant,
 }
 
 impl Outputs {
@@ -165,8 +177,8 @@ impl Outputs {
     }
 
     /// How it goes with those that are on.
-    pub fn report(&self) -> BTreeMap<String, NdiTold> {
-        let on = self.running.iter().filter(|(_, running)| running.wanted.on);
+    pub fn report(&mut self) -> BTreeMap<String, NdiTold> {
+        let on = (self.running.iter_mut()).filter(|(_, running)| running.wanted.on);
         on.map(|(id, running)| (id.clone(), running.told()))
             .collect()
     }
@@ -194,9 +206,12 @@ impl Running {
     fn start(studio: &Studio, id: &str, wanted: Wanted) -> std::io::Result<Self> {
         let (wishes, waiting) = channel();
         // Nothing is known of it before its first turn, and that comes at once.
-        let told = Arc::new(Mutex::new(NdiTold {
-            signal: Signal::Ok,
-            receivers: 0,
+        let told = Arc::new(Mutex::new(Told {
+            now: NdiTold {
+                signal: Signal::Ok,
+                receivers: 0,
+            },
+            lived: Instant::now(),
         }));
         let berth = Arc::new(Berth::new(&studio.ports, id));
         berth.want(wanted.on);
@@ -214,6 +229,7 @@ impl Running {
             wishes,
             berth,
             told,
+            trouble: Said::default(),
             thread,
         })
     }
@@ -223,19 +239,34 @@ impl Running {
             if wanted.is_elsewhere(&self.wanted) {
                 self.berth.want(wanted.on);
             }
+            if wanted.on && !self.wanted.on {
+                // One that is off has nothing to say.
+                held(&self.told).lived = Instant::now();
+            }
             self.wanted = wanted.clone();
             // It is gone only after a panic, and then a new one takes its place.
             let _ = self.wishes.send(wanted);
         }
     }
 
-    fn told(&self) -> NdiTold {
-        match self.thread.is_finished() {
+    fn told(&mut self) -> NdiTold {
+        let Told { now, lived } = *held(&self.told);
+        // One that broke is in the log already.
+        let has_ended = self.thread.is_finished();
+        let stands = !has_ended && lived.elapsed() >= STILL;
+        let name = &self.wanted.name;
+        if self.trouble.is_new(if stands { "still" } else { "" }) {
+            match stands {
+                true => warn!("{name} stands still: something in it does not come back"),
+                false => info!("{name} goes on"),
+            }
+        }
+        match stands || has_ended {
             true => NdiTold {
                 signal: Signal::Lost,
                 receivers: 0,
             },
-            false => *held(&self.told),
+            false => now,
         }
     }
 }
