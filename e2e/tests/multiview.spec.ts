@@ -57,7 +57,8 @@ type Happens = { down: number; button?: number } | { click: number } | { key: nu
 /// What the browser says of presses, each so many milliseconds ago. Real ones are as far apart as the computer is busy.
 const happen = (field: Locator, events: Happens[]) =>
   field.evaluate((field, events) => {
-    const now = performance.now();
+    // Later than it is: the time counts from when the page was opened, and that may have been just now.
+    const now = performance.now() + 60_000;
     const send = (event: Event, ago: number) =>
       field.dispatchEvent(Object.defineProperty(event, 'timeStamp', { value: now - ago }));
     for (const event of events) {
