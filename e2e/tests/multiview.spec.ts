@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 import { expect, test } from '../vswitcher.ts';
 
@@ -52,38 +52,48 @@ test('a key that is held down is one press', async ({ page, vswitcher }) => {
   expect(await vswitcher.state()).toMatchObject({ program: 'cam5', preview: 'cam1' });
 });
 
+type Happens = { down: number; button?: number } | { click: number } | { key: number };
+
+/// What the browser says of presses, each so many milliseconds ago. Real ones are as far apart as the computer is busy.
+const happen = (field: Locator, events: Happens[]) =>
+  field.evaluate((field, events) => {
+    const now = performance.now();
+    const send = (event: Event, ago: number) =>
+      field.dispatchEvent(Object.defineProperty(event, 'timeStamp', { value: now - ago }));
+    for (const event of events) {
+      if ('down' in event) {
+        const { down, button = 0 } = event;
+        send(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, button }), down);
+      } else if ('click' in event) {
+        send(new MouseEvent('click', { bubbles: true, detail: 1 }), event.click);
+      } else {
+        // A key counts no presses.
+        send(new MouseEvent('click', { bubbles: true, detail: 0 }), event.key);
+      }
+    }
+  }, events);
+
+const cam5 = (page: Page) =>
+  page.getByRole('region', { name: 'Multiview' }).getByRole('button', { name: 'Obraz Cam 5', exact: true });
+
 // On an iPhone the click has the time when the page got to it. When the finger was there, only `pointerdown` says.
 test('presses that waited for a busy page are as far apart as the fingers were', async ({ page, vswitcher }) => {
-  const field = page.getByRole('region', { name: 'Multiview' }).getByRole('button', { name: 'Obraz Cam 5', exact: true });
-  const press = (apart: number) =>
-    field.evaluate((field, apart) => {
-      const now = performance.now();
-      const send = (event: Event, value: number) => field.dispatchEvent(Object.defineProperty(event, 'timeStamp', { value }));
-      for (const down of [now - apart, now]) {
-        send(new PointerEvent('pointerdown', { bubbles: true }), down);
-        send(new MouseEvent('click', { bubbles: true, detail: 1 }), now);
-      }
-    }, apart);
-  await press(800);
+  await happen(cam5(page), [{ down: 800 }, { click: 0 }, { down: 0 }, { click: 0 }]);
   await expect.poll(async () => (await vswitcher.state()).preview).toBe('cam5');
   await page.waitForTimeout(APART);
   expect((await vswitcher.state()).program).toBe('cam1');
-  await press(200);
+  await happen(cam5(page), [{ down: 200 }, { click: 0 }, { down: 0 }, { click: 0 }]);
   await expect.poll(async () => (await vswitcher.state()).program).toBe('cam5');
 });
 
-// Only a click that a finger or the mouse has made has the time when it was put down.
 test('a key has its own time, also after a press that made no click', async ({ page, vswitcher }) => {
-  const field = page.getByRole('region', { name: 'Multiview' }).getByRole('button', { name: 'Obraz Cam 5', exact: true });
-  await field.click();
-  await field.click({ button: 'right' });
+  // The finger slid off the field, and much later comes one Enter.
+  await happen(cam5(page), [{ down: 3000 }, { click: 3000 }, { down: 2900 }, { key: 0 }]);
+  await expect.poll(async () => (await vswitcher.state()).preview).toBe('cam5');
   await page.waitForTimeout(APART);
-  await field.press('Enter');
-  await page.waitForTimeout(APART);
-  expect(await vswitcher.state()).toMatchObject({ program: 'cam1', preview: 'cam5' });
-  await field.click({ button: 'right' });
-  await field.press('Enter');
-  await field.press('Enter');
+  expect((await vswitcher.state()).program).toBe('cam1');
+  // The other button clicks nothing, and two quick ones after it are two.
+  await happen(cam5(page), [{ down: 2000, button: 2 }, { key: 100 }, { key: 0 }]);
   await expect.poll(async () => (await vswitcher.state()).program).toBe('cam5');
 });
 
@@ -95,9 +105,7 @@ test('a double click on a camera for Moderatori does nothing else', async ({ pag
     await press(row);
     const place = (await cameras.getByRole('button', { name, exact: true }).boundingBox())!;
     const at = [place.x + place.width / 2, place.y + place.height / 2] as const;
-    await page.mouse.click(...at);
-    await page.waitForTimeout(120);
-    await page.mouse.click(...at);
+    await page.mouse.dblclick(...at);
     await expect(row).toContainText(name);
     await expect(cameras).toHaveCount(0);
     expect(await vswitcher.state()).toMatchObject({ program: 'cam1', preview: 'cam2' });

@@ -176,6 +176,10 @@ fn Cg() -> impl IntoView {
     view! { <For each=move || ids.get() key=Clone::clone children=one/> }
 }
 
+/// The next of quick taps comes sooner. It belongs to the one before: it is not the answer to a question, and not for
+/// what has come under the finger since.
+const TAP: Duration = Duration::from_millis(600);
+
 /// Something that only a second press does.
 #[derive(Clone, Copy)]
 struct Twice {
@@ -187,9 +191,6 @@ struct Twice {
 impl Twice {
     /// How long the second press is waited for.
     const LONG: Duration = Duration::from_secs(4);
-    /// The next of quick taps comes sooner, in milliseconds. It is not the answer to a question.
-    const TAP: f64 = 600.0;
-
     fn new() -> Self {
         Self {
             pressed: RwSignal::new(None),
@@ -205,7 +206,7 @@ impl Twice {
     fn press(self) -> bool {
         let now = js_sys::Date::now();
         let last = self.pressed.get_untracked();
-        let is_second = last.is_some_and(|last| now - last >= Self::TAP);
+        let is_second = last.is_some_and(|last| now - last >= TAP.as_secs_f64() * 1000.0);
         self.pressed.set((!is_second).then_some(now));
         let forget = move || {
             // The button may be gone by now.
@@ -231,6 +232,13 @@ fn Choose(
     #[prop(into)] choose: Callback<Choice>,
 ) -> impl IntoView {
     let is_open = RwSignal::new(false);
+    let closing = StoredValue::new(None::<TimeoutHandle>);
+    let stay = move || {
+        if let Some(closing) = closing.try_update_value(Option::take).flatten() {
+            closing.clear();
+        }
+    };
+    on_cleanup(stay);
     let row = NodeRef::<Button>::new();
     let chosen = move || {
         let all = choices.get().unwrap_or_default();
@@ -252,9 +260,16 @@ fn Choose(
                 return;
             }
             choose.run(choice.clone());
-            is_open.set(many);
-            if let Some(row) = row.get_untracked().filter(|_| !many) {
-                // This button is gone now, and the next Enter would be for another one.
+            if many {
+                return;
+            }
+            stay();
+            let close = move || {
+                let _ = is_open.try_set(false);
+            };
+            closing.set_value(set_timeout_with_handle(close, TAP).ok());
+            if let Some(row) = row.get_untracked() {
+                // This button goes, and the next Enter would be for another one.
                 let _ = row.focus();
             }
         };
@@ -270,7 +285,10 @@ fn Choose(
             class="row"
             node_ref=row
             aria-expanded=move || is_open.get().to_string()
-            on:click=move |_| is_open.update(|is| *is = !*is)
+            on:click=move |_| {
+                stay();
+                is_open.update(|is| *is = !*is);
+            }
         >
             <span>{label}</span>
             <b>{chosen}</b>

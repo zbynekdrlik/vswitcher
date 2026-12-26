@@ -13,17 +13,18 @@ use tokio::sync::{Semaphore, watch};
 use tokio::time::{sleep, timeout};
 use vs_api::{Alert, AlertCode, ErrorCode, Failed, TroubleReason};
 use vs_link::{Link, Watch};
-use wstack_view::message::{Message, State};
-use wstack_view::{Rates, Upgrade, View};
+use wstack_view::message::{Ask, Message, State};
+use wstack_view::{Rates, Upgrade, View, unix_ns};
 
 use crate::App;
 use crate::reply::Answer;
 
 /// So many pages can have it at once. Each takes up to 60 Mbit/s of the network over which the program goes too.
 const PAGES: usize = 16;
-/// How long a page that has no place waits until it asks again.
-const FULL: Duration = Duration::from_secs(10);
-
+/// A page without a place that says nothing for so long is gone. It asks for the time every few seconds.
+const SILENT: Duration = Duration::from_secs(20);
+/// Its words have nine bytes at most.
+const LONGEST_WORD: usize = 64;
 /// When vswitcher does not answer, it is asked again after this.
 const AGAIN: Duration = Duration::from_secs(1);
 
@@ -100,7 +101,11 @@ pub(crate) async fn multiview(Shared(app): Shared<App>, page: Upgrade) -> Respon
     };
     let Ok(place) = app.multiview.places.clone().try_acquire_owned() else {
         tracing::warn!(pages = PAGES, "no more pages can have the live picture");
-        return page.on_upgrade(is_full);
+        let places = app.multiview.places.clone();
+        let page = page
+            .max_message_size(LONGEST_WORD)
+            .max_frame_size(LONGEST_WORD);
+        return page.on_upgrade(move |page| is_full(places, page));
     };
     // Nobody has to be logged in, so nobody is sent away.
     let until = async move {
@@ -110,12 +115,29 @@ pub(crate) async fn multiview(Shared(app): Shared<App>, page: Upgrade) -> Respon
     app.multiview.view.answer(Ok(page), until)
 }
 
-async fn is_full(mut page: WebSocket) {
+/// Tells a page that there is no place, until there is one. Then it is let go, and comes again by itself.
+async fn is_full(places: Arc<Semaphore>, mut page: WebSocket) {
     let why = format!("pozerá ho už {PAGES} stránok, viac naraz nejde");
-    let word = Message::Status(State::Refused, &why).encode();
-    if page.send(Word::Binary(word.into())).await.is_ok() {
-        // Until then it says so. It may also go before.
-        let gone = async { while page.recv().await.is_some_and(|word| word.is_ok()) {} };
-        let _ = timeout(FULL, gone).await;
+    let mut answer = Some(Message::Status(State::Refused, &why).encode());
+    loop {
+        if let Some(answer) = answer.take()
+            && page.send(Word::Binary(answer.into())).await.is_err()
+        {
+            return;
+        }
+        let word = tokio::select! {
+            _ = places.acquire() => return,
+            word = timeout(SILENT, page.recv()) => word,
+        };
+        let Ok(Some(Ok(word))) = word else {
+            return;
+        };
+        // Without an answer it takes the server for gone, and says that instead of the reason.
+        if let Word::Binary(word) = word
+            && let Ok(Ask::Clock(asked)) = Ask::decode(&word)
+        {
+            let unix_ns = unix_ns();
+            answer = Some(Message::Clock { asked, unix_ns }.encode());
+        }
     }
 }

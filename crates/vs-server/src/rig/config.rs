@@ -30,6 +30,12 @@ struct Config {
     version: u32,
     names: BTreeMap<SourceId, String>,
     addresses: BTreeMap<SourceId, Address>,
+    /// Which of them are pages, and which come over NDI. Only from a copy that says it a source is made again. An older
+    /// one does not, and dcontroller fills in those that are there now.
+    #[serde(default)]
+    pages: Vec<SourceId>,
+    #[serde(default)]
+    ndi_sources: Vec<SourceId>,
     /// What dcontroller has kept from an older vswitcher does not have it.
     #[serde(default)]
     cameras: BTreeMap<SourceId, Camera>,
@@ -49,12 +55,12 @@ struct Config {
     scenes: Option<BTreeMap<SourceId, Vec<Item>>>,
 }
 
-/// A source in a scene.
+/// A source in a scene. What the operator chooses with a button is no setting, and nobody is to change it with one: so
+/// the scene `cg` does not say what is on, and in `moderatori` the camera is called `moderatori`, whichever it is.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Item {
     source: SourceId,
-    /// The scene `cg` does not say it: whether CG is seen is no setting, and nobody is to switch it with one.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     on: Option<bool>,
 }
@@ -100,16 +106,33 @@ impl From<Kept> for Config {
             let NdiSetting { id, name, show, on } = it;
             (id, Output { name, show, on })
         };
+        let cameras: BTreeSet<_> = settings.cameras.iter().map(|it| it.id.clone()).collect();
         let scene = |(scene, items): (SourceId, Vec<SceneItem>)| {
             let is_cg = scene.as_str() == SourceId::CG;
-            let item = |SceneItem { source, on }| Item {
-                source,
-                on: (!is_cg).then_some(on),
+            let chosen = (scene.as_str() == SourceId::MODERATORI)
+                .then(|| chosen_camera(&items, |id| cameras.contains(id)));
+            let chosen = chosen.flatten();
+            let item = |(at, SceneItem { source, on })| match chosen == Some(at) {
+                true => Item {
+                    source: scene.clone(),
+                    on: None,
+                },
+                false => Item {
+                    source,
+                    on: (!is_cg).then_some(on),
+                },
             };
-            (scene, items.into_iter().map(item).collect())
+            let items = items.into_iter().enumerate().map(item).collect();
+            (scene, items)
+        };
+        let guests = |is_it: fn(&SourceAddress) -> bool| {
+            let guests = settings.addresses.iter().filter(|it| is_it(it));
+            guests.map(|it| it.id.clone()).collect()
         };
         Self {
             version: SHAPE,
+            pages: guests(|it| it.zoom.is_some()),
+            ndi_sources: guests(|it| it.transparent.is_some()),
             names: settings
                 .names
                 .into_iter()
@@ -129,6 +152,11 @@ impl From<Kept> for Config {
             scenes: Some(scenes.into_iter().map(scene).collect()),
         }
     }
+}
+
+/// The place of the camera that the button changes: the highest one.
+fn chosen_camera(items: &[SceneItem], is_camera: impl Fn(&SourceId) -> bool) -> Option<usize> {
+    items.iter().rposition(|item| is_camera(&item.source))
 }
 
 impl From<Config> for Settings {
@@ -161,11 +189,8 @@ impl From<Config> for Settings {
 
 impl Config {
     /// The commands that make the sources which are in it and are not there, and their ids. They were deleted since, or
-    /// this is another disk. A camera cannot be made, and from before the scenes nothing is.
+    /// this is another disk. A camera cannot be made.
     fn missing(&self, state: &State) -> (Vec<Command>, BTreeSet<SourceId>) {
-        let Some(scenes) = &self.scenes else {
-            return Default::default();
-        };
         let is_missing = |id: &SourceId| {
             id.as_str() != SourceId::CG && state.sources.iter().all(|source| source.id != *id)
         };
@@ -173,11 +198,7 @@ impl Config {
             let known = self.names.get(id).cloned();
             Some(known.unwrap_or_else(|| id.to_string()))
         };
-        let guest = |(id, it): (&SourceId, &Address)| {
-            let kind = match (it.zoom, it.transparent) {
-                (_, Some(_)) => SourceKind::Ndi,
-                _ => SourceKind::Page,
-            };
+        let guest = |(id, kind): (&SourceId, SourceKind)| {
             Command::Source(SourceArgs {
                 source: id.clone(),
                 change: SourceChange {
@@ -197,12 +218,13 @@ impl Config {
                 new: true,
             })
         };
-        let guests = self.addresses.iter().filter(|(id, _)| is_missing(id));
+        let pages = self.pages.iter().map(|id| (id, SourceKind::Page));
+        let ndi = self.ndi_sources.iter().map(|id| (id, SourceKind::Ndi));
+        let guests = pages.chain(ndi).filter(|(id, _)| is_missing(id));
         let has_picture =
             |id: &SourceId| self.addresses.contains_key(id) || self.cameras.contains_key(id);
-        let compositions = scenes
-            .keys()
-            .filter(|id| is_missing(id) && !has_picture(id));
+        let compositions = self.scenes.iter().flat_map(BTreeMap::keys);
+        let compositions = compositions.filter(|id| is_missing(id) && !has_picture(id));
         let ids = guests.clone().map(|it| it.0).chain(compositions.clone());
         let ids = ids.cloned().collect();
         let commands = guests.map(guest).chain(compositions.map(composition));
@@ -217,16 +239,28 @@ impl Config {
             let items = state.scenes.get(&cg);
             items.is_some_and(|items| items.iter().any(|it| it.on && it.source == *id))
         };
+        let moderatori = SourceId::new(SourceId::MODERATORI);
+        let is_camera = |id: &SourceId| kind(state, id) == Some(SourceKind::Camera);
+        let there = state.scenes.get(&moderatori);
+        let camera = there.and_then(|items| Some(&items[chosen_camera(items, is_camera)?]));
+        let camera = camera.cloned();
+        let camera = camera.unwrap_or_else(|| SceneItem::on(state.moderatori.camera.clone()));
         let of = |scene: &SourceId, items: &[Item]| -> Vec<SceneItem> {
-            let on = |it: &Item| match *scene == cg {
-                true => is_cg_on(&it.source),
-                false => it.on.unwrap_or(true),
+            let has_chosen =
+                *scene == moderatori && items.iter().any(|item| item.source == moderatori);
+            let item = |it: &Item| match has_chosen && it.source == moderatori {
+                true => camera.clone(),
+                false => SceneItem {
+                    source: it.source.clone(),
+                    on: match *scene == cg {
+                        true => is_cg_on(&it.source),
+                        false => it.on.unwrap_or(true),
+                    },
+                },
             };
-            let item = |it: &Item| SceneItem {
-                source: it.source.clone(),
-                on: on(it),
-            };
-            items.iter().map(item).collect()
+            // It is there once, also when another one was in its place then.
+            let is_twice = |it: &&Item| has_chosen && it.source == camera.source;
+            items.iter().filter(|it| !is_twice(it)).map(item).collect()
         };
         let wanted = self.scenes.iter().flatten();
         let wanted = wanted.map(|(scene, items)| (scene.clone(), of(scene, items)));
@@ -249,15 +283,17 @@ impl Config {
         all.map(put).collect()
     }
 
-    /// Leaves out what is about sources that are not there and are not made either. dcontroller puts back what it has
-    /// kept, and people may have deleted a source since. An output over NDI goes on with what it shows now. Gives the
-    /// ids of the sources.
+    /// Leaves out what is about sources that are not there and are not made either, or are of another kind now.
+    /// dcontroller puts back what it has kept, and people may have deleted a source since. An output over NDI goes on
+    /// with what it shows now. Gives the ids of the sources.
     fn leave_out_deleted(
         &mut self,
         state: &State,
         made: &BTreeSet<SourceId>,
     ) -> BTreeSet<SourceId> {
+        let others = self.of_another_kind(state);
         let sources = state.sources.iter().map(|source| &source.id);
+        let sources = sources.filter(|id| !others.contains(id));
         let sources: BTreeSet<_> = sources.chain(made).collect();
         let pictures: BTreeSet<_> = vs_words::outputs(state)
             .into_iter()
@@ -303,6 +339,36 @@ impl Config {
         });
         gone
     }
+}
+
+impl Config {
+    /// The sources that are something else now than in it.
+    fn of_another_kind(&self, state: &State) -> BTreeSet<SourceId> {
+        use SourceKind::{Camera, Ndi, Page};
+        let pages = self.pages.iter().map(|id| (id, &[Page][..]));
+        let ndi = self.ndi_sources.iter().map(|id| (id, &[Ndi][..]));
+        let cameras = self.cameras.keys().map(|id| (id, &[Camera][..]));
+        // An older copy has no lists, and only a page has a size.
+        let addresses = self.addresses.iter().map(|(id, it)| {
+            let was: &[_] = match (it.zoom, it.transparent) {
+                (Some(_), _) => &[Page],
+                (None, Some(_)) => &[Ndi],
+                (None, None) => &[Page, Ndi],
+            };
+            (id, was)
+        });
+        let all = pages.chain(ndi).chain(cameras).chain(addresses);
+        let others = all.filter(|(id, was)| {
+            let now = kind(state, id);
+            now.is_some_and(|now| !was.contains(&now))
+        });
+        others.map(|(id, _)| id.clone()).collect()
+    }
+}
+
+fn kind(state: &State, id: &SourceId) -> Option<SourceKind> {
+    let source = state.sources.iter().find(|source| source.id == *id);
+    source.map(|source| source.kind)
 }
 
 impl From<Failed> for Refused {
@@ -531,6 +597,8 @@ pub(crate) async fn schema(Shared(app): Shared<App>) -> Result<Json<Value>, Refu
                     "required": ["name", "show", "on"],
                 },
             },
+            "pages": ids("Ktoré z nich sú stránky"),
+            "ndiSources": ids("Ktoré z nich idú cez NDI"),
             "recordWithProgram": ids("Kamery nahrávané s programom"),
             "buttons": ids("Tlačidlá na ovládaní"),
             "scenes": {

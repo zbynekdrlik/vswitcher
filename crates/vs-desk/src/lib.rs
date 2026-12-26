@@ -133,7 +133,7 @@ impl Desk {
             Request::Command { command, reply } => {
                 // What ended by this frame is told also when the command is refused.
                 self.step(frame);
-                let applied = self.switcher.apply(command, frame).map(|one| vec![one]);
+                let applied = self.switcher.apply(command, frame);
                 self.finish(applied, |outcome| reply.send(outcome).is_ok(), act);
             }
             Request::SetView {
@@ -141,7 +141,7 @@ impl Desk {
                 layout,
                 reply,
             } => {
-                let applied = self.switcher.set_view(view, layout).map(|one| vec![one]);
+                let applied = self.switcher.set_view(view, layout);
                 self.finish(applied, |outcome| reply.send(outcome).is_ok(), act);
             }
             Request::Settings { reply } => {
@@ -161,14 +161,7 @@ impl Desk {
                     let _ = reply.send(None);
                     return;
                 }
-                // Nothing of it is there when one of them is refused.
-                let mut new = self.switcher.clone();
-                let commands = commands.into_iter();
-                let applied = commands.map(|command| new.apply(command, frame));
-                let applied: Result<Vec<_>, _> = applied.collect();
-                if applied.is_ok() {
-                    self.switcher = new;
-                }
+                let applied = self.switcher.apply_all(commands, frame);
                 self.finish(applied, |outcome| reply.send(Some(outcome)).is_ok(), act);
             }
             Request::Cameras { reply } => {
@@ -200,7 +193,7 @@ impl Desk {
 
     fn finish(
         &mut self,
-        applied: Result<Vec<Applied>, CommandError>,
+        applied: Result<Applied, CommandError>,
         reply: impl FnOnce(Outcome) -> bool,
         mut act: impl FnMut(Effect) -> Option<(SourceId, Signal)>,
     ) {
@@ -211,14 +204,9 @@ impl Desk {
                 return;
             }
         };
-        let mut warning = None;
-        let mut effects = Vec::new();
-        for one in applied {
-            self.tell(one.change);
-            warning = warning.or(one.done.warning);
-            effects.extend(one.effects);
-        }
-        for effect in effects {
+        let warning = applied.done.warning;
+        self.tell(applied.change);
+        for effect in applied.effects {
             if effect == Effect::Store {
                 if let Some(saves) = &mut self.saves {
                     saves.save(self.switcher.stored());

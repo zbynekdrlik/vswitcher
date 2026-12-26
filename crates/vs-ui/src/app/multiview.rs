@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use leptos::ev::MouseEvent;
+use leptos::ev::{MouseEvent, PointerEvent};
 use leptos::prelude::*;
 use vs_hand::Hand;
 
@@ -31,8 +31,12 @@ pub fn Multiview() -> impl IntoView {
         now.as_ref()
             .map(|it| (f64::from(it.width) / f64::from(it.height.max(1))).to_string())
     };
-    // When the finger or the mouse was put down, until its click comes.
+    // When the finger or the mouse was put down, until its click comes. Not every press ends in one.
     let pressed = StoredValue::new(None);
+    let down = move |event: PointerEvent| {
+        let is_click = event.is_primary() && event.button() == 0;
+        pressed.set_value(is_click.then(|| event.time_stamp()));
+    };
     let field = move |number: usize| {
         let field = Memo::new(move |_| {
             let now = now.read();
@@ -43,9 +47,10 @@ pub fn Multiview() -> impl IntoView {
             let (Some(source), Some(state)) = (source, remote.state.get_untracked()) else {
                 return;
             };
-            // The click of a finger on an iPhone has the time when the page got to it, which may have been busy. A key
-            // only clicks.
+            // The click of a finger on an iPhone has the time when the page got to it, which may have been busy. That of
+            // a key counts no presses.
             let down = pressed.try_update_value(Option::take).flatten();
+            let down = down.filter(|_| event.detail() > 0);
             let at = ms(down.unwrap_or_else(|| event.time_stamp()));
             let command = hand.try_update_value(|hand| hand.field(number, &source, &state, at, at));
             if let Some(command) = command.flatten() {
@@ -84,7 +89,7 @@ pub fn Multiview() -> impl IntoView {
                 style:aspect-ratio=ratio
                 style=("--ratio", width_to_height)
                 data-delay-ms=move || delay.get()
-                on:pointerdown=move |event| pressed.set_value(Some(event.time_stamp()))
+                on:pointerdown=down
             >
                 <Picture shown/>
                 <For each=numbers key=|number| *number children=field/>
