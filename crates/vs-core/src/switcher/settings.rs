@@ -170,7 +170,7 @@ impl Switcher {
     }
 
     /// Everything is there at once, without a fade. Gives what does not fit. The camera in Moderatori is in its scene,
-    /// but not in a file from before the scenes.
+    /// but not in a file from before the scenes, and not when it was switched off.
     fn choose(&mut self, chosen: Chosen, is_before_scenes: bool) -> Vec<CommandError> {
         let (program, preview) = (self.find(&chosen.program), self.find(&chosen.preview));
         let camera = match is_before_scenes {
@@ -195,6 +195,12 @@ impl Switcher {
         }
         if camera && is_before_scenes {
             self.put_in_moderatori(&chosen.moderatori);
+        } else if self.camera(&chosen.moderatori).is_ok() {
+            self.moderatori = chosen.moderatori;
+            let scene = SourceId::new(SourceId::MODERATORI);
+            let items = self.scenes.get(&scene).cloned().unwrap_or_default();
+            // One that is on there counts more.
+            self.put_items(scene, items);
         }
         for (id, layer) in &mut self.cg {
             *layer = Layer::still(chosen.cg.contains(id));

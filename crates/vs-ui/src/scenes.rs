@@ -179,10 +179,38 @@ pub fn own_scene(id: &SourceId) -> SceneArgs {
     }
 }
 
-/// The same of a scene. Those of the cameras, Moderatori and CG are always there.
+/// The same of a scene.
 pub fn is_scene_deletable(state: &State, id: &SourceId) -> bool {
-    let fits = kind_of(state, id).is_some_and(|kind| kind != SourceKind::Camera);
-    fits && id.as_str() != SourceId::MODERATORI && is_free(state, id)
+    !is_always_there(state, id) && is_free(state, id)
+}
+
+/// The scenes of the cameras, Moderatori and CG.
+pub fn is_always_there(state: &State, id: &SourceId) -> bool {
+    let is_added = kind_of(state, id).is_some_and(|kind| kind != SourceKind::Camera);
+    !is_added || id.as_str() == SourceId::MODERATORI
+}
+
+/// Which outputs over NDI show the scene, in words. `None` when there is none.
+pub fn sent_words(state: &State, id: &SourceId) -> Option<String> {
+    let names = sent(state, id);
+    if names.is_empty() {
+        return None;
+    }
+    let then = match is_always_there(state, id) {
+        true => "",
+        false => " Dovtedy sa nedá zmazať.",
+    };
+    let names = names.join(", ");
+    Some(format!("Ukazuje ju výstup cez NDI: {names}.{then}"))
+}
+
+/// Why nothing more can be put in the scene. Under what lies there a camera can still be, but not in CG.
+pub fn full_words(id: &SourceId) -> String {
+    let then = match id.as_str() {
+        SourceId::CG => "",
+        _ => " Pridať sa dá ešte kamera.",
+    };
+    format!("Cez seba leží najviac {MAX_LAYERS} stránok a NDI zdrojov aj s tými z CG.{then}")
 }
 
 /// Neither on air nor in the preview nor in an output over NDI.

@@ -146,6 +146,23 @@ fn cg_is_seen_where_it_lies_in_the_scene() {
     assert_eq!(look(&program), (Some("cam3"), vec![("presenter", 100)]));
 }
 
+/// Whoever has only the state sees the program as it is mixed.
+#[test]
+fn what_is_in_the_program_can_be_read_from_the_state() {
+    let mut m = switcher();
+    let seen = |m: &Switcher| Look::of_program(&m.state());
+    let camera = |id: &str| Some(SourceId::from(id));
+    assert_eq!(look(&seen(&m)), (Some("cam5"), vec![]));
+    send(&mut m, 1, "cg", json!({"layer": "presenter", "on": true}));
+    assert_eq!(seen(&m).over, [Over::full("presenter".into())]);
+    put(&mut m, "moderatori", &["cam3", "bible", "-cam4", "cg"]);
+    cut(&mut m, 2, "moderatori");
+    let now = seen(&m);
+    assert_eq!(now.camera, camera("cam3"));
+    let over = ["bible", "presenter"].map(|id| Over::full(id.into()));
+    assert_eq!(now.over, over);
+}
+
 #[test]
 fn the_sources_of_cg_can_be_others() {
     let mut m = switcher();
@@ -513,6 +530,16 @@ fn the_camera_of_moderatori_is_the_highest_one_that_is_on() {
     turn(&mut m, 3, "moderatori", "cam1", json!(false));
     assert_eq!(m.state().moderatori.camera, "cam1".into(), "the last one");
     assert_eq!(chosen(&m), "cam1".into());
+    let (mut m, left_out) = restarted(m.stored());
+    assert_eq!(left_out, []);
+    let camera = |m: &Switcher| m.state().moderatori.camera;
+    assert_eq!(camera(&m), "cam1".into(), "also after a stop");
+    assert_eq!(items(&m, "moderatori"), ["-cam1", "-cam2", "-cam4"]);
+    turn(&mut m, 4, "moderatori", "cam2", json!(true));
+    let mut stored = m.stored();
+    stored.chosen.as_mut().unwrap().moderatori = "cam1".into();
+    let (m, _) = restarted(stored);
+    assert_eq!(camera(&m), "cam2".into(), "one that is on counts more");
 }
 
 #[test]
@@ -656,6 +683,27 @@ fn a_change_of_a_scene_or_a_source_ends_the_alert_about_the_settings() {
         send(&mut m, 1, name, args);
         assert!(!is_told(&m), "{name}");
     }
+}
+
+/// It is a key on a Stream Deck. Nobody has read the alert by then.
+#[test]
+fn what_changes_no_scene_leaves_the_alert_about_the_settings() {
+    let mut m = switcher();
+    m.settings_lost();
+    let is_told = |m: &Switcher| !m.state().alerts.is_empty();
+    assert!(is_told(&m));
+    turn(&mut m, 1, "cam1", "cg", json!(true));
+    turn(&mut m, 1, "cg", "presenter", json!("toggle"));
+    let there = json!({"scene": "cam1", "source": "cg"});
+    let done = send(&mut m, 1, "add-scene-item", there);
+    assert_eq!(done.effects, [Effect::Store]);
+    assert!(is_told(&m));
+    turn(&mut m, 1, "cam1", "cg", json!(false));
+    assert!(!is_told(&m));
+    m.settings_lost();
+    let new = json!({"scene": "cg", "source": "bible"});
+    send(&mut m, 1, "add-scene-item", new);
+    assert!(!is_told(&m));
 }
 
 /// A field that is put aside, because its area has fewer of them now, comes back when there are more again.
@@ -830,9 +878,13 @@ fn a_file_that_says_nothing_of_a_scene_leaves_it_as_it_is() {
 fn a_source_that_the_file_does_not_have_is_in_no_scene() {
     let mut stored = switcher().stored();
     let sources = stored.sources.as_mut().unwrap();
-    sources.retain(|it| it.id.as_str() != "moderatori-page");
+    let deleted = ["moderatori-page", "sp-program"];
+    sources.retain(|it| !deleted.contains(&it.id.as_str()));
     stored.scenes = None;
     let (m, _) = restarted(stored);
     assert_eq!(items(&m, "moderatori"), ["cam3"]);
     assert_eq!(items(&m, "bible"), ["bible", "cg"]);
+    assert_eq!(items(&m, "cg"), ["-presenter"]);
+    let layers = m.state().cg.into_keys().collect::<Vec<_>>();
+    assert_eq!(layers, ["presenter".into()], "each has its switch");
 }

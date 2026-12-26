@@ -4,6 +4,7 @@ use vs_api::*;
 
 use super::Switcher;
 use super::sources::{Entry, check_enlarged, check_name};
+use crate::Effect;
 use crate::cg::Layer;
 use crate::scenes::{is_id, is_taken};
 use crate::store::StoredSource;
@@ -49,6 +50,25 @@ impl Switcher {
         }
         self.put_items(scene, items);
         Ok(())
+    }
+
+    /// A change of one source in a scene. One that leaves the scenes as they were does not end the alert about the
+    /// settings, and neither does one that only switches CG: nobody has read it by then.
+    pub(super) fn change_items(
+        &mut self,
+        change: impl FnOnce(&mut Self) -> Result<(), CommandError>,
+    ) -> Result<Effect, CommandError> {
+        let own = |own: &Self| {
+            let cg = own.cg.iter().map(|(id, _)| id.clone());
+            (own.scenes.clone(), cg.collect::<Vec<_>>())
+        };
+        let before = own(self);
+        change(self)?;
+        if own(self) == before {
+            Ok(Effect::Store)
+        } else {
+            Ok(self.repaired())
+        }
     }
 
     pub(super) fn switch_item(&mut self, wanted: SceneItemArgs) -> Result<(), CommandError> {
