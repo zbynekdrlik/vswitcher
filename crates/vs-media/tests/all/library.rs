@@ -13,8 +13,9 @@ use crate::ndi::turn;
 use crate::vswitcher::{LIMIT, Vswitcher};
 
 /// Both libraries in one folder. They add to the file `sent` there, each with its name first. A file beside them
-/// changes nstack: with `picture` or `sound` the first one ends the process, and with `none` it makes no sender. With
-/// `away` nobody takes what goes out.
+/// changes nstack: with `picture` or `sound` the first one ends the process, with `stuck` a picture does not come back,
+/// with `closed` it is not opened to the end, and with `none` it makes no sender. With `away` nobody takes what goes
+/// out.
 fn libraries() -> TempDir {
     let folder = tempfile::tempdir().unwrap();
     let mut code = String::from(
@@ -38,10 +39,15 @@ fn libraries() -> TempDir {
         } picture;
         typedef struct { int rate, channels, samples; int64_t timecode; } sound;
         void *NDIlib_send_create(settings *s) { return IS("none") ? 0 : strdup(s->name); }
+        long NDIlib_find_create_v2(void *settings) {
+            while (IS("closed")) usleep(5000);
+            return 1;
+        }
         int NDIlib_send_get_no_connections(void *s, uint32_t ms) { return !IS("away"); }
         void NDIlib_send_destroy(char *name) { SAY("end %s\n", name); }
         void NDIlib_send_send_video_v2(char *name, picture *p) {
             if (IS("picture")) kill(getpid(), SIGKILL);
+            while (IS("stuck")) usleep(5000);
             SAY("picture %s %dx%d %d %.4s %d/%d %ld\n", name, p->width, p->height, p->stride, (char *)&p->fourcc,
                 p->rate_n, p->rate_d, (long)p->timecode);
         }
@@ -55,7 +61,6 @@ fn libraries() -> TempDir {
         "initialize",
         "destroy",
         "send_send_video_async_v2",
-        "find_create_v2",
         "find_destroy",
         "find_wait_for_sources",
         "find_get_current_sources",
@@ -88,7 +93,7 @@ fn libraries() -> TempDir {
 struct Process {
     child: Child,
     folder: PathBuf,
-    _vswitcher: Vswitcher,
+    vswitcher: Vswitcher,
 }
 
 impl Process {
@@ -116,7 +121,7 @@ impl Process {
         Self {
             child,
             folder: folder.to_owned(),
-            _vswitcher: vswitcher,
+            vswitcher,
         }
     }
 
@@ -168,13 +173,17 @@ fn mark(folder: &Path) -> PathBuf {
     folder.join("state/ndi-output-library")
 }
 
-/// Its trial is over after three seconds.
-fn until_it_is_trusted(folder: &Path) {
+fn until(what: &str, is_so: impl Fn() -> bool) {
     let end = Instant::now() + LIMIT;
-    while mark(folder).exists() {
-        assert!(Instant::now() < end, "the mark stays");
+    while !is_so() {
+        assert!(Instant::now() < end, "{what}");
         sleep(Duration::from_millis(10));
     }
+}
+
+/// Its trial takes three seconds, and an output looks every two whether it is over.
+fn until_it_is_trusted(folder: &Path) {
+    until("the mark goes", || !mark(folder).exists());
 }
 
 /// Whether it is the time of a slot, as NDI counts it, and not long ago.
@@ -240,11 +249,9 @@ fn a_library_that_ends_the_program_at_its_first_receiver_is_found_out_too() {
     for (output, breaks) in [("program", "sound"), ("multiview", "picture")] {
         fs::write(there.join("away"), "").unwrap();
         let mut process = Process::start_with(there, "nstack", output);
-        let end = Instant::now() + LIMIT;
-        while !process.log().contains("is in the network over NDI") {
-            assert!(Instant::now() < end, "{}", process.log());
-            sleep(Duration::from_millis(10));
-        }
+        until("it comes into the network", || {
+            process.log().contains("is in the network over NDI")
+        });
         until_it_is_trusted(there);
         fs::write(there.join(breaks), "").unwrap();
         fs::remove_file(there.join("away")).unwrap();
@@ -276,8 +283,9 @@ fn the_closed_library_takes_the_place_of_one_that_is_of_no_use() {
     process.sends("closed", "picture");
     let said = process.log();
     assert!(said.contains("NDI goes out through nstack"), "{said}");
-    let why = "nstack cannot be used: Failed to create NDI sender; the NDI SDK is used";
+    let why = "nstack makes no output, and the closed library takes its place: Failed to create";
     assert!(said.contains(why), "{said}");
+    assert!(!mark(there).exists(), "it is not on trial any more");
     assert!(process.stopped().success());
 
     fs::remove_file(there.join("libnstack.so")).unwrap();
@@ -287,6 +295,55 @@ fn the_closed_library_takes_the_place_of_one_that_is_of_no_use() {
     assert!(said.contains("NDI goes out through the NDI SDK"), "{said}");
     assert!(said.contains("nstack was not found"), "{said}");
     assert!(process.stopped().success());
+    assert!(!mark(there).exists());
+}
+
+/// Each library gives out the ports by itself, so two of them at once would mix those up.
+#[test]
+fn one_output_that_fails_does_not_bring_the_other_library() {
+    let folder = libraries();
+    let there = folder.path();
+    let process = Process::start(there, "nstack");
+    process.sends("nstack", "picture");
+    fs::write(there.join("none"), "").unwrap();
+    turn(&process.vswitcher, "crew", true);
+    let failed = "interkom does not go out over NDI: Failed to create NDI sender";
+    until("it fails", || process.log().contains(failed));
+    fs::remove_file(there.join("none")).unwrap();
+    until("it comes", || {
+        process
+            .log()
+            .contains("interkom is in the network over NDI")
+    });
+    let sent = fs::read_to_string(there.join("sent")).unwrap();
+    assert!(!sent.contains("closed"), "{sent}");
+}
+
+/// The recordings go on, and nobody has to wait for the output. The next start leaves the library alone.
+#[test]
+fn a_library_that_does_not_come_back_stays_on_trial() {
+    let folder = libraries();
+    let there = folder.path();
+    fs::write(there.join("stuck"), "").unwrap();
+    let mut process = Process::start(there, "nstack");
+    // What is sent goes past it.
+    process.sends("nstack", "sound");
+    sleep(Duration::from_secs(8));
+    assert!(mark(there).exists());
+    assert!(process.child.try_wait().unwrap().is_none(), "it goes on");
+}
+
+/// What it waits for may never come, and OBS may wait for the end.
+#[test]
+fn a_stop_while_the_library_is_opened_is_not_its_fault() {
+    let folder = libraries();
+    let there = folder.path();
+    fs::write(there.join("closed"), "").unwrap();
+    let process = Process::start(there, "nstack");
+    until("it is opened", || mark(there).exists());
+    let asked = Instant::now();
+    assert!(process.stopped().success());
+    assert!(asked.elapsed() < Duration::from_secs(5));
     assert!(!mark(there).exists());
 }
 

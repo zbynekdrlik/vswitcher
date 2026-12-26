@@ -5,26 +5,30 @@ use std::fs;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::thread::{self, sleep};
+use std::time::Instant;
 
+use anyhow::Context;
 use av_capture::capture::FrameRate;
 use av_ndi::library::NdiLibrary;
 use av_ndi::library_choice::{CRASHES_WITHIN, NdiLibraryChoice};
 use av_ndi::ndi::{NdiFinder, NdiSendHandle, NdiSender, SentSound};
-use av_ndi::start_mark::{End, StartMark};
+use av_ndi::start_mark::{End, Standing, StartMark};
 use tracing::{info, warn};
 use v4l::FourCC;
 
 use super::{Network, Packed, Sender, SoundSender};
-use crate::{SAMPLES, Said, held};
+use crate::{SAMPLES, held};
 
-/// The real NDI, through one library for all outputs. The closed one takes the place of nstack when that cannot be
-/// used.
+/// The real NDI, through one library for all outputs: each library gives out the ports by itself.
 pub struct Ndi {
-    choice: NdiLibraryChoice,
-    trial: Trial,
-    /// Why another library is used than the one that was wanted.
-    told: Mutex<Said>,
+    used: Mutex<Used>,
+    mark: &'static StartMark,
+}
+
+struct Used {
+    library: NdiLibrary,
+    /// An output is in the network through it, or was. Until then the closed one can still take its place.
+    is_settled: bool,
 }
 
 impl Ndi {
@@ -38,30 +42,30 @@ impl Ndi {
         }
         // There is one in a process, and it is needed until the end.
         let mark: &Arc<_> = Box::leak(Box::new(Arc::new(StartMark::new(End::Sender, mark))));
-        let ndi = Self {
-            choice: NdiLibraryChoice::under(Arc::clone(mark), wanted),
-            trial: Trial(mark),
-            told: Mutex::default(),
+        let choice = NdiLibraryChoice::under(Arc::clone(mark), wanted);
+        let library = if wanted == NdiLibrary::Sdk {
+            choice.want(wanted);
+            wanted
+        } else {
+            let opened = choice.open(|library| match library {
+                // It is opened with the first output, as ever.
+                NdiLibrary::Sdk => Ok(library),
+                ours => NdiFinder::with_library(ours).map(|_| library),
+            });
+            let library = opened.unwrap_or_default();
+            info!("NDI goes out through {}", library.name());
+            if let Some(why) = choice.problem() {
+                warn!("{why}");
+            }
+            library
         };
-        if wanted == NdiLibrary::Sdk {
-            ndi.choice.want(wanted);
-            return ndi;
-        }
-        let opened = ndi.choice.open(|library| match library {
-            // It is opened with the first output, as ever.
-            NdiLibrary::Sdk => Ok(library),
-            ours => NdiFinder::with_library(ours).map(|_| library),
-        });
-        info!("NDI goes out through {}", opened.unwrap_or_default().name());
-        ndi.tell();
-        ndi
-    }
-
-    /// Says once why the library is not the one that was wanted.
-    fn tell(&self) {
-        let problem = self.choice.problem().unwrap_or_default();
-        if held(&self.told).is_new(&problem) && !problem.is_empty() {
-            warn!("{problem}");
+        let is_settled = library == NdiLibrary::Sdk;
+        Self {
+            used: Mutex::new(Used {
+                library,
+                is_settled,
+            }),
+            mark,
         }
     }
 }
@@ -72,57 +76,82 @@ impl Network for Ndi {
             numerator: rate.get(),
             denominator: 1,
         };
-        let opened = self.choice.open(|library| {
-            NdiSender::with_library(library, name, rate).map(|sender| (sender, library))
-        });
-        self.tell();
-        let (sender, used) = opened?;
-        let trial = (used != NdiLibrary::Sdk).then_some(self.trial);
+        // The outputs come one after another anyway.
+        let mut used = held(&self.used);
+        let mut ours = (used.library == NdiLibrary::Nstack).then_some(Ours(self.mark));
         // Receivers that know the port come at once.
-        trial.inspect(Trial::begin);
+        let mut trial = ours.and_then(Ours::on_trial);
+        let sender = match NdiSender::with_library(used.library, name, rate) {
+            Err(why) if !used.is_settled => {
+                let sender = NdiSender::with_library(NdiLibrary::Sdk, name, rate)
+                    .with_context(|| format!("nor does nstack make an output: {why:#}"))?;
+                warn!("nstack makes no output, and the closed library takes its place: {why:#}");
+                used.library = NdiLibrary::Sdk;
+                (ours, trial) = (None, None);
+                sender
+            }
+            made => made?,
+        };
+        used.is_settled = true;
         let handle = sender.handle();
         Ok(Box::new(Source {
             sender,
             handle,
+            ours,
             trial,
+            has_shown: false,
         }))
     }
 }
 
-/// `NdiLibraryChoice` has the mark up while a sender is made. A library can also break at the first receiver or the
-/// first picture, and then it would end the recordings again and again, a second after each start.
+/// What ends the process while nstack does something for the first time is put down to it, and the next start leaves it
+/// alone. Else it would end the recordings again and again, a second after each start.
 #[derive(Clone, Copy)]
-struct Trial(&'static StartMark);
+struct Ours(&'static StartMark);
+
+struct Trial {
+    /// It stays on the disk when what is tried does not come back. Then the log says so after 20 seconds.
+    _mark: Standing<'static>,
+    since: Instant,
+}
+
+impl Ours {
+    /// From now on. Not longer than it has to be: a power failure would be put down to nstack too.
+    fn on_trial(self) -> Option<Trial> {
+        let mark = self.0.put(NdiLibrary::Nstack.name(), false);
+        let mark =
+            mark.inspect_err(|why| warn!("nstack would be used again if it ended this now: {why}"));
+        Some(Trial {
+            _mark: mark.ok()?,
+            since: Instant::now(),
+        })
+    }
+}
 
 impl Trial {
-    /// Whatever ends the process within the next seconds is put down to nstack. Not for longer: a power failure would
-    /// be put down to it too.
-    fn begin(&self) {
-        let standing = self.0.put(NdiLibrary::Nstack.name(), false);
-        let begun = standing.and_then(|standing| {
-            let over = move || {
-                sleep(CRASHES_WITHIN);
-                drop(standing);
-            };
-            let thread = thread::Builder::new().name("ndi-trial".into());
-            thread.spawn(over).map_err(|why| why.to_string())
-        });
-        if let Err(why) = begun {
-            warn!("nstack would be used again if it ended this process now: {why}");
-        }
+    fn is_over(&mut self) -> bool {
+        self.since.elapsed() >= CRASHES_WITHIN
     }
 }
 
 struct Source {
     sender: NdiSender,
     handle: NdiSendHandle,
-    /// When nstack sends, until the first picture.
+    /// When it is nstack that sends.
+    ours: Option<Ours>,
+    /// Of its start or of its first picture.
     trial: Option<Trial>,
+    has_shown: bool,
 }
 
 impl Sender for Source {
     fn follow_network(&mut self) -> anyhow::Result<()> {
-        self.sender.maybe_reannounce()?;
+        self.trial.take_if(Trial::is_over);
+        if self.sender.maybe_reannounce()? {
+            // It is another one now, and its receivers come back.
+            self.trial = self.ours.and_then(Ours::on_trial);
+            self.has_shown = false;
+        }
         Ok(())
     }
 
@@ -135,7 +164,9 @@ impl Sender for Source {
     }
 
     fn picture(&mut self, picture: &Packed) -> anyhow::Result<()> {
-        self.trial.take().inspect(Trial::begin);
+        if !std::mem::replace(&mut self.has_shown, true) {
+            self.trial = self.ours.and_then(Ours::on_trial);
+        }
         self.sender.send_frame_data_with_timecode(
             picture.pixels,
             picture.width,
@@ -147,12 +178,17 @@ impl Sender for Source {
     }
 
     fn voice(&self) -> Box<dyn SoundSender> {
-        self.trial.inspect(Trial::begin);
-        Box::new(Voice(self.sender.handle()))
+        Box::new(Voice {
+            handle: self.sender.handle(),
+            trial: self.ours.and_then(Ours::on_trial),
+        })
     }
 }
 
-struct Voice(NdiSendHandle);
+struct Voice {
+    handle: NdiSendHandle,
+    trial: Option<Trial>,
+}
 
 impl SoundSender for Voice {
     fn sound(&mut self, grid_ns: i64, planes: &[f32]) -> anyhow::Result<()> {
@@ -163,7 +199,8 @@ impl SoundSender for Voice {
             timecode_100ns: grid_ns / 100,
         };
         // While it announces itself anew there is nobody to hear it.
-        self.0.send_sound(&sound)?;
+        self.handle.send_sound(&sound)?;
+        self.trial.take_if(Trial::is_over);
         Ok(())
     }
 }
