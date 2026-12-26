@@ -5201,6 +5201,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "vs-hand"
+version = "1.6.0"
+dependencies = [
+ "serde_json",
+ "vs-api",
+ "vs-core",
+ "vs-desk",
+ "vs-look",
+]
+
+[[package]]
 name = "vs-link"
 version = "1.6.0"
 dependencies = [
@@ -5404,6 +5415,7 @@ dependencies = [
  "vs-engine",
  "vs-feed",
  "vs-gpu",
+ "vs-hand",
  "vs-look",
  "vs-sim",
  "vs-words",

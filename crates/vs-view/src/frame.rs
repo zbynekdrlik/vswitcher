@@ -1,5 +1,5 @@
 use vs_api::{Layout, SourceId};
-use vs_look::{Rect, spots};
+use vs_look::Rect;
 
 /// Where the parts of the window are.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,13 +49,7 @@ impl Frame {
         };
         let x = part(x, self.view.x, self.view.width, layout.width);
         let y = part(y, self.view.y, self.view.height, layout.height);
-        let is_in = |at: f64, start: u32, length: u32| {
-            (f64::from(start)..f64::from(start + length)).contains(&at)
-        };
-        let mut all = spots(layout).into_iter().enumerate();
-        let (number, spot) =
-            all.find(|(_, s)| is_in(x, s.x, s.width) && is_in(y, s.y, s.height))?;
-        Some((number, spot.source?))
+        vs_hand::field_at(layout, x, y)
     }
 }
 

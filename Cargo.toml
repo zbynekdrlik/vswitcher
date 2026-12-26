@@ -18,6 +18,7 @@ vs-desk = { path = "crates/vs-desk" }
 vs-feed = { path = "crates/vs-feed" }
 vs-gpu = { path = "crates/vs-gpu" }
 vs-grid = { path = "crates/vs-grid" }
+vs-hand = { path = "crates/vs-hand" }
 vs-link = { path = "crates/vs-link" }
 vs-look = { path = "crates/vs-look" }
 vs-media = { path = "crates/vs-media" }

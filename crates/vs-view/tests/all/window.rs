@@ -9,9 +9,10 @@ use std::time::{Duration, Instant};
 
 use jiff::ZonedDateTime;
 use vs_api::{CgPhase, SourceId, State, ViewId};
+use vs_hand::Action;
 use vs_look::{Rect, colour, spots};
 use vs_sim::Strih;
-use vs_view::{Action, Bar, Shown};
+use vs_view::{Bar, Shown};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{
     ClientMessageEvent, ConfigureWindowAux, ConnectionExt, EventMask, ImageFormat, InputFocus,

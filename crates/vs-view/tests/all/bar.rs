@@ -5,8 +5,9 @@ use vs_api::{
     Alert, AlertCode, CgPhase, Fades, Recording, SceneItem, SourceId, State, TransitionKind,
 };
 use vs_core::Switcher;
+use vs_hand::Action;
 use vs_look::{Pen, Rect, colour};
-use vs_view::{Action, Bar, Look, Shown};
+use vs_view::{Bar, Look, Shown};
 
 const WIDTH: u32 = 2560;
 const HEIGHT: u32 = 160;
