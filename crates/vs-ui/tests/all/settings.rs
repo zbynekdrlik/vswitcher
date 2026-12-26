@@ -172,6 +172,39 @@ fn a_change_made_by_somebody_else_meanwhile_stays() {
 }
 
 #[test]
+fn a_changed_address_leaves_the_transparency_that_somebody_else_has_set() {
+    let mut switcher = switcher();
+    let before = Form::of(&switcher.settings());
+    let sp_program = |form: &mut Form, change: fn(&mut Address)| {
+        let mut all = form.addresses.iter_mut();
+        change(all.find(|it| it.id == "sp-program".into()).unwrap());
+    };
+    let mut send = |change| {
+        let mut now = before.clone();
+        sp_program(&mut now, change);
+        let new = now.changes(&before, &switcher.state()).unwrap();
+        let sent = new.addresses.clone();
+        switcher.set_settings(new).unwrap();
+        let state = switcher.state();
+        let source = state.sources.iter().find(|it| it.id == "sp-program".into());
+        let source = source.unwrap().clone();
+        let sent = sent.iter().map(|it| it.transparent).collect::<Vec<_>>();
+        (sent, source.address.unwrap_or_default(), source.transparent)
+    };
+    let (sent, _, set) = send(|it| it.transparent = Some(false));
+    assert_eq!((sent, set), (vec![Some(false)], Some(false)));
+    // This page was open before, so it still shows the old one.
+    let (sent, address, set) = send(|it| it.address = "SP".into());
+    assert_eq!(
+        (sent, address.as_str(), set),
+        (vec![None], "SP", Some(false))
+    );
+    // And the other way round the address stays.
+    let (_, address, _) = send(|it| it.transparent = Some(false));
+    assert_eq!(address, "SP");
+}
+
+#[test]
 fn the_cameras_that_somebody_else_has_chosen_stay() {
     let mut switcher = switcher();
     let mut set = |cameras: &[&str]| {

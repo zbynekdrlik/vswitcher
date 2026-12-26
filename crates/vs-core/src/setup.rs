@@ -12,6 +12,8 @@ pub struct SourceDef {
     pub address: String,
     /// How large a page is drawn or the picture of a camera is made, in percent.
     pub zoom: u32,
+    /// Whether the camera under an NDI source is seen where its picture covers nothing.
+    pub transparent: bool,
 }
 
 impl SourceDef {
@@ -22,11 +24,16 @@ impl SourceDef {
             kind,
             address: String::new(),
             zoom: 100,
+            transparent: true,
         }
     }
 
     pub(crate) fn is_page(&self) -> bool {
         self.kind == SourceKind::Page
+    }
+
+    pub(crate) fn is_ndi(&self) -> bool {
+        self.kind == SourceKind::Ndi
     }
 
     pub(crate) fn is_camera(&self) -> bool {

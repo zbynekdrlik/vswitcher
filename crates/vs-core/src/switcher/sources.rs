@@ -74,9 +74,18 @@ impl Switcher {
 
     pub(super) fn check_address(
         &self,
-        SourceAddress { id, address, zoom }: &SourceAddress,
+        SourceAddress {
+            id,
+            address,
+            zoom,
+            transparent,
+        }: &SourceAddress,
     ) -> Result<(), CommandError> {
         let kind = self.check_over(id)?;
+        if transparent.is_some() && kind != SourceKind::Ndi {
+            let text = format!("'{id}' has a transparency, but is no NDI source");
+            return Err(CommandError::BadValue(text));
+        }
         address::check(kind, address)
             .map_err(|why| CommandError::BadValue(format!("the address of '{id}' {why}")))?;
         zoom.map_or(Ok(()), |zoom| address::check_zoom(kind, zoom))
@@ -123,10 +132,11 @@ impl Switcher {
         }
     }
 
-    pub(super) fn move_source(&mut self, SourceAddress { id, address, zoom }: SourceAddress) {
-        if let Some(s) = self.sources.iter_mut().find(|s| s.def.id == id) {
-            s.def.address = address;
-            s.def.zoom = zoom.unwrap_or(s.def.zoom);
+    pub(super) fn move_source(&mut self, new: SourceAddress) {
+        if let Some(s) = self.sources.iter_mut().find(|s| s.def.id == new.id) {
+            s.def.address = new.address;
+            s.def.zoom = new.zoom.unwrap_or(s.def.zoom);
+            s.def.transparent = new.transparent.unwrap_or(s.def.transparent);
         }
     }
 }

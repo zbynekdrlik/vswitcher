@@ -853,16 +853,31 @@ async fn the_schema_describes_every_setting() {
     assert_eq!(page.keys().collect::<Vec<_>>(), ["address", "zoom"]);
     let titles = ["bible", "sp-program"].map(|id| &pages[id]["title"]);
     assert_eq!(titles, ["Bible", "SP-program"]);
-    let ndi = pages["sp-program"]["properties"].as_object();
-    assert_eq!(
-        ndi.map(|it| it.len()),
-        Some(1),
-        "an NDI source has no zoom: {pages}"
-    );
+    let ndi = pages["sp-program"]["properties"].as_object().unwrap();
+    assert_eq!(ndi.keys().collect::<Vec<_>>(), ["address", "transparent"]);
     let cameras = schema["properties"]["cameras"]["properties"].as_object();
     assert_eq!(cameras.unwrap().len(), 7);
     assert_eq!(cameras.unwrap()["cam3"]["title"], "Cam 3");
     assert_eq!(sources["errors"], json!([]));
+}
+
+/// dcontroller keeps settings from an older vswitcher, which knew nothing of transparency.
+#[tokio::test]
+async fn an_ndi_source_covers_the_camera_until_it_is_told_otherwise() {
+    let service = Service::new().await;
+    let (mut config, tag) = service.config().await;
+    let own = |config: &Value| config["addresses"]["sp-program"]["transparent"].clone();
+    assert_eq!(own(&config), true);
+    config["addresses"]["sp-program"]["transparent"] = false.into();
+    let (code, answer) = service.set_config(&config, &tag).await;
+    assert_eq!(code, StatusCode::OK, "{answer}");
+    let (mut config, tag) = service.config().await;
+    assert_eq!(own(&config), false);
+    let source = config["addresses"]["sp-program"].as_object_mut().unwrap();
+    source.remove("transparent").unwrap();
+    let (code, answer) = service.set_config(&config, &tag).await;
+    assert_eq!(code, StatusCode::OK, "{answer}");
+    assert_eq!(own(&service.config().await.0), false);
 }
 
 /// dcontroller keeps settings from an older vswitcher, which knew nothing of the zooms of cameras.

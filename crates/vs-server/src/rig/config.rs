@@ -49,6 +49,9 @@ struct Address {
     address: String,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     zoom: Option<u32>,
+    /// Only an NDI source has it. What dcontroller has kept from an older vswitcher does not.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    transparent: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -69,8 +72,12 @@ struct Output {
 impl From<Settings> for Config {
     fn from(settings: Settings) -> Self {
         let address = |it: SourceAddress| {
-            let SourceAddress { id, address, zoom } = it;
-            (id, Address { address, zoom })
+            let own = Address {
+                address: it.address,
+                zoom: it.zoom,
+                transparent: it.transparent,
+            };
+            (it.id, own)
         };
         let camera = |CameraSetting { id, zoom }| (id, Camera { zoom });
         let output = |it: NdiSetting| {
@@ -102,7 +109,12 @@ impl From<Settings> for Config {
 impl From<Config> for Settings {
     fn from(config: Config) -> Self {
         let name = |(id, name)| SourceName { id, name };
-        let address = |(id, Address { address, zoom })| SourceAddress { id, address, zoom };
+        let address = |(id, it): (_, Address)| SourceAddress {
+            id,
+            address: it.address,
+            zoom: it.zoom,
+            transparent: it.transparent,
+        };
         let camera = |(id, Camera { zoom })| CameraSetting { id, zoom };
         let output = |(id, Output { name, show, on })| NdiSetting { id, name, show, on };
         Self {
@@ -259,6 +271,8 @@ pub(crate) async fn schema(Shared(app): Shared<App>) -> Result<Json<Value>, Refu
             }
             None => {
                 parts.insert("address".into(), text("Meno NDI zdroja"));
+                let transparent = json!({"type": "boolean", "title": "Priehľadnosť"});
+                parts.insert("transparent".into(), transparent);
             }
         }
         let fields = json!({"type": "object", "title": name(&it.id), "properties": parts});

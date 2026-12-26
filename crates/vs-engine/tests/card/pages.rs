@@ -70,6 +70,7 @@ fn a_page_lies_over_the_camera_and_never_the_one_from_before() {
             id: "presenter".into(),
             address: address.into(),
             zoom: None,
+            transparent: None,
         }];
         let outcome = runtime.block_on(engine.link.set_settings(settings));
         assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");

@@ -462,6 +462,8 @@ impl Line {
         for guest in &self.guests {
             let source = state.sources.iter().find(|s| s.id == *guest.id());
             let address = source.and_then(|s| s.address.as_deref());
+            // Before the address, so that it holds for the first picture too.
+            guest.be_transparent(source.and_then(|s| s.transparent).unwrap_or(true));
             guest.follow(address.unwrap_or_default());
         }
         for camera in &self.cameras {

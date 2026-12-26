@@ -515,6 +515,7 @@ fn every_page_and_ndi_source_comes_from_its_own_address() {
             id: (*id).into(),
             address: (*address).into(),
             zoom: None,
+            transparent: None,
         };
         settings.addresses = addresses.iter().map(one).collect();
         let outcome = block_on(engine.link.set_settings(settings));
@@ -548,6 +549,86 @@ fn every_page_and_ndi_source_comes_from_its_own_address() {
     until("the NDI source alone", [16, 235]);
     send(&[("sp-program", "left")]);
     until("the NDI source from elsewhere", [235, 16]);
+}
+
+/// White that covers nothing, as NDI sends it, until it is told not to be transparent.
+struct Clear(bool);
+
+impl Feed for Clear {
+    fn next(&mut self, _: &str, layers: &mut Layers) -> anyhow::Result<Option<(Layer, u64)>> {
+        thread::sleep(Duration::from_millis(20));
+        let size = Size {
+            width: WIDTH,
+            height: HEIGHT,
+        };
+        let form = match self.0 {
+            true => Form::BgraStraight,
+            false => Form::Bgrx,
+        };
+        let pixels = [255, 255, 255, 0].repeat((WIDTH * HEIGHT) as usize);
+        let layer = layers.make(size, form, WIDTH as usize * 4, &pixels)?;
+        Ok(Some((layer, Ticks::now())))
+    }
+
+    fn be_transparent(&mut self, is_it: bool) {
+        self.0 = is_it;
+    }
+
+    fn leave(&mut self) {}
+}
+
+#[test]
+fn an_ndi_source_without_transparency_covers_the_camera_also_after_a_start() {
+    let folder = tempfile::tempdir().unwrap();
+    let store = folder.path().join("vswitcher.json");
+    let target = free_port();
+    let mut viewer = JxsReceiver::bind(ReceiverConfig::new(target)).unwrap();
+    let open = || {
+        let mut config = config(&[], target, Choice::Software);
+        config.store = Some(store.clone());
+        config.feeds = Box::new(|source| match source.kind {
+            // As a feed that nobody has told anything.
+            SourceKind::Ndi => Some(Box::new(Clear(true))),
+            _ => None,
+        });
+        Engine::start(config).unwrap()
+    };
+    let set = |engine: &Engine, is_it| {
+        let mut settings = block_on(engine.link.settings()).unwrap();
+        settings.addresses.retain(|it| it.id == "sp-program".into());
+        settings.addresses[0].address = "SP".into();
+        settings.addresses[0].transparent = Some(is_it);
+        let outcome = block_on(engine.link.set_settings(settings));
+        assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
+    };
+    let mut until = |what: &str, wanted: u8| {
+        let end = Instant::now() + LONG;
+        loop {
+            let frame = viewer.poll(LONG).unwrap().expect("no program");
+            let seen = frame.planes.y()[(HEIGHT / 2 * WIDTH) as usize];
+            if near(seen, wanted) {
+                return;
+            }
+            assert!(Instant::now() < end, "never {what}, the last was {seen}");
+        }
+    };
+    let engine = open();
+    let on = Command::Cg(CgArgs {
+        layer: CgLayer::SpProgram,
+        on: Switch::Set(true),
+        fade_ms: Some(0),
+    });
+    let outcome = block_on(engine.link.command(on));
+    assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
+    set(&engine, false);
+    until("the source over the whole camera", 235);
+    set(&engine, true);
+    until("the camera under it", 16);
+    set(&engine, false);
+    until("the source again", 235);
+    drop(engine);
+    let _engine = open();
+    until("the source after a start", 235);
 }
 
 #[test]

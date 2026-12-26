@@ -52,6 +52,7 @@ impl Strih {
             id: source.into(),
             address: address.into(),
             zoom,
+            transparent: None,
         }];
         let outcome = self.runtime.block_on(link.set_settings(settings));
         assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");

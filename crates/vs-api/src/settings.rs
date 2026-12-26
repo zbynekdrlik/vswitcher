@@ -87,6 +87,10 @@ pub struct SourceAddress {
     /// Of a page: how large it is drawn, in percent, as a browser does it. Left out, it stays.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub zoom: Option<u32>,
+    /// Of an NDI source: whether the camera under it is seen where its picture covers nothing. Without it the
+    /// picture covers the whole camera. Left out, it stays. It came in 1.5.0.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub transparent: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

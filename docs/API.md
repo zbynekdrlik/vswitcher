@@ -47,7 +47,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
     { "id": "cam6", "name": "Cam 6", "kind": "camera", "signal": "lost", "zoom": 105 },
     { "id": "moderatori", "name": "Moderatori", "kind": "composition", "signal": "ok" },
     { "id": "bible", "name": "Bible", "kind": "page", "signal": "ok", "address": "http://bible.example/", "zoom": 100, "reloads": 0 },
-    { "id": "sp-program", "name": "SP-program", "kind": "ndi", "signal": "ok", "address": "SP-program" }
+    { "id": "sp-program", "name": "SP-program", "kind": "ndi", "signal": "ok", "address": "SP-program", "transparent": true }
   ],
   "views": {
     "crew": {
@@ -186,7 +186,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
   "names": [ { "id": "cam1", "name": "Cam 1" } ],
   "addresses": [
     { "id": "bible", "address": "http://bible.example/", "zoom": 150 },
-    { "id": "sp-program", "address": "SP-program" }
+    { "id": "sp-program", "address": "SP-program", "transparent": false }
   ],
   "cameras": [ { "id": "cam3", "zoom": 105 } ],
   "moderatoriOver": "moderatori-page",
@@ -197,6 +197,8 @@ The exact description is made from the code and served by vswitcher itself: a pa
 ```
 
 `PUT` always needs `fadeMs`, `cgFadeMs` and `names`, which may be empty. What is left out of `names`, `addresses` or `cameras` keeps what it has, and so do `addresses`, `cameras` and `moderatoriOver`, the page or the NDI source that lies over the camera in Moderatori. An address of a page starts with `http://` or `https://` and has no password in it; of an NDI source it is its name or a part of it; an empty one means that the source is not used. `zoom` says how large a page is drawn, 25 to 500 percent, as in a browser; left out, it stays.
+
+`transparent` of an NDI source says whether the camera under it is seen where its picture covers nothing. With `false` the picture covers the whole camera, and what covered nothing has the colour that the sender gives it, mostly black. Left out, it stays; it is `true` until somebody changes it. A change is seen from the next picture of the source. It came in 1.5.0.
 
 `zoom` of a camera says how large its picture is made, 100 to 200 percent. It grows from the middle and its edges are cut off, such as the bars that some cameras send. That is done when the picture comes, so the camera looks the same everywhere, also in its own recording. A change is seen at once.
 
