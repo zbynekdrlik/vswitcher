@@ -19,7 +19,6 @@ impl<T> Past<T> {
     /// The one that gave it went now.
     pub(crate) fn keep(&mut self, what: T, now: Instant) {
         self.0.push((now, what));
-        self.0.clear();
     }
 
     /// Lets go of what may go by now.
