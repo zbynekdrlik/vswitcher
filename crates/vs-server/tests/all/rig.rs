@@ -387,8 +387,17 @@ async fn the_status_has_one_link_for_every_server_of_the_pages() {
     presenter["problems"] = json!([]);
     assert_eq!(told(&state).await.0[1], presenter);
 
-    // Without a scene of its own it is chosen by itself: for the preview, the program or an output over NDI.
+    // Without a scene of its own it is seen where it is chosen by itself: in a field of a view, in the preview, in the
+    // program and in an output over NDI.
     state.scenes.remove(&"bible".into());
+    state.preview = "cam1".into();
+    assert_eq!(told(&state).await.0[1], ill);
+    let areas = state.views.values_mut().flat_map(|view| &mut view.areas);
+    for field in areas.flat_map(|area| &mut area.fields) {
+        field.source.take_if(|source| source.as_str() == "bible");
+    }
+    assert_eq!(told(&state).await.0[1], presenter);
+    state.preview = "bible".into();
     assert_eq!(told(&state).await.0[1], ill);
     state.preview = "cam1".into();
     assert_eq!(told(&state).await.0[1], presenter);

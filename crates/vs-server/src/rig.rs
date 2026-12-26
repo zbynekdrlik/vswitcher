@@ -251,8 +251,8 @@ fn server_of(address: &str) -> Option<String> {
     })
 }
 
-/// Whether a page is on in a scene, or chosen without one: for the program, the preview or an output over NDI. What is
-/// in CG goes on and off all the time.
+/// Whether a page is on in a scene, or chosen without one: for the program, the preview, a field of a view or an
+/// output over NDI. What is in CG goes on and off all the time.
 fn is_wanted(page: &SourceId, state: &State) -> bool {
     let mut items =
         (state.scenes.iter()).flat_map(|(id, items)| items.iter().map(move |it| (id, it)));
@@ -260,7 +260,11 @@ fn is_wanted(page: &SourceId, state: &State) -> bool {
         item.source == *page && (item.on || scene.as_str() == SourceId::CG)
     };
     let over_ndi = state.ndi.values().filter(|it| it.on).map(|it| &it.show);
-    let mut chosen = [&state.program, &state.preview].into_iter().chain(over_ndi);
+    let areas = state.views.values().flat_map(|view| &view.areas);
+    let fields = areas.flat_map(|area| &area.fields);
+    let in_views = fields.filter_map(|field| field.source.as_ref());
+    let mixed = [&state.program, &state.preview];
+    let mut chosen = mixed.into_iter().chain(over_ndi).chain(in_views);
     let shows = |look: Look| look.over.iter().any(|over| over.source == *page);
     items.any(is_in) || chosen.any(|id| Look::of(id, state).is_some_and(shows))
 }
