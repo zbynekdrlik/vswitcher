@@ -245,6 +245,7 @@ impl Recordings {
                 code: AlertCode::NotRecording,
                 source,
                 text: format!("{what} sa nenahráva{why}"),
+                reason: trouble.and_then(|trouble| known(trouble.reason)),
             })
         });
         let cut = report.map_or(&[][..], |report| &report.cut);
@@ -255,6 +256,7 @@ impl Recordings {
                 code: AlertCode::RecordingCut,
                 source,
                 text: format!("{what}: koniec nahrávky chýba{why}"),
+                reason: known(cut.reason),
             }
         });
         let little = report
@@ -266,11 +268,13 @@ impl Recordings {
                 "Na disku je miesto už len na {} min nahrávania",
                 report.disk.minutes_left
             ),
+            reason: None,
         });
         let silent = (self.sound(frame) == Signal::Lost).then(|| Alert {
             code: AlertCode::SoundLost,
             source: None,
             text: "Neprichádza zvuk programu".into(),
+            reason: None,
         });
         not_recording
             .chain(cut)
@@ -278,6 +282,11 @@ impl Recordings {
             .chain(silent)
             .collect()
     }
+}
+
+/// One that a client can read too.
+fn known(reason: TroubleReason) -> Option<TroubleReason> {
+    (reason != TroubleReason::Unknown).then_some(reason)
 }
 
 /// The end of a sentence for the operator.

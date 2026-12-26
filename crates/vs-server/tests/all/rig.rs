@@ -225,11 +225,13 @@ async fn the_quality_of_every_stream_over_jpeg_xs_is_at_its_link() {
             code: AlertCode::SourceLost,
             source: Some("cam1".into()),
             text: "Cam 1 nemá obraz".into(),
+            reason: None,
         },
         Alert {
             code: AlertCode::ProgramUnheard,
             source: None,
             text: "Program nikto neprijíma".into(),
+            reason: None,
         },
     ];
     performance.stream = Some(Stream {
@@ -309,6 +311,7 @@ async fn a_page_or_an_ndi_source_is_a_problem_only_when_it_is_seen() {
         code: AlertCode::SourceLost,
         source: Some(id.into()),
         text: id.into(),
+        reason: None,
     };
     state.alerts = sources.map(lost).into();
     let scene = |ids: &[&str]| ids.iter().copied().map(SceneItem::on).collect();
@@ -353,6 +356,7 @@ async fn a_recording_that_does_not_run_and_a_vswitcher_that_does_not_answer_are_
         code,
         source: None,
         text: text.into(),
+        reason: None,
     };
     state.alerts = vec![
         alert(AlertCode::RecordingCut, "chýba koniec"),

@@ -565,7 +565,8 @@ fn alerts_name_the_source_and_go_away() {
         [Alert {
             code: AlertCode::SourceLost,
             source: Some("cam6".into()),
-            text: "Cam 6 nemá obraz".into()
+            text: "Cam 6 nemá obraz".into(),
+            reason: None,
         }]
     );
     m.set_signal(&"cam6".into(), Signal::Late).unwrap();
@@ -1126,6 +1127,7 @@ fn a_page_with_an_address_is_missed_from_the_start() {
         code: AlertCode::SourceLost,
         source: Some(bible.clone()),
         text: "Bible nemá obraz".into(),
+        reason: None,
     };
     assert_eq!(m.state().alerts, [missed]);
     m.set_signal(&bible, Signal::Ok).unwrap();

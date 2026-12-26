@@ -177,6 +177,7 @@ fn it_says_what_is_wrong() {
         code: AlertCode::SourceLost,
         source: None,
         text: text.into(),
+        reason: None,
     };
     state.alerts = vec![alert("Cam 6 nemá obraz")];
     let last = |bar: &Bar| {

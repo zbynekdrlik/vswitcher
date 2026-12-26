@@ -187,26 +187,31 @@ impl Switcher {
             code: AlertCode::SettingsIncomplete,
             source: None,
             text: "Časť uložených nastavení sa nedala použiť, skontroluj ich".into(),
+            reason: None,
         });
         let stored = self.not_stored.then(|| Alert {
             code: AlertCode::NotStored,
             source: None,
             text: "Zmeny sa neukladajú na disk".into(),
+            reason: None,
         });
         let card = self.card_failed.then(|| Alert {
             code: AlertCode::CardFailed,
             source: None,
             text: "Grafická karta nefunguje, obraz robí procesor".into(),
+            reason: None,
         });
         let measured = self.measurement_code.then(|| Alert {
             code: AlertCode::MeasurementCode,
             source: None,
             text: "V programe je meracia značka".into(),
+            reason: None,
         });
         let unheard = self.program_unheard.then(|| Alert {
             code: AlertCode::ProgramUnheard,
             source: None,
             text: "Program nikto neprijíma".into(),
+            reason: None,
         });
         let sources = self.sources.iter().filter_map(|s| {
             let (code, text) = match s.signal() {
@@ -220,6 +225,7 @@ impl Switcher {
                 code,
                 source: Some(s.def.id.clone()),
                 text: format!("{} {text}", s.def.name),
+                reason: None,
             })
         });
         let name = |id: &SourceId| self.find(id).map_or(id.to_string(), |s| s.def.name.clone());

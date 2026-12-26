@@ -305,6 +305,10 @@ fn the_reason_of_the_recorder_is_told_at_once() {
         ]);
         send(&mut m, 2, "recorder", report);
         assert_eq!(alerts(&m), [not_recording(Some("cam2"), text)]);
+        // For programs. One that vswitcher does not know is left out.
+        let told = serde_json::to_value(&m.state().alerts[0]).unwrap();
+        let is_known = reason != "tea_break";
+        assert_eq!(told.get("reason"), is_known.then(|| json!(reason)).as_ref());
     }
 }
 
@@ -330,6 +334,10 @@ fn a_file_without_its_end_is_told() {
         "Cam 2: koniec nahrávky chýba, grafická karta ho nekóduje",
     );
     assert_eq!(alerts(&m), [program, camera]);
+    let reasons = m.state().alerts.into_iter().map(|alert| alert.reason);
+    let reasons: Vec<_> = reasons.collect();
+    use TroubleReason::{CannotEncode, CannotWrite};
+    assert_eq!(reasons, [Some(CannotWrite), Some(CannotEncode)]);
     send(&mut m, 3, "recorder", report(&[]));
     assert_eq!(alerts(&m), []);
 }

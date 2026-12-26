@@ -6,12 +6,15 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use reqwest::StatusCode;
+use serde_json::json;
 use tempfile::TempDir;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{self, Bytes};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
+use vs_api::Change;
+use vs_link::{Link, Request, Watch};
 use vs_server::About;
 use wstack_view::message::{Codec, Message, PictureHead, State};
 use wstack_view::socket::Server;
@@ -22,9 +25,13 @@ async fn server(multiview: Option<PathBuf>) -> SocketAddr {
         multiview,
         ..About::new("9.8.7", "test-box")
     };
+    listen(about, simulator.unwrap().link).await
+}
+
+async fn listen(about: About, link: Link) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let router = vs_server::router(about, simulator.unwrap().link);
+    let router = vs_server::router(about, link);
     tokio::spawn(vs_server::serve(listener, router, std::future::pending()));
     address
 }
@@ -123,6 +130,49 @@ async fn only_so_many_pages_get_it_and_the_next_one_when_one_of_them_goes() {
         }
     };
     timeout(Duration::from_secs(20), came).await.unwrap();
+}
+
+/// The card encodes only so many pictures at once.
+#[tokio::test]
+async fn a_recording_that_the_card_refuses_goes_before_the_pages() {
+    let folder = TempDir::new().unwrap();
+    let simulator = vs_sim::start(vs_sim::strih("test-box"), None).await;
+    let state = simulator.unwrap().link.watch().await.unwrap().state;
+    let (link, mut requests) = Link::new();
+    let (changes, _) = tokio::sync::broadcast::channel(8);
+    let tell = changes.clone();
+    tokio::spawn(async move {
+        while let Some(request) = requests.recv().await {
+            let Request::Watch { reply } = request else {
+                panic!("the live picture needs no {request:?}");
+            };
+            let changes = changes.subscribe();
+            let state = state.clone();
+            drop(reply.send(Watch { state, changes }));
+        }
+    });
+    let about = About {
+        multiview: Some(folder.path().join("nobody.sock")),
+        ..About::new("9.8.7", "test-box")
+    };
+    let address = listen(about, link).await;
+    let url = format!("ws://{}", path(address));
+    let mut page = connect_async(&url).await.unwrap().0;
+    let mut until = async |wanted: State| {
+        let come = async { while first(&mut page).await != wanted {} };
+        timeout(Duration::from_secs(20), come).await.unwrap();
+    };
+    until(State::NoProgram).await;
+    let alert = |reason: &str| {
+        let alert = json!([{ "code": "not_recording", "text": "x", "reason": reason }]);
+        let set = serde_json::Map::from_iter([("alerts".to_owned(), alert)]);
+        tell.send(Change { rev: 1, set }).unwrap();
+    };
+    alert("cannot_encode");
+    until(State::Off).await;
+    // It would not help a disk.
+    alert("disk_full");
+    until(State::NoProgram).await;
 }
 
 /// People may not see it through a page from elsewhere either.

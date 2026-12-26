@@ -84,6 +84,7 @@ impl Outputs {
             code: AlertCode::NdiLost,
             source: None,
             text,
+            reason: None,
         };
         if is_silent {
             let is_on = self.0.values().any(|setting| setting.on);

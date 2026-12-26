@@ -74,9 +74,9 @@ pub(crate) type App = Arc<Shared>;
 pub fn router(about: About, link: Link) -> Router {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     let app: App = Arc::new(Shared {
-        link,
-        multiview: live::Live::new(about.multiview.as_deref()),
+        multiview: live::Live::new(about.multiview.as_deref(), &link),
         about,
+        link,
         run_id: format!("{:x}", since.unwrap_or_default().as_nanos()),
         started: Instant::now(),
     });
