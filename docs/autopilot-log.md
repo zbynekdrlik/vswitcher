@@ -44,3 +44,4 @@ One line for each ticket: when it was live, the ticket, the pull request, the ve
 - 25.12.2026 #58 the Dante device takes dstack 1.0.6: 1.3.1, cuts strih-snv since 20:50 CET
 - 25.12.2026 #60 the Dante device takes dstack 1.0.7, a late record of the sound card no longer stops the sound after a start: 1.3.2, cuts strih-snv since 23:43 CET
 - 26.12.2026 #62 the icon in the bar is the shared one of wstack, a second start shows no second icon: 1.3.3, cuts strih-snv since 01:08 CET
+- 26.12.2026 #62 the repaired icon of wstack 0.5.0, a click on it is in the journal at once: 1.3.4, cuts strih-snv since 05:20 CET
