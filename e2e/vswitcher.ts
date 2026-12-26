@@ -1,8 +1,8 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer as createSite } from 'node:http';
 import { tmpdir } from 'node:os';
-import { connect, createServer, type AddressInfo, type Server } from 'node:net';
+import { connect, createServer, type AddressInfo, type Server, type Socket } from 'node:net';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
 import { createInterface } from 'node:readline';
@@ -35,6 +35,11 @@ export class Vswitcher {
 
   async signal(source: string, signal: 'ok' | 'late' | 'lost' | 'off'): Promise<void> {
     await this.ask('PUT', `/sim/sources/${source}/signal`, { signal });
+  }
+
+  /** Begins to give the live picture of the multiview. */
+  async card(): Promise<Card> {
+    return Card.at(path.join(this.folder, 'multiview.sock'));
   }
 
   /** From now on nothing gets to its disk. */
@@ -161,22 +166,88 @@ export async function slow(page: Page, wait: () => Promise<void>): Promise<void>
 }
 
 /** This many milliseconds. */
+/** What `vswitcher-live` does on a strih: gives a picture that it has encoded, always the same one here. */
+export class Card {
+  private readonly open = new Set<Socket>();
+  private readonly server: Server;
+
+  constructor(private readonly picture: Buffer) {
+    this.server = createServer((socket) => {
+      this.open.add(socket);
+      let number = 0n;
+      const send = () => socket.write(this.message((number += 1n)));
+      const again = setInterval(send, 1000 / 30);
+      // It has nothing to answer.
+      socket.on('data', () => {});
+      socket.on('error', () => {});
+      socket.on('close', () => {
+        clearInterval(again);
+        this.open.delete(socket);
+      });
+      const live = Buffer.from([2, 1, LIVE]);
+      socket.write(Buffer.concat([length(live), live]));
+    });
+  }
+
+  static async at(socket: string): Promise<Card> {
+    const card = new Card(await readFile(path.join(import.meta.dirname, 'live-picture.h264')));
+    await new Promise<void>((resolve) => card.server.listen(socket, resolve));
+    return card;
+  }
+
+  /** How many take it: one while a page watches. */
+  get takers(): number {
+    return this.open.size;
+  }
+
+  close(): void {
+    this.server.close();
+    for (const socket of this.open) socket.destroy();
+  }
+
+  /** As in `message.rs` of wstack-view. */
+  private message(number: bigint): Buffer {
+    const head = Buffer.alloc(32);
+    const now = BigInt(Date.now()) * 1_000_000n;
+    head.set([1, 1, 1, 1]);
+    head.writeUInt16LE(1280, 4);
+    head.writeUInt16LE(720, 6);
+    head.writeBigUInt64LE(number, 8);
+    head.writeBigInt64LE(now, 16);
+    head.writeBigInt64LE(now, 24);
+    const whole = Buffer.concat([head, this.picture]);
+    return Buffer.concat([length(whole), whole]);
+  }
+}
+
+const LIVE = 5;
+
+function length(message: Buffer): Buffer {
+  const length = Buffer.alloc(4);
+  length.writeUInt32LE(message.length);
+  return length;
+}
+
 export const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 const program = path.resolve(import.meta.dirname, process.env.VSWITCHER_SIM ?? '../target/debug/vswitcher-sim');
 
 type Press = (what: Locator) => Promise<void>;
 
-export const test = base.extend<{ vswitcher: Vswitcher; page: Page; press: Press; network: Network; access: Access }>({
+export const test = base.extend<{ givesPicture: boolean; vswitcher: Vswitcher; page: Page; press: Press; network: Network; access: Access }>({
   /** With a finger where the device has a touch screen, else with the mouse. */
   press: async ({ hasTouch }, use) => use((what) => (hasTouch ? what.tap() : what.click())),
 
-  vswitcher: async ({}, use) => {
+  /** Whether the multiview has a live picture. Its program is `vswitcher.card`, and it does not run yet. */
+  givesPicture: [false, { option: true }],
+
+  vswitcher: async ({ givesPicture }, use) => {
     // On the strih it runs already (rig.config.ts).
     if (process.env.VSWITCHER_AT) return use(new Vswitcher(process.env.VSWITCHER_AT, ''));
     const folder = await mkdtemp(path.join(tmpdir(), 'vswitcher-e2e-'));
     const store = path.join(folder, 'vswitcher.json');
     const args = ['--listen', '127.0.0.1:0', '--box', 'strih-test', '--store', store];
+    if (givesPicture) args.push('--multiview', path.join(folder, 'multiview.sock'));
     const child = spawn(program, args, { env: { ...process.env, RUST_LOG: 'info' }, stdio: ['ignore', 'pipe', 'inherit'] });
     const address = await new Promise<string>((resolve, reject) => {
       child.on('error', reject);

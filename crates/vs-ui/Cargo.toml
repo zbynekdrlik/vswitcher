@@ -25,6 +25,7 @@ vs-look.workspace = true
 vs-words.workspace = true
 wasm-bindgen.workspace = true
 web-sys.workspace = true
+wstack-view = { workspace = true, features = ["page"] }
 
 [dev-dependencies]
 vs-core.workspace = true

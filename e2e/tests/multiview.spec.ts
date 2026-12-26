@@ -70,3 +70,46 @@ test('a wide screen shows the multiview with the whole bar under it, without scr
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByLabel('Program', { exact: true })).toBeVisible();
 });
+
+test.describe('with a live picture', () => {
+  test.use({ givesPicture: true });
+
+  test('it is seen in the place of the names, clicks go on, and without it the names are back', async ({ page, press, vswitcher }) => {
+    const multiview = page.getByRole('region', { name: 'Multiview' });
+    const why = multiview.getByRole('note');
+    const cam5 = multiview.getByRole('button', { name: 'Obraz Cam 5', exact: true });
+    const colour = () => cam5.evaluate((field) => getComputedStyle(field).color);
+    const hidden = 'rgba(0, 0, 0, 0)';
+    await expect(why).toHaveText('Program pre živý obraz na strihu nebeží.');
+    expect(await colour()).not.toBe(hidden);
+
+    const card = await vswitcher.card();
+    await expect.poll(colour, { timeout: 15_000 }).toBe(hidden);
+    await expect(why).toHaveCount(0);
+    // It is as large as the fields over it, and something is drawn in it.
+    const canvas = multiview.locator('canvas');
+    expect(await canvas.boundingBox()).toEqual(await multiview.boundingBox());
+    const drawn = await canvas.evaluate((canvas: HTMLCanvasElement) => {
+      const copy = new OffscreenCanvas(64, 36).getContext('2d')!;
+      copy.drawImage(canvas, 0, 0, 64, 36);
+      return new Set(new Uint32Array(copy.getImageData(0, 0, 64, 36).data.buffer)).size;
+    });
+    expect(drawn).toBeGreaterThan(8);
+    await press(cam5);
+    await expect.poll(async () => (await vswitcher.state()).preview).toBe('cam5');
+
+    card.close();
+    await expect(why).toHaveText('Program pre živý obraz na strihu nebeží.');
+    expect(await colour()).not.toBe(hidden);
+  });
+
+  test('the card works only while the control screen is open', async ({ page, press, vswitcher }) => {
+    const card = await vswitcher.card();
+    await expect.poll(() => card.takers, { timeout: 15_000 }).toBeGreaterThan(0);
+    await press(page.getByRole('link', { name: 'Stav', exact: true }));
+    await expect.poll(() => card.takers).toBe(0);
+    await press(page.getByRole('link', { name: 'Ovládanie' }));
+    await expect.poll(() => card.takers, { timeout: 15_000 }).toBeGreaterThan(0);
+    card.close();
+  });
+});

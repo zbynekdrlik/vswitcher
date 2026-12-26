@@ -23,6 +23,9 @@ pub(crate) const WEBSOCKET: &str = "The first message is the whole state, then e
     at once. Commands go over the same connection. The messages in both directions are described \
     as JSON Schema in `/api/v1/messages.json`.";
 
+pub(crate) const LIVE: &str = "For the page of vswitcher itself. The messages are those of \
+    `wstack-view` and change with it; a program takes the multiview over NDI.";
+
 pub(crate) fn description(version: &str) -> OpenApi {
     OpenApi {
         info: Info {

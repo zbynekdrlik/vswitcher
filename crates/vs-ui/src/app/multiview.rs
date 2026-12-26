@@ -4,8 +4,12 @@ use leptos::ev::MouseEvent;
 use leptos::prelude::*;
 use vs_hand::Hand;
 
-use crate::multiview::{Field, multiview};
+use wstack_view::page::{Player, Shown};
+
+use crate::multiview::{Field, delay_ms, is_live, multiview, without_picture};
 use crate::remote::Remote;
+
+const PICTURE: &str = "/api/v1/views/multiview/live";
 
 /// The multiview as on the strih: a click on a field is preview, a double click is program.
 #[component]
@@ -39,16 +43,46 @@ pub fn Multiview() -> impl IntoView {
         };
         view! { <Pane field press/> }
     };
+    let shown = RwSignal::new(Shown::default());
+    let is_live = Memo::new(move |_| shown.with(is_live));
+    let delay = Memo::new(move |_| shown.with(delay_ms));
+    let why = Memo::new(move |_| {
+        let shown = shown.read();
+        without_picture(shown.why?, &shown.detail)
+    });
     view! {
         <Show when=move || now.read().is_some()>
-            <section class="multiview" aria-label="Multiview" style:aspect-ratio=ratio>
+            <section
+                class="multiview"
+                class:live=is_live
+                aria-label="Multiview"
+                style:aspect-ratio=ratio
+                data-delay-ms=move || delay.get()
+            >
+                <Picture shown/>
                 <For each=numbers key=|number| *number children=field/>
+                {move || why.get().map(|why| view! { <p class="why" role="note">{why}</p> })}
             </section>
         </Show>
     }
 }
 
-/// One field. It says what is in it while it has no picture.
+/// The live picture. It is taken from the strih as long as this is on the screen.
+#[component]
+fn Picture(shown: RwSignal<Shown>) -> impl IntoView {
+    let canvas = NodeRef::new();
+    let player = StoredValue::new_local(None);
+    Effect::new(move || {
+        if let Some(canvas) = canvas.get() {
+            let tell = move |now: &Shown| shown.set(now.clone());
+            player.set_value(Some(Player::new(canvas, PICTURE, tell)));
+        }
+    });
+    on_cleanup(move || shown.set(Shown::default()));
+    view! { <canvas node_ref=canvas aria-hidden="true"></canvas> }
+}
+
+/// One field. It says what is in it while there is no live picture, where that is written too.
 #[component]
 fn Pane(
     field: Memo<Option<Field>>,

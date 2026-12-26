@@ -26,6 +26,9 @@ struct Args {
     /// cannot be switched off from here.
     #[arg(long)]
     parts: Option<String>,
+    /// The socket at which `vswitcher-live` gives the multiview. Without it the page shows only what is in its fields.
+    #[arg(long)]
+    multiview: Option<PathBuf>,
 }
 
 #[tokio::main]
@@ -43,6 +46,7 @@ async fn main() -> anyhow::Result<()> {
     let about = About {
         machine: Identity::In(args.machine),
         parts: args.parts.map(Parts::new),
+        multiview: args.multiview,
         ..About::new(env!("CARGO_PKG_VERSION"), "")
     };
     let router = vs_server::router(about, Link::to(args.link));

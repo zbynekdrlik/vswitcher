@@ -70,3 +70,35 @@ test('a scene with a new page over a camera is made, cut and deleted while the p
   await press(page.getByRole('button', { name: 'Nová stránka: Naozaj zmazať?' }));
   await expect.poll(async () => await find('Nová stránka')).toBeUndefined();
 });
+
+/** Browsers decode only on https:// or on their own computer, so the page goes through `network`, which is here. */
+test('the live multiview is seen and moves, and a click in it is preview', async ({ page, network, vswitcher, press }) => {
+  await page.goto(network.address);
+  const multiview = page.getByRole('region', { name: 'Multiview' });
+  await expect(multiview).toHaveClass(/live/, { timeout: 15_000 });
+  const canvas = multiview.locator('canvas');
+  const { views, sources } = await vswitcher.state();
+  const size = await canvas.evaluate((canvas: HTMLCanvasElement) => [canvas.width, canvas.height]);
+  expect(size).toEqual([views.multiview.width, views.multiview.height]);
+  // The noise of real cameras makes every picture another one.
+  const different = await canvas.evaluate(async (canvas: HTMLCanvasElement) => {
+    const copy = new OffscreenCanvas(320, 180).getContext('2d', { willReadFrequently: true })!;
+    const seen = new Set<number>();
+    const end = performance.now() + 2000;
+    while (performance.now() < end) {
+      await new Promise(requestAnimationFrame);
+      copy.drawImage(canvas, 0, 0, 320, 180);
+      const pixels = new Uint32Array(copy.getImageData(0, 0, 320, 180).data.buffer);
+      seen.add(pixels.reduce((sum, pixel) => (sum * 31 + pixel) | 0, 0));
+    }
+    return seen.size;
+  });
+  expect(different).toBeGreaterThan(20);
+  const delay = Number(await multiview.getAttribute('data-delay-ms'));
+  console.log(`the live multiview is ${delay} ms old, ${different} pictures in 2 s`);
+  expect(delay).toBeGreaterThan(0);
+  expect(delay).toBeLessThan(500);
+  const camera = sources.filter((one: Source) => one.kind === 'camera' && one.signal === 'ok').at(-1);
+  await press(multiview.getByRole('button', { name: `Obraz ${camera.name}`, exact: true }));
+  await expect.poll(async () => (await vswitcher.state()).preview).toBe(camera.id);
+});

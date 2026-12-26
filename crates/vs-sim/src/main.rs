@@ -19,6 +19,9 @@ struct Args {
     /// The file for settings and layouts. Without it they are gone after a stop.
     #[arg(long)]
     store: Option<PathBuf>,
+    /// The socket at which something gives a live picture for the multiview of the page.
+    #[arg(long)]
+    multiview: Option<PathBuf>,
 }
 
 #[tokio::main]
@@ -31,7 +34,10 @@ async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
 
     let setup = vs_sim::strih(&args.box_name);
-    let about = About::new(&setup.version, &setup.box_name);
+    let about = About {
+        multiview: args.multiview,
+        ..About::new(&setup.version, &setup.box_name)
+    };
     let simulator = vs_sim::start(setup, args.store).await?;
     let control = vs_sim::control_router(vs_sim::Control::from(&simulator));
     let router = vs_server::router(about, simulator.link).merge(control);

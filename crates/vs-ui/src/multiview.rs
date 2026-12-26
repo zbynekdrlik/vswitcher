@@ -2,6 +2,8 @@
 
 use vs_api::*;
 use vs_look::{Caption, Fill, Mark, faces, spots};
+use wstack_view::page::Shown;
+use wstack_view::rules::Why;
 
 use crate::control::Look;
 
@@ -73,4 +75,34 @@ pub fn shows_on_air(state: &State) -> bool {
         .map(SourceId::as_str)
         .collect();
     shown.contains(&"program") && shown.contains(&"preview")
+}
+
+/// Whether what is drawn in the fields is the picture of now.
+pub fn is_live(shown: &Shown) -> bool {
+    shown.stream.is_some() && shown.why.is_none()
+}
+
+/// How old the picture is when it is drawn, in ms, over the last seconds. For measurements.
+pub fn delay_ms(shown: &Shown) -> Option<f64> {
+    let (middle, _) = shown.numbers.as_ref()?.delay?;
+    Some(middle.round())
+}
+
+/// What people are told while there is no live picture. `None` when there is nothing to tell: it comes in a moment, or
+/// this vswitcher has none.
+pub fn without_picture(why: Why, detail: &str) -> Option<String> {
+    let words = match why {
+        Why::Connecting | Why::Starting | Why::NotThere | Why::Off => return None,
+        Why::NotSecure => "Živý obraz ide len na stránke otvorenej cez https://.",
+        Why::NoDecoder => "Tento prehliadač nevie ukázať živý obraz, treba novší.",
+        Why::NotThisCodec => "Tento prehliadač nevie rozbaliť živý obraz.",
+        Why::OtherVersion => "Stránka je z inej verzie, treba ju načítať znova.",
+        Why::NoServer => "Živý obraz neprichádza, skúša sa to znova.",
+        Why::NotLoggedIn => "Na živý obraz sa treba znova prihlásiť.",
+        Why::NoProgram => "Program pre živý obraz na strihu nebeží.",
+        Why::NoWriter => "vswitcher teraz multiview nedáva.",
+        Why::Refused => return Some(format!("Živý obraz sa nedá pripraviť: {detail}")),
+        Why::Stalled => "Živý obraz stojí.",
+    };
+    Some(words.into())
 }

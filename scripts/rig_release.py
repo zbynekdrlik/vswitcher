@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rig_box import HOME, NOTE, STATUS, ask, cuts, switch, takes_over, units, use
 
 AT = STATUS["vswitcher"]
-PARTS = ("vswitcher-media", "vswitcher-pages", "vswitcher-view", "vswitcher-server", "vswitcher-engine")
+PARTS = ("vswitcher-live", "vswitcher-media", "vswitcher-pages", "vswitcher-view", "vswitcher-server", "vswitcher-engine")
 FOLDERS = {"%h/.local/lib/vswitcher/": f"{HOME}/release/", "%h/.local/state/vswitcher-pages": f"{HOME}/pages",
            "%h/.local/state/vswitcher/": f"{HOME}/state/", "${FOLDER}": f"{HOME}/recordings"}
 COMES_S = 30
@@ -237,6 +237,8 @@ def over(archive: Path) -> None:
     if bad := wait(lambda: [] if ask(f"{AT}/api/status") else ["nothing"]):
         raise RuntimeError(bad[0])
     switch("vswitcher")
+    # The target begins only what is installed and enabled on the box, and a part can be new in the release.
+    subprocess.run(["systemctl", "--user", "start", *parts], check=True)
 
 
 def look() -> int:
