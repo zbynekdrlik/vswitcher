@@ -72,7 +72,7 @@ test('a scene with a new page over a camera is made, cut and deleted while the p
 });
 
 /** Browsers decode only on https:// or on their own computer, so the page goes through `network`, which is here. */
-test('the live multiview is seen and moves, and a click in it is preview', async ({ page, network, vswitcher, press }) => {
+test('the live multiview is seen and moves, a click in it is preview and a double click program', async ({ page, network, vswitcher, press }) => {
   await page.goto(network.address);
   const multiview = page.getByRole('region', { name: 'Multiview' });
   await expect(multiview).toHaveClass(/live/, { timeout: 15_000 });
@@ -102,7 +102,13 @@ test('the live multiview is seen and moves, and a click in it is preview', async
   // waits for long.
   await expect.poll(delay).toBeGreaterThan(0);
   expect(await delay()).toBeLessThan(2000);
-  const camera = sources.filter((one: Source) => one.kind === 'camera' && one.signal === 'ok').at(-1);
-  await press(multiview.getByRole('button', { name: `Obraz ${camera.name}`, exact: true }));
-  await expect.poll(async () => (await vswitcher.state()).preview).toBe(camera.id);
+  const field = (camera: Source) => multiview.getByRole('button', { name: `Obraz ${camera.name}`, exact: true });
+  const cameras: Source[] = sources.filter((one: Source) => one.kind === 'camera' && one.signal === 'ok');
+  const { program } = await vswitcher.state();
+  const [first, second] = cameras.filter((one) => one.id !== program);
+  await press(field(first!));
+  await expect.poll(async () => (await vswitcher.state()).preview).toBe(first!.id);
+  expect((await vswitcher.state()).program).toBe(program);
+  await field(second!).dblclick();
+  await expect.poll(async () => (await vswitcher.state()).program).toBe(second!.id);
 });
