@@ -1,6 +1,8 @@
 //! What a source looks like. One rule for the program, the preview and the fields of the views.
 
-use vs_api::{CgLayer, Moderatori, SourceId, SourceKind, State};
+use vs_api::{SceneItem, SourceId, SourceKind, State};
+
+use crate::scenes;
 
 /// A picture before it is mixed: a camera, or black without one, and what lies over it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -40,29 +42,45 @@ impl Look {
     }
 
     /// The whole of CG over black, whether it is on or not: it is looked at before it goes on air.
-    pub fn cg() -> Self {
+    pub fn cg(state: &State) -> Self {
+        let items = state.scenes.get(&SourceId::new(SourceId::CG));
+        let items = items.into_iter().flatten();
         Self {
             camera: None,
-            over: CgLayer::SOURCES.map(|(_, id)| Over::full(id.into())).into(),
+            over: items.map(|item| Over::full(item.source.clone())).collect(),
         }
     }
 
-    /// What a source looks like, without CG. None when the state does not have it.
+    /// What is seen of the scene of a source, without CG. None when the state does not have the source.
     pub fn of(id: &SourceId, state: &State) -> Option<Self> {
-        let source = state.sources.iter().find(|s| s.id == *id)?;
-        Some(Self::new(id, source.kind, &state.moderatori))
+        let kind = |id: &SourceId| {
+            let source = state.sources.iter().find(|s| s.id == *id);
+            source.map(|source| source.kind)
+        };
+        kind(id)?;
+        let usual = || scenes::usual(id);
+        let items = state.scenes.get(id).cloned().unwrap_or_else(usual);
+        Some(Self::seen(&items, kind, &[]))
     }
 
-    pub(crate) fn new(id: &SourceId, kind: SourceKind, moderatori: &Moderatori) -> Self {
-        let (camera, over) = match kind {
-            SourceKind::Camera => (Some(id), None),
-            SourceKind::Composition => (Some(&moderatori.camera), moderatori.over.as_ref()),
-            SourceKind::Page | SourceKind::Ndi => (None, Some(id)),
-            SourceKind::Unknown => (None, None),
-        };
-        Self {
-            camera: camera.cloned(),
-            over: over.cloned().map(Over::full).into_iter().collect(),
+    /// What is seen of the sources in a scene. A camera fills the picture, so nothing is seen of what is under it.
+    /// `cg` is what is seen of CG where it lies.
+    pub(crate) fn seen(
+        items: &[SceneItem],
+        kind: impl Fn(&SourceId) -> Option<SourceKind>,
+        cg: &[Over],
+    ) -> Self {
+        let mut look = Self::default();
+        for SceneItem { source, .. } in items.iter().filter(|item| item.on) {
+            match kind(source) {
+                Some(SourceKind::Camera) => look = Self::camera(source.clone()),
+                Some(SourceKind::Page | SourceKind::Ndi) => {
+                    look.over.push(Over::full(source.clone()));
+                }
+                _ if source.as_str() == SourceId::CG => look.over.extend_from_slice(cg),
+                _ => {}
+            }
         }
+        look
     }
 }

@@ -17,7 +17,8 @@ use vs_api::*;
 use web_sys::{AbortSignal, RequestRedirect, ResponseType};
 
 use crate::away::Server;
-use crate::layouts::change;
+use crate::layouts;
+use crate::scenes::{self, Scenes};
 use crate::settings::of_buttons;
 
 /// vswitcher sends something every second.
@@ -46,6 +47,7 @@ pub struct Remote {
     pub ahead: RwSignal<f64>,
     pub buttons: Made<Vec<SourceId>>,
     pub views: Made<BTreeMap<ViewId, Layout>>,
+    pub scenes: Made<Scenes>,
     /// What went wrong with the last thing that was asked for.
     pub notice: RwSignal<Option<&'static str>>,
     /// How many notices there were, so that an old one does not take away a new one.
@@ -68,6 +70,7 @@ impl Remote {
             ahead: RwSignal::new(0.0),
             buttons: Made::nothing(),
             views: Made::nothing(),
+            scenes: Made::nothing(),
             notice: RwSignal::new(None),
             notices: StoredValue::new(0),
             commands: StoredValue::new(commands),
@@ -290,8 +293,19 @@ impl Remote {
             state.map(|state| state.views.clone())
         });
         let Some(mut views) = views else { return };
-        change(&mut views, &command);
+        layouts::change(&mut views, &command);
         self.views.keep(views, self.ask(command));
+    }
+
+    /// Asks for a change of a scene.
+    pub fn change_scene(self, command: Command) {
+        let all = self.scenes.now.get_untracked().or_else(|| {
+            let state = self.state.get_untracked();
+            state.map(|state| state.scenes.clone())
+        });
+        let Some(mut all) = all else { return };
+        scenes::change(&mut all, &command);
+        self.scenes.keep(all, self.ask(command));
     }
 
     pub fn set_buttons(self, new: Vec<SourceId>) {

@@ -585,11 +585,17 @@ pub(crate) fn groups_for(bytes: usize) -> u32 {
     (bytes as u64).div_ceil(4 * u64::from(GROUP)) as u32
 }
 
+/// The bytes of settings that the shaders need.
+pub(crate) const SETTINGS: u32 = 160;
+
 fn usable(size: Size, limits: &vk::PhysicalDeviceLimits) -> bool {
     let bytes = size.bytes() as u64;
     bytes > 0
         && size.width.is_multiple_of(2)
         && bytes <= u64::from(limits.max_storage_buffer_range)
+        // The settings of a field of a view, with what lies over it, are the longest. The least that Vulkan promises
+        // is less; every card of a strih has 256.
+        && limits.max_push_constants_size >= SETTINGS
         && groups(size) <= limits.max_compute_work_group_count[0]
 }
 
@@ -725,6 +731,7 @@ mod tests {
     fn a_size_must_fit_the_card() {
         let limits = vk::PhysicalDeviceLimits {
             max_storage_buffer_range: 1 << 20,
+            max_push_constants_size: SETTINGS,
             max_compute_work_group_count: [100, 1, 1],
             ..Default::default()
         };
@@ -740,6 +747,7 @@ mod tests {
 
         let limits = vk::PhysicalDeviceLimits {
             max_storage_buffer_range: 200,
+            max_push_constants_size: SETTINGS,
             ..limits
         };
         let usable = |width, height| super::usable(Size { width, height }, &limits);
@@ -751,6 +759,7 @@ mod tests {
     fn a_view_must_fit_the_card() {
         let limits = vk::PhysicalDeviceLimits {
             max_storage_buffer_range: 4 * 1000,
+            max_push_constants_size: SETTINGS,
             max_compute_work_group_count: [10, 20, 1],
             ..Default::default()
         };

@@ -227,7 +227,7 @@ fn what_is_on_air_is_there_after_a_start() {
             duration_ms: None,
         }),
         Command::Cg(CgArgs {
-            layer: CgLayer::Presenter,
+            layer: SourceId::from("presenter"),
             on: Switch::Set(true),
             fade_ms: None,
         }),
@@ -239,7 +239,7 @@ fn what_is_on_air_is_there_after_a_start() {
     drop(first);
     let state = desk(Some(folder.store())).switcher().state();
     assert_eq!(state.program, "cam5".into());
-    assert_eq!(state.cg[&CgLayer::Presenter].state, CgPhase::On);
+    assert_eq!(state.cg[&SourceId::from("presenter")].state, CgPhase::On);
 }
 
 #[test]

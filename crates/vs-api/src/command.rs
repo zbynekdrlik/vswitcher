@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    CgLayer, Disk, FalseColor, Settings, Show, Signal, SoundCounts, SourceId, TransitionKind,
-    ViewId,
+    Disk, FalseColor, SceneItem, Settings, Show, Signal, SoundCounts, SourceId, SourceKind,
+    TransitionKind, ViewId,
 };
 
 /// The longest fade vswitcher accepts.
@@ -25,7 +25,7 @@ pub enum Command {
     Program(ProgramArgs),
     /// Turns a layer of CG on or off with a fade.
     Cg(CgArgs),
-    /// Chooses the camera in Moderatori.
+    /// Chooses the camera in Moderatori: it takes the place of the highest one in that scene.
     Moderatori(ModeratoriArgs),
     /// Chooses the picture for shading.
     Grading(GradingArgs),
@@ -37,6 +37,16 @@ pub enum Command {
     Field(FieldArgs),
     /// Divides an area of a view into other columns and rows. Every field that is still there keeps its place.
     Divide(DivideArgs),
+    /// Says what is in a scene, and makes it when there is none.
+    Scene(SceneArgs),
+    /// Switches a source in a scene on or off.
+    SceneItem(SceneItemArgs),
+    /// Deletes a scene. The sources in it stay.
+    DeleteScene(DeleteSceneArgs),
+    /// Changes a source, or adds a page or an NDI source.
+    Source(SourceArgs),
+    /// Deletes a page or an NDI source that is in no scene but its own.
+    DeleteSource(DeleteSourceArgs),
     /// Changes the settings, as `PUT /settings` does.
     Settings(Box<Settings>),
     /// Starts or stops the recording of the program.
@@ -79,10 +89,11 @@ pub struct ProgramArgs {
     pub duration_ms: Option<u32>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CgArgs {
-    pub layer: CgLayer,
+    /// The source in CG.
+    pub layer: SourceId,
     pub on: Switch,
     /// The length of the fade; without it the one from the settings.
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -97,6 +108,72 @@ pub struct CgBody {
     /// The length of the fade; without it the one from the settings.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub fade_ms: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SceneArgs {
+    /// The id of a source, or `cg`. A new one, of small letters, digits and `-`, makes a composition.
+    pub scene: SourceId,
+    /// The name of the source with this id. A new one needs it; left out, it stays.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub name: Option<String>,
+    /// From below, each source once.
+    pub items: Vec<SceneItem>,
+}
+
+/// The body of `PUT /scenes/{id}`, where the scene is in the address.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SceneBody {
+    /// The name of the source with this id. A new one needs it; left out, it stays.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub name: Option<String>,
+    /// From below, each source once.
+    pub items: Vec<SceneItem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SceneItemArgs {
+    pub scene: SourceId,
+    pub source: SourceId,
+    pub on: Switch,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DeleteSceneArgs {
+    pub scene: SourceId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SourceArgs {
+    /// A new one is of small letters, digits and `-`.
+    pub source: SourceId,
+    #[serde(flatten)]
+    pub change: SourceChange,
+}
+
+/// What is different about a source. It is the body of `PUT /sources/{id}`. What is left out stays.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SourceChange {
+    /// `page` or `ndi`, and only a new one needs it: a source cannot become another kind.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub kind: Option<SourceKind>,
+    /// A new one needs it.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub name: Option<String>,
+    /// As in the settings, and so are the two below.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub address: Option<String>,
+    /// Of a page or a camera.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub zoom: Option<u32>,
+    /// Of an NDI source.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub transparent: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DeleteSourceArgs {
+    pub source: SourceId,
 }
 
 /// `true`, `false` or `"toggle"`.
@@ -421,7 +498,9 @@ pub enum ErrorCode {
     WrongKind,
     /// A web page from another machine may not use vswitcher from a browser.
     ForeignPage,
-    /// Nothing is at this address: no such command, layout or CG layer.
+    /// What was to be deleted is on air or somewhere else in use. It came in 1.6.0.
+    InUse,
+    /// Nothing is at this address: no such command, layout, scene or CG layer.
     NotFound,
     /// A fade is running and another one cannot start. A cut can.
     TransitionActive,

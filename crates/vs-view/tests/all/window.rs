@@ -8,7 +8,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use jiff::ZonedDateTime;
-use vs_api::{CgLayer, CgPhase, State, ViewId};
+use vs_api::{CgPhase, SourceId, State, ViewId};
 use vs_look::{Rect, colour, spots};
 use vs_sim::Strih;
 use vs_view::{Action, Bar, Shown};
@@ -289,10 +289,10 @@ fn the_operator_cuts_with_the_mouse_and_the_keyboard() {
     until("the end of the fade", || {
         (!strih.state().transition.active).then_some(())
     });
-    screen.click(button(&first, Action::Cg(CgLayer::Presenter)));
+    screen.click(button(&first, Action::Cg(SourceId::from("presenter"))));
     let phase = |layer| strih.state().cg[&layer].state;
     until("CG", || {
-        (phase(CgLayer::Presenter) == CgPhase::On).then_some(())
+        (phase(SourceId::from("presenter")) == CgPhase::On).then_some(())
     });
 
     // The keyboard. A key that is held cuts once.
@@ -314,7 +314,7 @@ fn the_operator_cuts_with_the_mouse_and_the_keyboard() {
     on_air("cam1", "cam5");
     screen.key(LETTER_S);
     until("the other CG", || {
-        (phase(CgLayer::SpProgram) == CgPhase::On).then_some(())
+        (phase(SourceId::from("sp-program")) == CgPhase::On).then_some(())
     });
 
     // A camera for Moderatori, and the same after a change of mind.

@@ -66,12 +66,14 @@ impl Detail {
 fn whole(state: &State, program: Size) -> impl Iterator<Item = SourceId> {
     let camera = |shown: &SourceId| Look::of(shown, state)?.camera;
     let outputs = state.ndi.values().filter(|output| output.on);
-    let wanted = [&state.program, &state.preview, &state.grading.source]
+    let wanted = [&state.program, &state.preview]
         .into_iter()
         .chain(&state.transition.from)
-        .chain(state.camera_recordings.keys())
         .chain(outputs.map(|output| &output.show))
         .filter_map(camera);
+    // These get the camera itself, and not its scene.
+    let alone = [&state.grading.source].into_iter();
+    let alone = alone.chain(state.camera_recordings.keys()).cloned();
     let views = ViewId::ALL.iter().flat_map(|view| spots_now(*view, state));
     let in_views = views.filter_map(move |spot| {
         let camera = camera(spot.source.as_ref()?)?;
@@ -81,6 +83,7 @@ fn whole(state: &State, program: Size) -> impl Iterator<Item = SourceId> {
     let previews = state.previews.iter().flat_map(spots);
     let in_previews = previews.filter(move |spot| is_large(spot, 100, program));
     wanted
+        .chain(alone)
         .chain(in_views)
         .chain(in_previews.filter_map(|spot| spot.source))
 }
@@ -94,7 +97,7 @@ fn is_large(spot: &Spot, percent: u32, program: Size) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use vs_api::{Area, FalseColor, Field, Layout, NdiOutput, Recording};
+    use vs_api::{Area, FalseColor, Field, Layout, NdiOutput, Recording, SceneItem};
     use vs_core::Switcher;
 
     use super::*;
@@ -230,10 +233,17 @@ mod tests {
     #[test]
     fn the_camera_of_a_composition_is_whole_with_it() {
         let mut state = strih(7);
-        state.moderatori.camera = "cam5".into();
+        let scene = |ids: &[&str]| ids.iter().copied().map(SceneItem::on).collect();
+        state.scenes.insert("moderatori".into(), scene(&["cam5"]));
         assert_eq!(small_of(&state), "3 4 5 6 7");
         state.preview = "moderatori".into();
         assert_eq!(small_of(&state), "2 3 4 6 7");
+        // Camera 1 is in program, but its scene shows camera 3.
+        state.scenes.insert("cam1".into(), scene(&["cam1", "cam3"]));
+        assert_eq!(small_of(&state), "1 2 4 6 7");
+        // Shading and a recording take the camera itself.
+        state.grading.source = "cam1".into();
+        assert_eq!(small_of(&state), "2 4 6 7");
     }
 
     #[test]

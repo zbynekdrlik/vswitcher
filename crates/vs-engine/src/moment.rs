@@ -36,8 +36,9 @@ impl Moment {
             "grading" if self.state.grading.source.as_str() == "program" => {
                 Some(self.program.clone())
             }
-            "grading" => self.look(&self.state.grading.source),
-            "cg" => self.cut(&Look::cg()),
+            // Shading sets the camera itself, whatever lies over it in its scene.
+            "grading" => self.cut(&Look::camera(self.state.grading.source.clone())),
+            "cg" => self.cut(&Look::cg(&self.state)),
             _ => self.look(source),
         }
     }

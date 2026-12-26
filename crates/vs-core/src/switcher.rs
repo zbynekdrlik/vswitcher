@@ -9,8 +9,10 @@ use crate::layouts;
 use crate::ndi::Outputs;
 use crate::outcome::{Applied, CommandError, Effect};
 use crate::recordings::{PROGRAM, Recordings};
+use crate::scenes::{Scenes, usual};
 use crate::setup::Setup;
 
+mod scenes;
 mod settings;
 mod sources;
 mod state;
@@ -36,8 +38,12 @@ pub struct Switcher {
     /// The length of the last fade. None before the first.
     duration_ms: Option<u32>,
     fade: Option<Fade>,
-    cg: BTreeMap<CgLayer, Layer>,
-    moderatori: Moderatori,
+    /// The sources of CG, from below.
+    cg: Vec<(SourceId, Layer)>,
+    /// Those that people can change, without CG.
+    scenes: Scenes,
+    /// The camera that was in Moderatori last.
+    moderatori: SourceId,
     grading: SourceId,
     crew: Crew,
     recordings: Recordings,
@@ -81,25 +87,15 @@ impl Switcher {
             box_name: setup.box_name,
             version: setup.version,
             rate: setup.rate,
-            sources: setup
-                .sources
-                .into_iter()
-                .map(|def| Entry {
-                    def,
-                    signal: Signal::Off,
-                    reloads: 0,
-                })
-                .collect(),
+            sources: setup.sources.into_iter().map(Entry::new).collect(),
             program: setup.program,
             preview: setup.preview,
             kind: TransitionKind::Cut,
             duration_ms: None,
             fade: None,
-            cg: CgLayer::ALL.map(|l| (l, Layer::still(false))).into(),
-            moderatori: Moderatori {
-                camera: setup.moderatori,
-                over: Some(setup.moderatori_over),
-            },
+            cg: Vec::new(),
+            scenes: Scenes::new(),
+            moderatori: setup.moderatori,
             grading: setup.grading,
             crew: Crew { cam4: false },
             recordings: Recordings::new(setup.rate),
@@ -129,12 +125,23 @@ impl Switcher {
         };
         switcher.find(&switcher.program)?;
         switcher.find(&switcher.preview)?;
-        switcher.camera(&switcher.moderatori.camera)?;
-        if let Some(over) = &switcher.moderatori.over {
-            switcher.check_over(over)?;
-        }
-        for (_, id) in CgLayer::SOURCES {
-            switcher.check_over(&id.into())?;
+        switcher.camera(&switcher.moderatori)?;
+        switcher.check_over(&setup.moderatori_over)?;
+        let cg = setup
+            .cg
+            .into_iter()
+            .map(|source| SceneItem { source, on: false });
+        let moderatori = [&switcher.moderatori, &setup.moderatori_over];
+        let moderatori = moderatori.map(|id| SceneItem::on(id.clone()));
+        let cameras = switcher.sources.iter().filter(|s| s.def.is_camera());
+        let own = cameras.map(|s| s.def.id.clone()).chain(setup.scenes);
+        let own = own.map(|id| (id.clone(), usual(&id)));
+        // CG first: the others count its sources.
+        let scenes = [(SourceId::CG.into(), cg.collect())].into_iter();
+        let scenes = scenes.chain([(SourceId::MODERATORI.into(), moderatori.into())]);
+        for (scene, items) in scenes.chain(own).collect::<Vec<_>>() {
+            switcher.check_items(&scene, &items)?;
+            switcher.put_items(scene, items);
         }
         switcher.check_grading(&switcher.grading)?;
         for layout in switcher.views.values() {
@@ -158,7 +165,7 @@ impl Switcher {
         let moves =
             |l: &Layer| matches!(l.phase(self.frame), CgPhase::FadingIn | CgPhase::FadingOut);
         let moving = self.fade.is_some()
-            || self.cg.values().any(moves)
+            || self.cg.iter().any(|(_, layer)| moves(layer))
             || self.recordings.changes(self.frame, frame);
         self.move_to(frame);
         if moving { self.commit() } else { None }
@@ -177,8 +184,9 @@ impl Switcher {
     /// Does a command in this frame.
     pub fn apply(&mut self, command: Command, frame: u64) -> Result<Applied, CommandError> {
         self.move_to(frame);
-        let before = self.chosen();
+        let before = (self.chosen(), self.all_scenes());
         let mut effects = Vec::new();
+        // How the pictures come of what this puts on air.
         let mut on_air = None;
         match command {
             Command::Preview(a) => {
@@ -195,7 +203,7 @@ impl Switcher {
                         self.change_to(self.preview.clone(), Some(ms));
                     }
                 }
-                on_air = Some(self.program.clone());
+                on_air = Some(self.seen_signal(&self.program));
             }
             Command::Program(a) => {
                 self.find(&a.source)?;
@@ -210,31 +218,46 @@ impl Switcher {
                         self.change_to(a.source, Some(ms));
                     }
                 }
-                on_air = Some(self.program.clone());
+                on_air = Some(self.seen_signal(&self.program));
             }
             Command::Cg(a) => {
                 let ms = a.fade_ms.unwrap_or(self.cg_fade_ms);
                 check_fade(ms)?;
                 let frames = self.frames(ms);
-                let layer = self.cg.get_mut(&a.layer);
-                let layer = layer.ok_or(CommandError::NotFound("layer of CG"))?;
+                let layer = self.cg.iter_mut().find(|(source, _)| *source == a.layer);
+                let (_, layer) = layer.ok_or(CommandError::NotFound("layer of CG"))?;
                 let on = a.on.resolve(layer.is_on());
                 // Asked for the same again, only a length that was said changes the fade.
                 if on != layer.is_on() || a.fade_ms.is_some() {
                     layer.switch(on, self.frame, frames, ms);
                 }
                 if on {
-                    let mut sources = CgLayer::SOURCES.into_iter();
-                    let source = sources.find(|(layer, _)| *layer == a.layer);
-                    on_air = source.map(|(_, id)| id.into());
+                    on_air = Some(self.find(&a.layer)?.signal());
                 }
             }
             Command::Moderatori(a) => {
                 self.camera(&a.camera)?;
-                self.moderatori.camera = a.camera;
-                if self.find(&self.program)?.def.kind == SourceKind::Composition {
-                    on_air = Some(self.program.clone());
+                self.put_in_moderatori(&a.camera, Some(true));
+                if self.program.as_str() == SourceId::MODERATORI {
+                    on_air = Some(self.seen_signal(&self.program));
                 }
+            }
+            Command::Scene(a) => {
+                self.set_scene(a)?;
+                effects.push(Effect::Store);
+            }
+            Command::SceneItem(a) => self.switch_item(a)?,
+            Command::DeleteScene(a) => {
+                self.delete_scene(&a.scene)?;
+                effects.push(Effect::Store);
+            }
+            Command::Source(a) => {
+                self.set_source(a)?;
+                effects.push(Effect::Store);
+            }
+            Command::DeleteSource(a) => {
+                self.delete_source(&a.source)?;
+                effects.push(Effect::Store);
             }
             Command::Grading(a) => {
                 self.check_grading(&a.source)?;
@@ -300,7 +323,7 @@ impl Switcher {
                 effects.push(Effect::ReloadPage(a.source));
             }
         }
-        if self.chosen() != before {
+        if (self.chosen(), self.all_scenes()) != before && !effects.contains(&Effect::Store) {
             effects.push(Effect::Store);
         }
         Ok(self.applied(on_air, effects))
@@ -409,11 +432,9 @@ impl Switcher {
         (u64::from(ms) * u64::from(self.rate) + 500) / 1000
     }
 
-    fn applied(&mut self, on_air: Option<SourceId>, effects: Vec<Effect>) -> Applied {
+    fn applied(&mut self, on_air: Option<Signal>, effects: Vec<Effect>) -> Applied {
         let change = self.commit();
         let warning = on_air
-            .and_then(|id| self.find(&id).ok())
-            .map(|entry| self.signal(entry))
             .filter(|signal| matches!(signal, Signal::Lost | Signal::Off))
             .map(|_| Warning::NoSignal);
         Applied {

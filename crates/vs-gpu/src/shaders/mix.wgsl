@@ -8,6 +8,9 @@ struct Over {
     a: vec2<u32>,
     b: vec2<u32>,
     c: vec2<u32>,
+    d: vec2<u32>,
+    e: vec2<u32>,
+    f: vec2<u32>,
 }
 
 struct Settings {
@@ -44,7 +47,8 @@ fn lay(seen: vec4<u32>, layer: vec2<u32>, i: u32) -> vec4<u32> {
 }
 
 fn side(picture: u32, i: u32, over: Over) -> vec4<u32> {
-    return lay(lay(lay(unpack4xU8(picture), over.a, i), over.b, i), over.c, i);
+    let lower = lay(lay(lay(unpack4xU8(picture), over.a, i), over.b, i), over.c, i);
+    return lay(lay(lay(lower, over.d, i), over.e, i), over.f, i);
 }
 
 @compute @workgroup_size(64)

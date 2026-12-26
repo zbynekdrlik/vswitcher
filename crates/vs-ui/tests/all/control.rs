@@ -111,7 +111,7 @@ fn the_buttons_can_be_put_in_another_order() {
 }
 
 #[test]
-fn cg_has_two_buttons_that_say_how_it_goes() {
+fn every_source_of_cg_has_a_button_that_says_how_it_goes() {
     let mut state = state();
     let seen = |state: &State| {
         let buttons = cg(state).into_iter();
@@ -119,19 +119,35 @@ fn cg_has_two_buttons_that_say_how_it_goes() {
             .map(|it| (it.name, it.note, it.is_on))
             .collect::<Vec<_>>()
     };
-    let presenter = ("CG Presenter", "vypnuté", false);
-    let sp_program = ("CG SP-program", "vypnuté", false);
-    assert_eq!(seen(&state), [presenter, sp_program]);
+    let of = |name: &str, note, is_on| (format!("CG {name}"), note, is_on);
+    let mut names = seen(&state);
+    names.sort();
+    let presenter = of("Presenter", "vypnuté", false);
+    assert_eq!(
+        names,
+        [presenter.clone(), of("SP-program", "vypnuté", false)]
+    );
     for (phase, note, is_on) in [
         (CgPhase::FadingIn, "zapína sa", true),
         (CgPhase::On, "v programe", true),
         (CgPhase::FadingOut, "vypína sa", false),
     ] {
-        state.cg.get_mut(&CgLayer::SpProgram).unwrap().state = phase;
-        assert_eq!(seen(&state), [presenter, ("CG SP-program", note, is_on)]);
+        state.cg.get_mut(&"sp-program".into()).unwrap().state = phase;
+        let mut names = seen(&state);
+        names.sort();
+        assert_eq!(names, [presenter.clone(), of("SP-program", note, is_on)]);
     }
-    state.cg.remove(&CgLayer::Presenter);
-    assert_eq!(cg(&state)[0].layer, CgLayer::SpProgram);
+    // The one that lies above comes first.
+    let ids = |state: &State| cg(state).into_iter().map(|it| it.id).collect::<Vec<_>>();
+    let from_above = |state: &State| {
+        let items = state.scenes[&"cg".into()].iter().rev();
+        items.map(|it| it.source.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&state), from_above(&state));
+    state.scenes.get_mut(&"cg".into()).unwrap().reverse();
+    assert_eq!(ids(&state), from_above(&state));
+    state.cg.remove(&"presenter".into());
+    assert_eq!(ids(&state), [SourceId::from("sp-program")]);
 }
 
 #[test]

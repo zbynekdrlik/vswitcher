@@ -5,13 +5,6 @@ use serde_json::{from_value, json, to_value};
 use vs_api::*;
 
 #[test]
-fn cg_lies_over_everything_but_a_composition() {
-    use SourceKind::{Camera, Composition, Ndi, Page};
-    let has = [Camera, Page, Ndi, Composition].map(SourceKind::has_cg);
-    assert_eq!(has, [true, true, true, false]);
-}
-
-#[test]
 fn a_switch_is_on_off_or_toggle() {
     let resolved = |v: serde_json::Value| {
         let s: Switch = from_value(v).unwrap();
@@ -140,10 +133,16 @@ fn a_field_without_a_word_about_colour_shows_the_picture_as_it_is() {
 }
 
 #[test]
-fn the_layers_of_cg_are_two() {
+fn a_change_of_a_source_says_only_what_is_different() {
+    let args: SourceArgs = from_value(json!({"source": "clock", "zoom": 150})).unwrap();
+    let change = SourceChange {
+        zoom: Some(150),
+        ..SourceChange::default()
+    };
+    assert_eq!(args.change, change);
     assert_eq!(
-        to_value(CgLayer::ALL).unwrap(),
-        json!(["presenter", "sp-program"])
+        to_value(args).unwrap(),
+        json!({"source": "clock", "zoom": 150})
     );
 }
 
@@ -174,9 +173,13 @@ fn an_old_client_reads_the_state_of_a_newer_vswitcher() {
     }))
     .unwrap();
     assert_eq!(state.tally.program.len(), 2);
+    assert!(state.scenes.is_empty(), "from before the scenes");
     assert_eq!(state.transition.kind, TransitionKind::Unknown);
-    assert_eq!(state.cg[&CgLayer::Presenter].state, CgPhase::Unknown);
-    assert_eq!(state.cg[&CgLayer::Unknown].state, CgPhase::On);
+    assert_eq!(
+        state.cg[&SourceId::from("presenter")].state,
+        CgPhase::Unknown
+    );
+    assert_eq!(state.cg[&SourceId::from("clock")].state, CgPhase::On);
     let source = &state.sources[0];
     assert_eq!(
         (source.kind, source.signal),

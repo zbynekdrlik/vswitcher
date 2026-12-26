@@ -126,30 +126,30 @@ pub fn moved(shown: &[SourceId], id: &SourceId, how: Move) -> Option<Vec<SourceI
     Some(new)
 }
 
-/// The button of a layer of CG.
+/// The button of a source of CG.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CgButton {
-    pub layer: CgLayer,
-    pub name: &'static str,
+    pub id: SourceId,
+    pub name: String,
     pub note: &'static str,
     pub is_on: bool,
 }
 
+/// The one that lies above comes first.
 pub fn cg(state: &State) -> Vec<CgButton> {
-    let names = [
-        (CgLayer::Presenter, "CG Presenter"),
-        (CgLayer::SpProgram, "CG SP-program"),
-    ];
-    let button = |(layer, name)| {
-        let phase = state.cg.get(&layer)?.state;
+    let items = state.scenes.get(&SourceId::new(SourceId::CG));
+    let button = |item: &SceneItem| {
+        let id = item.source.clone();
+        let phase = state.cg.get(&id)?.state;
         Some(CgButton {
-            layer,
-            name,
+            name: format!("CG {}", vs_words::picture(state, &id)),
+            id,
             note: vs_words::cg(phase),
             is_on: phase.is_on(),
         })
     };
-    names.into_iter().filter_map(button).collect()
+    let from_above = items.into_iter().flatten().rev();
+    from_above.filter_map(button).collect()
 }
 
 /// One of a few that can be chosen.

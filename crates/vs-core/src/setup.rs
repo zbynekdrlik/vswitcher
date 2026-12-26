@@ -60,6 +60,10 @@ pub struct Setup {
     pub moderatori: SourceId,
     /// The page or the NDI source over that camera.
     pub moderatori_over: SourceId,
+    /// The pages and the NDI sources that have a scene, as each camera has one.
+    pub scenes: Vec<SourceId>,
+    /// The sources of CG, from below. All are off.
+    pub cg: Vec<SourceId>,
     pub grading: SourceId,
     /// The outputs to screens by their connectors, and what they show at the first start.
     pub outputs: BTreeMap<String, Show>,

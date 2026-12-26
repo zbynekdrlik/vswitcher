@@ -1,5 +1,5 @@
 use jiff::{Timestamp, ZonedDateTime};
-use vs_api::{CgLayer, CgPhase, Source, SourceId, SourceKind, State, TransitionKind};
+use vs_api::{CgPhase, Source, SourceId, SourceKind, State, TransitionKind};
 use vs_look::colour::{
     ACCENT, BAR, BUTTON, DARK, LIGHT, MUTED, PANEL, PREVIEW, PROGRAM, WARNING, WHITE,
 };
@@ -134,17 +134,21 @@ impl Bar {
             } = b.place;
             (left..left + width).contains(&x) && (top..top + height).contains(&y)
         });
-        Some(button?.action)
+        Some(button?.action.clone())
     }
 
     fn cg(&mut self, mut plate: Plate, state: &State) {
-        for (layer, label) in [
-            (CgLayer::SpProgram, "SP-program"),
-            (CgLayer::Presenter, "Presenter"),
-        ] {
+        let sources = state.scenes.get(&SourceId::new(SourceId::CG));
+        let sources = sources.map_or(&[][..], Vec::as_slice);
+        // So many beside each other leave room for the text.
+        let widest = (plate.right - plate.left) * 0.8 / sources.len().max(1) as f32;
+        for item in sources {
+            let layer = item.source.clone();
             let Some(cg) = state.cg.get(&layer) else {
                 continue;
             };
+            let label =
+                Pen::text(TEXT * plate.unit).fit(&name(&layer, state), widest - 3.0 * plate.unit);
             let look = if cg.state.is_on() {
                 Look::On
             } else {
@@ -152,17 +156,17 @@ impl Bar {
             };
             let note = vs_words::cg(cg.state);
             // As wide for every note, so that nothing moves under the mouse.
-            let widest = [
+            let notes = [
                 CgPhase::On,
                 CgPhase::FadingIn,
                 CgPhase::FadingOut,
                 CgPhase::Off,
             ]
             .map(vs_words::cg);
-            let place = plate.button_right(label, &widest);
+            let place = plate.button_right(&label, &notes);
             self.buttons.push(Button {
                 place,
-                label: label.into(),
+                label,
                 note: Some(note.into()),
                 look,
                 action: Action::Cg(layer),

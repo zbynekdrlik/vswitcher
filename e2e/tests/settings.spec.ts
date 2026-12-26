@@ -4,60 +4,16 @@ test('settings are written, stored and there after the page is opened again', as
   await press(page.getByRole('link', { name: 'Nastavenia' }));
   const save = page.getByRole('button', { name: 'Uložiť' });
   await expect(save).toBeDisabled();
-  await press(page.getByText('Názvy zdrojov'));
-  await page.getByLabel('cam2', { exact: true }).fill('Pódium');
-  await press(page.getByText('Stránky a NDI zdroje'));
-  await page.getByLabel('Bible: veľkosť v %').fill('150');
   await press(page.getByText('Časy a kvalita'));
   await page.getByLabel('Prelínačka zdrojov (s)').fill('0,8');
   await press(save);
   await expect(page.getByRole('status')).toHaveText('Zmeny platia');
   const state = await vswitcher.state();
   expect(state.fades).toEqual({ sourcesMs: 800, cgMs: 500 });
-  expect(state.sources[1].name).toBe('Pódium');
-  expect(state.sources.find((source: { id: string }) => source.id === 'bible').zoom).toBe(150);
 
   await page.reload();
   await press(page.getByText('Časy a kvalita'));
   await expect(page.getByLabel('Prelínačka zdrojov (s)')).toHaveValue('0,8');
-  await press(page.getByRole('link', { name: 'Ovládanie' }));
-  await expect(page.getByRole('button', { name: 'Pódium' })).toBeVisible();
-});
-
-test('an NDI source covers the whole camera when its transparency is off', async ({ page, vswitcher, press }) => {
-  await press(page.getByRole('link', { name: 'Nastavenia' }));
-  await press(page.getByText('Stránky a NDI zdroje'));
-  const turn = page.getByRole('switch', { name: 'SP-program: priehľadnosť' });
-  await expect(turn).toHaveAttribute('aria-checked', 'true');
-  // A page is made to lie over a camera.
-  await expect(page.getByRole('switch', { name: 'Bible: priehľadnosť' })).toHaveCount(0);
-  await press(turn);
-  await expect(turn).toHaveText('vypnuté');
-  const transparent = async () => {
-    const { sources } = await vswitcher.state();
-    return sources.find((source: { id: string }) => source.id === 'sp-program').transparent;
-  };
-  // It is written on the screen only.
-  expect(await transparent()).toBe(true);
-  await press(page.getByRole('button', { name: 'Uložiť' }));
-  await expect(page.getByRole('status')).toHaveText('Zmeny platia');
-  expect(await transparent()).toBe(false);
-  await page.reload();
-  await press(page.getByText('Stránky a NDI zdroje'));
-  await expect(turn).toHaveAttribute('aria-checked', 'false');
-});
-
-test('a camera is made larger', async ({ page, vswitcher, press }) => {
-  await press(page.getByRole('link', { name: 'Nastavenia' }));
-  await press(page.getByText('Zväčšenie kamier v %'));
-  const camera = page.getByLabel('Cam 3', { exact: true });
-  await expect(camera).toHaveValue('100');
-  await camera.fill('105');
-  await press(page.getByRole('button', { name: 'Uložiť' }));
-  await expect(page.getByRole('status')).toHaveText('Zmeny platia');
-  const { sources } = await vswitcher.state();
-  const zoom = (id: string) => sources.find((source: { id: string }) => source.id === id).zoom;
-  expect([zoom('cam2'), zoom('cam3')]).toEqual([100, 105]);
 });
 
 test('a camera is recorded together with the program', async ({ page, vswitcher, press }) => {
@@ -162,22 +118,22 @@ test('settings that did not come are asked for again', async ({ page, press }) =
   await press(page.getByRole('link', { name: 'Nastavenia' }));
   await expect(page.getByText('Čakám na nastavenia')).toBeVisible();
   isLost = false;
-  await expect(page.getByText('Názvy zdrojov')).toBeVisible();
+  await expect(page.getByText('Časy a kvalita')).toBeVisible();
 });
 
 test('nothing is written into settings that are being saved', async ({ page, press }) => {
   await press(page.getByRole('link', { name: 'Nastavenia' }));
-  await press(page.getByText('Názvy zdrojov'));
-  await page.getByLabel('cam1', { exact: true }).fill('Prvá');
+  await press(page.getByText('Časy a kvalita'));
+  await page.getByLabel('Prelínačka zdrojov (s)').fill('0,8');
   await page.route('**/api/v1/settings', async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 600));
     await route.continue();
   });
   await press(page.getByRole('button', { name: 'Uložiť' }));
-  await expect(page.getByLabel('cam2', { exact: true })).toBeDisabled();
+  await expect(page.getByLabel('Prelínačka CG (s)')).toBeDisabled();
   await expect(page.getByRole('status')).toHaveText('Zmeny platia');
-  await press(page.getByText('Názvy zdrojov'));
-  await expect(page.getByLabel('cam2', { exact: true })).toBeEnabled();
+  await press(page.getByText('Časy a kvalita'));
+  await expect(page.getByLabel('Prelínačka CG (s)')).toBeEnabled();
 });
 
 test('quick changes of a layout on a slow line are all kept', async ({ page, vswitcher, press }) => {
@@ -273,42 +229,29 @@ test('a change of one field leaves the others to everybody else', async ({ page,
 
 test('what is written after the changes were thrown away is kept', async ({ page, press }) => {
   await press(page.getByRole('link', { name: 'Nastavenia' }));
-  await press(page.getByText('Názvy zdrojov'));
-  await page.getByLabel('cam1', { exact: true }).fill('Prvá');
+  await press(page.getByText('Časy a kvalita'));
+  await page.getByLabel('Prelínačka zdrojov (s)').fill('0,8');
   await page.route('**/api/v1/settings', async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 600));
     await route.continue();
   });
   await press(page.getByRole('button', { name: 'Zahodiť zmeny' }));
-  await expect(page.getByLabel('cam1', { exact: true })).toHaveValue('Cam 1');
-  await page.getByLabel('cam2', { exact: true }).fill('Druhá');
+  await expect(page.getByLabel('Prelínačka zdrojov (s)')).toHaveValue('0,5');
+  await page.getByLabel('Prelínačka CG (s)').fill('0,2');
   await page.waitForTimeout(1000);
-  await expect(page.getByLabel('cam2', { exact: true })).toHaveValue('Druhá');
+  await expect(page.getByLabel('Prelínačka CG (s)')).toHaveValue('0,2');
 });
 
 test('whoever leaves the settings while they are being saved breaks nothing', async ({ page, vswitcher, press }) => {
   await page.goto(`${vswitcher.address}/#nastavenia`);
   await slow(page, () => pause(400));
-  await press(page.getByText('Názvy zdrojov'));
-  await page.getByLabel('cam2', { exact: true }).fill('Bočná');
+  await press(page.getByText('Časy a kvalita'));
+  await page.getByLabel('Prelínačka zdrojov (s)').fill('0,8');
   await press(page.getByRole('button', { name: 'Uložiť' }));
   await press(page.getByRole('link', { name: 'Ovládanie' }));
-  await expect(page.getByRole('button', { name: 'Bočná' })).toBeVisible();
   await expect(page.getByRole('status')).toHaveText('Zmeny platia');
+  expect((await vswitcher.state()).fades.sourcesMs).toBe(800);
   // The page says it in its console when something broke.
   await page.waitForTimeout(600);
 });
 
-test('the keyboard of a phone changes nothing in an address', async ({ page, vswitcher, press }) => {
-  await press(page.getByRole('link', { name: 'Nastavenia' }));
-  await press(page.getByText('Stránky a NDI zdroje'));
-  const bible = page.getByLabel('Bible', { exact: true });
-  await expect(bible).toHaveAttribute('autocapitalize', 'none');
-  await expect(bible).toHaveAttribute('autocorrect', 'off');
-  // And who begins it with a capital letter is right too.
-  await bible.fill('Http://bible.example/');
-  await press(page.getByRole('button', { name: 'Uložiť' }));
-  await expect(page.getByRole('status')).toHaveText('Zmeny platia');
-  const { addresses } = await vswitcher.settings();
-  expect(addresses).toContainEqual(expect.objectContaining({ id: 'bible', address: 'Http://bible.example/' }));
-});

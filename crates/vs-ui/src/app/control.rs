@@ -134,33 +134,39 @@ fn Source(id: SourceId) -> impl IntoView {
 #[component]
 fn Cg() -> impl IntoView {
     let remote = expect_context::<Remote>();
-    [CgLayer::Presenter, CgLayer::SpProgram]
-        .map(|layer| {
-            let button = remote.show(move |state| {
-                let mut all = control::cg(state).into_iter();
-                all.find(|button| button.layer == layer)
-            });
-            let get = move || button.get().flatten();
-            let is_on = move || get().is_some_and(|button| button.is_on);
-            let turn = move |_| {
-                remote.send(Command::Cg(CgArgs {
-                    layer,
-                    on: Switch::Set(!is_on()),
-                    fade_ms: None,
-                }))
-            };
-            let class = move || {
-                let look = if is_on() { Look::On } else { Look::Plain };
-                format!("big {}", look.class())
-            };
-            view! {
-                <button class=class aria-pressed=move || is_on().to_string() on:click=turn>
-                    {move || get().map(|button| button.name)}
-                    <small>{move || get().map(|button| button.note)}</small>
-                </button>
-            }
-        })
-        .collect_view()
+    let buttons = remote.show(control::cg);
+    let ids = Memo::new(move |_| {
+        let buttons = buttons.get().unwrap_or_default().into_iter();
+        buttons.map(|button| button.id).collect::<Vec<_>>()
+    });
+    let one = move |id: SourceId| {
+        let button = {
+            let id = id.clone();
+            Memo::new(move |_| {
+                let mut all = buttons.get().unwrap_or_default().into_iter();
+                all.find(|button| button.id == id)
+            })
+        };
+        let is_on = move || button.get().is_some_and(|button| button.is_on);
+        let turn = move |_| {
+            remote.send(Command::Cg(CgArgs {
+                layer: id.clone(),
+                on: Switch::Set(!is_on()),
+                fade_ms: None,
+            }))
+        };
+        let class = move || {
+            let look = if is_on() { Look::On } else { Look::Plain };
+            format!("big {}", look.class())
+        };
+        view! {
+            <button class=class aria-pressed=move || is_on().to_string() on:click=turn>
+                {move || button.get().map(|button| button.name)}
+                <small>{move || button.get().map(|button| button.note)}</small>
+            </button>
+        }
+    };
+    view! { <For each=move || ids.get() key=Clone::clone children=one/> }
 }
 
 /// Something that only a second press does.

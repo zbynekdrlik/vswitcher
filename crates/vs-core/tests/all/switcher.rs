@@ -4,7 +4,7 @@ use serde_json::json;
 use vs_api::*;
 use vs_core::*;
 
-fn setup() -> Setup {
+pub(crate) fn setup() -> Setup {
     let mut sources: Vec<SourceDef> = (1..=7)
         .map(|n| SourceDef::new(&format!("cam{n}"), &format!("Cam {n}"), SourceKind::Camera))
         .collect();
@@ -33,6 +33,10 @@ fn setup() -> Setup {
         preview: "cam2".into(),
         moderatori: "cam3".into(),
         moderatori_over: "moderatori-page".into(),
+        scenes: ["bible", "camera-info", "ableset"]
+            .map(SourceId::from)
+            .into(),
+        cg: ["sp-program", "presenter"].map(SourceId::from).into(),
         grading: "cam3".into(),
         outputs: [("HDMI-1".to_string(), Show::Program)].into(),
         ndi: vec![NdiSetting {
@@ -268,7 +272,7 @@ fn a_page_lights_no_lamp() {
     assert!(m.state().tally.program.is_empty());
 }
 
-fn cg(m: &Switcher, layer: CgLayer) -> CgPhase {
+fn cg(m: &Switcher, layer: SourceId) -> CgPhase {
     m.state().cg[&layer].state
 }
 
@@ -276,12 +280,12 @@ fn cg(m: &Switcher, layer: CgLayer) -> CgPhase {
 fn cg_layers_fade_on_their_own() {
     let mut m = switcher();
     send(&mut m, 10, "cg", json!({"layer": "presenter", "on": true}));
-    assert_eq!(cg(&m, CgLayer::Presenter), CgPhase::FadingIn);
-    assert_eq!(cg(&m, CgLayer::SpProgram), CgPhase::Off);
+    assert_eq!(cg(&m, SourceId::from("presenter")), CgPhase::FadingIn);
+    assert_eq!(cg(&m, SourceId::from("sp-program")), CgPhase::Off);
     m.step(24);
-    assert_eq!(cg(&m, CgLayer::Presenter), CgPhase::FadingIn);
+    assert_eq!(cg(&m, SourceId::from("presenter")), CgPhase::FadingIn);
     let change = m.step(25).unwrap();
-    assert_eq!(cg(&m, CgLayer::Presenter), CgPhase::On);
+    assert_eq!(cg(&m, SourceId::from("presenter")), CgPhase::On);
     assert_eq!(change.set.keys().collect::<Vec<_>>(), ["cg"]);
 
     send(
@@ -290,8 +294,8 @@ fn cg_layers_fade_on_their_own() {
         "cg",
         json!({"layer": "sp-program", "on": "toggle", "fadeMs": 0}),
     );
-    assert_eq!(cg(&m, CgLayer::SpProgram), CgPhase::On);
-    assert_eq!(cg(&m, CgLayer::Presenter), CgPhase::On);
+    assert_eq!(cg(&m, SourceId::from("sp-program")), CgPhase::On);
+    assert_eq!(cg(&m, SourceId::from("presenter")), CgPhase::On);
 }
 
 #[test]
@@ -301,11 +305,11 @@ fn cg_turned_round_goes_back_from_where_it_is() {
     send(&mut m, 100, "cg", toggle.clone());
     // After 5 of 15 frames a third is seen, so going back takes 5 frames.
     send(&mut m, 105, "cg", toggle);
-    assert_eq!(cg(&m, CgLayer::Presenter), CgPhase::FadingOut);
+    assert_eq!(cg(&m, SourceId::from("presenter")), CgPhase::FadingOut);
     m.step(109);
-    assert_eq!(cg(&m, CgLayer::Presenter), CgPhase::FadingOut);
+    assert_eq!(cg(&m, SourceId::from("presenter")), CgPhase::FadingOut);
     m.step(110);
-    assert_eq!(cg(&m, CgLayer::Presenter), CgPhase::Off);
+    assert_eq!(cg(&m, SourceId::from("presenter")), CgPhase::Off);
 }
 
 #[test]
@@ -315,7 +319,7 @@ fn asking_twice_for_cg_does_not_start_the_fade_again() {
     send(&mut m, 100, "cg", on.clone());
     send(&mut m, 110, "cg", on);
     m.step(115);
-    assert_eq!(cg(&m, CgLayer::Presenter), CgPhase::On);
+    assert_eq!(cg(&m, SourceId::from("presenter")), CgPhase::On);
 }
 
 #[test]
@@ -325,10 +329,10 @@ fn a_running_cg_fade_can_be_cut_short() {
     let at_once = |on: bool| json!({"layer": "presenter", "on": on, "fadeMs": 0});
     send(&mut m, 100, "cg", slowly(true));
     send(&mut m, 130, "cg", at_once(true));
-    assert_eq!(cg(&m, CgLayer::Presenter), CgPhase::On);
+    assert_eq!(cg(&m, SourceId::from("presenter")), CgPhase::On);
     send(&mut m, 200, "cg", slowly(false));
     send(&mut m, 230, "cg", at_once(false));
-    assert_eq!(cg(&m, CgLayer::Presenter), CgPhase::Off);
+    assert_eq!(cg(&m, SourceId::from("presenter")), CgPhase::Off);
 }
 
 #[test]
@@ -338,9 +342,9 @@ fn the_same_cg_fade_asked_twice_ends_at_the_same_frame() {
     send(&mut m, 100, "cg", on.clone());
     send(&mut m, 110, "cg", on);
     m.step(129);
-    assert_eq!(cg(&m, CgLayer::Presenter), CgPhase::FadingIn);
+    assert_eq!(cg(&m, SourceId::from("presenter")), CgPhase::FadingIn);
     m.step(130);
-    assert_eq!(cg(&m, CgLayer::Presenter), CgPhase::On);
+    assert_eq!(cg(&m, SourceId::from("presenter")), CgPhase::On);
 }
 
 #[test]
@@ -351,7 +355,7 @@ fn the_state_says_the_length_of_the_running_fade() {
     m.set_settings(s).unwrap();
     let lengths = |m: &Switcher| {
         let s = m.state();
-        let cg = CgLayer::ALL.map(|l| s.cg[&l].fade_ms);
+        let cg = ["presenter", "sp-program"].map(|l| s.cg[&SourceId::from(l)].fade_ms);
         (s.transition.duration_ms, cg)
     };
     assert_eq!(lengths(&m), (700, [300, 300]), "the usual ones before any");
@@ -653,7 +657,7 @@ fn settings_change_names_and_lengths() {
     let state = m.state();
     assert_eq!(state.sources[0].name, "Pravá");
     assert_eq!(state.sources[1].name, "Cam 2");
-    assert_eq!(state.cg[&CgLayer::Presenter].fade_ms, 200);
+    assert_eq!(state.cg[&SourceId::from("presenter")].fade_ms, 200);
     send(&mut m, 0, "take", json!({"kind": "fade"}));
     m.step(29);
     assert!(m.state().transition.active);
@@ -777,7 +781,7 @@ fn a_layout_may_have_256_fields() {
 
 #[test]
 fn a_vswitcher_does_not_start_with_an_unknown_source() {
-    let wrong: [fn(&mut Setup); 6] = [
+    let wrong: [fn(&mut Setup); 9] = [
         |s| s.program = "cam9".into(),
         |s| s.preview = "cam9".into(),
         |s| s.moderatori = "bible".into(),
@@ -785,6 +789,9 @@ fn a_vswitcher_does_not_start_with_an_unknown_source() {
         |s| s.moderatori_over = "cam1".into(),
         // CG has to come from somewhere.
         |s| s.sources.retain(|s| s.id.as_str() != "presenter"),
+        |s| s.cg.push("cam1".into()),
+        |s| s.cg.push("cg".into()),
+        |s| s.scenes.push("cam9".into()),
     ];
     for change in wrong {
         let mut s = setup();
@@ -794,7 +801,7 @@ fn a_vswitcher_does_not_start_with_an_unknown_source() {
 }
 
 /// Its camera and the layers over it in percent, from below.
-fn look(look: &Look) -> (Option<&str>, Vec<(&str, u32)>) {
+pub(crate) fn look(look: &Look) -> (Option<&str>, Vec<(&str, u32)>) {
     let over = look.over.iter();
     let percent = |o: &Over| (o.level * 100).div_ceil(Over::FULL);
     (
@@ -848,7 +855,7 @@ fn the_program_is_made_of_cameras_and_what_lies_over_them() {
 }
 
 #[test]
-fn cg_lies_over_the_program_but_never_over_moderatori() {
+fn cg_lies_over_every_scene_that_has_it() {
     let mut m = switcher();
     let on = |layer: &str, ms: u32| json!({ "layer": layer, "on": true, "fadeMs": ms });
     send(&mut m, 1, "cg", on("presenter", 0));
@@ -893,12 +900,12 @@ fn a_source_looks_the_same_wherever_it_is_shown() {
     assert_eq!(of("cam9"), None);
     // It can be looked at also when it is off.
     let cg = vec![("sp-program", 100), ("presenter", 100)];
-    assert_eq!(look(&Look::cg()), (None, cg));
+    assert_eq!(look(&Look::cg(&state)), (None, cg));
 
     let mut state = state.clone();
-    state.moderatori.over = None;
-    let bare = Look::of(&"moderatori".into(), &state).unwrap();
-    assert_eq!(bare, Look::camera("cam3".into()), "from an older vswitcher");
+    state.scenes.clear();
+    let alone = Look::of(&"cam1".into(), &state).unwrap();
+    assert_eq!(alone, Look::camera("cam1".into()), "without a scene");
     state.sources[0].kind = SourceKind::Unknown;
     assert_eq!(Look::of(&"cam1".into(), &state), Some(Look::default()));
 }

@@ -8,11 +8,6 @@ use vs_api::*;
 /// The settings as they are written on the screen.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Form {
-    pub names: Vec<(SourceId, String)>,
-    pub addresses: Vec<Address>,
-    /// How large each camera is made, in percent.
-    pub zooms: Vec<(SourceId, String)>,
-    pub over: Option<SourceId>,
     /// In seconds, and so is the next one.
     pub fade: String,
     pub cg_fade: String,
@@ -24,36 +19,12 @@ pub struct Form {
     pub ndi: Vec<NdiSetting>,
 }
 
-/// Where a page or an NDI source comes from.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Address {
-    pub id: SourceId,
-    pub address: String,
-    /// Only a page has it.
-    pub zoom: Option<String>,
-    /// Whether the camera is seen where the picture covers nothing. Only an NDI source has it.
-    pub transparent: Option<bool>,
-}
-
 impl Form {
     pub fn of(settings: &Settings) -> Self {
         fn text<T: ToString>(value: Option<T>) -> String {
             value.map(|value| value.to_string()).unwrap_or_default()
         }
-        let address = |it: &SourceAddress| Address {
-            id: it.id.clone(),
-            address: it.address.clone(),
-            zoom: it.zoom.map(|zoom| zoom.to_string()),
-            transparent: it.transparent,
-        };
-        let names = settings.names.iter();
         Self {
-            names: names.map(|it| (it.id.clone(), it.name.clone())).collect(),
-            addresses: settings.addresses.iter().map(address).collect(),
-            zooms: (settings.cameras.iter())
-                .map(|it| (it.id.clone(), it.zoom.to_string()))
-                .collect(),
-            over: settings.moderatori_over.clone(),
             fade: seconds(settings.fade_ms),
             cg_fade: seconds(settings.cg_fade_ms),
             program_mbps: text(settings.program_mbps),
@@ -70,10 +41,6 @@ impl Form {
         const FADE: &str = "Prelínačka trvá 0 až 10 sekúnd";
         const MBPS: &str = "Nahrávka má 1 až 120 Mb/s";
         const DELAY: &str = "Oneskorenie zvuku je -500 až 1000 ms";
-        const ZOOM: &str = "Veľkosť stránky je 25 až 500 %";
-        const LARGE: &str = "Zväčšenie kamery je 100 až 200 %";
-        const NAME: &str = "Názov zdroja má 1 až 64 znakov";
-        const PAGE: &str = "Adresa stránky začína http:// alebo https://";
         fn read<T: FromStr + PartialOrd>(text: &str, among: &RangeInclusive<T>) -> Option<T> {
             let number = text.trim().parse().ok();
             number.filter(|number| among.contains(number))
@@ -95,59 +62,14 @@ impl Form {
             }
             milliseconds(now).ok_or(FADE)
         };
-        let names = self
-            .names
-            .iter()
-            .filter(|name| !before.names.contains(name));
-        let name = |(id, name): &(SourceId, String)| {
-            let id = id.clone();
-            let name = as_name(name).ok_or(NAME)?;
-            Ok(SourceName { id, name })
-        };
-        let zooms = self.zooms.iter();
-        let zooms = zooms.filter(|zoom| !before.zooms.contains(zoom));
-        let camera = |(id, zoom): &(SourceId, String)| {
-            let id = id.clone();
-            let zoom = read(zoom, &CAMERA_ZOOM).ok_or(LARGE)?;
-            Ok(CameraSetting { id, zoom })
-        };
-        let old = |id: &SourceId| before.addresses.iter().find(|it| it.id == *id);
-        let addresses = self.addresses.iter();
-        let addresses = addresses.filter(|address| !before.addresses.contains(address));
-        let address = |it: &Address| -> Result<_, &'static str> {
-            let old = old(&it.id);
-            let zoom = it.zoom.as_ref();
-            let zoom = zoom.filter(|_| old.is_none_or(|old| old.zoom != it.zoom));
-            let zoom = zoom.map(|zoom| read(zoom, &PAGE_ZOOM).ok_or(ZOOM));
-            let transparent = it.transparent;
-            let transparent =
-                transparent.filter(|_| old.is_none_or(|old| old.transparent != it.transparent));
-            let address = if old.is_none_or(|old| old.address != it.address) {
-                let address = it.address.trim();
-                if it.zoom.is_some() && !address.is_empty() && !is_of_page(address) {
-                    return Err(PAGE);
-                }
-                address
-            } else {
-                // It cannot be left out, so it is the one that vswitcher has now.
-                let now = state.sources.iter().find(|source| source.id == it.id);
-                now.and_then(|now| now.address.as_deref())
-                    .unwrap_or_default()
-            };
-            Ok(SourceAddress {
-                id: it.id.clone(),
-                address: address.into(),
-                zoom: zoom.transpose()?,
-                transparent,
-            })
-        };
         Ok(Settings {
             fade_ms: fade(&before.fade, &self.fade, state.fades.sources_ms)?,
             cg_fade_ms: fade(&before.cg_fade, &self.cg_fade, state.fades.cg_ms)?,
-            names: names.map(name).collect::<Result<_, &str>>()?,
-            addresses: addresses.map(address).collect::<Result<_, _>>()?,
-            cameras: zooms.map(camera).collect::<Result<_, &str>>()?,
-            moderatori_over: self.over.clone().filter(|_| self.over != before.over),
+            // These are changed with the scenes.
+            names: Vec::new(),
+            addresses: Vec::new(),
+            cameras: Vec::new(),
+            moderatori_over: None,
             program_mbps: number(
                 &before.program_mbps,
                 &self.program_mbps,
@@ -242,16 +164,6 @@ impl Form {
         }
         Ok(Some(all))
     }
-}
-
-/// Whether a page can have this address. How the letters are written does not matter, as vswitcher has it too.
-fn is_of_page(address: &str) -> bool {
-    let start = address.split_once("://").map(|(start, _)| start);
-    start.is_some_and(|start| {
-        ["http", "https"]
-            .iter()
-            .any(|it| start.eq_ignore_ascii_case(it))
-    })
 }
 
 /// As it is written, when it can be a name.

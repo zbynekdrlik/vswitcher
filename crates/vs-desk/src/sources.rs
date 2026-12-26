@@ -28,6 +28,10 @@ pub fn strih(box_name: &str, version: &str) -> Setup {
         preview: SourceId::from("cam2"),
         moderatori: SourceId::from("cam3"),
         moderatori_over: SourceId::from("moderatori-page"),
+        scenes: ["bible", "camera-info", "ableset"]
+            .map(SourceId::from)
+            .into(),
+        cg: ["sp-program", "presenter"].map(SourceId::from).into(),
         grading: SourceId::from("cam1"),
         // Which connectors there are, is said at the start.
         outputs: BTreeMap::new(),

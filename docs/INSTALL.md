@@ -37,7 +37,7 @@ As the user of the desktop, without root:
 An empty vswitcher knows the sources but not where they come from. All of this is in *Nastavenia* and *Stav* of its page, or in one `PUT /api/v1/settings`:
 
 - the addresses of the pages with their zoom, and the names of the NDI sources as they are on the network, `COMPUTER (NAME)`;
-- which of the two lies over Moderatori, `moderatori-page` or `moderatori-ndi`;
+- what is in the scenes, for example which page or NDI source lies over Moderatori;
 - the five outputs over NDI are off, because OBS sends the same names until it is stopped. Then they are switched on;
 - the names of the cameras, how large each of them is made when it sends bars at its edges, the layouts, the quality of the recordings, and which cameras are recorded together with the program.
 

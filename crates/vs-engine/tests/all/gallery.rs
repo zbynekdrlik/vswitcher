@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use vs_api::{
-    Area, ChannelLevel, FalseColor, Field, Layout, Level, Performance, Second, Signal, SourceId,
-    State, ViewId,
+    Area, ChannelLevel, FalseColor, Field, Layout, Level, Performance, SceneItem, Second, Signal,
+    SourceId, State, ViewId,
 };
 use vs_core::Switcher;
 use vs_engine::{Came, Drawing, Gallery, Mixing, Moment, Shown, Subject, Taker};
@@ -226,9 +226,14 @@ fn pages_lie_over_the_cameras_in_the_fields_too() {
         "bible",
         "ableset",
         "cam2",
+        "grading",
     ]);
-    state.moderatori.camera = "cam2".into();
+    let scene = |ids: [&str; 2]| ids.map(SceneItem::on).into();
+    let moderatori = scene(["cam2", "moderatori-page"]);
+    state.scenes.insert("moderatori".into(), moderatori);
+    state.scenes.insert("cam2".into(), scene(["cam2", "bible"]));
     state.preview = "moderatori".into();
+    state.grading.source = "cam2".into();
     let state = Arc::new(state);
     let whole = Share::of(1, 1);
     show(&mut gallery, || {
@@ -250,9 +255,10 @@ fn pages_lie_over_the_cameras_in_the_fields_too() {
         moment
     });
     let drawing = taker.next(LONG).unwrap();
-    let levels = [0, 1, 2, 3, 4, 5, 7].map(|field| level(&drawing, field)[0]);
-    // Half of white over grey, half of white over a quarter of it, and what is over black.
-    let wanted: [u8; 7] = [32, 192, 192, 128, 160, 32, 128];
+    let levels = [0, 1, 2, 3, 4, 5, 7, 8].map(|field| level(&drawing, field)[0]);
+    // Half of white over grey, half of white over a quarter of it, and what is over black. The last one is what
+    // shading looks at: the camera without its scene.
+    let wanted: [u8; 8] = [32, 192, 192, 128, 160, 32, 144, 128];
     let near = |(level, wanted): (&u8, u8)| level.abs_diff(wanted) <= 2;
     assert!(levels.iter().zip(wanted).all(near), "{levels:?}");
     let empty = level(&drawing, 6);
