@@ -153,14 +153,14 @@ impl Link {
 
     /// From the hosts of the pages, one for each of them.
     fn web(state: &State) -> Vec<Self> {
-        let mut hosts = BTreeMap::<_, Vec<_>>::new();
+        let mut servers = BTreeMap::<_, Vec<_>>::new();
         for source in state.sources.iter().filter(|s| s.kind == SourceKind::Page) {
-            if let Some(host) = source.address.as_deref().and_then(host_of) {
-                hosts.entry(host).or_default().push(source);
+            if let Some(server) = source.address.as_deref().and_then(server_of) {
+                servers.entry(server).or_default().push(source);
             }
         }
         let off = switched_off(state);
-        let link = |(host, pages): (String, Vec<&Source>)| {
+        let link = |(server, pages): (String, Vec<&Source>)| {
             let on: Vec<_> = pages.iter().filter(|s| !off.contains(&s.id)).collect();
             // Not its path, which can have a key in it.
             let names: Vec<_> = pages.iter().map(|page| page.name.as_str()).collect();
@@ -169,8 +169,8 @@ impl Link {
                 .map(|page| format!("{}: {}", page.name, vs_words::signal(page.signal)))
                 .collect();
             Self {
-                id: format!("web/{host}"),
-                to: host,
+                id: format!("web/{server}"),
+                to: server,
                 kind: Kind::Web,
                 direction: "up",
                 health: Health::of(&problems),
@@ -179,7 +179,7 @@ impl Link {
                 state: on.is_empty().then_some(OnOff::Off),
             }
         };
-        hosts.into_iter().map(link).collect()
+        servers.into_iter().map(link).collect()
     }
 
     fn coming(id: String, to: String, kind: Kind, signal: Signal, detail: String) -> Self {
@@ -238,9 +238,15 @@ fn machine_at(address: &str) -> &str {
     }
 }
 
-/// The host of a page, in small letters and without the port.
-fn host_of(address: &str) -> Option<String> {
-    Url::parse(address).ok()?.host_str().map(Into::into)
+/// The host of a page, in small letters, with the port when it is not the usual one: a computer can have several
+/// services.
+fn server_of(address: &str) -> Option<String> {
+    let url = Url::parse(address).ok()?;
+    let host = url.host_str()?;
+    Some(match url.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.into(),
+    })
 }
 
 /// The sources that are in scenes, switched off in all of them, and shown nowhere now. What is in CG goes on and off
