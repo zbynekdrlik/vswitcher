@@ -1,7 +1,9 @@
 //! What the control bar says, and that nothing on it overlaps.
 
 use jiff::ZonedDateTime;
-use vs_api::{Alert, AlertCode, CgPhase, Fades, Recording, SourceId, State, TransitionKind};
+use vs_api::{
+    Alert, AlertCode, CgPhase, Fades, Recording, SceneItem, SourceId, State, TransitionKind,
+};
 use vs_core::Switcher;
 use vs_look::{Pen, Rect, colour};
 use vs_view::{Action, Bar, Look, Shown};
@@ -308,6 +310,51 @@ fn everything_has_a_place_of_its_own() {
                     && a.y + a.height < p.y + p.height
             };
             assert_eq!(plates.iter().filter(|p| on(p)).count(), 1, "{a:?}");
+        }
+    }
+}
+
+/// People can put up to five sources into CG, and give them long names.
+#[test]
+fn as_many_sources_of_cg_as_there_can_be_have_their_place() {
+    // The sixth place over a camera is for a page in the scene.
+    let all = ["bible", "ableset", "camera-info", "presenter", "sp-program"];
+    for (width, height) in [(2560, 160), (1280, 80)] {
+        for name in ["CG", "Odpočet do začiatku bohoslužby"] {
+            for count in 1..=all.len() {
+                let mut state = state();
+                let some = || all[..count].iter().map(|id| SourceId::from(*id));
+                let cg = *state.cg.values().next().unwrap();
+                state.cg = some().map(|id| (id, cg)).collect();
+                let items = some().map(SceneItem::on).collect();
+                state.scenes.insert(SourceId::CG.into(), items);
+                for source in &mut state.sources {
+                    source.name = name.into();
+                }
+                let bar = Bar::new(width, height, &shown(&state, &now()));
+                let (plate, unit) = (bar.plates()[0], width as f32 / 100.0);
+                let places: Vec<_> = bar.places().collect();
+                let is_on = |a: &&&Rect| a.x + a.width <= plate.x + plate.width;
+                let on: Vec<_> = places.iter().filter(is_on).collect();
+                let told = format!("{count} of {width}: {on:?} on {plate:?}");
+                // Two texts stand beside them.
+                assert_eq!(on.len(), count + 2, "{told}");
+                for (n, a) in on.iter().enumerate() {
+                    let is_inside = a.y > plate.y && a.y + a.height < plate.y + plate.height;
+                    assert!(a.x > plate.x && is_inside, "{told}");
+                    let is_large = a.width as f32 > 2.0 * unit && a.height as f32 > 1.3 * unit;
+                    assert!(is_large, "{told}");
+                    assert!(on[n + 1..].iter().all(|b| apart(a, b)), "{told}");
+                }
+                let left = on[..count].iter().map(|a| a.x).min().unwrap();
+                let used = (plate.x + plate.width - left) as f32 / plate.width as f32;
+                assert!(used < 0.8, "{used}: {told}");
+                let button = &bar.buttons[0];
+                let letters = |text: &str| text.chars().count();
+                assert!(letters(&button.label) >= letters(name).min(5), "{told}");
+                // Those of every day say it in words too.
+                assert_eq!(button.note.is_some(), count < 3);
+            }
         }
     }
 }

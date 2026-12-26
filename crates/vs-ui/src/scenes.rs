@@ -45,6 +45,18 @@ pub fn list(state: &State, scenes: &Scenes) -> Vec<Row> {
     ids.filter_map(row).collect()
 }
 
+/// Which scene is open: the picked one, else the one that was, else the one in program.
+pub fn open(
+    rows: &[Row],
+    picked: Option<&SourceId>,
+    before: Option<&SourceId>,
+) -> Option<SourceId> {
+    let find = |id: Option<&SourceId>| rows.iter().find(|row| Some(&row.id) == id);
+    let on_air = rows.iter().find(|row| row.place == Some(Place::Program));
+    let row = find(picked).or_else(|| find(before)).or(on_air);
+    row.or(rows.first()).map(|row| row.id.clone())
+}
+
 /// A source as its line says it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
@@ -70,33 +82,6 @@ pub fn kind_of(state: &State, id: &SourceId) -> Option<SourceKind> {
     source.map(|source| source.kind)
 }
 
-/// Puts a source one place higher or lower. `None` when there is no such place.
-pub fn moved(items: &[SceneItem], id: &SourceId, is_up: bool) -> Option<Vec<SceneItem>> {
-    let from = items.iter().position(|item| item.source == *id)?;
-    let to = if is_up {
-        from + 1
-    } else {
-        from.checked_sub(1)?
-    };
-    let mut new = items.to_vec();
-    (to < new.len()).then(|| new.swap(from, to))?;
-    Some(new)
-}
-
-pub fn without(items: &[SceneItem], id: &SourceId) -> Vec<SceneItem> {
-    let others = items.iter().filter(|item| item.source != *id);
-    others.cloned().collect()
-}
-
-/// It lies over the others. In CG it is off until people switch it on, because CG is seen in the program at once.
-pub fn with(scene: &SourceId, items: &[SceneItem], id: &SourceId) -> Vec<SceneItem> {
-    let new = SceneItem {
-        source: id.clone(),
-        on: scene.as_str() != SourceId::CG,
-    };
-    [without(items, id), vec![new]].concat()
-}
-
 /// What can be added to a scene, with its name.
 pub fn free(state: &State, scene: &SourceId, items: &[SceneItem]) -> Vec<(SourceId, String)> {
     let is_cg = scene.as_str() == SourceId::CG;
@@ -119,6 +104,25 @@ pub fn free(state: &State, scene: &SourceId, items: &[SceneItem]) -> Vec<(Source
     all
 }
 
+/// Whether no other page or NDI source fits over the others in a scene. Those of CG count too.
+pub fn is_full(state: &State, scene: &SourceId, items: &[SceneItem]) -> bool {
+    let is_layer = |id: &SourceId| {
+        let kind = kind_of(state, id);
+        matches!(kind, Some(SourceKind::Page | SourceKind::Ndi))
+    };
+    let layers = |items: &[SceneItem]| items.iter().filter(|it| is_layer(&it.source)).count();
+    let has_cg = |items: &[SceneItem]| items.iter().any(|it| it.source.as_str() == SourceId::CG);
+    let others = if scene.as_str() == SourceId::CG {
+        let with_cg = state.scenes.values().filter(|items| has_cg(items));
+        with_cg.map(|items| layers(items)).max().unwrap_or(0).max(1)
+    } else if has_cg(items) {
+        state.cg.len()
+    } else {
+        0
+    };
+    layers(items) + others >= MAX_LAYERS
+}
+
 /// The names of the scenes in which a source is, without the one that is cut as the source itself.
 pub fn used(state: &State, id: &SourceId) -> Vec<String> {
     let has = |items: &[SceneItem]| items.iter().any(|item| item.source == *id);
@@ -127,21 +131,64 @@ pub fn used(state: &State, id: &SourceId) -> Vec<String> {
     others.map(|row| row.name).collect()
 }
 
+/// The names of the outputs over NDI that show it.
+pub fn sent(state: &State, id: &SourceId) -> Vec<String> {
+    let shown = state.ndi.values().filter(|output| output.show == *id);
+    shown.map(|output| output.name.clone()).collect()
+}
+
+/// What a source is and where it is used.
+pub fn about(state: &State, id: &SourceId) -> String {
+    let of = |place: &str, names: Vec<String>| {
+        (!names.is_empty()).then(|| format!("{place}: {}", names.join(", ")))
+    };
+    let used = of("v scénach", used(state, id));
+    let used = used.unwrap_or_else(|| match state.scenes.contains_key(id) {
+        true => "len vo svojej scéne".into(),
+        false => "v žiadnej scéne".into(),
+    });
+    let kind = kind_of(state, id).map_or("", kind);
+    let parts = [
+        Some(kind.into()),
+        Some(used),
+        of("cez NDI", sent(state, id)),
+    ];
+    parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
 /// Whether a source can be deleted, as far as the page knows. vswitcher has the last word.
 pub fn is_deletable(state: &State, id: &SourceId) -> bool {
     let kind = kind_of(state, id);
     let fits = matches!(kind, Some(SourceKind::Page | SourceKind::Ndi));
-    fits && used(state, id).is_empty() && !is_cut(state, id)
+    fits && used(state, id).is_empty() && is_free(state, id)
+}
+
+/// Whether it can get a scene of its own, in which something else can lie over it.
+pub fn is_without_scene(state: &State, id: &SourceId) -> bool {
+    let kind = kind_of(state, id);
+    matches!(kind, Some(SourceKind::Page | SourceKind::Ndi)) && !state.scenes.contains_key(id)
+}
+
+/// That scene. What is seen when the source is cut does not change with it.
+pub fn own_scene(id: &SourceId) -> SceneArgs {
+    SceneArgs {
+        scene: id.clone(),
+        name: None,
+        items: [id.as_str(), SourceId::CG].map(SceneItem::on).into(),
+        new: true,
+    }
 }
 
 /// The same of a scene. Those of the cameras, Moderatori and CG are always there.
 pub fn is_scene_deletable(state: &State, id: &SourceId) -> bool {
     let fits = kind_of(state, id).is_some_and(|kind| kind != SourceKind::Camera);
-    fits && id.as_str() != SourceId::MODERATORI && !is_cut(state, id)
+    fits && id.as_str() != SourceId::MODERATORI && is_free(state, id)
 }
 
-fn is_cut(state: &State, id: &SourceId) -> bool {
-    [&state.program, &state.preview].contains(&id) || state.transition.from.as_ref() == Some(id)
+/// Neither on air nor in the preview nor in an output over NDI.
+fn is_free(state: &State, id: &SourceId) -> bool {
+    let is_cut = [&state.program, &state.preview].contains(&id);
+    !is_cut && state.transition.from.as_ref() != Some(id) && sent(state, id).is_empty()
 }
 
 /// The first of `name`, `name 2` and so on that no source has.
@@ -164,6 +211,7 @@ pub fn new_scene(state: &State) -> SceneArgs {
         scene: free_id(state, "scene"),
         name: Some(free_name(state, "Nová scéna")),
         items: Vec::new(),
+        new: true,
     }
 }
 
@@ -192,6 +240,7 @@ pub fn new_source(state: &State, kind: SourceKind) -> SourceArgs {
         change: SourceChange {
             kind: Some(kind),
             name: Some(free_name(state, name)),
+            new: true,
             ..SourceChange::default()
         },
     }
@@ -269,16 +318,26 @@ fn is_of_page(address: &str) -> bool {
 /// Does to the scenes what vswitcher is asked for. The next press is made to that, because that is what the operator
 /// sees.
 pub fn change(scenes: &mut Scenes, command: &Command) {
+    let scene = match command {
+        Command::SceneItem(it) => &it.scene,
+        Command::AddSceneItem(it) => &it.scene,
+        Command::DeleteSceneItem(it) => &it.scene,
+        _ => return,
+    };
+    let Some(items) = scenes.get_mut(scene) else {
+        return;
+    };
     match command {
-        Command::Scene(it) => {
-            scenes.insert(it.scene.clone(), it.items.clone());
-        }
         Command::SceneItem(it) => {
-            let items = scenes.get_mut(&it.scene).into_iter().flatten();
-            for item in items.filter(|item| item.source == it.source) {
-                item.on = it.on.resolve(item.on);
+            for item in items.iter_mut().filter(|item| item.source == it.source) {
+                item.on = it.on.map_or(item.on, |on| on.resolve(item.on));
+            }
+            if let Some(step) = it.step {
+                move_item(items, &it.source, step);
             }
         }
+        Command::AddSceneItem(it) => add_item(items, scene, &it.source, it.on),
+        Command::DeleteSceneItem(it) => items.retain(|item| item.source != it.source),
         _ => {}
     }
 }

@@ -85,7 +85,7 @@ impl GraphicsCard {
 
 impl Card for GraphicsCard {
     fn reel(&self, source: &SourceId) -> anyhow::Result<Box<dyn Reel>> {
-        let name = ShareName::under(&self.share, &vs_feed::take(source.as_str()))?;
+        let name = ShareName::under(&self.share, &vs_feed::recorded(source.as_str()))?;
         Ok(Box::new(CardReel {
             name: name.as_str().to_owned(),
             connection: Reconnecting::new(name, AGAIN),

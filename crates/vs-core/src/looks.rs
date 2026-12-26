@@ -63,6 +63,25 @@ impl Look {
         Some(Self::seen(&items, kind, &[]))
     }
 
+    /// What is in the program with CG as it is switched, for whoever reads the state. A fade counts as its end.
+    pub fn of_program(state: &State) -> Self {
+        let kind = |id: &SourceId| {
+            let source = state.sources.iter().find(|s| s.id == *id);
+            source.map(|source| source.kind)
+        };
+        let cg = SourceId::new(SourceId::CG);
+        let cg = state.scenes.get(&cg).into_iter().flatten();
+        let is_on = |item: &&SceneItem| {
+            let layer = state.cg.get(&item.source);
+            layer.is_some_and(|layer| layer.state.is_on())
+        };
+        let cg = cg.filter(is_on);
+        let cg: Vec<_> = cg.map(|item| Over::full(item.source.clone())).collect();
+        let usual = || scenes::usual(&state.program);
+        let items = state.scenes.get(&state.program).cloned();
+        Self::seen(&items.unwrap_or_else(usual), kind, &cg)
+    }
+
     /// What is seen of the sources in a scene. A camera fills the picture, so nothing is seen of what is under it.
     /// `cg` is what is seen of CG where it lies.
     pub(crate) fn seen(
@@ -77,8 +96,8 @@ impl Look {
                 Some(SourceKind::Page | SourceKind::Ndi) => {
                     look.over.push(Over::full(source.clone()));
                 }
-                _ if source.as_str() == SourceId::CG => look.over.extend_from_slice(cg),
-                _ => {}
+                // Besides them only CG can be in a scene.
+                _ => look.over.extend_from_slice(cg),
             }
         }
         look

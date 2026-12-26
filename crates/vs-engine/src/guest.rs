@@ -79,6 +79,13 @@ struct Held {
     track: Track<Layer>,
 }
 
+impl Held {
+    /// Whether pictures from this address are still wanted.
+    fn wants(&self, address: &str) -> bool {
+        !self.is_over && self.address == address
+    }
+}
+
 struct Reception {
     id: SourceId,
     shelf: Shelf,
@@ -248,7 +255,7 @@ impl Reception {
         let now = self.grid.slot_at(Ticks::now());
         let mut held = lock(&self.held);
         // It may have been sent elsewhere meanwhile.
-        if held.address == address {
+        if held.wants(address) {
             held.track.put(slot, now, layer);
         }
         Ok(())
@@ -258,11 +265,9 @@ impl Reception {
     fn rest(&self, address: &str) {
         let turns = AGAIN.as_millis() / TURN.as_millis();
         for _ in 0..turns {
-            let held = lock(&self.held);
-            if self.ending.is_told() || held.is_over || held.address != address {
+            if self.ending.is_told() || !lock(&self.held).wants(address) {
                 return;
             }
-            drop(held);
             thread::sleep(TURN);
         }
     }
@@ -285,6 +290,19 @@ mod tests {
     use vs_core::Switcher;
 
     use super::*;
+
+    #[test]
+    fn nothing_is_wanted_from_another_address_or_after_the_end() {
+        let mut held = Held {
+            address: "http://a/".into(),
+            is_transparent: true,
+            is_over: false,
+            track: Track::new(30),
+        };
+        assert!(held.wants("http://a/") && !held.wants("http://b/"));
+        held.is_over = true;
+        assert!(!held.wants("http://a/"));
+    }
 
     #[test]
     fn pages_need_a_place_where_they_are_offered() {

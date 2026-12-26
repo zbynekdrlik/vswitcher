@@ -9,19 +9,24 @@ use crate::scenes::{is_id, is_taken};
 use crate::store::StoredSource;
 use crate::{CommandError, SourceDef, address};
 
-/// How many scenes people can add. They are a part of the state that goes to every client.
-const MAX_ADDED: usize = 32;
-
 impl Switcher {
     pub(super) fn set_scene(&mut self, wanted: SceneArgs) -> Result<(), CommandError> {
-        let SceneArgs { scene, name, items } = wanted;
+        let SceneArgs {
+            scene,
+            name,
+            items,
+            new,
+        } = wanted;
+        if new && self.items(&scene).is_ok() {
+            return Err(CommandError::Exists(scene));
+        }
         let is_new = scene.as_str() != SourceId::CG && self.find(&scene).is_err();
         if is_new {
             self.check_new(&scene)?;
             let added = |s: &&Entry| s.def.kind == SourceKind::Composition;
-            if self.sources.iter().filter(added).count() >= MAX_ADDED {
-                let text = format!("there are already {MAX_ADDED} scenes");
-                return Err(CommandError::BadValue(text));
+            if self.sources.iter().filter(added).count() >= MAX_SCENES {
+                let text = format!("there are already {MAX_SCENES} scenes");
+                return Err(CommandError::Full(text));
             }
         } else if scene.as_str() == SourceId::CG && name.is_some() {
             return Err(CommandError::BadValue("CG has no other name".into()));
@@ -47,12 +52,34 @@ impl Switcher {
     }
 
     pub(super) fn switch_item(&mut self, wanted: SceneItemArgs) -> Result<(), CommandError> {
-        let SceneItemArgs { scene, source, on } = wanted;
-        let mut items = self.items(&scene)?;
-        let item = items.iter_mut().find(|item| item.source == source);
+        let mut items = self.items(&wanted.scene)?;
+        let item = items.iter_mut().find(|item| item.source == wanted.source);
         let item = item.ok_or(CommandError::NotFound("source in this scene"))?;
-        item.on = on.resolve(item.on);
+        item.on = wanted.on.map_or(item.on, |on| on.resolve(item.on));
+        if let Some(step) = wanted.step {
+            move_item(&mut items, &wanted.source, step);
+        }
+        self.put_items(wanted.scene, items);
+        Ok(())
+    }
+
+    pub(super) fn add_item(&mut self, wanted: AddSceneItemArgs) -> Result<(), CommandError> {
+        let AddSceneItemArgs { scene, source, on } = wanted;
+        let mut items = self.items(&scene)?;
+        add_item(&mut items, &scene, &source, on);
+        self.check_items(&scene, &items)?;
         self.put_items(scene, items);
+        Ok(())
+    }
+
+    pub(super) fn delete_item(&mut self, wanted: DeleteSceneItemArgs) -> Result<(), CommandError> {
+        let mut items = self.items(&wanted.scene)?;
+        let before = items.len();
+        items.retain(|item| item.source != wanted.source);
+        if items.len() == before {
+            return Err(CommandError::NotFound("source in this scene"));
+        }
+        self.put_items(wanted.scene, items);
         Ok(())
     }
 
@@ -80,6 +107,9 @@ impl Switcher {
     pub(super) fn set_source(&mut self, wanted: SourceArgs) -> Result<(), CommandError> {
         let SourceArgs { source: id, change } = wanted;
         let old = self.find(&id).ok().map(|entry| entry.def.clone());
+        if change.new && old.is_some() {
+            return Err(CommandError::Exists(id));
+        }
         let mut def = match old {
             Some(def) if change.kind.is_some_and(|kind| kind != def.kind) => {
                 let text = format!("'{id}' cannot become a source of another kind");
@@ -160,30 +190,35 @@ impl Switcher {
 
     /// Puts another source where the highest one of its kind is in Moderatori, switched on. Without one, a camera
     /// goes under everything and the others over it.
-    pub(super) fn put_in_moderatori(&mut self, id: &SourceId, is_on: Option<bool>) {
+    pub(super) fn put_in_moderatori(&mut self, id: &SourceId) {
         let scene = SourceId::new(SourceId::MODERATORI);
         let mut items = self.scenes.get(&scene).cloned().unwrap_or_default();
         let is_camera = self.camera(id).is_ok();
         let highest = items
             .iter()
             .rposition(|item| self.is_layer(&item.source) != is_camera && !is_cg(item));
-        let new = |on| SceneItem {
-            source: id.clone(),
-            on,
-        };
+        let new = SceneItem::on(id.clone());
         match highest {
             Some(at) => {
-                items[at] = new(is_on.unwrap_or(items[at].on));
+                items[at] = new;
                 let mut n = 0;
                 items.retain(|item| {
                     n += 1;
                     n == at + 1 || item.source != *id
                 });
             }
-            None if is_camera => items.insert(0, new(true)),
-            None => items.push(new(true)),
+            None if is_camera => items.insert(0, new),
+            None => items.push(new),
         }
         self.put_items(scene, items);
+    }
+
+    /// The same for what lies over the camera. Settings that are sent back as they were read change nothing, also
+    /// when it is switched off.
+    pub(super) fn put_over_moderatori(&mut self, id: &SourceId) {
+        if self.moderatori_over().as_ref() != Some(id) {
+            self.put_in_moderatori(id);
+        }
     }
 
     /// The highest page or NDI source in Moderatori, also when it is switched off.
@@ -214,7 +249,7 @@ impl Switcher {
     pub(super) fn put_items(&mut self, scene: SourceId, items: Vec<SceneItem>) {
         if scene.as_str() != SourceId::CG {
             if scene.as_str() == SourceId::MODERATORI {
-                let camera = |item: &&SceneItem| self.camera(&item.source).is_ok();
+                let camera = |item: &&SceneItem| item.on && self.camera(&item.source).is_ok();
                 let camera = items.iter().rev().find(camera);
                 self.moderatori = camera.map_or(self.moderatori.clone(), |it| it.source.clone());
             }
@@ -281,7 +316,7 @@ impl Switcher {
         if most > MAX_LAYERS {
             let text =
                 format!("more than {MAX_LAYERS} pages and NDI sources would lie over each other");
-            return Err(CommandError::BadValue(text));
+            return Err(CommandError::Full(text));
         }
         Ok(())
     }
@@ -346,6 +381,10 @@ impl Switcher {
         let cameras = self.sources.iter().filter(|s| s.def.is_camera()).count();
         let at = (cameras + at).min(self.sources.len());
         self.sources.insert(at, entry);
+        if kind == SourceKind::Composition {
+            // Until what is in it comes. Without that it can still be changed and deleted.
+            self.scenes.entry(id.clone()).or_default();
+        }
         Ok(())
     }
 
@@ -367,7 +406,8 @@ impl Switcher {
     }
 
     fn check_new(&self, id: &SourceId) -> Result<(), CommandError> {
-        if !is_id(id.as_str()) || is_taken(id.as_str()) {
+        let is_long = id.as_str().len() > LONGEST_ID;
+        if is_long || !is_id(id.as_str()) || is_taken(id.as_str()) {
             let text = format!("'{id}' is no id for a source or a scene");
             return Err(CommandError::BadValue(text));
         }
@@ -378,7 +418,7 @@ impl Switcher {
         let guests = self.sources.iter().filter(|s| s.def.has_address());
         if guests.count() >= MAX_GUESTS {
             let text = format!("there are already {MAX_GUESTS} pages and NDI sources");
-            return Err(CommandError::BadValue(text));
+            return Err(CommandError::Full(text));
         }
         Ok(())
     }

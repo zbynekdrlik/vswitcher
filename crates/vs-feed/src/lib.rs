@@ -15,7 +15,7 @@ use card_share::{Event, Picture, PixelFormat, Reconnecting, ShareName};
 use tracing::{info, warn};
 
 pub use ages::Ages;
-pub use page::{page, screen, take, view};
+pub use page::{page, recorded, screen, take, view};
 pub use past::CLEARED;
 use past::Past;
 

@@ -237,27 +237,38 @@ impl Switcher {
             }
             Command::Moderatori(a) => {
                 self.camera(&a.camera)?;
-                self.put_in_moderatori(&a.camera, Some(true));
+                self.put_in_moderatori(&a.camera);
                 if self.program.as_str() == SourceId::MODERATORI {
                     on_air = Some(self.seen_signal(&self.program));
                 }
             }
             Command::Scene(a) => {
                 self.set_scene(a)?;
-                effects.push(Effect::Store);
+                effects.push(self.repaired());
             }
-            Command::SceneItem(a) => self.switch_item(a)?,
+            Command::SceneItem(a) => {
+                self.switch_item(a)?;
+                effects.push(self.repaired());
+            }
+            Command::AddSceneItem(a) => {
+                self.add_item(a)?;
+                effects.push(self.repaired());
+            }
+            Command::DeleteSceneItem(a) => {
+                self.delete_item(a)?;
+                effects.push(self.repaired());
+            }
             Command::DeleteScene(a) => {
                 self.delete_scene(&a.scene)?;
-                effects.push(Effect::Store);
+                effects.push(self.repaired());
             }
             Command::Source(a) => {
                 self.set_source(a)?;
-                effects.push(Effect::Store);
+                effects.push(self.repaired());
             }
             Command::DeleteSource(a) => {
                 self.delete_source(&a.source)?;
-                effects.push(Effect::Store);
+                effects.push(self.repaired());
             }
             Command::Grading(a) => {
                 self.check_grading(&a.source)?;
