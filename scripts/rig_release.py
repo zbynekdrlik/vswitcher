@@ -346,6 +346,7 @@ def look() -> int:
     watching: list[Page] = []
     came: list[int] = []
     narrow: list[int] = []
+    others: list[int] = []
     for n, camera in enumerate(cameras * 2):
         # Three pages with the live multiview come, one after another, and go together. Then the card has nothing to encode
         # for them, and begins anew. The first of them has a narrow line, for which the card encodes a second time.
@@ -353,6 +354,7 @@ def look() -> int:
             watching.append(Page(AT, None if watching else NARROW))
         else:
             narrow.append(watching[0].lately())
+            others += [page.lately() for page in watching[1:]]
             came += [page.close() for page in watching]
             watching.clear()
         post("program", {"source": camera, "kind": "cut"})
@@ -362,6 +364,7 @@ def look() -> int:
         post("take", {"kind": "fade", "durationMs": 500})
         post("cg/presenter", {"on": False})
         time.sleep(1.5)
+    others += [page.lately() for page in watching[1:]]
     came += [page.close() for page in watching]
     length = time.monotonic() - start
     files = [state()["recording"]["file"], state()["cameraRecordings"][cameras[0]]["file"]]
@@ -369,6 +372,8 @@ def look() -> int:
     post(f"recording/{cameras[0]}", {"active": False})
     report(f"nothing is lost in {length:.0f} s of cuts, fades and CG", lost(before, counts(), length))
     report(f"the live multiview came to each of {len(came)} pages meanwhile", [f"{one} bytes" for one in came if one < SEEN])
+    report(f"{len(others)} of them see all pictures: {others} in their last 2 s",
+           [f"only {one} pictures in the last 2 s" for one in others if one < 45])
     # The picture itself is as large as before, so the journal is asked which stream it is.
     bad = [f"only {one} pictures in the last 2 s" for one in narrow if one < 45]
     if "a page gets another stream" not in journal("vswitcher-server", began):
