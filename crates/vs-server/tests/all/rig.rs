@@ -1209,6 +1209,35 @@ async fn what_is_said_of_a_source_that_is_of_another_kind_now_is_left_out() {
     fits(&json!(true), transparent, &json!({}), "transparent");
 }
 
+/// Its cameras belong to the box, and a scene can have any name.
+#[tokio::test]
+async fn a_camera_and_a_scene_with_the_same_id_are_not_taken_for_each_other() {
+    let service = Service::new().await;
+    service.with_guests().await;
+    let (mut kept, _) = service.config().await;
+    kept["fadeMs"] = json!(700);
+    // The box had one camera more, and the last one of now was a scene.
+    kept["names"]["cam8"] = json!("Cam 8");
+    kept["cameras"]["cam8"] = json!({"zoom": 100});
+    kept["scenes"]["cam8"] = json!([{"source": "cam8", "on": true}]);
+    kept["scenes"]["guests"] =
+        json!([{"source": "cam8", "on": true}, {"source": "cam2", "on": true}]);
+    kept["names"]["cam7"] = json!("Zbor");
+    kept["cameras"].as_object_mut().unwrap().remove("cam7");
+    kept["scenes"]["cam7"] = json!([{"source": "cam3", "on": true}]);
+    let hall = json!({"name": "Sála", "items": [{"source": "cam5", "on": true}]});
+    service.change(Method::PUT, "scenes/cam8", hall).await;
+    let program = json!({"source": "cam7", "kind": "cut"});
+    service.change(Method::POST, "program", program).await;
+
+    let (mut wanted, _) = service.config().await;
+    wanted["fadeMs"] = json!(700);
+    wanted["scenes"]["guests"] = json!([{"source": "cam2", "on": true}]);
+    assert_eq!(service.put_back(&kept).await, wanted);
+    let state = service.get("/api/v1/state").await;
+    assert_eq!(state["tally"]["program"], json!(["cam7"]));
+}
+
 /// dcontroller fills in the scenes and the lists that a copy from before 1.7.0 does not have with those of now. What
 /// else is in it is as old as it is, and says nothing about them.
 #[tokio::test]
