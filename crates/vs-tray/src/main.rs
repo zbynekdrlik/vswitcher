@@ -38,6 +38,7 @@ fn main() -> anyhow::Result<()> {
     };
     let address = url.clone();
     let tray = Tray::new(env!("CARGO_BIN_NAME"), first)
+        .title("vswitcher")
         .line("Otvoriť vswitcher", move || open(&url))
         .line("Kopírovať adresu", move || copy(&address))
         .gap()
