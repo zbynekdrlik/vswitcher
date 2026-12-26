@@ -82,6 +82,15 @@ pub fn kind_of(state: &State, id: &SourceId) -> Option<SourceKind> {
     source.map(|source| source.kind)
 }
 
+/// The small line under the name of a source, which opens and closes its details. CG has no kind.
+pub fn under_name(about: &str, is_open: bool) -> String {
+    let press = if is_open { "zavrieť" } else { "upraviť" };
+    if about.is_empty() {
+        return press.into();
+    }
+    format!("{about} · {press}")
+}
+
 /// What can be added to a scene, with its name.
 pub fn free(state: &State, scene: &SourceId, items: &[SceneItem]) -> Vec<(SourceId, String)> {
     let is_cg = scene.as_str() == SourceId::CG;

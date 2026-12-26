@@ -404,3 +404,10 @@ fn a_full_scene_says_what_can_still_be_added() {
     assert_eq!(words("cg"), full);
     assert_eq!(words("cam1"), format!("{full} Pridať sa dá ešte kamera."));
 }
+
+#[test]
+fn a_source_without_a_kind_has_no_dot_in_front_of_the_word() {
+    assert_eq!(under_name("kamera", false), "kamera · upraviť");
+    assert_eq!(under_name("kamera", true), "kamera · zavrieť");
+    assert_eq!(under_name("", false), "upraviť");
+}
