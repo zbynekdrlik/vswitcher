@@ -1228,6 +1228,9 @@ async fn an_old_copy_takes_nothing_out_of_a_scene() {
     service.change(Method::PUT, "sources/clock", clock).await;
     let wall = json!({"kind": "page", "name": "Stena", "address": "http://wall.example/"});
     service.change(Method::PUT, "sources/wall", wall).await;
+    // It has a scene of its own, as the page `bible` has.
+    let own = json!({"items": [{"source": "clock", "on": true}]});
+    service.change(Method::PUT, "scenes/clock", own).await;
     let items = ["cam7", "bible", "clock", "wall"];
     let items = items.map(|id| json!({"source": id, "on": true}));
     let guests = json!({"name": "Hostia", "items": items});
@@ -1242,6 +1245,9 @@ async fn an_old_copy_takes_nothing_out_of_a_scene() {
     assert_eq!(service.put_back(&old).await, before);
     // Whoever writes the settings may leave these out.
     let mut without = before.clone();
+    without["addresses"] = json!({});
+    assert_eq!(service.put_back(&without).await, before);
+    without["addresses"] = before["addresses"].clone();
     for key in ["cameras", "pages", "ndiSources"] {
         without.as_object_mut().unwrap().remove(key).unwrap();
         assert_eq!(service.put_back(&without).await, before, "{key}");
