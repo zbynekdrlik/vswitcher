@@ -159,15 +159,20 @@ async fn what_is_left_out_of_the_settings_is_there() {
         config["names"]["bible"] = json!("Biblia");
         if old {
             config["names"]["clock"] = json!("Hodiny");
+            config["scenes"]["guests"] = json!([]);
         }
         let body = config.to_string();
         let put = http.put(&url).header("if-match", tag).body(body);
         assert_eq!(put.send().await.unwrap().status(), 200);
     };
     set(false).await;
-    assert!(!log.text().contains("left out"), "{}", log.text());
+    for word in ["left out", "made again"] {
+        assert!(!log.text().contains(word), "{}", log.text());
+    }
     set(true).await;
     let line = log.line_with("left out of the settings");
     assert!(line.contains("clock"), "{line}");
     assert!(!line.contains("bible"), "{line}");
+    let line = log.line_with("made again");
+    assert!(line.contains("guests"), "{line}");
 }

@@ -204,7 +204,6 @@ impl Config {
                 change: SourceChange {
                     kind: Some(kind),
                     name: name(id),
-                    new: true,
                     ..SourceChange::default()
                 },
             })
@@ -215,7 +214,7 @@ impl Config {
                 scene: id.clone(),
                 name: name(id),
                 items: Vec::new(),
-                new: true,
+                new: false,
             })
         };
         let pages = self.pages.iter().map(|id| (id, SourceKind::Page));

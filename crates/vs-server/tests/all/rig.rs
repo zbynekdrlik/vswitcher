@@ -776,6 +776,8 @@ async fn wrong_settings_are_refused_with_the_reason() {
         config[key] = value;
         config
     };
+    // The camera of Moderatori has this name only in that scene.
+    let nested = json!({"cam1": [{"source": "moderatori", "on": true}]});
     for (wrong, why) in [
         (with("version", json!(2)), "version"),
         (with("colour", json!("red")), "colour"),
@@ -790,6 +792,7 @@ async fn wrong_settings_are_refused_with_the_reason() {
         (with("cgFadeMs", json!(60_000)), "60000"),
         (with("programMbps", json!(121)), "121"),
         (with("moderatoriOver", json!("cam1")), "cam1"),
+        (with("scenes", nested), "moderatori"),
     ] {
         let (code, answer) = service.set_config(&wrong, &tag).await;
         assert_eq!(code, StatusCode::BAD_REQUEST, "{why}");
@@ -1116,6 +1119,24 @@ async fn the_camera_in_moderatori_stays_when_settings_are_put_back() {
     assert_eq!(service.put_back(&kept).await, kept);
     let state = service.get("/api/v1/state").await;
     assert_eq!(state["moderatori"]["camera"], "cam4");
+}
+
+/// The titles are on air while the settings are put back.
+#[tokio::test]
+async fn what_is_on_in_cg_stays_on_all_the_time() {
+    let service = Service::new().await;
+    let on = json!({"on": true, "fadeMs": 0});
+    service.change(Method::POST, "cg/presenter", on).await;
+    let (mut kept, _) = service.config().await;
+    let layers = kept["scenes"]["cg"].as_array_mut().unwrap();
+    layers.reverse();
+    kept["scenes"]["bible"] = json!([{"source": "bible", "on": true}]);
+    // Long enough to be seen, if it began to fade.
+    kept["cgFadeMs"] = json!(5000);
+    assert_eq!(service.put_back(&kept).await, kept);
+    let state = service.get("/api/v1/state").await;
+    assert_eq!(state["cg"]["presenter"]["state"], "on");
+    assert_eq!(state["cg"]["sp-program"]["state"], "off");
 }
 
 /// Somebody has deleted a source and made another one with the same id.

@@ -58,7 +58,7 @@ async fn until(address: SocketAddr, mut is_wanted: impl FnMut(&Message) -> bool)
 }
 
 /// How the picture stands, as a page hears it first.
-async fn first(page: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> State {
+pub async fn first(page: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> State {
     while let Some(message) = page.next().await {
         let bytes: Bytes = message.unwrap().into_data();
         if let Ok(Message::Status(state, _)) = Message::decode(&bytes)
