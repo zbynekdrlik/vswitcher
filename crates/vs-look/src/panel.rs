@@ -653,6 +653,7 @@ mod tests {
             code,
             source,
             text: String::new(),
+            reason: None,
         });
     }
 

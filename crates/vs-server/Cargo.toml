@@ -30,6 +30,7 @@ vs-api.workspace = true
 vs-core.workspace = true
 vs-link.workspace = true
 vs-words.workspace = true
+wstack-view = { workspace = true, features = ["serve"] }
 
 [dev-dependencies]
 futures-util.workspace = true

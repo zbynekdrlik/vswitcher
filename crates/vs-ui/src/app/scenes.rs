@@ -279,8 +279,10 @@ fn Line(scene: SourceId, source: SourceId, items: Memo<Vec<Item>>) -> impl IntoV
                 >
                     <b>{name}</b>
                     <small>
-                        {move || item.get().map(|item| item.kind)}
-                        {move || if is_open.get() { " · zavrieť" } else { " · upraviť" }}
+                        {move || {
+                            let kind = item.get().map(|item| item.kind).unwrap_or_default();
+                            scenes::under_name(kind, is_open.get())
+                        }}
                     </small>
                 </button>
                 <Turn label=Signal::derive(name) is_on turn/>
@@ -598,7 +600,7 @@ fn OneSource(id: SourceId) -> impl IntoView {
                     on:click=move |_| is_open.update(|it| *it = !*it)
                 >
                     <b>{name}</b>
-                    <small>{about}{move || if is_open.get() { " · zavrieť" } else { " · upraviť" }}</small>
+                    <small>{move || scenes::under_name(&about.get(), is_open.get())}</small>
                 </button>
                 <Show when=move || is_camera.get() == Some(false)>
                     <Delete

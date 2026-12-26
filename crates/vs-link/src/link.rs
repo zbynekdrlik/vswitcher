@@ -1,6 +1,8 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::timeout;
 use vs_api::*;
@@ -26,10 +28,10 @@ pub enum Request {
     Settings {
         reply: oneshot::Sender<Settings>,
     },
-    /// Settings in the place of those that were read. It is answered with `None` when they are others now.
+    /// All of the commands, or none, while everything is as it was read. It is answered with `None` when it is not.
     Replace {
-        read: Box<Settings>,
-        new: Box<Settings>,
+        read: Box<Kept>,
+        commands: Vec<Command>,
         reply: oneshot::Sender<Option<Outcome>>,
     },
     Cameras {
@@ -51,6 +53,14 @@ pub enum Request {
         level: Level,
         reply: oneshot::Sender<Outcome>,
     },
+}
+
+/// What another service keeps of vswitcher and can put back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kept {
+    pub settings: Settings,
+    /// What is in every scene, as the state has it.
+    pub scenes: BTreeMap<SourceId, Vec<SceneItem>>,
 }
 
 impl Request {
@@ -126,10 +136,14 @@ impl Link {
         self.ask(|reply| Request::Settings { reply }).await
     }
 
-    /// Puts new settings in the place of those that were read. `None` when somebody has changed them meanwhile.
-    pub async fn replace_settings(&self, read: Settings, new: Settings) -> Option<Outcome> {
-        let (read, new) = (Box::new(read), Box::new(new));
-        let asked = self.ask(|reply| Request::Replace { read, new, reply });
+    /// Does all of the commands in one step, or none. `None` when somebody has changed what was read meanwhile.
+    pub async fn replace(&self, read: Kept, commands: Vec<Command>) -> Option<Outcome> {
+        let read = Box::new(read);
+        let asked = self.ask(|reply| Request::Replace {
+            read,
+            commands,
+            reply,
+        });
         asked
             .await
             .unwrap_or_else(|failed| Some(Outcome::Failed(failed)))

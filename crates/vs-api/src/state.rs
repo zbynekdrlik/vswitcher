@@ -4,7 +4,7 @@ use std::fmt;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Layout, SceneItem, ViewId};
+use crate::{Layout, SceneItem, TroubleReason, ViewId};
 
 /// The fixed id of a source, for example `cam1` or `moderatori`. It never changes; the name shown
 /// to people can.
@@ -488,6 +488,9 @@ pub struct Alert {
     pub source: Option<SourceId>,
     /// A sentence for the operator, in Slovak.
     pub text: String,
+    /// Why, when it is about a recording and known.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub reason: Option<TroubleReason>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

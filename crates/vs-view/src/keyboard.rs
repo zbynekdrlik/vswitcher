@@ -1,10 +1,9 @@
 use std::collections::HashSet;
 
 use vs_api::TransitionKind;
+use vs_hand::{Action, Key};
 use winit::event::ElementState;
 use winit::keyboard::{KeyCode, ModifiersState};
-
-use crate::{Action, Key};
 
 /// The keyboard as the window knows it. A key does something once, when it is pressed for this window.
 #[derive(Default)]

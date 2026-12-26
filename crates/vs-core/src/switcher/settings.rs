@@ -283,6 +283,11 @@ impl Switcher {
     }
 
     pub fn set_settings(&mut self, settings: Settings) -> Result<Applied, CommandError> {
+        let effects = vec![self.change_settings(settings)?];
+        Ok(self.applied(None, effects))
+    }
+
+    pub(super) fn change_settings(&mut self, settings: Settings) -> Result<Effect, CommandError> {
         check_fade(settings.fade_ms)?;
         check_fade(settings.cg_fade_ms)?;
         for name in &settings.names {
@@ -337,8 +342,7 @@ impl Switcher {
         if let Some(buttons) = settings.buttons {
             self.buttons = buttons;
         }
-        let effects = vec![self.repaired()];
-        Ok(self.applied(None, effects))
+        Ok(self.repaired())
     }
 
     /// People have set something, and the file will have it as it is now. What could not be used of it is over.
@@ -351,24 +355,24 @@ impl Switcher {
     pub fn set_view(&mut self, view: ViewId, layout: Layout) -> Result<Applied, CommandError> {
         self.check_view(view, &layout)?;
         self.aside.retain(|one| one.view != view);
-        self.change_view(view, layout)
-    }
-
-    /// The same layout with something else in it.
-    fn change_view(&mut self, view: ViewId, layout: Layout) -> Result<Applied, CommandError> {
-        self.check_view(view, &layout)?;
-        self.views.insert(view, layout);
-        let effects = vec![self.repaired()];
+        let effects = vec![self.change_view(view, layout)?];
         Ok(self.applied(None, effects))
     }
 
-    pub(super) fn set_field(&mut self, a: FieldArgs) -> Result<Applied, CommandError> {
+    /// The same layout with something else in it.
+    fn change_view(&mut self, view: ViewId, layout: Layout) -> Result<Effect, CommandError> {
+        self.check_view(view, &layout)?;
+        self.views.insert(view, layout);
+        Ok(self.repaired())
+    }
+
+    pub(super) fn set_field(&mut self, a: FieldArgs) -> Result<Effect, CommandError> {
         let mut layout = self.view(a.view)?;
         layouts::field(&mut layout, a.area, a.field)?.source = a.source;
         self.change_view(a.view, layout)
     }
 
-    pub(super) fn divide(&mut self, a: DivideArgs) -> Result<Applied, CommandError> {
+    pub(super) fn divide(&mut self, a: DivideArgs) -> Result<Effect, CommandError> {
         let mut layout = self.view(a.view)?;
         let area = layout.areas.get_mut(a.area);
         let area = area.ok_or(CommandError::NotFound("area in this view"))?;
@@ -376,9 +380,9 @@ impl Switcher {
         let place = (a.view, a.area);
         let mut aside = self.aside.clone();
         aside::divide(&mut aside, place, area, (a.cols, a.rows));
-        let applied = self.change_view(a.view, layout)?;
+        let effect = self.change_view(a.view, layout)?;
         self.aside = aside;
-        Ok(applied)
+        Ok(effect)
     }
 
     fn view(&self, view: ViewId) -> Result<Layout, CommandError> {

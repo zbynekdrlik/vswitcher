@@ -8,6 +8,7 @@ use jiff::ZonedDateTime;
 use tracing::{info, warn};
 use vs_api::{Command, State, ViewId};
 use vs_feed::Ages;
+use vs_hand::{Hand, Key};
 use vs_look::{Face, Fill, Spot, faces, paint, spots};
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -21,7 +22,7 @@ use crate::feed::Feed;
 use crate::frame::Frame;
 use crate::glass::{Glass, Sheet};
 use crate::keyboard::Keyboard;
-use crate::{Bar, Hand, Key, Shown};
+use crate::{Bar, Shown};
 use vs_client::{News, Remote};
 
 /// How long the answer to a command stays on the bar.
@@ -70,6 +71,7 @@ pub fn run(setup: Setup) -> anyhow::Result<()> {
         drawn: None,
         open: None,
         failure: None,
+        began: Instant::now(),
     };
     events.run_app(&mut app)?;
     app.failure.map_or(Ok(()), Err)
@@ -86,6 +88,8 @@ struct App {
     drawn: Option<(Instant, Instant)>,
     open: Option<Open>,
     failure: Option<anyhow::Error>,
+    /// The moment from which the hand counts its time.
+    began: Instant,
 }
 
 /// What the connection to vswitcher and the operator have said. Nothing of it outlives the connection.
@@ -259,6 +263,7 @@ impl App {
             let layout = state.views.get(&ViewId::Multiview);
             let field = layout.and_then(|layout| frame.field_at(layout, x, y));
             field.and_then(|(number, source)| {
+                let [since, now] = [since, now].map(|at| at.duration_since(self.began));
                 let hand = &mut self.known.hand;
                 hand.field(number, &source, &state, since, now)
             })

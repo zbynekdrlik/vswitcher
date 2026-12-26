@@ -12,7 +12,7 @@ use vs_api::*;
 
 use crate::page;
 use crate::reply::{Answer, Body, OneLine, Place, Read, Who};
-use crate::{App, docs, origin, rig, ws};
+use crate::{App, docs, live, origin, rig, ws};
 
 #[derive(Deserialize, JsonSchema)]
 struct LayerPlace {
@@ -220,6 +220,13 @@ pub(crate) fn routes(app: App) -> Router {
             "/views/{view}",
             get_with(view, about("Settings", "How a view is put together"))
                 .put_with(set_view, about("Settings", "Changes a view")),
+        )
+        .api_route(
+            "/views/multiview/live",
+            get_with(live::multiview, |op| {
+                about("State", "WebSocket: the live picture of the multiview")(op)
+                    .description(docs::LIVE)
+            }),
         )
         .api_route(
             "/views/{view}/false-color",

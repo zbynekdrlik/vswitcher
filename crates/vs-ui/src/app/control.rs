@@ -8,7 +8,9 @@ use vs_api::*;
 use web_sys::HtmlElement;
 
 use super::News;
+use super::multiview::Multiview;
 use crate::control::{self, Choice, Look, Move, Names, Tile};
+use crate::multiview::shows_on_air;
 use crate::remote::Remote;
 
 #[component]
@@ -22,27 +24,33 @@ pub fn Control() -> impl IntoView {
             duration_ms: None,
         }))
     };
+    let is_said = remote.show(shows_on_air);
     view! {
-        <OnAir/>
-        <section class="tiles" aria-label="Zdroje">
+        <Multiview/>
+        <OnAir is_said=move || is_said.get() == Some(true)/>
+        <section class="tiles sources" aria-label="Zdroje">
             <For each=move || ids.get().unwrap_or_default() key=SourceId::clone let:id>
                 <Source id/>
             </For>
         </section>
-        <section class="pair">
-            <button class="big take" on:click=move |_| take(TransitionKind::Cut)>"Strih"</button>
-            <button class="big" on:click=move |_| take(TransitionKind::Fade)>"Prelínačka"</button>
-            <Cg/>
-        </section>
-        <section class="more">
-            <Choose
-                label="Kamera Moderatori"
-                choices=remote.show(control::moderatori)
-                choose=move |choice: Choice| {
-                    remote.send(Command::Moderatori(ModeratoriArgs { camera: choice.id }))
-                }
-            />
-        </section>
+        // Under the multiview of a wide screen, it is the bar of the operator's window.
+        <div class="bar">
+            <section class="pair">
+                <button class="big take" on:click=move |_| take(TransitionKind::Cut)>"Strih"</button>
+                <button class="big" on:click=move |_| take(TransitionKind::Fade)>"Prelínačka"</button>
+                <Cg/>
+            </section>
+            <section class="more quick">
+                <Choose
+                    label="Kamera Moderatori"
+                    choices=remote.show(control::moderatori)
+                    choose=move |choice: Choice| {
+                        remote.send(Command::Moderatori(ModeratoriArgs { camera: choice.id }))
+                    }
+                />
+                <Record/>
+            </section>
+        </div>
         // Under what changes the program, so that nothing of that moves under the finger when one comes or goes.
         <News/>
         <section class="more">
@@ -54,7 +62,6 @@ pub fn Control() -> impl IntoView {
                 }
             />
             <Crew/>
-            <Record/>
             <Choose
                 label="Nahrávať samotnú kameru"
                 many=true
@@ -80,16 +87,16 @@ pub fn Control() -> impl IntoView {
     }
 }
 
-/// What is in program and in preview.
+/// What is in program and in preview. On a wide screen it is not there when the multiview above it says the same.
 #[component]
-fn OnAir() -> impl IntoView {
+fn OnAir(is_said: impl Fn() -> bool + Send + 'static) -> impl IntoView {
     let remote = expect_context::<Remote>();
     let name = |state: &State, id: &SourceId| vs_words::picture(state, id);
     let program = remote.show(move |state| name(state, &state.program));
     let preview = remote.show(move |state| name(state, &state.preview));
     let fades = remote.show(|state| state.transition.active);
     view! {
-        <section class="onair">
+        <section class="onair" class:said=is_said>
             <p class="preview" aria-label="Náhľad"><small>"NÁHĽAD"</small> {move || preview.get()}</p>
             <p
                 class="program"
@@ -169,6 +176,10 @@ fn Cg() -> impl IntoView {
     view! { <For each=move || ids.get() key=Clone::clone children=one/> }
 }
 
+/// The next of quick taps comes sooner. It belongs to the one before: it is not the answer to a question, and not for
+/// what has come under the finger since.
+const TAP: Duration = Duration::from_millis(600);
+
 /// Something that only a second press does.
 #[derive(Clone, Copy)]
 struct Twice {
@@ -180,9 +191,6 @@ struct Twice {
 impl Twice {
     /// How long the second press is waited for.
     const LONG: Duration = Duration::from_secs(4);
-    /// The next of quick taps comes sooner, in milliseconds. It is not the answer to a question.
-    const TAP: f64 = 600.0;
-
     fn new() -> Self {
         Self {
             pressed: RwSignal::new(None),
@@ -198,7 +206,7 @@ impl Twice {
     fn press(self) -> bool {
         let now = js_sys::Date::now();
         let last = self.pressed.get_untracked();
-        let is_second = last.is_some_and(|last| now - last >= Self::TAP);
+        let is_second = last.is_some_and(|last| now - last >= TAP.as_secs_f64() * 1000.0);
         self.pressed.set((!is_second).then_some(now));
         let forget = move || {
             // The button may be gone by now.
@@ -224,6 +232,13 @@ fn Choose(
     #[prop(into)] choose: Callback<Choice>,
 ) -> impl IntoView {
     let is_open = RwSignal::new(false);
+    let closing = StoredValue::new(None::<TimeoutHandle>);
+    let stay = move || {
+        if let Some(closing) = closing.try_update_value(Option::take).flatten() {
+            closing.clear();
+        }
+    };
+    on_cleanup(stay);
     let row = NodeRef::<Button>::new();
     let chosen = move || {
         let all = choices.get().unwrap_or_default();
@@ -245,9 +260,16 @@ fn Choose(
                 return;
             }
             choose.run(choice.clone());
-            is_open.set(many);
-            if let Some(row) = row.get_untracked().filter(|_| !many) {
-                // This button is gone now, and the next Enter would be for another one.
+            if many {
+                return;
+            }
+            stay();
+            let close = move || {
+                let _ = is_open.try_set(false);
+            };
+            closing.set_value(set_timeout_with_handle(close, TAP).ok());
+            if let Some(row) = row.get_untracked() {
+                // This button goes, and the next Enter would be for another one.
                 let _ = row.focus();
             }
         };
@@ -263,7 +285,10 @@ fn Choose(
             class="row"
             node_ref=row
             aria-expanded=move || is_open.get().to_string()
-            on:click=move |_| is_open.update(|is| *is = !*is)
+            on:click=move |_| {
+                stay();
+                is_open.update(|is| *is = !*is);
+            }
         >
             <span>{label}</span>
             <b>{chosen}</b>
@@ -299,6 +324,7 @@ fn Crew() -> impl IntoView {
 fn Record() -> impl IntoView {
     let remote = expect_context::<Remote>();
     let recording = remote.show(|state| state.recording.clone());
+    let cameras = remote.show(control::recorded_too);
     let stop = Twice::new();
     let now = RwSignal::new(js_sys::Date::now());
     let ticking = set_interval_with_handle(
@@ -334,7 +360,10 @@ fn Record() -> impl IntoView {
             on:click=press
         >
             <span>{words}</span>
-            <b>{move || clock().unwrap_or_else(|| if is_active() { "začína" } else { "nie" }.into())}</b>
+            <b>
+                {move || clock().unwrap_or_else(|| if is_active() { "začína" } else { "nie" }.into())}
+                {move || cameras.get().filter(|_| is_active())}
+            </b>
         </button>
     }
 }

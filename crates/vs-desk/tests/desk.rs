@@ -10,7 +10,7 @@ use tokio::sync::oneshot::{self, Receiver};
 use vs_api::*;
 use vs_core::{Effect, Stored};
 use vs_desk::{Desk, strih};
-use vs_link::{Request, Watch};
+use vs_link::{Kept, Request, Watch};
 
 fn desk(store: Option<PathBuf>) -> Desk {
     Desk::open(strih("test", "0.0.0"), store).unwrap()
@@ -242,28 +242,114 @@ fn what_is_on_air_is_there_after_a_start() {
     assert_eq!(state.cg[&SourceId::from("presenter")].state, CgPhase::On);
 }
 
+fn kept(desk: &mut Desk) -> Kept {
+    let settings = settings(desk);
+    let scenes = desk.switcher().state().scenes;
+    Kept { settings, scenes }
+}
+
+fn replace(desk: &mut Desk, read: &Kept, commands: Vec<Command>) -> Option<Outcome> {
+    let (reply, mut answer) = oneshot::channel();
+    let request = Request::Replace {
+        read: Box::new(read.clone()),
+        commands,
+        reply,
+    };
+    desk.serve(request, 0, |effect| panic!("nobody else does {effect:?}"));
+    answer.try_recv().unwrap()
+}
+
+fn fades(settings: &Settings, ms: u32) -> Command {
+    let mut settings = settings.clone();
+    settings.fade_ms = ms;
+    Command::Settings(Box::new(settings))
+}
+
 #[test]
 fn settings_are_replaced_only_when_they_are_those_that_were_read() {
     let mut desk = desk(None);
-    let read = settings(&mut desk);
-    let mut new = read.clone();
-    new.fade_ms = 700;
-    let mut replace = |read: &Settings, new: &Settings| {
-        let (reply, mut answer) = oneshot::channel();
-        let (read, new) = (Box::new(read.clone()), Box::new(new.clone()));
-        let request = Request::Replace { read, new, reply };
-        desk.serve(request, 0, |effect| panic!("nobody else does {effect:?}"));
-        (answer.try_recv().unwrap(), settings(&mut desk).fade_ms)
-    };
-    let (done, fade_ms) = replace(&read, &new);
+    let read = kept(&mut desk);
+    let to = |ms| vec![fades(&read.settings, ms)];
+    let done = replace(&mut desk, &read, to(700));
     assert!(matches!(done, Some(Outcome::Done(_))), "{done:?}");
-    assert_eq!(fade_ms, 700);
-    assert_eq!(replace(&read, &read), (None, 700));
-    let mut wrong = new.clone();
-    wrong.fade_ms = 99_999;
-    let (refused, fade_ms) = replace(&new, &wrong);
+    assert_eq!(settings(&mut desk).fade_ms, 700);
+    assert_eq!(replace(&mut desk, &read, to(500)), None);
+    assert_eq!(settings(&mut desk).fade_ms, 700);
+    let now = kept(&mut desk);
+    let refused = replace(&mut desk, &now, to(99_999));
     assert!(matches!(refused, Some(Outcome::Failed(_))), "{refused:?}");
-    assert_eq!(fade_ms, 700);
+    assert_eq!(kept(&mut desk), now);
+    // Somebody has changed only a scene meanwhile.
+    let (request, answer) = command(Command::DeleteSceneItem(DeleteSceneItemArgs {
+        scene: "cam1".into(),
+        source: "cg".into(),
+    }));
+    desk.serve(request, 0, |effect| panic!("nobody else does {effect:?}"));
+    self::done(answer);
+    assert_eq!(replace(&mut desk, &now, to(500)), None);
+}
+
+#[test]
+fn nobody_is_told_of_a_step_between_several_commands() {
+    let mut desk = desk(None);
+    let Watch { state, mut changes } = watch(&mut desk);
+    let program = state.program;
+    let on_air = state.tally.program;
+    assert!(!on_air.is_empty());
+    let read = kept(&mut desk);
+    let items = |items: Vec<SceneItem>| {
+        Command::Scene(SceneArgs {
+            scene: program.clone(),
+            name: None,
+            items,
+            new: false,
+        })
+    };
+    // Empty for a moment, to make room.
+    let camera = SceneItem::on(program.clone());
+    let commands = vec![items(Vec::new()), items(vec![camera])];
+    let done = replace(&mut desk, &read, commands);
+    assert!(matches!(done, Some(Outcome::Done(_))), "{done:?}");
+    let change = changes.try_recv().unwrap();
+    assert_eq!(change.set.get("tally"), None);
+    assert!(changes.try_recv().is_err(), "it comes in steps");
+    assert_eq!(watch(&mut desk).state.tally.program, on_air);
+}
+
+#[test]
+fn of_several_commands_all_are_done_or_none() {
+    let folder = Folder::new("several");
+    let mut desk = desk(Some(folder.store()));
+    let mut changes = watch(&mut desk).changes;
+    let before = kept(&mut desk);
+    let guests = |items: &[&str]| {
+        Command::Scene(SceneArgs {
+            scene: "guests".into(),
+            name: Some("Hostia".into()),
+            items: items.iter().map(|id| SceneItem::on(*id)).collect(),
+            new: true,
+        })
+    };
+    let fade = || fades(&before.settings, 700);
+    let refused = replace(&mut desk, &before, vec![fade(), guests(&["nobody"])]);
+    assert!(matches!(refused, Some(Outcome::Failed(_))), "{refused:?}");
+    assert_eq!(kept(&mut desk), before);
+    assert!(changes.try_recv().is_err(), "nobody is told of it");
+
+    let done = replace(&mut desk, &before, vec![fade(), guests(&["cam2"])]);
+    let Some(Outcome::Done(done)) = done else {
+        panic!("{done:?}");
+    };
+    // Whoever follows the state gets it as one change.
+    assert_eq!(changes.try_recv().unwrap().rev, done.rev);
+    assert!(changes.try_recv().is_err(), "it comes in steps");
+    let now = kept(&mut desk);
+    assert_eq!(now.settings.fade_ms, 700);
+    assert_eq!(now.scenes[&"guests".into()], [SceneItem::on("cam2")]);
+    drop(desk);
+    let stored = Stored::load(&folder.store()).unwrap().unwrap();
+    assert_eq!(stored.settings.fade_ms, 700);
+    assert!(stored.scenes.unwrap().contains_key(&"guests".into()));
 }
 
 #[test]

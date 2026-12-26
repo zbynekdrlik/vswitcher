@@ -7,6 +7,8 @@ import json
 import os
 import shutil
 import signal
+import socket
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -760,6 +762,34 @@ class Looks(unittest.TestCase):
         for line in rig_release.BY_PROCESSOR:
             self.assertIn(line, engine)
 
+    def test_a_page_takes_the_live_multiview_as_a_browser_does(self):
+        def picture(number: int, size: int) -> bytes:
+            word = bytes([1, 1, 0, 1]) + bytes(4) + number.to_bytes(8, "little") + bytes(size - 16)
+            count = len(word)
+            return (bytes([0x82, count]) if count < 126 else b"\x82\x7e" + count.to_bytes(2, "big") if count < 1 << 16
+                    else b"\x82\x7f" + count.to_bytes(8, "big")) + word
+
+        words = [b"\x82\x03\x02\x01\x05", picture(1, 100), picture(2, 60_000), picture(3, 100_000)]
+        heard = b""
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            page = rig_release.Page(f"http://127.0.0.1:{server.getsockname()[1]}", 8_000_000)
+            begun = time.monotonic()
+            line = server.accept()[0]
+            line.settimeout(10)
+            with line, line.makefile("rb") as asked:
+                while asked.readline() != b"\r\n":
+                    pass
+                line.sendall(b"HTTP/1.1 101 Switching Protocols\r\n\r\n" + b"".join(words))
+                heard = asked.read(4 * 15)
+                took = time.monotonic() - begun
+                self.assertEqual(page.lately(), 3)
+                came = page.close()
+        # It has seen 0, which says that it answers, and then each picture.
+        self.assertEqual(heard, b"".join(b"\x82\x89\0\0\0\0S" + bytes([number]) + bytes(7) for number in range(4)))
+        self.assertGreater(came, sum(map(len, words)))
+        # 160 KB at 8 Mbit/s.
+        self.assertGreater(took, 0.15)
+
     def test_nothing_is_cut_without_all_of_it(self):
         with tempfile.NamedTemporaryFile() as note, mock.patch.multiple(
                 rig_release, NOTE=Path(note.name), HOME=mock.Mock(**{"glob.return_value": iter([Path("vswitcher-v1-x.tar.zst")])}),
@@ -848,6 +878,25 @@ class Looks(unittest.TestCase):
         self.assertEqual(rig_release.holes(pictures, [], 10), ["it has no sound"])
         self.assertEqual(rig_release.holes([], [0], 10), ["it has no picture"])
 
+    def test_a_page_with_the_live_multiview_counts_what_comes(self):
+        asked: list[bytes] = []
+
+        class Live(socketserver.StreamRequestHandler):
+            def handle(self):
+                asked.extend(iter(self.rfile.readline, b"\r\n"))
+                self.wfile.write(b"HTTP/1.1 101 Switching Protocols\r\n\r\n")
+                self.wfile.write(b"\x82\x7f" + (400_000).to_bytes(8, "big") + bytes(400_000) if gives else b"\x82\x03\2\1\4")
+                self.rfile.read()
+
+        with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Live) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            for gives in (True, False):
+                with mock.patch.object(rig_release, "AT", f"http://127.0.0.1:{server.server_address[1]}"):
+                    self.assertEqual(rig_release.unseen(), [] if gives else ["only 41 bytes of the live multiview in 2 s"])
+            server.shutdown()
+        self.assertEqual(asked[0], b"GET /api/v1/views/multiview/live HTTP/1.1\r\n")
+        self.assertIn(b"Upgrade: websocket\r\n", asked)
+
     def test_no_unit_of_a_release_names_an_installed_folder(self):
         for unit in (HERE.parent / "systemd").glob("vswitcher*.service"):
             if unit.name not in ("vswitcher-sim.service", "vswitcher-tray.service"):
@@ -861,9 +910,14 @@ class Services(unittest.TestCase):
         for at, kept in (("2027-01-07 11:59", False), ("2027-01-07 12:00", True), ("2027-01-07 21:59", True),
                          ("2027-01-07 22:00", False), ("2027-01-09 19:59", False), ("2027-01-09 20:00", True),
                          ("2027-01-10 13:59", True), ("2027-01-10 14:00", False), ("2027-01-11 13:00", False),
-                         # No service on that Thursday, and a whole day for the event of that Sunday.
-                         ("2026-12-24 18:00", False), ("2026-12-27 20:00", True)):
+                         # No service on that Thursday.
+                         ("2026-12-24 18:00", False)):
             self.assertEqual(bool(rig_test.service(datetime.datetime.fromisoformat(at))), kept, at)
+
+    def test_the_day_of_an_event_is_kept_as_a_whole(self):
+        with mock.patch.object(rig_test, "EVENTS", ("2027-01-11",)):
+            for at, kept in (("2027-01-11 00:00", True), ("2027-01-11 23:59", True), ("2027-01-12 00:00", False)):
+                self.assertEqual(bool(rig_test.service(datetime.datetime.fromisoformat(at))), kept, at)
 
 
 if __name__ == "__main__":

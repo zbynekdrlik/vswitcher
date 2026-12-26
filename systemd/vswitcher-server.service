@@ -5,7 +5,7 @@ Description=vswitcher: the API and the page
 StartLimitIntervalSec=0
 
 [Service]
-ExecStart=%h/.local/lib/vswitcher/bin/vswitcher-server --link %t/vswitcher/engine.sock --parts vswitcher.target
+ExecStart=%h/.local/lib/vswitcher/bin/vswitcher-server --link %t/vswitcher/engine.sock --parts vswitcher.target --multiview %t/vswitcher-live/multiview.sock
 TimeoutStopSec=5
 Restart=always
 RestartSec=1

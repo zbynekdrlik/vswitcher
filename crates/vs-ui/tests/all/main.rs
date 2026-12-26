@@ -4,6 +4,7 @@
 mod away;
 mod control;
 mod layouts;
+mod multiview;
 mod scenes;
 mod settings;
 mod status;

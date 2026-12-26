@@ -1,11 +1,10 @@
 use jiff::{Timestamp, ZonedDateTime};
 use vs_api::{CgPhase, SceneItem, Source, SourceId, SourceKind, State, TransitionKind};
+use vs_hand::Action;
 use vs_look::colour::{
     ACCENT, BAR, BUTTON, DARK, LIGHT, MUTED, PANEL, PREVIEW, PROGRAM, WARNING, WHITE,
 };
 use vs_look::{Canvas, Colour, Pen, Rect};
-
-use crate::Action;
 
 /// Lengths in hundredths of the width of the bar.
 const GAP: f32 = 0.6;

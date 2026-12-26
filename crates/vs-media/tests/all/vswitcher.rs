@@ -60,7 +60,9 @@ impl Vswitcher {
             }
         });
         let about = About::new("0.0.0", "test");
+        let inside = runtime.enter();
         let router = vs_server::router(about, link.clone());
+        drop(inside);
         let end = Instant::now() + LIMIT;
         let listener = loop {
             match TcpListener::bind(address) {

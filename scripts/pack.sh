@@ -15,12 +15,12 @@ if [ -e "$to" ]; then
 fi
 
 scripts/build-ui.sh
-cargo build --release --locked -p vs-engine -p vs-media -p vs-out -p vs-view
+cargo build --release --locked -p vs-engine -p vs-live -p vs-media -p vs-out -p vs-view
 cargo build --release --locked -p vs-server --features ui
 cargo build --release --locked --manifest-path crates/vs-tray/Cargo.toml
 mkdir -p "$to"/{bin,systemd}
 from=${CARGO_TARGET_DIR:-target}/release
-install -m 755 "$from"/vswitcher-{engine,media,output,server,view} "$to/bin/"
+install -m 755 "$from"/vswitcher-{engine,live,media,output,server,view} "$to/bin/"
 install -m 755 "${CARGO_TARGET_DIR:-crates/vs-tray/target}/release/vswitcher-tray" "$to/bin/"
 scripts/pack-pages.sh "$to/pages"
 # The simulator is not for a strih.

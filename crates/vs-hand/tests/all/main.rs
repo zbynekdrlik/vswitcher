@@ -1,11 +1,11 @@
 //! What clicks, buttons and keys ask vswitcher for.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{Value, json};
-use vs_api::{CgPhase, Command, SourceId, State, TransitionKind};
+use vs_api::{Area, CgPhase, Command, Field, Layout, SourceId, State, TransitionKind};
 use vs_core::Switcher;
-use vs_view::{Action, DOUBLE_CLICK, Hand, Key};
+use vs_hand::{Action, DOUBLE_CLICK, Hand, Key, field_at};
 
 fn state() -> State {
     let setup = vs_desk::strih("test", "0.0.0");
@@ -26,7 +26,7 @@ fn cut_to(source: &str) -> Value {
 
 #[test]
 fn a_click_is_preview_and_a_double_click_is_program() {
-    let (state, start) = (state(), Instant::now());
+    let (state, start) = (state(), Duration::from_secs(9));
     let mut hand = Hand::default();
     let mut click = |field, source: &str, ms| {
         let now = start + Duration::from_millis(ms);
@@ -60,7 +60,7 @@ fn a_click_is_preview_and_a_double_click_is_program() {
 /// Shading looks at the program now and then.
 #[test]
 fn the_program_in_grading_is_nothing_to_choose() {
-    let (mut state, now) = (state(), Instant::now());
+    let (mut state, now) = (state(), Duration::from_secs(9));
     state.grading.source = "program".into();
     let mut hand = Hand::default();
     for _ in 0..2 {
@@ -72,7 +72,7 @@ fn the_program_in_grading_is_nothing_to_choose() {
 /// Shading can choose another camera just then. Nobody has clicked that one.
 #[test]
 fn another_camera_in_grading_is_not_cut_to() {
-    let (mut state, now) = (state(), Instant::now());
+    let (mut state, now) = (state(), Duration::from_secs(9));
     let mut hand = Hand::default();
     let grading = "grading".into();
     let mut click = |state: &State| json(hand.field(14, &grading, state, now, now));
@@ -85,7 +85,7 @@ fn another_camera_in_grading_is_not_cut_to() {
 /// The window was busy, and then it learns of both at once.
 #[test]
 fn two_clicks_that_waited_are_a_double_click_only_when_they_must_be() {
-    let (state, start) = (state(), Instant::now());
+    let (state, start) = (state(), Duration::from_secs(9));
     let at = |ms| start + Duration::from_millis(ms);
     let mut hand = Hand::default();
     let mut click = |since, now| json(hand.field(4, &"cam3".into(), &state, at(since), at(now)));
@@ -94,11 +94,14 @@ fn two_clicks_that_waited_are_a_double_click_only_when_they_must_be() {
     assert_eq!(click(0, 301), preview("cam3"));
     assert_eq!(click(1000, 1250), preview("cam3"));
     assert_eq!(click(1000, 1300), cut_to("cam3"));
+    // A time from before the first one says nothing of how far apart they are.
+    assert_eq!(click(5000, 5000), preview("cam3"));
+    assert_eq!(click(4000, 4000), preview("cam3"));
 }
 
 #[test]
 fn a_button_between_two_clicks_makes_them_two() {
-    let (state, now) = (state(), Instant::now());
+    let (state, now) = (state(), Duration::from_secs(9));
     let mut hand = Hand::default();
     let take = Action::Take(TransitionKind::Cut);
     let camera = Key::Camera {
@@ -159,7 +162,7 @@ fn buttons_ask_for_what_the_operator_does_not_have() {
 
 #[test]
 fn a_camera_for_moderatori_is_chosen_by_a_click() {
-    let (state, now) = (state(), Instant::now());
+    let (state, now) = (state(), Duration::from_secs(9));
     let mut hand = Hand::default();
     assert_eq!(hand.action(Action::ChooseModeratori, &state), None);
     assert!(hand.is_choosing());
@@ -213,4 +216,29 @@ fn a_number_can_be_the_camera_for_moderatori() {
         assert_eq!(json(command), wanted);
         assert!(!hand.is_choosing());
     }
+}
+
+#[test]
+fn a_place_in_the_view_is_a_field() {
+    let layout = Layout {
+        width: 2560,
+        height: 1440,
+        areas: vec![Area {
+            x: 1280,
+            y: 720,
+            width: 1280,
+            height: 720,
+            cols: 2,
+            rows: 1,
+            fields: vec![Field::of("cam1"), Field::default()],
+        }],
+    };
+    let at = |x, y| field_at(&layout, x, y).map(|(number, id)| (number, id.0));
+    let first = Some((0, "cam1".to_string()));
+    assert_eq!(at(1280.0, 720.0), first);
+    assert_eq!(at(1919.9, 1439.9), first);
+    assert_eq!(at(1279.9, 720.0), None);
+    assert_eq!(at(1280.0, 719.9), None);
+    assert_eq!(at(1920.0, 800.0), None, "a free field");
+    assert_eq!(at(1500.0, 1440.0), None);
 }

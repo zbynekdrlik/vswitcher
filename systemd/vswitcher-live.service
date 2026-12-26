@@ -1,0 +1,21 @@
+# The multiview for the page in browsers (vswitcher#55). How it is installed: docs/INSTALL.md.
+# The server takes it at the socket. The card has work with it only while somebody has the page open.
+[Unit]
+Description=vswitcher: the live picture for the page
+PartOf=vswitcher.target
+StartLimitIntervalSec=0
+# This unit stays when an older version is put back, which has no such program.
+ConditionPathExists=%h/.local/lib/vswitcher/bin/vswitcher-live
+
+[Service]
+Type=notify
+RuntimeDirectory=vswitcher-live
+ExecStart=%h/.local/lib/vswitcher/bin/vswitcher-live vswitcher/multiview %t/vswitcher-live/multiview.sock
+# The driver of the card can end it or hang, and nothing else ends or hangs with it.
+WatchdogSec=30
+TimeoutStopSec=5
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=vswitcher.target

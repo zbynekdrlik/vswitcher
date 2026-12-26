@@ -70,3 +70,47 @@ test('a scene with a new page over a camera is made, cut and deleted while the p
   await press(page.getByRole('button', { name: 'Nová stránka: Naozaj zmazať?' }));
   await expect.poll(async () => await find('Nová stránka')).toBeUndefined();
 });
+
+/** Browsers decode only on https:// or on their own computer, so the page goes through `network`, which is here. */
+test('the live multiview is seen and moves, a click in it is preview and a double click program', async ({ page, network, vswitcher, press }) => {
+  await page.goto(network.address);
+  const multiview = page.getByRole('region', { name: 'Multiview' });
+  await expect(multiview).toHaveClass(/live/, { timeout: 15_000 });
+  const canvas = multiview.locator('canvas');
+  const { views, sources } = await vswitcher.state();
+  const size = await canvas.evaluate((canvas: HTMLCanvasElement) => [canvas.width, canvas.height]);
+  expect(size).toEqual([views.multiview.width, views.multiview.height]);
+  // The noise of real cameras makes every picture another one. How many of them this computer shows says nothing of the
+  // strih: it has no decoder but its processor, and of 60 in 2 s it managed 11 to 31, also of a stream made here.
+  // `rig_release.py` counts what the strih gives.
+  const [different, seconds] = await canvas.evaluate(async (canvas: HTMLCanvasElement) => {
+    const copy = new OffscreenCanvas(320, 180).getContext('2d', { willReadFrequently: true })!;
+    const seen = new Set<number>();
+    const begin = performance.now();
+    while (seen.size < 20 && performance.now() < begin + 10_000) {
+      await new Promise(requestAnimationFrame);
+      copy.drawImage(canvas, 0, 0, 320, 180);
+      const pixels = new Uint32Array(copy.getImageData(0, 0, 320, 180).data.buffer);
+      seen.add(pixels.reduce((sum, pixel) => (sum * 31 + pixel) | 0, 0));
+    }
+    return [seen.size, (performance.now() - begin) / 1000] as const;
+  });
+  expect(different).toBe(20);
+  // For a moment it is not known, when the page got another stream. A decoder that is behind leaves pictures out, so none
+  // waits for long; at four pictures a second that is 3.5 s, as in the tests of wstack-view.
+  let delay = 0;
+  await expect.poll(async () => (delay = Number(await multiview.getAttribute('data-delay-ms')))).toBeGreaterThan(0);
+  console.log(`${different} pictures were seen in ${seconds.toFixed(1)} s, ${delay} ms old`);
+  expect(delay).toBeLessThan(3500);
+  const field = (camera: Source) => multiview.getByRole('button', { name: `Obraz ${camera.name}`, exact: true });
+  const cameras: Source[] = sources.filter((one: Source) => one.kind === 'camera' && one.signal === 'ok');
+  const { program, preview } = await vswitcher.state();
+  // Not one that is in the preview already: it would be there without the click too.
+  const first = cameras.find((one) => ![program, preview].includes(one.id));
+  const second = cameras.find((one) => ![program, first!.id].includes(one.id));
+  await press(field(first!));
+  await expect.poll(async () => (await vswitcher.state()).preview).toBe(first!.id);
+  expect((await vswitcher.state()).program).toBe(program);
+  await field(second!).dblclick();
+  await expect.poll(async () => (await vswitcher.state()).program).toBe(second!.id);
+});

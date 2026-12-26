@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tokio::time::sleep;
+use wstack_view::message::State;
 
 struct Process {
     child: Child,
@@ -30,6 +31,8 @@ impl Process {
             .arg("--machine")
             .arg(folder.join("machine.json"))
             .args(["--parts", "vswitcher.target"])
+            .arg("--multiview")
+            .arg(folder.join("live.sock"))
             // For the program that stands for `systemctl`.
             .env("PATH", folder)
             .stdout(Stdio::piped())
@@ -70,6 +73,10 @@ async fn the_server_runs_without_the_engine_and_finds_it_when_it_comes() {
     assert_eq!(status["switchable"], true);
     let answer = server.get("/api/v1/state").await;
     assert_eq!(answer["error"]["code"], "unavailable");
+    // The program with the live picture does not run here either, and it is looked for.
+    let live = server.url.replace("http", "ws") + "/api/v1/views/multiview/live";
+    let mut page = tokio_tungstenite::connect_async(live).await.unwrap().0;
+    assert_eq!(crate::live::first(&mut page).await, State::NoProgram);
 
     for _ in 0..2 {
         // The engine, and then the next one.

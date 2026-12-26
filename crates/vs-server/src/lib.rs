@@ -5,6 +5,7 @@
 
 mod docs;
 mod http;
+mod live;
 mod machine;
 mod origin;
 mod page;
@@ -14,6 +15,7 @@ mod rig;
 mod ws;
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -37,6 +39,8 @@ pub struct About {
     pub parts: Option<Parts>,
     /// The page for a browser.
     pub page: Option<Files>,
+    /// The socket at which `vswitcher-live` gives the multiview for the page. `None` when nobody does.
+    pub multiview: Option<PathBuf>,
 }
 
 impl About {
@@ -50,6 +54,7 @@ impl About {
             }),
             parts: None,
             page: page::built_in(),
+            multiview: None,
         }
     }
 }
@@ -57,6 +62,7 @@ impl About {
 pub(crate) struct Shared {
     link: Link,
     about: About,
+    multiview: live::Live,
     /// Another one with every start.
     run_id: String,
     started: Instant,
@@ -64,11 +70,13 @@ pub(crate) struct Shared {
 
 pub(crate) type App = Arc<Shared>;
 
+/// Has to be called inside of tokio.
 pub fn router(about: About, link: Link) -> Router {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     let app: App = Arc::new(Shared {
-        link,
+        multiview: live::Live::new(about.multiview.as_deref(), &link),
         about,
+        link,
         run_id: format!("{:x}", since.unwrap_or_default().as_nanos()),
         started: Instant::now(),
     });

@@ -48,3 +48,4 @@ One line for each ticket: when it was live, the ticket, the pull request, the ve
 - 26.12.2026 #65 the outputs over NDI go through nstack, with the closed library as the way back, and one that stands still is told to be lost: 1.4.0, cuts strih-snv since 11:59 CET
 - 26.12.2026 #67 the program misses no picture when the process of the web pages crashes: 1.4.0, cuts strih-snv since 11:59 CET
 - 26.12.2026 #68 the transparency of an NDI source can be switched off: 1.5.0, cuts strih-snv since 17:08 CET, off there for SP-program
+- 26.12.2026 #69 the settings show every scene with its sources, which can be added, switched, moved and deleted: 1.6.0, cuts strih-snv since 20:04 CET; Moderatori – NDI is deleted there

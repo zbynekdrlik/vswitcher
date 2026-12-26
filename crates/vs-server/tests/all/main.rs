@@ -3,6 +3,7 @@
 mod common;
 mod documentation;
 mod http;
+mod live;
 mod log;
 mod page;
 mod process;

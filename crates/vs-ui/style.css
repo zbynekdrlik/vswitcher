@@ -43,6 +43,7 @@ nav a[aria-current] { color: var(--text); border-color: var(--accent); }
 /* What is on the screen may not be true any more. The alerts are. */
 .away main > :not(.alerts) { opacity: 0.45; }
 
+.alerts .others { display: none; }
 .alerts li { background: #3a2a10; color: var(--warn); border-radius: 8px; padding: 10px 12px; margin-bottom: 6px; }
 /* Exactly over the menu, which goes on working under it. */
 .notice {
@@ -51,6 +52,26 @@ nav a[aria-current] { color: var(--text); border-color: var(--accent); }
     background: var(--text); color: var(--bg); text-align: center;
 }
 .notice:empty { opacity: 0; }
+
+.multiview { position: relative; width: 100%; margin-bottom: 6px; background: var(--bg); overflow: hidden; user-select: none; }
+.multiview canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.multiview > :not(canvas) {
+    position: absolute; padding: 0; min-width: 0; border-radius: 0; background: var(--panel); color: var(--muted);
+    display: grid; place-content: center; text-align: center; overflow: hidden; overflow-wrap: anywhere;
+    font-size: clamp(9px, 1.6vw, 20px); line-height: 1.1; box-shadow: inset 0 0 0 1px var(--bg);
+}
+.multiview > p { background: var(--bg); }
+/* The picture has the names and the frames itself. */
+.multiview.live > :not(canvas) { background: none; color: transparent; box-shadow: none; }
+.multiview.live > button:active { box-shadow: inset 0 0 0 3px var(--accent); }
+.multiview > .why {
+    left: 50%; bottom: 2%; transform: translateX(-50%); width: max-content; max-width: 96%; padding: 6px 12px;
+    border-radius: 8px; background: #3a2a10; color: var(--warn); box-shadow: none; font-size: 14px; pointer-events: none;
+}
+.multiview > .preview { box-shadow: inset 0 0 0 3px var(--pvw); color: var(--text); }
+.multiview > .program { box-shadow: inset 0 0 0 3px var(--pgm); color: var(--text); }
+/* What stands out of the multiview is cut off. */
+.multiview > :focus-visible { outline-offset: -5px; }
 
 .onair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px; }
 .onair p {
@@ -174,3 +195,52 @@ details[open] { padding-bottom: 16px; }
 .add .big { min-height: 44px; font-size: 16px; padding: 0 16px; }
 .pair button { min-height: 44px; padding: 0 8px; }
 .sure { background: var(--pgm-deep); color: #fff; }
+
+/* A computer or a tablet that lies: the multiview is as big as it can be with the bar under it, as on the strih. A phone
+   that lies has the bar beside it. */
+@media (min-width: 900px) and (orientation: landscape), (min-width: 560px) and (max-height: 500px) and (orientation: landscape) {
+    .page.cuts { max-width: none; }
+    .cuts header { min-height: 44px; }
+    .cuts .onair.said { display: none; }
+    /* Beside the menu, where they cover nothing that is pressed and move nothing. There is room for one. */
+    .cuts .alerts {
+        position: fixed; z-index: 2; top: calc(6px + env(safe-area-inset-top)); left: 280px; right: 120px; pointer-events: none;
+        display: flex; justify-content: flex-end; gap: 6px;
+    }
+    .cuts .alerts li { min-width: 0; margin: 0; padding: 7px 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .cuts .alerts li:not(:first-child) { display: none; }
+    .cuts .alerts .others.others { display: block; flex: none; }
+}
+@media (min-width: 900px) and (min-height: 501px) and (orientation: landscape) {
+    .cuts main { display: flex; flex-direction: column; }
+    .cuts main > * { flex: none; }
+    .multiview { width: min(100%, (100dvh - 44px - 82px) * var(--ratio)); min-width: 480px; margin: 0 auto 6px; }
+    .bar { order: 1; display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 6px; margin: 0 0 6px; }
+    .bar .pair { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 0; }
+    .quick { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 0; }
+    .quick .row {
+        flex-direction: column; justify-content: center; align-items: stretch; gap: 0; min-height: 64px; padding: 0 12px;
+        border: 1px solid var(--line); border-radius: 8px; line-height: 1.2;
+    }
+    .quick .row span { font-size: 14px; color: var(--muted); }
+    .quick .row b { font-size: 18px; color: var(--text); text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .quick .records span, .quick .records b { color: var(--pgm); }
+    /* Over the multiview, so that the bar stays where it is. */
+    .quick .tiles {
+        position: absolute; z-index: 1; bottom: calc(100% + 6px); right: 0; width: min(560px, 100vw - 24px); padding: 8px;
+        background: var(--bar); border: 1px solid var(--line); border-radius: 8px;
+    }
+    .cuts .onair, .cuts .sources { order: 3; }
+    .cuts .sources { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+    .cuts main > .more { order: 4; width: 100%; max-width: 760px; margin: 12px auto 0; }
+}
+@media (min-width: 560px) and (max-height: 500px) and (orientation: landscape) {
+    .cuts main { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px; align-items: start; }
+    .cuts main > * { grid-column: 1 / -1; margin: 0; }
+    .cuts .multiview { grid-area: 1 / 1; width: min(100vw - 200px, (100dvh - 56px) * var(--ratio)); }
+    .cuts .bar { grid-area: 1 / 2; }
+    .bar .pair { margin: 0; }
+    .bar .big { min-height: 56px; font-size: 15px; }
+    .quick { margin-top: 6px; }
+    .quick .row { font-size: 14px; }
+}

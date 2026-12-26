@@ -38,7 +38,7 @@ test('what another client does is seen at once', async ({ page, vswitcher }) => 
   await expect(page.getByLabel('Program', { exact: true })).toContainText('Cam 7');
   await vswitcher.signal('cam6', 'lost');
   await expect(page.getByRole('alert')).toContainText('Cam 6 nemá obraz');
-  await expect(page.getByRole('button', { name: /Cam 6/ })).toContainText('bez obrazu');
+  await expect(page.getByRole('button', { name: /^Cam 6/ })).toContainText('bez obrazu');
   await vswitcher.signal('cam6', 'ok');
   await expect(page.getByRole('alert')).toBeEmpty();
 });
@@ -115,6 +115,11 @@ test('more cameras are recorded alone', async ({ page, vswitcher, press }) => {
   await press(cameras.getByRole('button', { name: 'Cam 2' }));
   await expect(row).toContainText(/kameru\s*Cam 4$/);
   await expect.poll(async () => (await vswitcher.state()).cameraRecordings.cam4.active).toBe(true);
+  // Beside the time of the program it is seen without looking for it.
+  const program = page.getByRole('button', { name: /^(Nahrávať program|Program sa nahráva)/ });
+  await expect(program).not.toContainText('Cam 4');
+  await press(program);
+  await expect(program).toContainText(/00:00:0\d \+ Cam 4$/);
 });
 
 test('the buttons are arranged for everybody', async ({ page, vswitcher, press }) => {
@@ -197,7 +202,7 @@ test('nothing moves under the finger when something comes or goes', async ({ pag
   const settings = await vswitcher.settings();
   settings.names[4].name = 'Kamera na žeriave nad celým pódiom vľavo';
   await vswitcher.setSettings(settings);
-  await expect(page.getByRole('button', { name: 'Kamera na žeriave' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Kamera na žeriave/ })).toBeVisible();
   const cut = page.getByRole('button', { name: 'Strih' });
   const before = await cut.boundingBox();
   await vswitcher.signal('cam5', 'lost');

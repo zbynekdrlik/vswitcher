@@ -14,7 +14,7 @@ use tokio::sync::broadcast;
 use tracing::{error, info, warn};
 use vs_api::{Change, Done, Failed, Health, Outcome, Performance, Reception, Signal, SourceId};
 use vs_core::{Applied, CommandError, Effect, Setup, StoreError, Stored, Switcher};
-use vs_link::{Request, Watch};
+use vs_link::{Kept, Request, Watch};
 
 use saves::Saves;
 
@@ -147,12 +147,21 @@ impl Desk {
             Request::Settings { reply } => {
                 let _ = reply.send(self.switcher.settings());
             }
-            Request::Replace { read, new, reply } => {
-                if *read != self.switcher.settings() {
+            Request::Replace {
+                read,
+                commands,
+                reply,
+            } => {
+                self.step(frame);
+                let now = Kept {
+                    settings: self.switcher.settings(),
+                    scenes: self.switcher.state().scenes,
+                };
+                if *read != now {
                     let _ = reply.send(None);
                     return;
                 }
-                let applied = self.switcher.set_settings(*new);
+                let applied = self.switcher.apply_all(commands, frame);
                 self.finish(applied, |outcome| reply.send(Some(outcome)).is_ok(), act);
             }
             Request::Cameras { reply } => {
@@ -195,6 +204,7 @@ impl Desk {
                 return;
             }
         };
+        let warning = applied.done.warning;
         self.tell(applied.change);
         for effect in applied.effects {
             if effect == Effect::Store {
@@ -209,8 +219,9 @@ impl Desk {
         }
         // The one who waits hears the number of the state that has everything in it.
         let done = Done {
+            ok: true,
             rev: self.switcher.rev(),
-            ..applied.done
+            warning,
         };
         reply(Outcome::Done(done));
     }

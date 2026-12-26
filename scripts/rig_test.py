@@ -35,7 +35,7 @@ STRIH = "linux-strih-snv"
 SERVICES = ((3 * 24 + 12, 3 * 24 + 22), (5 * 24 + 20, 6 * 24 + 14))
 # Days on which there is none after all, and days with one of their own.
 FREE = ("2026-12-24",)
-EVENTS = ("2026-12-27",)
+EVENTS: tuple[str, ...] = ()
 WAIT_S = 3600
 ASK_S = 30
 HOLD_S = 900

@@ -27,6 +27,7 @@ struct Fade {
 }
 
 /// The switcher: what is in program and preview, which layers lie over it, who is seen.
+#[derive(Clone)]
 pub struct Switcher {
     box_name: String,
     version: String,
@@ -183,8 +184,45 @@ impl Switcher {
 
     /// Does a command in this frame.
     pub fn apply(&mut self, command: Command, frame: u64) -> Result<Applied, CommandError> {
+        self.apply_each([command], frame)
+    }
+
+    /// Does all of them as one change of the state, or none when one is refused.
+    pub fn apply_all(
+        &mut self,
+        commands: Vec<Command>,
+        frame: u64,
+    ) -> Result<Applied, CommandError> {
+        let mut new = self.clone();
+        let applied = new.apply_each(commands, frame)?;
+        *self = new;
+        Ok(applied)
+    }
+
+    fn apply_each(
+        &mut self,
+        commands: impl IntoIterator<Item = Command>,
+        frame: u64,
+    ) -> Result<Applied, CommandError> {
         self.move_to(frame);
         let before = (self.chosen(), self.all_scenes());
+        let mut on_air = None;
+        let mut effects = Vec::new();
+        for command in commands {
+            let (signal, own) = self.work(command)?;
+            on_air = signal.or(on_air);
+            effects.extend(own);
+        }
+        // It is stored once, however many of them want it.
+        let is_changed = (self.chosen(), self.all_scenes()) != before;
+        let is_stored = is_changed || effects.contains(&Effect::Store);
+        effects.retain(|effect| *effect != Effect::Store);
+        effects.extend(is_stored.then_some(Effect::Store));
+        Ok(self.applied(on_air, effects))
+    }
+
+    /// The work of a command, without telling anybody.
+    fn work(&mut self, command: Command) -> Result<(Option<Signal>, Vec<Effect>), CommandError> {
         let mut effects = Vec::new();
         // How the pictures come of what this puts on air.
         let mut on_air = None;
@@ -286,9 +324,9 @@ impl Switcher {
                 field.false_color = wanted;
                 effects.push(Effect::Store);
             }
-            Command::Field(a) => return self.set_field(a),
-            Command::Divide(a) => return self.divide(a),
-            Command::Settings(settings) => return self.set_settings(*settings),
+            Command::Field(a) => effects.push(self.set_field(a)?),
+            Command::Divide(a) => effects.push(self.divide(a)?),
+            Command::Settings(settings) => effects.push(self.change_settings(*settings)?),
             Command::Recording(a) => {
                 let cameras = &self.record_with_program;
                 self.recordings.ask_program(a.active, cameras, self.frame);
@@ -332,10 +370,7 @@ impl Switcher {
                 effects.push(Effect::ReloadPage(a.source));
             }
         }
-        if (self.chosen(), self.all_scenes()) != before && !effects.contains(&Effect::Store) {
-            effects.push(Effect::Store);
-        }
-        Ok(self.applied(on_air, effects))
+        Ok((on_air, effects))
     }
 
     /// The receiver of a source says how its pictures come.

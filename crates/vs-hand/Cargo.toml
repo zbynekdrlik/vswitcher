@@ -1,0 +1,19 @@
+[package]
+name = "vs-hand"
+description = "What a click, a button and a key of the operator ask for, the same in the window and in a browser"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+vs-api.workspace = true
+vs-look.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+vs-core.workspace = true
+vs-desk.workspace = true
+
+[lints]
+workspace = true

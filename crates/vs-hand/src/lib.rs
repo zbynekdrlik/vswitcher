@@ -1,9 +1,16 @@
-use std::time::{Duration, Instant};
+//! What the operator does over the multiview, made into commands. The window on the strih and the page in a browser
+//! ask the same [`Hand`], so a click on a field means the same in both. The keys and the bar are the window's.
+//!
+//! It has no clock of its own: a browser has no [`std::time::Instant`]. Every time is how long it is since some moment,
+//! always the same one.
+
+use std::time::Duration;
 
 use vs_api::{
-    CgArgs, Command, ModeratoriArgs, PreviewArgs, ProgramArgs, SourceId, SourceKind, State, Switch,
-    TakeArgs, TransitionKind,
+    CgArgs, Command, Layout, ModeratoriArgs, PreviewArgs, ProgramArgs, Source, SourceId,
+    SourceKind, State, Switch, TakeArgs, TransitionKind,
 };
+use vs_look::spots;
 
 /// The longest time between the two presses of a double click.
 pub const DOUBLE_CLICK: Duration = Duration::from_millis(300);
@@ -35,7 +42,7 @@ pub enum Key {
 #[derive(Debug, Default)]
 pub struct Hand {
     /// The field that was clicked last, what it showed, and when at the earliest.
-    last: Option<(usize, SourceId, Instant)>,
+    last: Option<(usize, SourceId, Duration)>,
     is_choosing: bool,
 }
 
@@ -52,15 +59,11 @@ impl Hand {
         field: usize,
         source: &SourceId,
         state: &State,
-        since: Instant,
-        now: Instant,
+        since: Duration,
+        now: Duration,
     ) -> Option<Command> {
-        // Grading is no source, but the one that shading looks at is.
-        let source = match source.as_str() {
-            "grading" => &state.grading.source,
-            _ => source,
-        };
-        let known = state.sources.iter().find(|s| s.id == *source)?;
+        let known = picked(source, state)?;
+        let source = &known.id;
         if self.is_choosing {
             if known.kind != SourceKind::Camera {
                 return None;
@@ -71,7 +74,8 @@ impl Hand {
         // field that shows something else by now.
         let is_second = self.last.take().is_some_and(|(before, shown, at)| {
             let is_same = before == field && shown == *source;
-            is_same && now.saturating_duration_since(at) <= DOUBLE_CLICK
+            let apart = now.checked_sub(at);
+            is_same && apart.is_some_and(|apart| apart <= DOUBLE_CLICK)
         });
         if is_second {
             return Some(to_program(source));
@@ -135,6 +139,26 @@ impl Hand {
             camera: camera.clone(),
         })
     }
+}
+
+/// The source that a click on a field with this in it means. `None` when there is nothing to choose.
+pub fn picked<'a>(shown: &SourceId, state: &'a State) -> Option<&'a Source> {
+    // Grading is no source, but the one that shading looks at is.
+    let id = match shown.as_str() {
+        "grading" => &state.grading.source,
+        _ => shown,
+    };
+    state.sources.iter().find(|source| source.id == *id)
+}
+
+/// The number of the field at a place in the view, and what it shows. The place is in pixels of the view.
+pub fn field_at(layout: &Layout, x: f64, y: f64) -> Option<(usize, SourceId)> {
+    let is_in = |at: f64, start: u32, length: u32| {
+        (f64::from(start)..f64::from(start + length)).contains(&at)
+    };
+    let mut all = spots(layout).into_iter().enumerate();
+    let (number, spot) = all.find(|(_, s)| is_in(x, s.x, s.width) && is_in(y, s.y, s.height))?;
+    Some((number, spot.source?))
 }
 
 fn to_preview(source: &SourceId) -> Command {
