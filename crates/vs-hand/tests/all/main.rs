@@ -94,6 +94,9 @@ fn two_clicks_that_waited_are_a_double_click_only_when_they_must_be() {
     assert_eq!(click(0, 301), preview("cam3"));
     assert_eq!(click(1000, 1250), preview("cam3"));
     assert_eq!(click(1000, 1300), cut_to("cam3"));
+    // A time from before the first one says nothing of how far apart they are.
+    assert_eq!(click(5000, 5000), preview("cam3"));
+    assert_eq!(click(4000, 4000), preview("cam3"));
 }
 
 #[test]

@@ -1,4 +1,4 @@
-import { expect, test } from '../vswitcher.ts';
+import { expect, pause, test } from '../vswitcher.ts';
 
 // Two presses that belong together are at most 300 ms apart (vs-hand).
 const APART = 600;
@@ -28,6 +28,47 @@ test('two quick presses on different fields cut nothing', async ({ page, press, 
   await press(multiview.getByRole('button', { name: 'Obraz Cam 3', exact: true }));
   await press(multiview.getByRole('button', { name: 'Obraz Cam 4', exact: true }));
   await expect.poll(async () => (await vswitcher.state()).preview).toBe('cam4');
+  expect((await vswitcher.state()).program).toBe('cam1');
+});
+
+test('a key that is held down is one press', async ({ page, vswitcher }) => {
+  const field = page.getByRole('region', { name: 'Multiview' }).getByRole('button', { name: 'Obraz Cam 5', exact: true });
+  const hold = async () => {
+    for (let n = 0; n < 6; n++) {
+      await page.keyboard.down('Enter');
+      await page.waitForTimeout(33);
+    }
+    await page.keyboard.up('Enter');
+    await page.waitForTimeout(APART);
+  };
+  await field.focus();
+  await hold();
+  expect(await vswitcher.state()).toMatchObject({ program: 'cam1', preview: 'cam5' });
+  // It cuts once, and not there and back again.
+  await page.getByRole('button', { name: 'Strih', exact: true }).focus();
+  await hold();
+  expect(await vswitcher.state()).toMatchObject({ program: 'cam5', preview: 'cam1' });
+});
+
+// Not every browser says when a finger was there. Some say when the page got to know of it.
+test('two presses that waited for a busy page cut nothing', async ({ page, vswitcher }) => {
+  const field = page.getByRole('region', { name: 'Multiview' }).getByRole('button', { name: 'Obraz Cam 5', exact: true });
+  const { x, y, width, height } = (await field.boundingBox())!;
+  await page.evaluate(() => {
+    Object.defineProperty(Event.prototype, 'timeStamp', { get: () => performance.now() });
+    setTimeout(() => {
+      const end = performance.now() + 2500;
+      while (performance.now() < end);
+    }, 50);
+  });
+  // Nothing that asks the page: it would wait for it too.
+  await pause(300);
+  const press = () => page.mouse.click(x + width / 2, y + height / 2);
+  const first = press();
+  await pause(1000);
+  await Promise.all([first, press()]);
+  await expect.poll(async () => (await vswitcher.state()).preview).toBe('cam5');
+  await page.waitForTimeout(APART);
   expect((await vswitcher.state()).program).toBe('cam1');
 });
 

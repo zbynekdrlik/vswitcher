@@ -103,6 +103,24 @@ fn program_and_preview_are_said_beside_a_multiview_that_lacks_one_of_them() {
     }
 }
 
+/// Only a field that is alone in its area says what it shows.
+#[test]
+fn program_and_preview_beside_each_other_in_one_area_do_not_say_what_they_show() {
+    let mut state = state();
+    let layout = state.views.get_mut(&ViewId::Multiview).unwrap();
+    let field = |id: &str| vs_api::Field {
+        source: Some(id.into()),
+        ..vs_api::Field::default()
+    };
+    layout.areas = vec![Area {
+        cols: 2,
+        rows: 1,
+        fields: vec![field("program"), field("preview")],
+        ..layout.areas[0].clone()
+    }];
+    assert!(!shows_on_air(&state));
+}
+
 #[test]
 fn a_picture_is_live_only_while_pictures_come() {
     let mut shown = Shown::default();
