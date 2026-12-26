@@ -51,6 +51,8 @@ pub struct Sky {
     pub mutes: Option<&'static str>,
     /// The next sender that is asked for something panics.
     pub panics: bool,
+    /// The pictures of the one with this name do not come back as long as it is here.
+    pub is_stuck: Option<&'static str>,
     /// The one with this name takes long to leave. Nothing when it begins to.
     pub is_slow: Option<&'static str>,
     /// Who is in the network now.
@@ -287,6 +289,9 @@ impl NdiSender for PretendSender {
             let sent = sky.sent.entry(self.name.clone()).or_default();
             sent.pictures.push((picture.grid_ns, shows));
         });
+        while self.air.sky().is_stuck == Some(&self.name) {
+            sleep(Duration::from_millis(5));
+        }
         Ok(())
     }
 

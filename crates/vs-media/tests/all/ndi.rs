@@ -506,6 +506,26 @@ fn a_card_that_hangs_does_not_hold_up_the_sound() {
     assert!(is_whole(&studio.shows("2ME PGM", Some("program"), 5)));
 }
 
+/// Nobody would know of it: it cannot say so itself.
+#[test]
+fn an_output_that_stands_still_is_told_to_be_lost() {
+    let log = Log::start();
+    let studio = Studio::open_full(Pretend::default());
+    studio.air.set(|sky| sky.receivers = 1);
+    studio.told("multiview", Signal::Ok, 1);
+    studio.air.set(|sky| sky.is_stuck = Some("MULTIVIEW"));
+    studio.told("multiview", Signal::Lost, 0);
+    studio.told("program", Signal::Ok, 1);
+    let still = "MULTIVIEW stands still";
+    assert_eq!(log.lines_with(still).len(), 1);
+
+    studio.air.set(|sky| sky.is_stuck = None);
+    studio.told("multiview", Signal::Ok, 1);
+    let goes_on = "MULTIVIEW goes on";
+    assert_eq!(log.lines_with(goes_on).len(), 1);
+    assert_eq!(log.lines_with(still).len(), 1, "it is said once");
+}
+
 #[test]
 fn another_delay_leaves_no_sound_out_and_sends_none_twice() {
     let studio = Studio::open();
