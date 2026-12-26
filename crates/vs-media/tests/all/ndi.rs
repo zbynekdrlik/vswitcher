@@ -89,6 +89,15 @@ impl Studio {
         turn(&self.vswitcher, output, on);
     }
 
+    /// Until what is told of it is newer than that.
+    fn turn_off_and_on(&self, output: &str) {
+        self.turn(output, false);
+        self.told(output, Signal::Off, 0);
+        self.turn(output, true);
+        // It is told every second.
+        sleep(Duration::from_millis(2500));
+    }
+
     /// Changes the outputs in the settings.
     fn change(&self, change: impl FnOnce(&mut Vec<NdiSetting>)) {
         let mut settings = self.vswitcher.settings();
@@ -138,7 +147,7 @@ fn in_place(known: &[(&str, u16)]) -> BTreeMap<String, u16> {
         .collect()
 }
 
-fn turn(vswitcher: &Vswitcher, output: &str, on: bool) {
+pub fn turn(vswitcher: &Vswitcher, output: &str, on: bool) {
     vswitcher.command(Command::Ndi(NdiArgs {
         output: output.into(),
         on: Switch::Set(on),
@@ -504,6 +513,57 @@ fn a_card_that_hangs_does_not_hold_up_the_sound() {
     let sky = studio.air.wait("its sound", |sky| of(sky).1 >= sounds + 45);
     assert_eq!(of(&sky).0, pictures, "there was one more picture");
     assert!(is_whole(&studio.shows("2ME PGM", Some("program"), 5)));
+}
+
+/// Nobody would know of it: it cannot say so itself.
+#[test]
+fn an_output_that_stands_still_is_told_to_be_lost() {
+    let log = Log::start();
+    let studio = Studio::open_full(Pretend::default());
+    studio.air.set(|sky| sky.receivers = 1);
+    studio.told("multiview", Signal::Ok, 1);
+    studio.air.set(|sky| sky.is_stuck = Some("MULTIVIEW"));
+    studio.told("multiview", Signal::Lost, 0);
+    studio.told("program", Signal::Ok, 1);
+    let still = "MULTIVIEW stands still";
+    assert_eq!(log.lines_with(still).len(), 1);
+
+    // It is still in there.
+    studio.turn_off_and_on("multiview");
+    studio.told("multiview", Signal::Lost, 0);
+    assert_eq!(log.lines_with("MULTIVIEW goes on").len(), 0);
+
+    studio.air.set(|sky| sky.is_stuck = None);
+    studio.told("multiview", Signal::Ok, 1);
+    let goes_on = "MULTIVIEW goes on";
+    assert_eq!(log.lines_with(goes_on).len(), 1);
+    assert_eq!(log.lines_with(still).len(), 1, "it is said once");
+}
+
+/// They come one after another, because each gets its port by that.
+#[test]
+fn an_output_that_waits_for_one_that_stands_still_does_not_go_on_by_itself() {
+    let log = Log::start();
+    let studio = Studio::open();
+    studio.turn("crew", true);
+    (studio.air).wait("its start", |sky| sky.names == ["interkom"]);
+    studio.turn("crew", false);
+    (studio.air).wait("its end", |sky| sky.names.is_empty());
+    // It rests by now.
+    sleep(Duration::from_millis(500));
+    studio.air.set(|sky| sky.is_stuck = Some("2ME PGM"));
+    studio.turn("program", true);
+    studio.told("program", Signal::Lost, 0);
+    studio.turn("crew", true);
+    studio.told("crew", Signal::Lost, 0);
+    studio.turn_off_and_on("crew");
+    studio.told("crew", Signal::Lost, 0);
+    assert_eq!(log.lines_with("interkom goes on").len(), 0);
+    assert_eq!(log.lines_with("interkom stands still").len(), 1);
+
+    studio.air.set(|sky| sky.is_stuck = None);
+    studio.told("program", Signal::Ok, 0);
+    studio.told("crew", Signal::Ok, 0);
 }
 
 #[test]

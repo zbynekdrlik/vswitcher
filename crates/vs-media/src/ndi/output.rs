@@ -8,7 +8,7 @@ use tracing::{info, warn};
 use vs_api::{NdiTold, Signal, SourceId};
 
 use super::voice::Voice;
-use super::{Berth, Feed, Feeds, Packed, Sender, Studio};
+use super::{Berth, Feed, Feeds, Packed, Sender, Studio, Told};
 use crate::recorder::is_ahead;
 use crate::track::{Track, now_ns};
 use crate::{Said, held};
@@ -50,7 +50,7 @@ impl Wanted {
 pub(super) struct Output {
     studio: Studio,
     wanted: Wanted,
-    told: Arc<Mutex<NdiTold>>,
+    told: Arc<Mutex<Told>>,
     /// Its place in the network.
     open: Option<Open>,
     berth: Arc<Berth>,
@@ -131,12 +131,7 @@ impl Drop for Name {
 }
 
 impl Output {
-    pub fn new(
-        studio: Studio,
-        wanted: Wanted,
-        told: Arc<Mutex<NdiTold>>,
-        berth: Arc<Berth>,
-    ) -> Self {
+    pub fn new(studio: Studio, wanted: Wanted, told: Arc<Mutex<Told>>, berth: Arc<Berth>) -> Self {
         Self {
             source: Source {
                 feeds: Arc::clone(&studio.feeds),
@@ -158,6 +153,7 @@ impl Output {
     pub fn run(mut self, wishes: &Receiver<Wanted>) {
         let mut next = Instant::now();
         loop {
+            held(&self.told).lived = Instant::now();
             match wishes.recv_timeout(next.saturating_duration_since(Instant::now())) {
                 Ok(wanted) => {
                     // Any other change waits until it has rested after a failure.
@@ -189,9 +185,9 @@ impl Output {
     /// Those who take the output keep it when only the picture is another one.
     fn change(&mut self, wanted: Wanted) {
         if wanted.is_elsewhere(&self.wanted) {
-            self.berth.leave(|| self.open = None);
-            // Nothing is known of the new one yet.
+            // Nothing is known of the new one yet. It is told first, because the other ones can hold it up here.
             self.tell(Signal::Ok, 0);
+            self.berth.leave(|| self.open = None);
             self.seen = Instant::now();
         }
         if let Some(voice) = self.open.as_mut().and_then(|open| open.voice.as_mut()) {
@@ -244,7 +240,7 @@ impl Output {
             }
         }
         let receivers = sender.receivers();
-        let before = held(&self.told).receivers;
+        let before = held(&self.told).now.receivers;
         if receivers != before {
             info!("{}: {receivers} take it over NDI", name.name);
         }
@@ -351,7 +347,7 @@ impl Output {
     }
 
     fn tell(&self, signal: Signal, receivers: u32) {
-        *held(&self.told) = NdiTold { signal, receivers };
+        held(&self.told).now = NdiTold { signal, receivers };
     }
 
     /// Nothing means that all is well again.

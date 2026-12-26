@@ -2,10 +2,16 @@ use std::io::IsTerminal;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, channel};
+use std::thread;
 
+use av_ndi::library::NdiLibrary;
+use av_ndi::start_mark;
 use clap::Parser;
 use signal_hook::consts::{SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
+use signal_hook::low_level;
 use tracing_subscriber::EnvFilter;
 use vs_media::{
     Air, CardFeeds, Dante, Deaf, Ears, GraphicsCard, Media, Ndi, Setup, SoundSetup, Tape,
@@ -28,6 +34,17 @@ struct Args {
     /// on in new files.
     #[arg(long, env = "VSWITCHER_MEMORY")]
     memory: Option<PathBuf>,
+    /// What NDI goes out through: `sdk`, the closed library, or `nstack`, our own. When that one cannot be used, the
+    /// closed one takes its place. A file beside the memory says that it ended the last start, and then it is left
+    /// alone until a start with `sdk`.
+    #[arg(
+        long,
+        env = "VSWITCHER_NDI",
+        default_value = "sdk",
+        value_parser = library,
+        requires_if("nstack", "memory")
+    )]
+    ndi: NdiLibrary,
     /// A part of the graphics card's name, the same as for the engine. Without it the fastest that encodes.
     #[arg(long)]
     card: Option<String>,
@@ -56,6 +73,33 @@ struct Args {
     dante_slot: u16,
 }
 
+/// Nothing at all is the closed one, as for the engine.
+fn library(text: &str) -> Result<NdiLibrary, String> {
+    match text {
+        "" | "sdk" => Ok(NdiLibrary::Sdk),
+        "nstack" => Ok(NdiLibrary::Nstack),
+        _ => Err("not sdk or nstack".into()),
+    }
+}
+
+/// Tells when somebody stops the process. Call it before nstack is opened, which would else see to that itself.
+fn when_stopped(runs: Arc<AtomicBool>) -> std::io::Result<Receiver<()>> {
+    let mut signals = Signals::new([SIGINT, SIGTERM])?;
+    let (stop, stopped) = channel();
+    let wait = move || {
+        signals.forever().next();
+        // What is on trial is not to blame.
+        start_mark::take_back();
+        if !runs.load(Ordering::SeqCst) {
+            // Nothing is recorded yet that has to end in order, and what it waits for may never come.
+            low_level::exit(0);
+        }
+        let _ = stop.send(());
+    };
+    thread::Builder::new().name("stop".into()).spawn(wait)?;
+    Ok(stopped)
+}
+
 fn main() -> anyhow::Result<()> {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     tracing_subscriber::fmt()
@@ -63,6 +107,20 @@ fn main() -> anyhow::Result<()> {
         .with_ansi(std::io::stdout().is_terminal())
         .init();
     let args = Args::parse();
+    let runs = Arc::new(AtomicBool::new(false));
+    let stopped = when_stopped(Arc::clone(&runs))?;
+    let memory = args.memory.clone().unwrap_or_default();
+    let ndi = Ndi::open(args.ndi, memory.with_file_name("ndi-output-library"));
+    // What ends the process from here on is not the fault of a library that is on trial.
+    let media = start(args, ndi).inspect_err(|_| start_mark::take_back())?;
+    runs.store(true, Ordering::SeqCst);
+    // An error is a stop too: nobody could tell of one any more.
+    let _ = stopped.recv();
+    media.stop();
+    Ok(())
+}
+
+fn start(args: Args, ndi: Ndi) -> anyhow::Result<Media> {
     let tape = Arc::new(Tape::default());
     let ears: Box<dyn Ears> = match args.dante {
         None => Box::new(Deaf),
@@ -86,12 +144,8 @@ fn main() -> anyhow::Result<()> {
     };
     let air = Air {
         feeds: Arc::new(CardFeeds::new(args.card.clone(), args.share.clone())),
-        network: Arc::new(Ndi),
+        network: Arc::new(ndi),
     };
     let card = Arc::new(GraphicsCard::new(args.card, args.share));
-    let mut signals = Signals::new([SIGINT, SIGTERM])?;
-    let media = Media::start(setup, card, air, tape, ears)?;
-    signals.forever().next();
-    media.stop();
-    Ok(())
+    Ok(Media::start(setup, card, air, tape, ears)?)
 }

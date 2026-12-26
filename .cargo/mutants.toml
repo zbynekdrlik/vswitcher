@@ -31,7 +31,6 @@ exclude_globs = [
     "crates/vs-gpu/src/offer.rs",
     "crates/vs-media/src/card.rs",
     "crates/vs-media/src/card/*.rs",
-    "crates/vs-media/src/ndi/library.rs",
     "crates/vs-out/src/card.rs",
     "crates/vs-out/src/screen.rs",
     "crates/vs-pages/src/card.rs",

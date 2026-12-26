@@ -1,19 +1,17 @@
 //! When memory of the card is let go that nobody needs any more.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-/// NVIDIA's driver needs about 0.2 s to clear away after a program that was killed. Whoever lets go of memory of the
-/// card meanwhile waits for that, and the program of vswitcher with it (#46).
-const LONG: Duration = Duration::from_secs(5);
+use vs_feed::CLEARED;
 
-/// Since when nobody has taken anything.
+/// Since when nobody has taken anything. The last one who did may have been killed.
 #[derive(Default)]
 pub(crate) struct Idle(Option<Instant>);
 
 impl Idle {
     /// Nobody takes anything now. Says whether that has been so for long.
     pub(crate) fn is_long(&mut self, now: Instant) -> bool {
-        now.duration_since(*self.0.get_or_insert(now)) >= LONG
+        now.duration_since(*self.0.get_or_insert(now)) >= CLEARED
     }
 
     /// Somebody takes something.
@@ -24,12 +22,14 @@ impl Idle {
     /// Nobody has taken anything for very long.
     #[cfg(test)]
     pub(crate) fn over() -> Self {
-        Self(Instant::now().checked_sub(LONG))
+        Self(Instant::now().checked_sub(CLEARED))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]

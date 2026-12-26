@@ -4,6 +4,7 @@
 
 mod ages;
 mod page;
+mod past;
 
 use std::mem::forget;
 use std::time::{Duration, Instant};
@@ -15,6 +16,8 @@ use tracing::{info, warn};
 
 pub use ages::Ages;
 pub use page::{page, screen, take, view};
+pub use past::CLEARED;
+use past::Past;
 
 /// The time between two attempts to connect.
 const AGAIN: Duration = Duration::from_millis(100);
@@ -28,6 +31,8 @@ pub struct Follower {
     /// How the pixels must be.
     format: PixelFormat,
     pictures: Option<CardPictures>,
+    /// Those of connections that ended.
+    past: Past<CardPictures>,
     connection: Reconnecting,
     name: String,
     /// The number of the last picture of this connection.
@@ -71,6 +76,7 @@ impl Follower {
         Self {
             format,
             pictures: None,
+            past: Past::default(),
             name: name.as_str().to_owned(),
             connection: Reconnecting::new(name, AGAIN),
             last: 0,
@@ -87,6 +93,7 @@ impl Follower {
         patience: Duration,
         copy: impl FnOnce(&Offered<'_>) -> anyhow::Result<T>,
     ) -> Turn<T> {
+        self.past.let_go(Instant::now());
         match self.next(card, patience, copy) {
             Ok(Some(new)) => {
                 self.shown = Some(Instant::now());
@@ -143,7 +150,7 @@ impl Follower {
     }
 
     fn open(&mut self, card: &CardDevice) -> anyhow::Result<()> {
-        self.pictures = None;
+        self.part();
         let share = self.connection.reader_mut().context("not connected")?;
         // What is there already was drawn for somebody before, nobody knows when.
         self.last = share.offered();
@@ -157,8 +164,15 @@ impl Follower {
         Ok(())
     }
 
+    /// Nothing comes from this connection any more.
+    fn part(&mut self) {
+        if let Some(pictures) = self.pictures.take() {
+            self.past.keep(pictures, Instant::now());
+        }
+    }
+
     fn give_up(&mut self, why: &anyhow::Error) {
-        self.pictures = None;
+        self.part();
         self.connection.connect_again();
         let why = format!("{why:#}");
         if self.trouble != why {

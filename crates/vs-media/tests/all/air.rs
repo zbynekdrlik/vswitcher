@@ -51,6 +51,8 @@ pub struct Sky {
     pub mutes: Option<&'static str>,
     /// The next sender that is asked for something panics.
     pub panics: bool,
+    /// The one with this name does not come back from coming, nor from a picture, as long as it is here.
+    pub is_stuck: Option<&'static str>,
     /// The one with this name takes long to leave. Nothing when it begins to.
     pub is_slow: Option<&'static str>,
     /// Who is in the network now.
@@ -137,6 +139,12 @@ impl Pretend {
         }
     }
 
+    fn stand(&self, name: &str) {
+        while self.sky().is_stuck == Some(name) {
+            sleep(Duration::from_millis(5));
+        }
+    }
+
     /// Waits until something is so in the network.
     pub fn wait(&self, what: &str, is_so: impl Fn(&Sky) -> bool) -> Sky {
         let end = Instant::now() + LIMIT;
@@ -218,6 +226,7 @@ impl Network for Pretend {
         assert_eq!(rate.get(), 30);
         self.ask(name)?;
         self.take_long(name);
+        self.stand(name);
         self.set(|sky| {
             sky.settle(name);
             sky.is_mixed_up |= sky.names.iter().any(|other| other == name);
@@ -287,10 +296,11 @@ impl NdiSender for PretendSender {
             let sent = sky.sent.entry(self.name.clone()).or_default();
             sent.pictures.push((picture.grid_ns, shows));
         });
+        self.air.stand(&self.name);
         Ok(())
     }
 
-    fn voice(&self) -> Box<dyn SoundSender> {
+    fn voice(&mut self) -> Box<dyn SoundSender> {
         Box::new(Voice(self.air.clone(), self.name.clone()))
     }
 }

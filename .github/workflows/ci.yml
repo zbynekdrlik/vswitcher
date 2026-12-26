@@ -215,7 +215,7 @@ jobs:
         # for a browser runs only there; the job with the browsers covers it.
         run: >-
           cargo llvm-cov nextest --locked --workspace
-          --ignore-filename-regex 'vs-gpu/src/(canvas|offer)\.rs|vs-pages/src/card\.rs|vs-engine/src/((camera/|guest/)?ndi|guest/page|nvidia)\.rs|vs-view/src/feed\.rs|vs-feed/src/lib\.rs|vs-media/src/(card(/.*)?|ndi/library)\.rs|vs-out/src/screen\.rs|vs-ui/src/(app(/.*)?|remote|lib)\.rs'
+          --ignore-filename-regex 'vs-gpu/src/(canvas|offer)\.rs|vs-pages/src/card\.rs|vs-engine/src/((camera/|guest/)?ndi|guest/page|nvidia)\.rs|vs-view/src/feed\.rs|vs-feed/src/lib\.rs|vs-media/src/card(/.*)?\.rs|vs-out/src/screen\.rs|vs-ui/src/(app(/.*)?|remote|lib)\.rs'
           --fail-under-lines ${{ vars.COVERAGE_THRESHOLD || '95' }}
 
   deny:
