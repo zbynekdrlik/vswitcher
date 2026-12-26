@@ -230,6 +230,35 @@ fn a_guest_that_is_gone_leaves_nothing_behind() {
     assert_eq!(Arc::strong_count(&script.told), 1);
 }
 
+/// All guests and cameras of an engine end together, but not when only one of them was deleted.
+#[test]
+fn a_guest_that_was_deleted_ends_alone() {
+    let mixing = mixing(SIZE, LONG);
+    let ending = Arc::default();
+    let start = |id: &str| {
+        let script = Script {
+            size: SIZE,
+            steps: Arc::default(),
+            told: Arc::default(),
+        };
+        let feed = Box::new(script.clone());
+        let ending = Arc::clone(&ending);
+        let guest = Guest::start(id.into(), grid(), mixing.shelf(), feed, LONG, ending);
+        (guest.unwrap(), script)
+    };
+    let (deleted, its) = start("page-1");
+    let (mut stays, script) = start("bible");
+    deleted.follow("here");
+    its.until("here");
+    stays.follow("there");
+    script.until("there");
+    deleted.leave();
+    until("it lets go", || Arc::strong_count(&its.told) == 1);
+    script.then(Step::Picture(now().next()));
+    picture(&mut stays, now().next());
+    assert_eq!(Arc::strong_count(&script.told), 2);
+}
+
 /// The pictures of a card that was given up cannot be shown on the next one.
 #[test]
 fn after_a_failure_of_the_card_new_pictures_are_awaited() {
