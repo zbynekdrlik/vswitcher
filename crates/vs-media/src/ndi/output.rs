@@ -185,9 +185,9 @@ impl Output {
     /// Those who take the output keep it when only the picture is another one.
     fn change(&mut self, wanted: Wanted) {
         if wanted.is_elsewhere(&self.wanted) {
-            self.berth.leave(|| self.open = None);
-            // Nothing is known of the new one yet.
+            // Nothing is known of the new one yet. It is told first, because the other ones can hold it up here.
             self.tell(Signal::Ok, 0);
+            self.berth.leave(|| self.open = None);
             self.seen = Instant::now();
         }
         if let Some(voice) = self.open.as_mut().and_then(|open| open.voice.as_mut()) {

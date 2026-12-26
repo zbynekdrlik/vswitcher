@@ -89,6 +89,15 @@ impl Studio {
         turn(&self.vswitcher, output, on);
     }
 
+    /// Until what is told of it is newer than that.
+    fn turn_off_and_on(&self, output: &str) {
+        self.turn(output, false);
+        self.told(output, Signal::Off, 0);
+        self.turn(output, true);
+        // It is told every second.
+        sleep(Duration::from_millis(2500));
+    }
+
     /// Changes the outputs in the settings.
     fn change(&self, change: impl FnOnce(&mut Vec<NdiSetting>)) {
         let mut settings = self.vswitcher.settings();
@@ -520,11 +529,7 @@ fn an_output_that_stands_still_is_told_to_be_lost() {
     assert_eq!(log.lines_with(still).len(), 1);
 
     // It is still in there.
-    studio.turn("multiview", false);
-    studio.vswitcher.wait("it is off", |state| {
-        (state.ndi["multiview"].signal == Signal::Off).then_some(())
-    });
-    studio.turn("multiview", true);
+    studio.turn_off_and_on("multiview");
     studio.told("multiview", Signal::Lost, 0);
     assert_eq!(log.lines_with("MULTIVIEW goes on").len(), 0);
 
@@ -533,6 +538,32 @@ fn an_output_that_stands_still_is_told_to_be_lost() {
     let goes_on = "MULTIVIEW goes on";
     assert_eq!(log.lines_with(goes_on).len(), 1);
     assert_eq!(log.lines_with(still).len(), 1, "it is said once");
+}
+
+/// They come one after another, because each gets its port by that.
+#[test]
+fn an_output_that_waits_for_one_that_stands_still_does_not_go_on_by_itself() {
+    let log = Log::start();
+    let studio = Studio::open();
+    studio.turn("crew", true);
+    (studio.air).wait("its start", |sky| sky.names == ["interkom"]);
+    studio.turn("crew", false);
+    (studio.air).wait("its end", |sky| sky.names.is_empty());
+    // It rests by now.
+    sleep(Duration::from_millis(500));
+    studio.air.set(|sky| sky.is_stuck = Some("2ME PGM"));
+    studio.turn("program", true);
+    studio.told("program", Signal::Lost, 0);
+    studio.turn("crew", true);
+    studio.told("crew", Signal::Lost, 0);
+    studio.turn_off_and_on("crew");
+    studio.told("crew", Signal::Lost, 0);
+    assert_eq!(log.lines_with("interkom goes on").len(), 0);
+    assert_eq!(log.lines_with("interkom stands still").len(), 1);
+
+    studio.air.set(|sky| sky.is_stuck = None);
+    studio.told("program", Signal::Ok, 0);
+    studio.told("crew", Signal::Ok, 0);
 }
 
 #[test]
