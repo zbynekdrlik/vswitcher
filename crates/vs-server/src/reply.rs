@@ -30,7 +30,7 @@ pub(crate) fn status(code: ErrorCode) -> StatusCode {
         ErrorCode::BadRequest | ErrorCode::WrongKind => StatusCode::BAD_REQUEST,
         ErrorCode::ForeignPage => StatusCode::FORBIDDEN,
         ErrorCode::UnknownSource | ErrorCode::NotFound => StatusCode::NOT_FOUND,
-        ErrorCode::TransitionActive => StatusCode::CONFLICT,
+        ErrorCode::TransitionActive | ErrorCode::InUse => StatusCode::CONFLICT,
         ErrorCode::Unknown => StatusCode::INTERNAL_SERVER_ERROR,
         ErrorCode::NotSupported => StatusCode::NOT_IMPLEMENTED,
         ErrorCode::Unavailable => StatusCode::SERVICE_UNAVAILABLE,

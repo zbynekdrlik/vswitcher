@@ -30,11 +30,6 @@ fn what_was_not_written_is_not_sent() {
 #[test]
 fn what_was_written_is_there_afterwards() {
     let (new, switcher) = send(|form| {
-        form.names[1].1 = " Pódium ".into();
-        form.addresses[0].address = " http://bible.example/ ".into();
-        form.addresses[0].zoom = Some(" 150".into());
-        form.zooms[2].1 = " 105 ".into();
-        form.over = Some("sp-program".into());
         form.fade = "1,25".into();
         form.cg_fade = " 0.3 ".into();
         form.program_mbps = " 30 ".into();
@@ -47,20 +42,9 @@ fn what_was_written_is_there_afterwards() {
         form.sound_delay_ms = "-12".into();
         form.ndi[0].name = " Kameramani ".into();
     });
-    let new = new.unwrap();
-    assert_eq!((new.names.len(), new.addresses.len()), (1, 1));
-    let cam3 = CameraSetting {
-        id: "cam3".into(),
-        zoom: 105,
-    };
-    assert_eq!(new.cameras, std::slice::from_ref(&cam3));
+    assert!(new.is_ok());
     let now = switcher.settings();
     assert_eq!((now.fade_ms, now.cg_fade_ms), (1250, 300));
-    assert_eq!(now.names[1].name, "Pódium");
-    assert_eq!(now.addresses[0].address, "http://bible.example/");
-    assert_eq!(now.addresses[0].zoom, Some(150));
-    assert_eq!(now.cameras[2], cam3);
-    assert_eq!(now.moderatori_over, Some("sp-program".into()));
     let numbers = (now.program_mbps, now.camera_mbps, now.sound_delay_ms);
     assert_eq!(numbers, (Some(30), Some(60), Some(-12)));
     assert_eq!(now.record_with_program, Some(ids(&["cam3", "cam5"])));
@@ -68,7 +52,6 @@ fn what_was_written_is_there_afterwards() {
     // It is read as it is written.
     let read = Form::of(&switcher.settings());
     assert_eq!(read.fade, "1,25");
-    assert_eq!(read.zooms[2], ("cam3".into(), "105".into()));
     let numbers = [read.program_mbps, read.camera_mbps, read.sound_delay_ms];
     assert_eq!(numbers, ["30", "60", "-12"]);
     assert_eq!(read.recorded, ids(&["cam3", "cam5"]));
@@ -80,15 +63,9 @@ fn what_cannot_be_set_is_said_and_nothing_is_sent() {
     const FADE: &str = "Prelínačka trvá 0 až 10 sekúnd";
     const MBPS: &str = "Nahrávka má 1 až 120 Mb/s";
     const DELAY: &str = "Oneskorenie zvuku je -500 až 1000 ms";
-    const ZOOM: &str = "Veľkosť stránky je 25 až 500 %";
-    const NAME: &str = "Názov zdroja má 1 až 64 znakov";
-    const PAGE: &str = "Adresa stránky začína http:// alebo https://";
     const NDI: &str = "Výstup cez NDI má meno z 1 až 64 znakov";
     const TWICE: &str = "Dva výstupy cez NDI majú rovnaké meno";
-    const LARGE: &str = "Zväčšenie kamery je 100 až 200 %";
-    let cases: [(Write, &str); 20] = [
-        (|form| form.zooms[0].1 = "99".into(), LARGE),
-        (|form| form.zooms[0].1 = "".into(), LARGE),
+    let cases: [(Write, &str); 12] = [
         (|form| form.fade = "pol".into(), FADE),
         (|form| form.fade = "-1".into(), FADE),
         (|form| form.cg_fade = "10,1".into(), FADE),
@@ -98,15 +75,6 @@ fn what_cannot_be_set_is_said_and_nothing_is_sent() {
         (|form| form.camera_mbps = "".into(), MBPS),
         (|form| form.sound_delay_ms = "3 s".into(), DELAY),
         (|form| form.sound_delay_ms = "1001".into(), DELAY),
-        (|form| form.addresses[0].zoom = Some("1,5".into()), ZOOM),
-        (|form| form.addresses[0].zoom = Some("24".into()), ZOOM),
-        (|form| form.addresses[0].zoom = Some("501".into()), ZOOM),
-        (
-            |form| form.addresses[0].address = "bible.example".into(),
-            PAGE,
-        ),
-        (|form| form.names[0].1 = " ".into(), NAME),
-        (|form| form.names[0].1 = "á".repeat(65), NAME),
         (|form| form.ndi[0].name = "".into(), NDI),
         (|form| form.ndi[0].name = "á".repeat(65), NDI),
         (
@@ -117,28 +85,15 @@ fn what_cannot_be_set_is_said_and_nothing_is_sent() {
     for (write, why) in cases {
         assert_eq!(send(write).0, Err(why));
     }
-    let highest: [Write; 5] = [
+    let highest: [Write; 4] = [
         |form| form.fade = "10".into(),
         |form| form.program_mbps = "120".into(),
         |form| form.sound_delay_ms = "-500".into(),
-        |form| form.names[0].1 = "á".repeat(64),
         |form| form.ndi[0].name = "á".repeat(64),
     ];
     for write in highest {
         assert!(send(write).0.is_ok());
     }
-    // The keyboard of a phone begins with a capital letter.
-    let (_, there) = send(|form| form.addresses[0].address = "Https://bible.example/".into());
-    assert_eq!(
-        there.settings().addresses[0].address,
-        "Https://bible.example/"
-    );
-    // An NDI source has a name in the place of an address.
-    let (sent, _) = send(|form| {
-        let ndi = form.addresses.iter_mut().find(|it| it.zoom.is_none());
-        ndi.unwrap().address = "SP".into();
-    });
-    assert!(sent.is_ok());
 }
 
 #[test]
@@ -157,51 +112,18 @@ fn a_change_made_by_somebody_else_meanwhile_stays() {
     switcher.apply(on, 1).unwrap();
 
     let mut now = before.clone();
-    now.names[1].1 = "Pódium".into();
+    now.camera_mbps = "60".into();
     now.ndi.push(new_output(&now, &before));
     let new = now.changes(&before, &switcher.state()).unwrap();
     switcher.set_settings(new).unwrap();
     let state = switcher.state();
     assert_eq!(state.fades.sources_ms, 900);
-    let names = [&state.sources[0].name, &state.sources[1].name];
-    assert_eq!(names, ["Ľavá", "Pódium"]);
-    assert_eq!(state.recorder.program_mbps, 40);
+    assert_eq!(state.sources[0].name, "Ľavá");
+    let recorder = &state.recorder;
+    assert_eq!((recorder.program_mbps, recorder.camera_mbps), (40, 60));
     let on: Vec<_> = state.ndi.iter().filter(|it| it.1.on).collect();
     assert!(on.len() == 1 && on[0].0 == "program", "{on:?}");
     assert_eq!(state.ndi.len(), 6);
-}
-
-#[test]
-fn a_changed_address_leaves_the_transparency_that_somebody_else_has_set() {
-    let mut switcher = switcher();
-    let before = Form::of(&switcher.settings());
-    let sp_program = |form: &mut Form, change: fn(&mut Address)| {
-        let mut all = form.addresses.iter_mut();
-        change(all.find(|it| it.id == "sp-program".into()).unwrap());
-    };
-    let mut send = |change| {
-        let mut now = before.clone();
-        sp_program(&mut now, change);
-        let new = now.changes(&before, &switcher.state()).unwrap();
-        let sent = new.addresses.clone();
-        switcher.set_settings(new).unwrap();
-        let state = switcher.state();
-        let source = state.sources.iter().find(|it| it.id == "sp-program".into());
-        let source = source.unwrap().clone();
-        let sent = sent.iter().map(|it| it.transparent).collect::<Vec<_>>();
-        (sent, source.address.unwrap_or_default(), source.transparent)
-    };
-    let (sent, _, set) = send(|it| it.transparent = Some(false));
-    assert_eq!((sent, set), (vec![Some(false)], Some(false)));
-    // This page was open before, so it still shows the old one.
-    let (sent, address, set) = send(|it| it.address = "SP".into());
-    assert_eq!(
-        (sent, address.as_str(), set),
-        (vec![None], "SP", Some(false))
-    );
-    // And the other way round the address stays.
-    let (_, address, _) = send(|it| it.transparent = Some(false));
-    assert_eq!(address, "SP");
 }
 
 #[test]
@@ -321,32 +243,18 @@ fn each_new_output_has_an_id_of_its_own() {
 fn only_what_was_written_about_a_thing_is_sent_and_the_rest_is_as_somebody_else_has_set_it() {
     let mut switcher = switcher();
     let mut others = switcher.settings();
-    others.addresses[0].address = "http://old.example/".into();
-    others.addresses[1].zoom = Some(110);
-    switcher.set_settings(others.clone()).unwrap();
     let before = Form::of(&switcher.settings());
-    others.addresses[0].address = "http://new.example/".into();
-    others.addresses[1].zoom = Some(200);
     let ndi = others.ndi.as_mut().unwrap();
     ndi[0].show = "cam3".into();
     ndi[1].name = "Pódium".into();
     switcher.set_settings(others).unwrap();
 
     let mut now = before.clone();
-    now.addresses[0].zoom = Some("150".into());
-    now.addresses[1].address = "http://page.example/".into();
     now.ndi[0].name = "Kameramani".into();
     now.ndi[1].show = "cam2".into();
     let new = now.changes(&before, &switcher.state()).unwrap();
     switcher.set_settings(new).unwrap();
-    let Settings { addresses, ndi, .. } = switcher.settings();
-    let pages: Vec<_> = addresses.iter().map(|it| (&*it.address, it.zoom)).collect();
-    let expected = [
-        ("http://new.example/", Some(150)),
-        ("http://page.example/", Some(200)),
-    ];
-    assert_eq!(pages[..2], expected);
-    let ndi = ndi.unwrap();
+    let ndi = switcher.settings().ndi.unwrap();
     let outputs: Vec<_> = ndi.iter().map(|it| (&*it.name, it.show.as_str())).collect();
     assert_eq!(outputs[..2], [("Kameramani", "cam3"), ("Pódium", "cam2")]);
 }

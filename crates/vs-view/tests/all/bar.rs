@@ -1,7 +1,7 @@
 //! What the control bar says, and that nothing on it overlaps.
 
 use jiff::ZonedDateTime;
-use vs_api::{Alert, AlertCode, CgLayer, CgPhase, Fades, Recording, State, TransitionKind};
+use vs_api::{Alert, AlertCode, CgPhase, Fades, Recording, SourceId, State, TransitionKind};
 use vs_core::Switcher;
 use vs_look::{Pen, Rect, colour};
 use vs_view::{Action, Bar, Look, Shown};
@@ -83,7 +83,11 @@ fn it_says_the_state() {
 fn it_follows_what_happens() {
     let mut state = state();
     let presenter = |state: &mut State, phase, wanted| {
-        state.cg.get_mut(&CgLayer::Presenter).unwrap().state = phase;
+        state
+            .cg
+            .get_mut(&SourceId::from("presenter"))
+            .unwrap()
+            .state = phase;
         assert_eq!(buttons(&bar(state))[1], wanted);
     };
     let on = |note| ("Presenter", Some(note), Look::On);
@@ -239,8 +243,8 @@ fn without_a_connection_nothing_can_be_pressed() {
 fn a_press_finds_its_button() {
     let bar = bar(&state());
     let actions = [
-        Action::Cg(CgLayer::SpProgram),
-        Action::Cg(CgLayer::Presenter),
+        Action::Cg(SourceId::from("sp-program")),
+        Action::Cg(SourceId::from("presenter")),
         Action::Take(TransitionKind::Cut),
         Action::Take(TransitionKind::Fade),
         Action::ChooseModeratori,
@@ -254,7 +258,7 @@ fn a_press_finds_its_button() {
         } = button.place;
         let (right, bottom) = (x + width, y + height);
         for (x, y) in [(x, y), (right - 1, bottom - 1), (x + 9, y + 9)] {
-            assert_eq!(bar.action_at(x, y), Some(action));
+            assert_eq!(bar.action_at(x, y), Some(action.clone()));
         }
         for (x, y) in [(x - 1, y), (x, y - 1), (right, y), (x, bottom)] {
             assert_eq!(bar.action_at(x, y), None);
@@ -344,7 +348,11 @@ impl Painted {
 #[test]
 fn it_is_painted_where_it_is_pressed() {
     let mut state = state();
-    state.cg.get_mut(&CgLayer::Presenter).unwrap().state = CgPhase::On;
+    state
+        .cg
+        .get_mut(&SourceId::from("presenter"))
+        .unwrap()
+        .state = CgPhase::On;
     let bar = bar(&state);
     let painted = Painted::of(&bar);
     assert_eq!(painted.pixels.len(), (WIDTH * HEIGHT * 4) as usize);

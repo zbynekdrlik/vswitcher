@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use vs_api::{CgLayer, CgPhase, Command, State, TransitionKind};
+use vs_api::{CgPhase, Command, SourceId, State, TransitionKind};
 use vs_core::Switcher;
 use vs_view::{Action, DOUBLE_CLICK, Hand, Key};
 
@@ -106,7 +106,9 @@ fn a_button_between_two_clicks_makes_them_two() {
         program: false,
     };
     type Between<'a> = &'a dyn Fn(&mut Hand) -> Option<Command>;
-    let between: [Between; 2] = [&|h| h.action(take, &state), &|h| h.key(camera, &state)];
+    let between: [Between; 2] = [&|h| h.action(take.clone(), &state), &|h| {
+        h.key(camera.clone(), &state)
+    }];
     for between in between {
         assert_eq!(
             json(hand.field(2, &"cam1".into(), &state, now, now)),
@@ -134,8 +136,12 @@ fn buttons_ask_for_what_the_operator_does_not_have() {
         (CgPhase::On, false),
         (CgPhase::FadingIn, false),
     ] {
-        state.cg.get_mut(&CgLayer::SpProgram).unwrap().state = phase;
-        let command = hand.action(Action::Cg(CgLayer::SpProgram), &state);
+        state
+            .cg
+            .get_mut(&SourceId::from("sp-program"))
+            .unwrap()
+            .state = phase;
+        let command = hand.action(Action::Cg(SourceId::from("sp-program")), &state);
         let args = json!({"layer": "sp-program", "on": wanted});
         assert_eq!(json(command), json!({"name": "cg", "args": args}));
     }
@@ -147,7 +153,7 @@ fn buttons_ask_for_what_the_operator_does_not_have() {
         );
     }
     state.cg.clear();
-    let command = hand.action(Action::Cg(CgLayer::Presenter), &state);
+    let command = hand.action(Action::Cg(SourceId::from("presenter")), &state);
     assert_eq!(command, None);
 }
 
@@ -174,7 +180,7 @@ fn a_camera_for_moderatori_is_chosen_by_a_click() {
             None
         );
         assert!(hand.is_choosing());
-        assert_eq!(hand.key(end, &state), None);
+        assert_eq!(hand.key(end.clone(), &state), None);
         assert!(!hand.is_choosing(), "{end:?}");
     }
 }

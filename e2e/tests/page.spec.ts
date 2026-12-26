@@ -106,7 +106,7 @@ test('what is pressed while the network stands still is not done later', async (
   expect((await vswitcher.state()).program).toBe('cam1');
 });
 
-test('no layout and no name is changed after the page has given it up', async ({ page, vswitcher, network, press }) => {
+test('no layout and no setting is changed after the page has given it up', async ({ page, vswitcher, network, press }) => {
   await page.goto(`${network.address}/#rozlozenie`);
   await press(page.locator('.area').nth(2).getByRole('button').first());
   const what = page.getByLabel('V poli je');
@@ -121,8 +121,8 @@ test('no layout and no name is changed after the page has given it up', async ({
   await expect(page.getByRole('alert')).toBeEmpty();
 
   await press(page.getByRole('link', { name: '← Nastavenia' }));
-  await press(page.getByText('Názvy zdrojov'));
-  await page.getByLabel('cam2', { exact: true }).fill('Neskoro');
+  await press(page.getByText('Časy a kvalita'));
+  await page.getByLabel('Prelínačka zdrojov (s)').fill('0,8');
   network.hold();
   await press(page.getByRole('button', { name: 'Uložiť' }));
   await expect(page.getByRole('alert')).toContainText('Bez spojenia');
@@ -134,7 +134,7 @@ test('no layout and no name is changed after the page has given it up', async ({
   await page.waitForTimeout(500);
   const state = await vswitcher.state();
   expect(state.views.multiview.areas[2].fields[0].source).toBe('cam1');
-  expect(state.sources[1].name).toBe('Cam 2');
+  expect(state.fades.sourcesMs).toBe(500);
 });
 
 test('settings are not changed while there is no connection', async ({ page, vswitcher, network, press }) => {
@@ -241,7 +241,7 @@ test('a sign-in that runs out is noticed also while the connection lives', async
   await page.getByRole('link', { name: 'Nastavenia' }).click();
   await expect.poll(() => access.isSignedIn).toBe(true);
   // It is opened where it was.
-  await expect(page.getByText('Názvy zdrojov')).toBeVisible();
+  await expect(page.getByText('Časy a kvalita')).toBeVisible();
 });
 
 test('a vswitcher that is only away makes no page load again', async ({ browser, access }) => {

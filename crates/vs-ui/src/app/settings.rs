@@ -4,7 +4,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use vs_api::{Command, NdiSetting, SourceId};
 
-use super::parts::{Options, Select, Turn};
+use super::parts::{Select, Turn};
 use crate::control;
 use crate::remote::{AGAIN, Remote};
 use crate::settings::{Form, new_output};
@@ -38,6 +38,7 @@ pub fn Settings() -> impl IntoView {
     };
     load();
     view! {
+        <a class="row" href="#sceny"><span>"Scény a zdroje"</span> <b>"upraviť"</b></a>
         <a class="row" href="#rozlozenie"><span>"Rozloženie obrazov"</span> <b>"upraviť"</b></a>
         {move || match form.get() {
             Some(own) => view! { <Fields own form load/> }.into_any(),
@@ -93,9 +94,6 @@ fn Fields(
     view! {
         <form class="settings" on:submit=save>
             <fieldset disabled=move || is_saving.get()>
-                <Names paper/>
-                <Addresses paper/>
-                <Zooms paper/>
                 <Times paper/>
                 <Recorded paper/>
                 <Senders paper/>
@@ -141,98 +139,6 @@ fn Write(
                 {..correct}
             />
         </label>
-    }
-}
-
-#[component]
-fn Names(paper: Paper) -> impl IntoView {
-    let names = paper.now.with_untracked(|form| form.names.clone());
-    let row = |(n, (id, name)): (usize, (SourceId, String))| {
-        let write = move |text| paper.now.update(|form| form.names[n].1 = text);
-        view! { <Write label=id.to_string() text=name write/> }
-    };
-    view! {
-        <details>
-            <summary>"Názvy zdrojov"</summary>
-            {names.into_iter().enumerate().map(row).collect_view()}
-        </details>
-    }
-}
-
-/// How large each camera is made.
-#[component]
-fn Zooms(paper: Paper) -> impl IntoView {
-    let remote = expect_context::<Remote>();
-    let zooms = paper.now.with_untracked(|form| form.zooms.clone());
-    let row = |(n, (id, zoom)): (usize, (SourceId, String))| {
-        let state = remote.state.get_untracked();
-        let name = state.map_or_else(String::new, |state| vs_words::picture(&state, &id));
-        let write = move |text| paper.now.update(|form| form.zooms[n].1 = text);
-        view! { <Write label=name text=zoom write/> }
-    };
-    view! {
-        <details>
-            <summary>"Zväčšenie kamier v %"</summary>
-            {zooms.into_iter().enumerate().map(row).collect_view()}
-        </details>
-    }
-}
-
-/// The pages and the NDI sources.
-#[component]
-fn Addresses(paper: Paper) -> impl IntoView {
-    let remote = expect_context::<Remote>();
-    let addresses = paper.now.with_untracked(|form| form.addresses.clone());
-    let name = move |id: &SourceId| {
-        let state = remote.state.get_untracked();
-        state.map_or_else(String::new, |state| vs_words::picture(&state, id))
-    };
-    let options: Options = addresses
-        .iter()
-        .map(|it| (it.id.clone(), name(&it.id)))
-        .collect();
-    let row = |(n, it): (usize, crate::settings::Address)| {
-        let name = name(&it.id);
-        let write = move |text| paper.now.update(|form| form.addresses[n].address = text);
-        let is_page = it.zoom.is_some();
-        let zoom = it.zoom.map(|zoom| {
-            let write = move |text| paper.now.update(|form| form.addresses[n].zoom = Some(text));
-            view! { <Write label=format!("{name}: veľkosť v %") is_quiet=true text=zoom write/> }
-        });
-        let transparent = it.transparent.map(|_| {
-            let get = move |form: &Form| form.addresses[n].transparent == Some(true);
-            let is_on = Signal::derive(move || paper.now.with(get));
-            let turn = move |is_on| {
-                paper
-                    .now
-                    .update(|form| form.addresses[n].transparent = Some(is_on));
-            };
-            view! {
-                <div class="switch">
-                    <span>"Priehľadnosť"</span>
-                    <Turn label=format!("{name}: priehľadnosť") is_on turn/>
-                </div>
-            }
-        });
-        view! {
-            <div class="address" class:zoomed=is_page>
-                <Write label=name is_exact=true text=it.address write/>
-                {zoom}
-                {transparent}
-            </div>
-        }
-    };
-    let chosen = Signal::derive(move || paper.now.with(|form| form.over.clone()));
-    let choose = move |over| paper.now.update(|form| form.over = over);
-    view! {
-        <details>
-            <summary>"Stránky a NDI zdroje"</summary>
-            {addresses.into_iter().enumerate().map(row).collect_view()}
-            <label>
-                <span>"Cez kameru v Moderatori"</span>
-                <Select label="Cez kameru v Moderatori" options=Signal::stored(options) chosen choose/>
-            </label>
-        </details>
     }
 }
 

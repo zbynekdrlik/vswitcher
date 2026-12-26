@@ -311,7 +311,9 @@ async fn a_page_or_an_ndi_source_is_a_problem_only_when_it_is_seen() {
         text: id.into(),
     };
     state.alerts = sources.map(lost).into();
-    state.moderatori.over = Some("moderatori-ndi".into());
+    let scene = |ids: &[&str]| ids.iter().copied().map(SceneItem::on).collect();
+    let moderatori = scene(&["bible", "cam3", "moderatori-ndi"]);
+    state.scenes.insert("moderatori".into(), moderatori);
     let told = async |state: &State| {
         let service = Service::with(about(), still(state.clone())).await;
         let status = service.get("/api/status").await;
@@ -321,17 +323,27 @@ async fn a_page_or_an_ndi_source_is_a_problem_only_when_it_is_seen() {
     };
     assert_eq!(told(&state).await, json!([]));
     let layer = |state: &mut State, layer, phase| state.cg.get_mut(&layer).unwrap().state = phase;
-    layer(&mut state, CgLayer::Presenter, CgPhase::On);
+    layer(&mut state, SourceId::from("presenter"), CgPhase::On);
     assert_eq!(told(&state).await, json!(["presenter"]));
-    layer(&mut state, CgLayer::Presenter, CgPhase::Off);
-    layer(&mut state, CgLayer::SpProgram, CgPhase::FadingIn);
+    layer(&mut state, SourceId::from("presenter"), CgPhase::Off);
+    layer(&mut state, SourceId::from("sp-program"), CgPhase::FadingIn);
     assert_eq!(told(&state).await, json!(["sp-program"]));
     state.program = "bible".into();
     assert_eq!(told(&state).await, json!(["sp-program", "bible"]));
     // CG is not over Moderatori.
     state.program = "moderatori".into();
-    layer(&mut state, CgLayer::Presenter, CgPhase::On);
-    assert_eq!(told(&state).await, json!(["moderatori-ndi"]));
+    layer(&mut state, SourceId::from("presenter"), CgPhase::On);
+    assert_eq!(
+        told(&state).await,
+        json!(["moderatori-ndi"]),
+        "and a camera covers Bible"
+    );
+    let with_cg = scene(&["cam3", "cg"]);
+    state.scenes.insert("moderatori".into(), with_cg);
+    assert_eq!(told(&state).await, json!(["presenter", "sp-program"]));
+    let items = state.scenes.get_mut(&"moderatori".into()).unwrap();
+    items[1].on = false;
+    assert_eq!(told(&state).await, json!([]));
 }
 
 #[tokio::test]

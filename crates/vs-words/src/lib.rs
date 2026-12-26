@@ -1,6 +1,8 @@
 //! What people read about vswitcher, in Slovak. The window on the strih and the page in a browser say the same.
 
-use vs_api::{CgPhase, ErrorCode, FalseColor, Signal, SourceId, State, ViewId, Warning};
+use vs_api::{
+    CgPhase, ErrorCode, FalseColor, Signal, SourceId, SourceKind, State, ViewId, Warning,
+};
 
 /// Why a command was not done.
 pub fn refused(code: ErrorCode) -> &'static str {
@@ -8,6 +10,7 @@ pub fn refused(code: ErrorCode) -> &'static str {
         ErrorCode::NotSupported => "Táto verzia to ešte nevie",
         ErrorCode::TransitionActive => "Prelínačka ešte beží",
         ErrorCode::Unavailable => "vswitcher neodpovedá",
+        ErrorCode::InUse => "Nedá sa zmazať, ešte sa používa",
         _ => "Príkaz sa nepodaril",
     }
 }
@@ -75,6 +78,17 @@ pub fn false_color(kind: FalseColor) -> &'static str {
     }
 }
 
+/// What a source is.
+pub fn kind(kind: SourceKind) -> &'static str {
+    match kind {
+        SourceKind::Camera => "kamera",
+        SourceKind::Page => "stránka",
+        SourceKind::Ndi => "NDI zdroj",
+        SourceKind::Composition => "scéna",
+        SourceKind::Unknown => "iný zdroj",
+    }
+}
+
 /// The name of what a field of a view or an output shows: a source, or a picture that vswitcher makes.
 pub fn picture(state: &State, id: &SourceId) -> String {
     let own = match id.as_str() {
@@ -128,6 +142,7 @@ mod tests {
             refused(ErrorCode::NotSupported),
             refused(ErrorCode::TransitionActive),
             refused(ErrorCode::Unavailable),
+            refused(ErrorCode::InUse),
             refused(ErrorCode::BadRequest),
             warned(Warning::NoSignal),
             warned(Warning::Unknown),

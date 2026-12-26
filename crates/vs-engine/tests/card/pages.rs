@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::common::*;
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
-use vs_api::{CgArgs, CgLayer, Command, Outcome, Signal, SourceAddress, SourceId, Switch};
+use vs_api::{CgArgs, Command, Outcome, Signal, SourceAddress, SourceId, Switch};
 use vs_engine::{Engine, Sharing};
 use vs_gpu::{Choice, Size};
 use vs_grid::Ticks;
@@ -77,7 +77,7 @@ fn a_page_lies_over_the_camera_and_never_the_one_from_before() {
     };
     send(HERE);
     let on = Command::Cg(CgArgs {
-        layer: CgLayer::Presenter,
+        layer: SourceId::from("presenter"),
         on: Switch::Set(true),
         fade_ms: Some(0),
     });

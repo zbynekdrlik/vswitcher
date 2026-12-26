@@ -4,7 +4,7 @@ use std::fmt;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Layout, ViewId};
+use crate::{Layout, SceneItem, ViewId};
 
 /// The fixed id of a source, for example `cam1` or `moderatori`. It never changes; the name shown
 /// to people can.
@@ -17,6 +17,10 @@ pub struct SourceId(pub String);
 impl SourceId {
     /// The program picture itself, where it stands among the sources.
     pub const PROGRAM: &str = "program";
+    /// The scene with the layers that lie over the program with a fade.
+    pub const CG: &str = "cg";
+    /// The scene whose camera has a command of its own.
+    pub const MODERATORI: &str = "moderatori";
     /// In a field of a view: how vswitcher keeps up. It is no picture, so nothing else can show it.
     pub const STATUS: &str = "status";
 
@@ -61,8 +65,9 @@ pub struct State {
     pub transition: Transition,
     pub fades: Fades,
     pub tally: Tally,
-    /// The layers over the program, by their id.
-    pub cg: BTreeMap<CgLayer, CgState>,
+    /// The layers of CG over the program, by the ids of their sources. Until 1.5.0 they were always `presenter` and
+    /// `sp-program`; now they are what is in the scene `cg`.
+    pub cg: BTreeMap<SourceId, CgState>,
     pub moderatori: Moderatori,
     pub grading: Grading,
     pub crew: Crew,
@@ -77,6 +82,10 @@ pub struct State {
     #[serde(default)]
     pub sound: Sound,
     pub sources: Vec<Source>,
+    /// What is seen when a source is in program, by its id: the sources in it, from below. A source that is not here
+    /// is seen alone with CG over it. `cg` is here too. They came in 1.6.0.
+    #[serde(default)]
+    pub scenes: BTreeMap<SourceId, Vec<SceneItem>>,
     /// The pictures put together from fields.
     pub views: BTreeMap<ViewId, Layout>,
     /// Where each camera is in the picture with all cameras small, each as it comes: without a name, a frame,
@@ -153,32 +162,6 @@ pub struct Tally {
     pub preview: Vec<SourceId>,
 }
 
-/// One of the two layers of CG.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "kebab-case")]
-pub enum CgLayer {
-    /// The page of presenter. It lies above SP-program.
-    Presenter,
-    /// The NDI picture of Resolume.
-    SpProgram,
-    /// Something a newer vswitcher knows and this version of the types does not.
-    #[serde(other)]
-    #[schemars(skip)]
-    Unknown,
-}
-
-impl CgLayer {
-    pub const ALL: [CgLayer; 2] = [CgLayer::Presenter, CgLayer::SpProgram];
-
-    /// The layers from below, and the sources that are in them.
-    pub const SOURCES: [(CgLayer, &'static str); 2] = [
-        (CgLayer::SpProgram, "sp-program"),
-        (CgLayer::Presenter, "presenter"),
-    ];
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CgState {
@@ -207,11 +190,11 @@ impl CgPhase {
     }
 }
 
-/// The composition for the moderators: a camera with a page or an NDI picture on top.
+/// The camera and the page or the NDI source that are the highest in the scene `moderatori`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Moderatori {
     pub camera: SourceId,
-    /// What lies over the camera.
+    /// What lies over the camera, when it is switched on.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub over: Option<SourceId>,
 }
@@ -375,7 +358,7 @@ pub struct Source {
 #[serde(rename_all = "lowercase")]
 pub enum SourceKind {
     Camera,
-    /// A picture put together from other sources, for example Moderatori.
+    /// It has no picture of its own, only a scene, for example Moderatori.
     Composition,
     /// A web page.
     Page,
@@ -385,13 +368,6 @@ pub enum SourceKind {
     #[serde(other)]
     #[schemars(skip)]
     Unknown,
-}
-
-impl SourceKind {
-    /// Whether CG is shown over it. A composition has a layer of its own.
-    pub fn has_cg(self) -> bool {
-        self != Self::Composition
-    }
 }
 
 /// How the pictures of a camera come. It is asked for apart from the state, because it changes all the time.

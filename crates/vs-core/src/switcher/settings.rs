@@ -12,7 +12,10 @@ impl Switcher {
     /// Takes over what was stored before the last stop. What does not fit any more, for example the
     /// name of a source that is gone, is left out and returned: a vswitcher must start.
     pub fn restore(&mut self, stored: Stored) -> Vec<CommandError> {
-        let mut left_out = Vec::new();
+        // All the rest speaks of them.
+        let sources = stored.sources.map(|sources| self.restore_sources(sources));
+        let mut left_out = sources.unwrap_or_default();
+        let is_before_scenes = stored.scenes.is_none();
         let Settings {
             fade_ms,
             cg_fade_ms,
@@ -55,8 +58,23 @@ impl Switcher {
         }
         if let Some(over) = moderatori_over {
             match self.check_over(&over) {
-                Ok(_) => self.moderatori.over = Some(over),
+                Ok(_) => self.put_in_moderatori(&over, None),
                 Err(e) => left_out.push(e),
+            }
+        }
+        if let Some(mut scenes) = stored.scenes {
+            // The others count the sources of CG.
+            let cg = scenes.remove_entry(&SourceId::new(SourceId::CG));
+            // One that was deleted is not to come back with the start.
+            self.scenes.retain(|id, _| scenes.contains_key(id));
+            for (scene, items) in cg.into_iter().chain(scenes) {
+                let is_known = || self.find(&scene).map(drop);
+                let known = (scene.as_str() != SourceId::CG).then(is_known);
+                let known = known.unwrap_or(Ok(()));
+                match known.and_then(|()| self.check_items(&scene, &items)) {
+                    Ok(()) => self.put_items(scene, items),
+                    Err(e) => left_out.push(e),
+                }
             }
         }
         for (mbps, own) in [
@@ -126,7 +144,7 @@ impl Switcher {
             }
         }
         if let Some(chosen) = stored.chosen {
-            left_out.extend(self.choose(chosen));
+            left_out.extend(self.choose(chosen, is_before_scenes));
         }
         if left_out.is_empty() {
             self.commit();
@@ -136,26 +154,32 @@ impl Switcher {
         left_out
     }
 
-    /// Everything is there at once, without a fade. Gives what does not fit.
-    fn choose(&mut self, chosen: Chosen) -> Vec<CommandError> {
+    /// Everything is there at once, without a fade. Gives what does not fit. The camera in Moderatori is in its scene,
+    /// but not in a file from before the scenes.
+    fn choose(&mut self, chosen: Chosen, is_before_scenes: bool) -> Vec<CommandError> {
         let (program, preview) = (self.find(&chosen.program), self.find(&chosen.preview));
-        let camera = self.camera(&chosen.moderatori);
+        let camera = match is_before_scenes {
+            true => self.camera(&chosen.moderatori).map(drop),
+            false => Ok(()),
+        };
         let checks = [
             program.map(drop),
             preview.map(drop),
-            camera.map(drop),
+            camera,
             self.check_grading(&chosen.grading),
         ];
         let [program, preview, camera, grading] = checks.each_ref().map(Result::is_ok);
         for (is_right, own, wanted) in [
             (program, &mut self.program, chosen.program),
             (preview, &mut self.preview, chosen.preview),
-            (camera, &mut self.moderatori.camera, chosen.moderatori),
             (grading, &mut self.grading, chosen.grading),
         ] {
             if is_right {
                 *own = wanted;
             }
+        }
+        if camera && is_before_scenes {
+            self.put_in_moderatori(&chosen.moderatori, Some(true));
         }
         for (id, layer) in &mut self.cg {
             *layer = Layer::still(chosen.cg.contains(id));
@@ -171,8 +195,8 @@ impl Switcher {
         Chosen {
             program: self.program.clone(),
             preview: self.preview.clone(),
-            cg: on.map(|(id, _)| *id).collect(),
-            moderatori: self.moderatori.camera.clone(),
+            cg: on.map(|(id, _)| id.clone()).collect(),
+            moderatori: self.moderatori.clone(),
             grading: self.grading.clone(),
             crew_cam4: self.crew.cam4,
             recorded: self.recordings.stored(),
@@ -188,6 +212,8 @@ impl Switcher {
     pub fn stored(&self) -> Stored {
         Stored {
             settings: self.settings(),
+            sources: Some(self.stored_sources()),
+            scenes: Some(self.all_scenes()),
             views: self.views.clone(),
             aside: self.aside.clone(),
             outputs: self.outputs.clone(),
@@ -225,7 +251,7 @@ impl Switcher {
                     zoom: s.def.zoom,
                 })
                 .collect(),
-            moderatori_over: self.moderatori.over.clone(),
+            moderatori_over: self.moderatori_over(),
             program_mbps: Some(self.program_mbps),
             camera_mbps: Some(self.camera_mbps),
             record_with_program: Some(self.record_with_program.clone()),
@@ -275,8 +301,8 @@ impl Switcher {
         for camera in settings.cameras {
             self.enlarge(camera);
         }
-        if settings.moderatori_over.is_some() {
-            self.moderatori.over = settings.moderatori_over;
+        if let Some(over) = settings.moderatori_over {
+            self.put_in_moderatori(&over, None);
         }
         self.program_mbps = settings.program_mbps.unwrap_or(self.program_mbps);
         self.camera_mbps = settings.camera_mbps.unwrap_or(self.camera_mbps);

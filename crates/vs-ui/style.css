@@ -136,3 +136,41 @@ details[open] { padding-bottom: 16px; }
 .area .false-color { background: linear-gradient(135deg, #2a3f8f, #2c7a4b 45%, #8a6d1d 70%, #8f2a2a); }
 .area [aria-pressed="true"] { outline: 3px solid var(--accent); outline-offset: -3px; }
 .hint { color: var(--muted); padding: 16px 0; }
+
+.two { display: grid; gap: 16px; }
+@media (min-width: 720px) { .two { grid-template-columns: 200px minmax(0, 1fr); } }
+.scenes { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 6px; align-content: start; }
+@media (min-width: 720px) { .scenes { grid-template-columns: 1fr; } }
+.scenes button {
+    min-height: 44px; padding: 0 10px; border-left: 4px solid transparent; text-align: left;
+    display: flex; justify-content: space-between; align-items: center; gap: 6px; overflow-wrap: anywhere;
+}
+.scenes small, .scene small { color: var(--muted); }
+.scenes [aria-pressed="true"] { outline: 2px solid var(--accent); }
+.scenes .in-program { border-color: var(--pgm); }
+.scenes .in-preview { border-color: var(--pvw); }
+.scene { min-width: 0; }
+.scene > .hint { padding: 8px 0; }
+.scene .title { display: flex; align-items: center; gap: 10px; }
+.scene .title label { border: 0; }
+.scene .title h2 { margin: 12px 0 0; font-size: 18px; color: var(--text); }
+.tag { flex: none; border-radius: 4px; padding: 1px 8px; font-size: 13px; }
+.tag.in-program { background: var(--pgm-deep); color: #fff; }
+.tag.in-preview { background: var(--pvw); color: var(--bg); }
+.scene li { border-top: 1px solid var(--line); padding: 6px 0; }
+.line { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 6px; align-items: center; }
+.line.of-source { grid-template-columns: minmax(0, 1fr) auto; }
+.steps { display: grid; grid-template-columns: 40px 40px; gap: 4px; }
+.steps .small { min-width: 0; font-size: 14px; }
+.line .name { background: none; text-align: left; padding: 2px 4px; min-height: 44px; }
+.line .name b { display: block; overflow-wrap: anywhere; }
+.is-off .name b { opacity: 0.45; }
+.line .turn { min-width: 84px; padding: 0 8px; }
+.line.of-source > :last-child:not(.name) { min-height: 40px; padding: 0 12px; }
+.fields { padding: 4px 0 8px; }
+@media (min-width: 560px) { .scene .line + .fields { padding-left: 24px; } }
+.fields .switch { min-height: 48px; border-top: 1px solid var(--line); }
+.add { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; border-top: 1px solid var(--line); padding: 10px 0; }
+.add .big { min-height: 44px; font-size: 16px; padding: 0 16px; }
+.pair button { min-height: 44px; padding: 0 8px; }
+.sure { background: var(--pgm-deep); color: #fff; }

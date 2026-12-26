@@ -5,5 +5,6 @@ mod layouts;
 mod level;
 mod ndi;
 mod recordings;
+mod scenes;
 mod store;
 mod switcher;

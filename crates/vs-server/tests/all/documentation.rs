@@ -108,16 +108,18 @@ fn the_messages_can_be_read() {
         }
         seen += 1;
     }
-    assert_eq!(seen, 16);
+    assert_eq!(seen, 21);
     block("answers").lines().for_each(check::<Outcome>);
 }
 
 #[tokio::test]
-async fn the_requests_in_the_table_work() {
+async fn the_requests_in_the_tables_work() {
     let mut sent = 0;
-    for row in TEXT.lines().filter(|l| l.starts_with("| `POST ")) {
+    // What one adds another one deletes.
+    let s = server().await;
+    for row in TEXT.lines().filter(|l| l.starts_with("| `")) {
         let cells: Vec<&str> = row.split('|').map(str::trim).collect();
-        let path = cells[1].trim_matches('`').strip_prefix("POST ").unwrap();
+        let (method, path) = cells[1].trim_matches('`').split_once(' ').unwrap();
         let mut bodies: Vec<Option<Value>> = cells[2]
             .split('`')
             .filter(|part| part.starts_with('{'))
@@ -127,13 +129,13 @@ async fn the_requests_in_the_table_work() {
             bodies.push(None);
         }
         for body in bodies {
-            let said = format!("{path} {body:?}");
-            let (status, answer) = server().await.send("POST", path, body).await;
+            let said = format!("{method} {path} {body:?}");
+            let (status, answer) = s.send(method, path, body).await;
             assert_eq!(status, 200, "{said}: {answer}");
             sent += 1;
         }
     }
-    assert_eq!(sent, 24);
+    assert_eq!(sent, 24 + 8);
 }
 
 #[tokio::test]
@@ -163,6 +165,13 @@ async fn the_server_describes_itself() {
     assert_eq!(at("post", "/take", &answer("default")), schema("Failed"));
     assert_eq!(at("get", "/state", &answer("200")), schema("State"));
     assert_eq!(at("get", "/state", &answer("default")), schema("Failed"));
+    let of_a_scene = "/requestBody/content/application~1json/schema/$ref";
+    let scene = at("put", "/scenes/{id}", of_a_scene);
+    assert_eq!(scene, schema("SceneBody"));
+    assert_eq!(
+        at("delete", "/sources/{id}", &answer("200")),
+        schema("Done")
+    );
     let place = at("post", "/cg/{layer}", "/parameters/0/name");
     assert_eq!(place, Some(json!("layer")));
 

@@ -3,6 +3,7 @@
 mod control;
 mod layouts;
 mod parts;
+mod scenes;
 mod settings;
 mod status;
 
@@ -14,6 +15,7 @@ use crate::version::is_old;
 
 use control::Control;
 use layouts::Layouts;
+use scenes::ScenesAndSources;
 use settings::Settings;
 use status::Status;
 
@@ -22,15 +24,17 @@ enum Screen {
     Control,
     Status,
     Settings,
+    Scenes,
     Layouts,
 }
 
 impl Screen {
-    /// The last one is opened from the settings.
-    const ALL: [(Self, &str, &str); 4] = [
+    /// Those without a label are opened from the settings.
+    const ALL: [(Self, &str, &str); 5] = [
         (Self::Control, "ovladanie", "Ovládanie"),
         (Self::Status, "stav", "Stav"),
         (Self::Settings, "nastavenia", "Nastavenia"),
+        (Self::Scenes, "sceny", ""),
         (Self::Layouts, "rozlozenie", ""),
     ];
 
@@ -47,7 +51,7 @@ impl Screen {
     /// Where it is in the menu.
     fn menu(self) -> Self {
         match self {
-            Self::Layouts => Self::Settings,
+            Self::Scenes | Self::Layouts => Self::Settings,
             other => other,
         }
     }
@@ -64,7 +68,7 @@ pub fn App() -> impl IntoView {
     let box_name = remote.show(|state| state.box_name.clone());
     let server = remote.server;
     let has_state = remote.show(|_| ());
-    let in_menu = Screen::ALL.into_iter().filter(|it| it.0 != Screen::Layouts);
+    let in_menu = Screen::ALL.into_iter().filter(|it| !it.2.is_empty());
     let links = in_menu.map(|(one, name, label)| {
         let current = move || (screen.get().menu() == one).then_some("page");
         view! { <a href=format!("#{name}") aria-current=current>{label}</a> }
@@ -92,6 +96,7 @@ pub fn App() -> impl IntoView {
                         Screen::Control => view! { <Control/> }.into_any(),
                         Screen::Status => view! { <Status/> }.into_any(),
                         Screen::Settings => view! { <Settings/> }.into_any(),
+                        Screen::Scenes => view! { <ScenesAndSources/> }.into_any(),
                         Screen::Layouts => view! { <Layouts/> }.into_any(),
                     }}
                 </main>

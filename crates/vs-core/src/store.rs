@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use vs_api::{CgLayer, Layout, Settings, Show, SourceId, ViewId};
+use vs_api::{Layout, SceneItem, Settings, Show, SourceId, SourceKind, ViewId};
 
 use crate::PutAside;
 
@@ -13,6 +13,12 @@ use crate::PutAside;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stored {
     pub settings: Settings,
+    /// All sources but the cameras, in their order: one that is not here was deleted. A file from before the scenes
+    /// does not say it, and so it is with the scenes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sources: Option<Vec<StoredSource>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scenes: Option<BTreeMap<SourceId, Vec<SceneItem>>>,
     pub views: BTreeMap<ViewId, Layout>,
     /// The fields for which the grids of the views have no place now.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -25,6 +31,12 @@ pub struct Stored {
     pub chosen: Option<Chosen>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredSource {
+    pub id: SourceId,
+    pub kind: SourceKind,
+}
+
 /// What the operator chose last. After a restart in the middle of a service everything goes on as it was.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,7 +44,7 @@ pub struct Chosen {
     pub program: SourceId,
     pub preview: SourceId,
     /// The layers that are on.
-    pub cg: Vec<CgLayer>,
+    pub cg: Vec<SourceId>,
     /// The camera in Moderatori.
     pub moderatori: SourceId,
     pub grading: SourceId,

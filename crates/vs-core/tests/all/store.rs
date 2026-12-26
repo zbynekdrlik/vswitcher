@@ -24,6 +24,8 @@ fn setup() -> Setup {
         preview: "cam2".into(),
         moderatori: "cam3".into(),
         moderatori_over: "page".into(),
+        scenes: ["bible", "camera-info"].map(SourceId::from).into(),
+        cg: ["sp-program", "presenter"].map(SourceId::from).into(),
         grading: "program".into(),
         outputs: [("HDMI-1".to_string(), Show::Program)].into(),
         ndi: Vec::new(),
@@ -140,8 +142,8 @@ fn what_was_on_air_comes_back() {
     assert_eq!(state.preview, start.program);
     let cg = |layer| state.cg[&layer].state;
     // There is no fade from nothing.
-    assert_eq!(cg(CgLayer::Presenter), CgPhase::On);
-    assert_eq!(cg(CgLayer::SpProgram), CgPhase::Off);
+    assert_eq!(cg(SourceId::from("presenter")), CgPhase::On);
+    assert_eq!(cg(SourceId::from("sp-program")), CgPhase::Off);
     assert_eq!(state.moderatori.camera, "cam2".into());
     assert_eq!(state.grading.source, "cam3".into());
     assert!(state.crew.cam4);
@@ -149,6 +151,8 @@ fn what_was_on_air_comes_back() {
 
     // Each of them that does not fit any more is left out alone.
     let mut wrong = stored.clone();
+    // The camera is taken from here only when the file has no scenes.
+    wrong.scenes = None;
     let chosen = wrong.chosen.as_mut().unwrap();
     (chosen.program, chosen.moderatori) = ("cam9".into(), "bible".into());
     let mut third = Switcher::new(setup()).unwrap();
@@ -179,6 +183,8 @@ fn what_was_on_air_comes_back() {
 
     // A file from before it had none.
     let old = Stored {
+        sources: None,
+        scenes: None,
         chosen: None,
         ..stored
     };

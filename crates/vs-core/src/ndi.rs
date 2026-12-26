@@ -6,7 +6,7 @@ use vs_api::{
     Alert, AlertCode, LONGEST_NAME, NdiOutput, NdiSetting, NdiTold, Signal, SourceId, ViewId,
 };
 
-use crate::{CommandError, layouts};
+use crate::{CommandError, layouts, scenes};
 
 /// They are a part of the state that goes to every client.
 const MAX_OUTPUTS: usize = 32;
@@ -28,8 +28,7 @@ impl Outputs {
             return wrong(format!("more than {MAX_OUTPUTS} outputs over NDI"));
         }
         for (n, NdiSetting { id, name, show, .. }) in all.iter().enumerate() {
-            let is_plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
-            if !(1..=LONGEST_NAME).contains(&id.len()) || !id.chars().all(is_plain) {
+            if !scenes::is_id(id) {
                 return wrong(format!("'{id}' is no id for an output over NDI"));
             }
             let length = 1..=LONGEST_NAME;

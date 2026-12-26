@@ -1,5 +1,5 @@
 use aide::axum::ApiRouter;
-use aide::axum::routing::{get_with, post_with};
+use aide::axum::routing::{get_with, post_with, put_with};
 use aide::transform::TransformOperation;
 use axum::extract::State as Shared;
 use axum::http::StatusCode;
@@ -16,12 +16,20 @@ use crate::{App, docs, origin, rig, ws};
 
 #[derive(Deserialize, JsonSchema)]
 struct LayerPlace {
-    layer: CgLayer,
+    /// The source in CG.
+    layer: SourceId,
 }
 
 #[derive(Deserialize, JsonSchema)]
 struct SourcePlace {
     id: SourceId,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ItemPlace {
+    id: SourceId,
+    /// The source in the scene.
+    source: SourceId,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -148,6 +156,35 @@ pub(crate) fn routes(app: App) -> Router {
         .api_route(
             "/ndi/{output}",
             post_with(ndi, about("Commands", "Turns an output over NDI on or off")),
+        )
+        .api_route(
+            "/scenes/{id}",
+            put_with(
+                set_scene,
+                about("Settings", "Says what is in a scene, or adds one"),
+            )
+            .delete_with(delete_scene, about("Settings", "Deletes a scene")),
+        )
+        .api_route(
+            "/scenes/{id}/{source}",
+            post_with(
+                switch_item,
+                about("Commands", "Switches a source in a scene on or off"),
+            ),
+        )
+        .api_route(
+            "/sources/{id}",
+            put_with(
+                set_source,
+                about(
+                    "Settings",
+                    "Changes a source, or adds a page or an NDI source",
+                ),
+            )
+            .delete_with(
+                delete_source,
+                about("Settings", "Deletes a page or an NDI source"),
+            ),
         )
         .api_route(
             "/sources/{id}/reload",
@@ -326,6 +363,62 @@ async fn output(
     Body(Output { show }): Body<Output>,
 ) -> Answer {
     let command = Command::Output(OutputArgs { output, show });
+    Answer(run(&app, &who, command).await)
+}
+
+async fn set_scene(
+    Shared(app): Shared<App>,
+    who: Who,
+    Place(SourcePlace { id }): Place<SourcePlace>,
+    Body(SceneBody { name, items }): Body<SceneBody>,
+) -> Answer {
+    let scene = SceneArgs {
+        scene: id,
+        name,
+        items,
+    };
+    Answer(run(&app, &who, Command::Scene(scene)).await)
+}
+
+async fn delete_scene(
+    Shared(app): Shared<App>,
+    who: Who,
+    Place(SourcePlace { id }): Place<SourcePlace>,
+) -> Answer {
+    let command = Command::DeleteScene(DeleteSceneArgs { scene: id });
+    Answer(run(&app, &who, command).await)
+}
+
+async fn switch_item(
+    Shared(app): Shared<App>,
+    who: Who,
+    Place(ItemPlace { id, source }): Place<ItemPlace>,
+    Body(OnBody { on }): Body<OnBody>,
+) -> Answer {
+    let item = SceneItemArgs {
+        scene: id,
+        source,
+        on,
+    };
+    Answer(run(&app, &who, Command::SceneItem(item)).await)
+}
+
+async fn set_source(
+    Shared(app): Shared<App>,
+    who: Who,
+    Place(SourcePlace { id }): Place<SourcePlace>,
+    Body(change): Body<SourceChange>,
+) -> Answer {
+    let command = Command::Source(SourceArgs { source: id, change });
+    Answer(run(&app, &who, command).await)
+}
+
+async fn delete_source(
+    Shared(app): Shared<App>,
+    who: Who,
+    Place(SourcePlace { id }): Place<SourcePlace>,
+) -> Answer {
+    let command = Command::DeleteSource(DeleteSourceArgs { source: id });
     Answer(run(&app, &who, command).await)
 }
 

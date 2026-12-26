@@ -3,6 +3,8 @@
 use vs_api::*;
 
 use super::{Entry, Switcher};
+use crate::cg::Layer;
+use crate::scenes::{Scenes, usual};
 use crate::{Fading, Look, OnAir, Over, layouts};
 
 impl Switcher {
@@ -56,10 +58,10 @@ impl Switcher {
                         state: layer.phase(self.frame),
                         fade_ms: layer.fade_ms.unwrap_or(self.cg_fade_ms),
                     };
-                    (*id, state)
+                    (id.clone(), state)
                 })
                 .collect(),
-            moderatori: self.moderatori.clone(),
+            moderatori: self.moderatori(),
             grading: Grading {
                 source: self.grading.clone(),
             },
@@ -87,6 +89,7 @@ impl Switcher {
                     reloads: s.def.is_page().then_some(s.reloads),
                 })
                 .collect(),
+            scenes: self.all_scenes(),
             views: self.views.clone(),
             previews: self.previews(),
             outputs: self
@@ -108,31 +111,53 @@ impl Switcher {
         layouts::previews(&ids)
     }
 
+    pub(super) fn all_scenes(&self) -> Scenes {
+        let mut scenes = self.scenes.clone();
+        scenes.insert(SourceId::CG.into(), self.cg_items());
+        scenes
+    }
+
+    fn moderatori(&self) -> Moderatori {
+        let look = self.look(&SourceId::MODERATORI.into());
+        Moderatori {
+            camera: look.camera.unwrap_or_else(|| self.moderatori.clone()),
+            over: look.over.last().map(|over| over.source.clone()),
+        }
+    }
+
+    /// What is seen of the scene of a source, without CG.
     fn look(&self, id: &SourceId) -> Look {
-        let kind = self.find(id).map_or(SourceKind::Unknown, |s| s.def.kind);
-        Look::new(id, kind, &self.moderatori)
+        self.look_with(id, &[])
     }
 
-    /// What a source looks like in the program. CG lies over all of it, but never over Moderatori, which
-    /// has a layer of its own.
+    /// What a source looks like in the program, where CG lies over it.
     fn with_cg(&self, id: &SourceId) -> Look {
-        let mut look = self.look(id);
-        if self.find(id).is_ok_and(|s| !s.def.kind.has_cg()) {
-            return look;
-        }
-        for (layer, source) in CgLayer::SOURCES {
-            let level = self.cg.get(&layer).map_or(0, |l| l.share(self.frame));
-            if level > 0 {
-                look.over.push(Over {
-                    source: source.into(),
-                    level,
-                });
-            }
-        }
-        look
+        let level = |(source, layer): &(SourceId, Layer)| Over {
+            source: source.clone(),
+            level: layer.share(self.frame),
+        };
+        let cg = self.cg.iter().map(level).filter(|over| over.level > 0);
+        self.look_with(id, &cg.collect::<Vec<_>>())
     }
 
-    /// The camera a source shows: itself, or the one inside Moderatori.
+    fn look_with(&self, id: &SourceId, cg: &[Over]) -> Look {
+        let kind = |id: &SourceId| self.find(id).ok().map(|s| s.def.kind);
+        match self.scenes.get(id) {
+            Some(items) => Look::seen(items, kind, cg),
+            None => Look::seen(&usual(id), kind, cg),
+        }
+    }
+
+    /// How the pictures come of what is seen of a scene: those of the camera, or of the highest source without one.
+    pub(super) fn seen_signal(&self, id: &SourceId) -> Signal {
+        let look = self.look(id);
+        let over = look.over.last().map(|over| &over.source);
+        let source = look.camera.as_ref().or(over);
+        let source = source.and_then(|id| self.find(id).ok());
+        source.map_or(Signal::Off, Entry::signal)
+    }
+
+    /// The camera that is seen in the scene of a source.
     fn camera_in(&self, id: &SourceId) -> Option<SourceId> {
         self.look(id).camera
     }
@@ -150,12 +175,11 @@ impl Switcher {
         }
     }
 
-    pub(super) fn signal(&self, entry: &Entry) -> Signal {
-        if entry.def.kind != SourceKind::Composition {
-            return entry.signal();
+    fn signal(&self, entry: &Entry) -> Signal {
+        match entry.def.kind {
+            SourceKind::Composition => self.seen_signal(&entry.def.id),
+            _ => entry.signal(),
         }
-        self.find(&self.moderatori.camera)
-            .map_or(Signal::Off, |c| c.signal)
     }
 
     fn alerts(&self) -> Vec<Alert> {

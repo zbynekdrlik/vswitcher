@@ -1,25 +1,25 @@
 use std::time::{Duration, Instant};
 
 use vs_api::{
-    CgArgs, CgLayer, Command, ModeratoriArgs, PreviewArgs, ProgramArgs, SourceId, SourceKind,
-    State, Switch, TakeArgs, TransitionKind,
+    CgArgs, Command, ModeratoriArgs, PreviewArgs, ProgramArgs, SourceId, SourceKind, State, Switch,
+    TakeArgs, TransitionKind,
 };
 
 /// The longest time between the two presses of a double click.
 pub const DOUBLE_CLICK: Duration = Duration::from_millis(300);
 
 /// What a button of the control bar does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
-    /// Turns a layer of CG on or off.
-    Cg(CgLayer),
+    /// Turns a source of CG on or off.
+    Cg(SourceId),
     Take(TransitionKind),
     /// The next camera that is clicked goes to Moderatori. Once more, and it does not.
     ChooseModeratori,
 }
 
 /// A key that means something here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Key {
     /// Puts a camera, counted from 1, in preview, or straight to program.
     Camera {
