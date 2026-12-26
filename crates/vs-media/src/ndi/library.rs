@@ -45,6 +45,7 @@ impl Ndi {
         // There is one in a process, and it is needed until the end.
         let mark: &Arc<_> = Box::leak(Box::new(Arc::new(StartMark::new(End::Sender, mark))));
         let choice = NdiLibraryChoice::under(Arc::clone(mark), wanted);
+        let mut trial = None;
         let library = if wanted == NdiLibrary::Sdk {
             choice.want(wanted);
             wanted
@@ -52,7 +53,11 @@ impl Ndi {
             let opened = choice.open(|library| match library {
                 // It is opened with the first output, as ever.
                 NdiLibrary::Sdk => Ok(library),
-                ours => NdiFinder::with_library(ours).map(|_| library),
+                ours => {
+                    // Before the one of `choice` is over: nothing may be between the two.
+                    trial = Ours(mark).on_trial();
+                    NdiFinder::with_library(ours).map(|_| library)
+                }
             });
             let library = opened.unwrap_or_default();
             info!("NDI goes out through {}", library.name());
@@ -64,7 +69,6 @@ impl Ndi {
         let is_settled = library == NdiLibrary::Sdk;
         if !is_settled {
             // It has threads of its own from now on, and there may be no output that is on.
-            let trial = Ours(mark).on_trial();
             thread::spawn(move || {
                 sleep(CRASHES_WITHIN);
                 drop(trial);

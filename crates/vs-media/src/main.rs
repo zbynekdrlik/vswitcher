@@ -111,6 +111,16 @@ fn main() -> anyhow::Result<()> {
     let stopped = when_stopped(Arc::clone(&runs))?;
     let memory = args.memory.clone().unwrap_or_default();
     let ndi = Ndi::open(args.ndi, memory.with_file_name("ndi-output-library"));
+    // What ends the process from here on is not the fault of a library that is on trial.
+    let media = start(args, ndi).inspect_err(|_| start_mark::take_back())?;
+    runs.store(true, Ordering::SeqCst);
+    // An error is a stop too: nobody could tell of one any more.
+    let _ = stopped.recv();
+    media.stop();
+    Ok(())
+}
+
+fn start(args: Args, ndi: Ndi) -> anyhow::Result<Media> {
     let tape = Arc::new(Tape::default());
     let ears: Box<dyn Ears> = match args.dante {
         None => Box::new(Deaf),
@@ -137,10 +147,5 @@ fn main() -> anyhow::Result<()> {
         network: Arc::new(ndi),
     };
     let card = Arc::new(GraphicsCard::new(args.card, args.share));
-    let media = Media::start(setup, card, air, tape, ears)?;
-    runs.store(true, Ordering::SeqCst);
-    // An error is a stop too: nobody could tell of one any more.
-    let _ = stopped.recv();
-    media.stop();
-    Ok(())
+    Ok(Media::start(setup, card, air, tape, ears)?)
 }

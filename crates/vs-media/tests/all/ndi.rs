@@ -519,6 +519,15 @@ fn an_output_that_stands_still_is_told_to_be_lost() {
     let still = "MULTIVIEW stands still";
     assert_eq!(log.lines_with(still).len(), 1);
 
+    // It is still in there.
+    studio.turn("multiview", false);
+    studio.vswitcher.wait("it is off", |state| {
+        (state.ndi["multiview"].signal == Signal::Off).then_some(())
+    });
+    studio.turn("multiview", true);
+    studio.told("multiview", Signal::Lost, 0);
+    assert_eq!(log.lines_with("MULTIVIEW goes on").len(), 0);
+
     studio.air.set(|sky| sky.is_stuck = None);
     studio.told("multiview", Signal::Ok, 1);
     let goes_on = "MULTIVIEW goes on";

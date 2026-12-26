@@ -239,10 +239,12 @@ impl Running {
             if wanted.is_elsewhere(&self.wanted) {
                 self.berth.want(wanted.on);
             }
-            if wanted.on && !self.wanted.on {
-                // One that is off has nothing to say.
-                held(&self.told).lived = Instant::now();
+            let mut told = held(&self.told);
+            if told.now.signal == Signal::Off {
+                // It had nothing to say until now.
+                told.lived = Instant::now();
             }
+            drop(told);
             self.wanted = wanted.clone();
             // It is gone only after a panic, and then a new one takes its place.
             let _ = self.wishes.send(wanted);

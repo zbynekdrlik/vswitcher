@@ -86,7 +86,8 @@ fn libraries() -> TempDir {
     fs::write(&source, code).unwrap();
     for (file, ours) in [("libnstack.so", 1), ("libndi.so.6", 0)] {
         let made = Command::new("cc")
-            .args(["-w", "-shared", "-fPIC"])
+            // Once loaded it stays until the end of the process, as nstack does.
+            .args(["-w", "-shared", "-fPIC", "-Wl,-z,nodelete"])
             .arg(format!("-DOURS={ours}"))
             .arg(format!("-DHERE=\"{}\"", folder.path().display()))
             .arg("-o")
@@ -358,6 +359,28 @@ fn a_library_that_does_not_come_back_stays_on_trial() {
     });
     assert!(mark(there).exists(), "every other trial is over by then");
     assert!(process.child.try_wait().unwrap().is_none(), "it goes on");
+}
+
+/// Else a typing error in the settings of the box would put it aside.
+#[test]
+fn a_start_that_fails_for_another_reason_is_not_its_fault() {
+    let folder = libraries();
+    let there = folder.path();
+    let failed = Command::new(env!("CARGO_BIN_EXE_vswitcher-media"))
+        .arg(there.join("recordings"))
+        .args(["--dante", "not a name", "--dante-interface", "lo"])
+        .arg("--dante-state")
+        .arg(there.join("dante.json"))
+        .env("NSTACK_DIR", there)
+        .env("VSWITCHER_NDI", "nstack")
+        .env("VSWITCHER_MEMORY", there.join("state/recorded.json"))
+        .output()
+        .unwrap();
+    let said = String::from_utf8(failed.stdout).unwrap();
+    assert!(said.contains("NDI goes out through nstack"), "{said}");
+    let why = String::from_utf8(failed.stderr).unwrap();
+    assert_eq!(failed.status.code(), Some(1), "{why}");
+    assert!(!mark(there).exists(), "{why}");
 }
 
 /// What it waits for may never come, and OBS may wait for the end.
