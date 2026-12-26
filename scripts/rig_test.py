@@ -36,9 +36,6 @@ SERVICES = ((3 * 24 + 12, 3 * 24 + 22), (5 * 24 + 20, 6 * 24 + 14))
 # Days on which there is none after all, and days with one of their own.
 FREE = ("2026-12-24",)
 EVENTS: tuple[str, ...] = ()
-# Hours in them that dcontroller and camera-box gave for one trial each, from and to:
-# https://github.com/zbynekdrlik/vswitcher/issues/55#issuecomment-8104520462
-GIVEN = (("2026-12-26 23:35", "2026-12-27 01:00"),)
 WAIT_S = 3600
 ASK_S = 30
 HOLD_S = 900
@@ -94,8 +91,6 @@ def answer(url: str, body: dict | None = None, key: str = "") -> tuple[int, dict
 def service(at: datetime.datetime) -> str:
     """Which service the strih is kept for then, or nothing."""
     day, hour = at.date().isoformat(), at.weekday() * 24 + at.hour
-    if any(begin <= f"{at:%Y-%m-%d %H:%M}" < end for begin, end in GIVEN):
-        return ""
     if day in EVENTS:
         return f"{day} is the day of an event"
     if day not in FREE and any(begin <= hour < end for begin, end in SERVICES):

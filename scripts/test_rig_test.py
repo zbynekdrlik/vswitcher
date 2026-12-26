@@ -910,9 +910,8 @@ class Services(unittest.TestCase):
         for at, kept in (("2027-01-07 11:59", False), ("2027-01-07 12:00", True), ("2027-01-07 21:59", True),
                          ("2027-01-07 22:00", False), ("2027-01-09 19:59", False), ("2027-01-09 20:00", True),
                          ("2027-01-10 13:59", True), ("2027-01-10 14:00", False), ("2027-01-11 13:00", False),
-                         # No service on that Thursday, and hours that were given for one trial.
-                         ("2026-12-24 18:00", False), ("2026-12-26 23:34", True), ("2026-12-26 23:35", False),
-                         ("2026-12-27 00:59", False), ("2026-12-27 01:00", True)):
+                         # No service on that Thursday.
+                         ("2026-12-24 18:00", False)):
             self.assertEqual(bool(rig_test.service(datetime.datetime.fromisoformat(at))), kept, at)
 
     def test_the_day_of_an_event_is_kept_as_a_whole(self):
