@@ -1128,28 +1128,47 @@ async fn the_camera_in_moderatori_stays_when_settings_are_put_back() {
 async fn what_is_said_of_a_source_that_is_of_another_kind_now_is_left_out() {
     let service = Service::new().await;
     service.with_guests().await;
-    let (kept, _) = service.config().await;
-    let nothing = || json!({});
-    service
-        .change(Method::DELETE, "scenes/guests", nothing())
-        .await;
-    service
-        .change(Method::DELETE, "sources/wall", nothing())
-        .await;
-    service
-        .change(Method::DELETE, "sources/clock", nothing())
-        .await;
+    let studio = json!({"name": "Štúdio", "items": [{"source": "cam2", "on": true}]});
+    service.change(Method::PUT, "scenes/studio", studio).await;
+    let (mut kept, tag) = service.config().await;
+    let output = kept["ndi"].as_object().unwrap().keys().next().unwrap();
+    let output = output.clone();
+    let shown = kept["ndi"][&output]["show"].clone();
+    kept["ndi"][&output]["show"] = json!("wall");
+    let (code, answer) = service.set_config(&kept, &tag).await;
+    assert_eq!(code, StatusCode::OK, "{answer}");
+    let mut other = kept.clone();
+    other["ndi"][&output]["show"] = shown;
+    service.put_back(&other).await;
+
+    for gone in [
+        "scenes/guests",
+        "scenes/studio",
+        "sources/wall",
+        "sources/clock",
+    ] {
+        service.change(Method::DELETE, gone, json!({})).await;
+    }
     let wall = json!({"name": "Stena", "items": [{"source": "cam5", "on": true}]});
     service.change(Method::PUT, "scenes/wall", wall).await;
     let clock = json!({"kind": "ndi", "name": "Čas", "address": "CLOCK (PC)"});
     service.change(Method::PUT, "sources/clock", clock).await;
+    let studio = json!({"kind": "page", "name": "Web", "address": "http://studio.example/"});
+    service.change(Method::PUT, "sources/studio", studio).await;
+    let program = json!({"source": "studio", "kind": "cut"});
+    service.change(Method::POST, "program", program).await;
+
     let (before, _) = service.config().await;
     let now = service.put_back(&kept).await;
     for (part, id) in [
         ("names", "wall"),
         ("names", "clock"),
+        ("names", "studio"),
         ("addresses", "clock"),
+        ("addresses", "studio"),
         ("scenes", "wall"),
+        ("scenes", "studio"),
+        ("ndi", &output),
     ] {
         assert_eq!(now[part][id], before[part][id], "{part} {id}");
     }
@@ -1161,6 +1180,30 @@ async fn what_is_said_of_a_source_that_is_of_another_kind_now_is_left_out() {
         old[key] = now[key].clone();
     }
     assert_eq!(service.put_back(&old).await, now);
+
+    // dcontroller sends only what the schema knows, and else puts back nothing at all.
+    let schema = service.get("/api/schema").await;
+    let known = &schema["properties"]["addresses"]["properties"];
+    let zoom = &known["clock"]["additionalProperties"];
+    fits(&json!(150), zoom, &json!({}), "zoom");
+    let transparent = &known["studio"]["additionalProperties"];
+    fits(&json!(true), transparent, &json!({}), "transparent");
+}
+
+/// dcontroller reads the settings back, and says so when they are not those that it has put there.
+#[tokio::test]
+async fn a_source_that_is_made_again_is_where_it_was() {
+    let service = Service::new().await;
+    service.with_guests().await;
+    let page = json!({"kind": "page", "name": "Druhá", "address": "http://second.example/"});
+    service.change(Method::PUT, "sources/second", page).await;
+    let ndi = json!({"kind": "ndi", "name": "Tretí", "address": "THIRD (PC)"});
+    service.change(Method::PUT, "sources/third", ndi).await;
+    let (kept, _) = service.config().await;
+    for gone in ["scenes/guests", "sources/clock", "sources/wall"] {
+        service.change(Method::DELETE, gone, json!({})).await;
+    }
+    assert_eq!(service.put_back(&kept).await, kept);
 }
 
 /// The source over the camera in Moderatori is said twice, and only one of the two was changed.
