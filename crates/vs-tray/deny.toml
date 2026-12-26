@@ -4,6 +4,12 @@
 # The bar of a strih. What the icon needs on Windows is never built.
 targets = ["x86_64-unknown-linux-gnu"]
 
+[advisories]
+# By default only what is asked for directly is looked at, and here most comes through the shared icon.
+unsound = "all"
+# `VariantStrIter` of glib before 0.20, which nothing here uses. Until https://github.com/zbynekdrlik/wstack/issues/10.
+ignore = ["RUSTSEC-2024-0429"]
+
 [licenses]
 allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "ISC", "Unicode-3.0", "Unlicense", "Zlib"]
 confidence-threshold = 0.9

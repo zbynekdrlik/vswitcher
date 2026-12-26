@@ -4,8 +4,15 @@
 all-features = true
 
 [advisories]
-# `paste` is finished rather than faulty, and only builds code. Leptos 0.8 brings it.
-ignore = ["RUSTSEC-2024-0436"]
+# By default only what is asked for directly is looked at.
+unsound = "all"
+ignore = [
+    # `paste` is finished rather than faulty, and only builds code. Leptos 0.8 brings it.
+    "RUSTSEC-2024-0436",
+    # `lru` 0.12, only in the tests: `burn-geom` of vstack reads QR codes with `rqrr`, which brings it.
+    "RUSTSEC-2026-0002",
+    "RUSTSEC-2026-0253",
+]
 
 [licenses]
 allow = [

@@ -291,6 +291,27 @@ impl Desk {
         proxy(menu.to_string(), "com.canonical.dbusmenu")
     }
 
+    /// The file of the picture that the bar has now, when there is just one.
+    fn picture(&self) -> Option<Vec<u8>> {
+        let folders = fs::read_dir(self.folder.path().join("vswitcher-tray-pictures")).ok()?;
+        let files = folders.filter_map(|folder| fs::read_dir(folder.ok()?.path()).ok());
+        let files: Vec<_> = files.flatten().collect();
+        let [Ok(only)] = files.as_slice() else {
+            return None;
+        };
+        fs::read(only.path()).ok().filter(|png| !png.is_empty())
+    }
+
+    /// Waits for a picture that is none of these.
+    fn drawn(&self, before: &[&Vec<u8>]) -> Vec<u8> {
+        let mut new = None;
+        until("no new picture", || {
+            new = self.picture().filter(|png| !before.contains(&png));
+            new.is_some()
+        });
+        new.unwrap()
+    }
+
     /// What the browser was started with.
     fn opened(&self) -> String {
         let opened = self.folder.path().join("firefox.opened");
@@ -408,14 +429,20 @@ fn its_menu_says_how_vswitcher_is_and_opens_the_page() {
         "Skryť ikonu (vswitcher beží ďalej)",
     ];
     assert_eq!(labels, expected);
+    let well = desk.drawn(&[]);
 
     *desk.says.lock().unwrap() = Some(WELL.replace("\"on\"", "\"off\""));
     first("vswitcher je vypnutý");
+    let off = desk.drawn(&[&well]);
     *desk.says.lock().unwrap() = None;
     first("vswitcher neodpovedá");
+    desk.drawn(&[&well, &off]);
 
     *desk.says.lock().unwrap() = Some(WELL.replace("[],\"state", "[\"A & B mešká\"],\"state"));
     first("vswitcher: A & B mešká");
+    until("the point stayed", || {
+        desk.picture().as_ref() == Some(&well)
+    });
 
     // A second one ends by itself, as a failure: systemd starts it again, until this one is gone.
     let mut second = start(&desk.screen, &desk.addresses, desk.folder.path());
