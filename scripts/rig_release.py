@@ -163,6 +163,15 @@ def missed() -> int | None:
         return None
 
 
+def longest(seconds: float) -> float | None:
+    """What the longest picture of the last seconds took, in ms, of a minute at most. `None` when nobody says it."""
+    try:
+        told = ask(f"{AT}/api/v1/performance")["seconds"]
+        return max(one["longestMs"] for one in told[-round(seconds):])
+    except (OSError, ValueError, KeyError):
+        return None
+
+
 def kill(part: str, as_before) -> list[str]:
     """What is bad after a part was killed. The API says nothing of the window and of the screens, so systemd is asked."""
     killed, before = pid(part), missed()
@@ -282,7 +291,10 @@ def look() -> int:
         return everything() + [f"{key} is {now[key]}" for key in shown if now[key] != shown[key]]
 
     for part in (*outputs(), *(f"{part}.service" for part in PARTS)):
+        start = time.monotonic()
         report(f"{part} was killed and everything is there again", kill(part, as_before))
+        # Also what was nearly a slot without a program is to be seen.
+        print(f"       the longest picture meanwhile took {longest(time.monotonic() - start)} ms", flush=True)
 
     engine, pages = journal("vswitcher-engine", began), journal("vswitcher-pages", began)
     report("the card made every picture", [line for line in engine.splitlines() if any(one in line for one in BY_PROCESSOR)])
