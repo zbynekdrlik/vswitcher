@@ -95,17 +95,19 @@ test('the live multiview is seen and moves, a click in it is preview and a doubl
     }
     return [seen.size, (performance.now() - begin) / 1000] as const;
   });
-  const delay = async () => Number(await multiview.getAttribute('data-delay-ms'));
-  console.log(`${different} pictures were seen in ${seconds.toFixed(1)} s, ${await delay()} ms old`);
   expect(different).toBe(20);
   // For a moment it is not known, when the page got another stream. A decoder that is behind leaves pictures out, so none
-  // waits for long.
-  await expect.poll(delay).toBeGreaterThan(0);
-  expect(await delay()).toBeLessThan(2000);
+  // waits for long; at four pictures a second that is 3.5 s, as in the tests of wstack-view.
+  let delay = 0;
+  await expect.poll(async () => (delay = Number(await multiview.getAttribute('data-delay-ms')))).toBeGreaterThan(0);
+  console.log(`${different} pictures were seen in ${seconds.toFixed(1)} s, ${delay} ms old`);
+  expect(delay).toBeLessThan(3500);
   const field = (camera: Source) => multiview.getByRole('button', { name: `Obraz ${camera.name}`, exact: true });
   const cameras: Source[] = sources.filter((one: Source) => one.kind === 'camera' && one.signal === 'ok');
-  const { program } = await vswitcher.state();
-  const [first, second] = cameras.filter((one) => one.id !== program);
+  const { program, preview } = await vswitcher.state();
+  // Not one that is in the preview already: it would be there without the click too.
+  const first = cameras.find((one) => ![program, preview].includes(one.id));
+  const second = cameras.find((one) => ![program, first!.id].includes(one.id));
   await press(field(first!));
   await expect.poll(async () => (await vswitcher.state()).preview).toBe(first!.id);
   expect((await vswitcher.state()).program).toBe(program);

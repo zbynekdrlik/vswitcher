@@ -372,13 +372,13 @@ def look() -> int:
     post(f"recording/{cameras[0]}", {"active": False})
     report(f"nothing is lost in {length:.0f} s of cuts, fades and CG", lost(before, counts(), length))
     report(f"the live multiview came to each of {len(came)} pages meanwhile", [f"{one} bytes" for one in came if one < SEEN])
-    report(f"{len(others)} of them see all pictures: {others} in their last 2 s",
-           [f"only {one} pictures in the last 2 s" for one in others if one < 45])
+    report(f"{len(others)} of them got {others} of 60 pictures in their last 2 s",
+           [f"only {one} pictures" for one in others if one < 55])
     # The picture itself is as large as before, so the journal is asked which stream it is.
     bad = [f"only {one} pictures in the last 2 s" for one in narrow if one < 45]
     if "a page gets another stream" not in journal("vswitcher-server", began):
         bad.append("none of them got the stream in fewer bits")
-    report(f"{len(narrow)} pages with a narrow line see all pictures too", bad)
+    report(f"{len(narrow)} pages with a narrow line got {narrow} of them", bad)
     told = ask(f"{AT}/api/v1/performance")
     print(f"it keeps up like this: {told['seconds'][-10:]}, {told['cameras']}, {told['stream']}, "
           f"{told['computer']}", flush=True)
