@@ -1,7 +1,7 @@
 [package]
 name = "vs-tray"
 # The one of the other crates. `scripts/test_version_check.py` compares them.
-version = "1.3.2"
+version = "1.3.3"
 edition = "2024"
 publish = false
 license = "LicenseRef-Proprietary"
@@ -13,14 +13,10 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 clap = { version = "4.6", features = ["derive"] }
-# The same three as in intercom-tray and dtray, whose icons the bar of the strih shows.
-glib = "=0.18.5"
-gtk = "=0.18.2"
-tray-icon = { version = "=0.21.2", default-features = false }
 serde = { version = "1", features = ["derive"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-ureq = { version = "3", default-features = false, features = ["json"] }
+wstack-tray = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.3.0" }
 
 [dev-dependencies]
 pollster = "0.4"

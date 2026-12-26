@@ -149,7 +149,7 @@ jobs:
           path: e2e/playwright-report/
           retention-days: 7
 
-  # The icon in the bar of the strih. GTK keeps it in a workspace of its own.
+  # The icon in the bar of the strih, which needs GTK and so has a workspace of its own.
   tray:
     name: The icon in the bar
     runs-on: ubuntu-24.04

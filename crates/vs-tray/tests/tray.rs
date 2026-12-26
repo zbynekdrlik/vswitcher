@@ -5,8 +5,8 @@ use std::fs::{self, Permissions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::path::Path;
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -54,35 +54,28 @@ fn the_icon_has_a_point_when_something_is_wrong() {
     assert!(warn != bad && bad != off && off != warn);
     assert_eq!(vs_tray::colour(&None), bad);
 
-    let pixel = |point, x: u32, y: u32| {
-        let icon = icon(point);
-        assert_eq!(icon.len(), (SIZE * SIZE * 4) as usize);
-        let at = ((y * SIZE + x) * 4) as usize;
-        <[u8; 4]>::try_from(&icon[at..at + 4]).unwrap()
-    };
-    let clear = [0; 4];
     let point = Some([1, 2, 3]);
     // Preview, program, and what is under them.
     let [preview, program, under] = [(5, 8), (25, 8), (5, 23)].map(|(x, y)| pixel(None, x, y));
-    assert!(preview[1] > preview[0] && program[0] > program[1] && under[3] == 255);
-    assert_eq!([pixel(None, 0, 0), pixel(None, 16, 8)], [clear; 2]);
-    assert_eq!(
-        [pixel(None, 25, 23), pixel(point, 23, 23)],
-        [under, [1, 2, 3, 255]]
-    );
+    let [Some(green), Some(red), Some(_)] = [preview, program, under] else {
+        panic!("a part of the picture is not there");
+    };
+    assert!(green[1] > green[0] && red[0] > red[1]);
+    assert_eq!([pixel(None, 0, 0), pixel(None, 16, 8)], [None; 2]);
+    assert_eq!([pixel(None, 25, 23), pixel(point, 23, 23)], [under, point]);
     assert_eq!([pixel(point, 5, 8), pixel(point, 5, 23)], [preview, under]);
     // Around the point is a gap.
-    assert_eq!([pixel(point, 14, 23), pixel(point, 23, 14)], [clear; 2]);
+    assert_eq!([pixel(point, 14, 23), pixel(point, 23, 14)], [None; 2]);
+    assert!(picture(point) != picture(None) && picture(point) == picture(point));
 }
 
 #[test]
 fn the_point_is_round_and_in_its_corner() {
-    let icon = icon(Some([1, 2, 3]));
-    let rows = icon.chunks(SIZE as usize * 4).map(|row| {
-        let pixels = row.chunks(4).map(|pixel| match pixel {
-            [1, 2, 3, 255] => 'o',
-            [.., 255] => '#',
-            _ => '.',
+    let rows = (0..SIZE).map(|y| {
+        let pixels = (0..SIZE).map(|x| match pixel(Some([1, 2, 3]), x, y) {
+            Some([1, 2, 3]) => 'o',
+            Some(_) => '#',
+            None => '.',
         });
         pixels.collect::<String>()
     });
@@ -124,19 +117,6 @@ fn the_point_is_round_and_in_its_corner() {
     assert_eq!(rows, expected, "{rows:#?}");
 }
 
-#[test]
-fn the_page_is_opened_in_firefox_also_when_its_folder_is_not_on_the_path() {
-    let browser = |there: &'static str| {
-        let is_there = move |program: &Path| program == Path::new(there);
-        browser("/usr/bin:/bin".as_ref(), is_there)
-    };
-    let new_window: &[&str] = &["--new-window"];
-    for firefox in ["/bin/firefox", "/snap/bin/firefox"] {
-        assert_eq!(browser(firefox), (firefox.into(), new_window));
-    }
-    assert_eq!(browser("/usr/bin/xdg-open"), ("xdg-open".into(), &[][..]));
-}
-
 /// Ends with the test.
 struct Process(Child);
 
@@ -156,6 +136,12 @@ impl Process {
         out.read_line(&mut line).unwrap();
         thread::spawn(move || out.lines().for_each(drop));
         (Self(child), line.trim().into())
+    }
+
+    /// How it ended, which it has to do by itself.
+    fn ended(&mut self) -> ExitStatus {
+        until("it did not end", || self.0.try_wait().unwrap().is_some());
+        self.0.wait().unwrap()
     }
 }
 
@@ -206,6 +192,8 @@ struct Desk {
     folder: TempDir,
     tray: Process,
     screen: String,
+    /// Of the bus, and of the pretended vswitcher.
+    addresses: [String; 2],
     _others: [Process; 2],
 }
 
@@ -231,14 +219,23 @@ fn serve(says: Arc<Mutex<Option<String>>>) -> String {
     address
 }
 
-impl Desk {
-    /// The icon as systemd starts it.
-    fn new(says: &str) -> Self {
-        Self::with(says, "$$")
-    }
+/// The icon on this desktop.
+fn start(screen: &str, [bus, vswitcher]: &[String; 2], folder: &Path) -> Process {
+    let mut tray = Command::new(env!("CARGO_BIN_EXE_vswitcher-tray"));
+    tray.args(["--server", vswitcher])
+        .args(["--url", "https://vswitcher.example/"])
+        .env("PATH", format!("{}:/usr/bin:/bin", folder.display()))
+        .env("DISPLAY", screen)
+        .env("DBUS_SESSION_BUS_ADDRESS", bus)
+        .env("XDG_RUNTIME_DIR", folder)
+        // Without them it would start more programs on this bus.
+        .envs([("NO_AT_BRIDGE", "1"), ("GIO_USE_VFS", "local")])
+        .env_remove("WAYLAND_DISPLAY");
+    Process(tray.spawn().unwrap())
+}
 
-    /// `started` is the process that systemd has started.
-    fn with(says: &str, started: &str) -> Self {
+impl Desk {
+    fn new(says: &str) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let mut screen = Command::new("Xvfb");
         screen.args(["-displayfd", "1", "-noreset", "-nolisten", "tcp"]);
@@ -250,40 +247,24 @@ impl Desk {
         let (hears, icons) = channel();
         let bus = Builder::address(address.as_str())
             .serve_at("/StatusNotifierWatcher", Bar(hears))
-            // Whoever is asked while it still connects to the bus never answers.
-            .method_timeout(Duration::from_secs(1))
+            // The icon answers on the thread that draws, which may be busy for a while.
+            .method_timeout(LONG)
             .build();
         let bus = block_on(bus).unwrap();
+        // Whoever is asked while it still connects to the bus never answers.
+        let search = Builder::address(address.as_str()).method_timeout(Duration::from_secs(1));
+        let search = block_on(search.build()).unwrap();
 
-        // They write down what they were started with.
-        let program = |name: &str, does: &str| {
-            let program = folder.path().join(name);
-            let text = format!("#!/bin/sh\ncd \"$(dirname \"$0\")\"\n{does}\n");
-            fs::write(&program, text).unwrap();
-            fs::set_permissions(&program, Permissions::from_mode(0o755)).unwrap();
-        };
-        program("firefox", "echo \"$*\" > opened");
-        let run = "echo \"$*\" > run\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"";
-        program("systemd-run", run);
-        let path = format!("{}:/usr/bin:/bin", folder.path().display());
+        // It writes down what it was started with.
+        let firefox = folder.path().join("firefox");
+        fs::write(&firefox, "#!/bin/sh\necho \"$*\" > \"$0.opened\"\n").unwrap();
+        fs::set_permissions(&firefox, Permissions::from_mode(0o755)).unwrap();
         let says = Arc::new(Mutex::new(Some(says.to_owned())));
-        let mut tray = Command::new("sh");
-        let start = format!("SYSTEMD_EXEC_PID={started} exec \"$0\" \"$@\"");
-        tray.args(["-c", &start])
-            .arg(env!("CARGO_BIN_EXE_vswitcher-tray"))
-            .args(["--server", &serve(Arc::clone(&says))])
-            .args(["--url", "https://vswitcher.example/"])
-            .env("PATH", path)
-            .env("DISPLAY", &screen)
-            .env("DBUS_SESSION_BUS_ADDRESS", &address)
-            .env("XDG_RUNTIME_DIR", folder.path())
-            // Without them it would start more programs on this bus.
-            .envs([("NO_AT_BRIDGE", "1"), ("GIO_USE_VFS", "local")])
-            .env_remove("WAYLAND_DISPLAY");
-        let tray = Process(tray.spawn().unwrap());
+        let addresses = [address, serve(Arc::clone(&says))];
+        let tray = start(&screen, &addresses, folder.path());
         // The bar comes when the icon is on the bus. The library (0.5.93) never tells a bar of its icon when it
         // hears of the bar a moment before it has the bus itself.
-        until("the icon is not on the bus", || is_there(&bus));
+        until("the icon is not on the bus", || is_there(&search));
         block_on(bus.request_name("org.kde.StatusNotifierWatcher")).unwrap();
         Self {
             bus,
@@ -292,12 +273,13 @@ impl Desk {
             folder,
             tray,
             screen,
+            addresses,
             _others: [desktop, daemon],
         }
     }
 
-    /// The menu of the first icon that came to the bar, and the folder of its pictures.
-    fn menu(&self) -> (Proxy<'static>, String) {
+    /// The menu of the first icon that came to the bar.
+    fn menu(&self) -> Proxy<'static> {
         let icon = self.icons.recv_timeout(LONG).expect("no icon came");
         let (name, path) = icon.split_at(icon.find('/').unwrap());
         let proxy = |path: String, interface| {
@@ -306,22 +288,16 @@ impl Desk {
         };
         let item = proxy(path.into(), "org.kde.StatusNotifierItem");
         let menu: OwnedObjectPath = block_on(item.get_property("Menu")).unwrap();
-        let pictures = block_on(item.get_property("IconThemePath")).unwrap();
-        (proxy(menu.to_string(), "com.canonical.dbusmenu"), pictures)
+        proxy(menu.to_string(), "com.canonical.dbusmenu")
     }
 
     /// What the browser was started with.
     fn opened(&self) -> String {
-        let opened = self.folder.path().join("opened");
+        let opened = self.folder.path().join("firefox.opened");
         until("nothing was opened", || {
             fs::read_to_string(&opened).is_ok_and(|with| with.ends_with('\n'))
         });
         fs::read_to_string(opened).unwrap()
-    }
-
-    /// What wrote down how it started the browser, if it did.
-    fn run(&self) -> PathBuf {
-        self.folder.path().join("run")
     }
 }
 
@@ -415,9 +391,7 @@ const WELL: &str =
 #[test]
 fn its_menu_says_how_vswitcher_is_and_opens_the_page() {
     let mut desk = Desk::new(WELL);
-    let (menu, pictures) = desk.menu();
-    let own = desk.folder.path().join("vswitcher-tray");
-    assert_eq!(Path::new(&pictures), own, "other icons have the usual one");
+    let menu = desk.menu();
     // For a moment the menu has no lines.
     let first = |wanted: &str| {
         let is = || lines(&menu).first().is_some_and(|line| line.1 == wanted);
@@ -440,20 +414,16 @@ fn its_menu_says_how_vswitcher_is_and_opens_the_page() {
     *desk.says.lock().unwrap() = None;
     first("vswitcher neodpovedá");
 
-    // There is no place for the picture for a while.
-    fs::remove_dir_all(&own).unwrap();
-    fs::write(&own, "").unwrap();
     *desk.says.lock().unwrap() = Some(WELL.replace("[],\"state", "[\"A & B mešká\"],\"state"));
     first("vswitcher: A & B mešká");
-    fs::remove_file(&own).unwrap();
-    until("the picture did not come", || {
-        fs::read_dir(&own).is_ok_and(|all| all.count() == 1)
-    });
+
+    // A second one ends by itself, as a failure: systemd starts it again, until this one is gone.
+    let mut second = start(&desk.screen, &desk.addresses, desk.folder.path());
+    assert_eq!(second.ended().code(), Some(1));
+    assert!(desk.icons.try_recv().is_err());
 
     click(&menu, "Otvoriť vswitcher");
     assert_eq!(desk.opened(), "--new-window https://vswitcher.example/\n");
-    let run = fs::read_to_string(desk.run()).unwrap();
-    assert!(run.starts_with("--user --scope "), "it ends with the icon");
 
     click(&menu, "Kopírovať adresu");
     until("nothing was copied", || {
@@ -461,18 +431,5 @@ fn its_menu_says_how_vswitcher_is_and_opens_the_page() {
     });
 
     click(&menu, "Skryť ikonu (vswitcher beží ďalej)");
-    until("it did not end", || {
-        desk.tray.0.try_wait().unwrap().is_some()
-    });
-    assert!(desk.tray.0.wait().unwrap().success());
-}
-
-/// Whoever starts it in a terminal has the number of the terminal's process there.
-#[test]
-fn started_by_hand_it_opens_the_page_itself() {
-    let desk = Desk::with(WELL, "1");
-    let (menu, _) = desk.menu();
-    click(&menu, "Otvoriť vswitcher");
-    assert_eq!(desk.opened(), "--new-window https://vswitcher.example/\n");
-    assert!(!desk.run().exists());
+    assert!(desk.tray.ended().success());
 }

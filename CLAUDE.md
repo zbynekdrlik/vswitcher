@@ -25,7 +25,7 @@ A Rust workspace, version in the root `Cargo.toml` (`dev` must be above `main`).
 | `vs-feed` | Follows one of those pictures: connects again and again, says when it is too old to be shown. For `vs-view`, `vs-out`, the pages in the engine and NDI |
 | `vs-view` | `vswitcher-view`: the operator's window with the multiview and the control bar. A client of API v1 like any other (`winit`, `wgpu`); the picture comes over the card (`feed.rs`) |
 | `vs-out` | `vswitcher-output HDMI-1`: takes a connector away from X and shows the picture for it there, straight through Vulkan. One process for each connector, made anew after any trouble: a connector that was given back can be taken only by a new instance |
-| `vs-tray` | `vswitcher-tray`: the icon in the bar of the strih, which says how vswitcher is and opens its page. A workspace of its own, because GTK 3 holds other crates at old versions: its checks run in its folder. The test clicks in the real menu over a D-Bus of its own |
+| `vs-tray` | `vswitcher-tray`: the icon in the bar of the strih, which says how vswitcher is and opens its page. Only the words and the picture are ours, the icon is `wstack-tray` of zbynekdrlik/wstack. A workspace of its own, because it needs GTK 3 to build: its checks run in its folder. The test clicks in the real menu over a D-Bus of its own |
 | `vs-sim` | `vswitcher-sim`: the server and the logic with pretended cameras |
 
 - The approved design is one text: https://github.com/zbynekdrlik/vswitcher/issues/1#issuecomment-7948240179. The API's ideas: `docs/API.md`.
@@ -56,7 +56,7 @@ Vulkan (`ash`) mixes the pictures in the engine, `wgpu` with `winit` draws the o
 - What the strih's OBS does today: `docs/HANDOVER.md` and `.claude/rules/` in zbynekdrlik/obs, and its open tickets.
 - The strih boxes, their install and the release E2E: zbynekdrlik/camera-box.
 - The rig test, the lease and the map: zbynekdrlik/dcontroller.
-- Shared video code (JPEG XS, capture): zbynekdrlik/vstack. Dante code: zbynekdrlik/dstack. A need or a bug in them goes there as a ticket.
+- Shared video code (JPEG XS, capture): zbynekdrlik/vstack. Dante code: zbynekdrlik/dstack. The icon in the bar: zbynekdrlik/wstack. A need or a bug in them goes there as a ticket.
 
 Ask the linked projects with `peer_send`; `peers` lists them with the topic of each link.
 
