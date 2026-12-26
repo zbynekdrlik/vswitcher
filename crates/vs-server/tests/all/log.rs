@@ -145,3 +145,29 @@ async fn a_client_that_left_before_the_answer_is_there_too() {
     assert!(line.contains("client=gone 127.0.0.1:"), "{line}");
     assert!(line.contains("rev=77"), "{line}");
 }
+
+/// The settings that dcontroller has kept can be older than the last source that somebody deleted.
+#[tokio::test]
+async fn what_is_left_out_of_the_settings_is_there() {
+    let (log, _guard) = Log::catch();
+    let url = format!("http://{}/api/config", server().await.address);
+    let http = reqwest::Client::new();
+    let set = async |old: bool| {
+        let now = http.get(&url).send().await.unwrap();
+        let tag = now.headers()["etag"].clone();
+        let mut config: serde_json::Value = now.json().await.unwrap();
+        config["names"]["bible"] = json!("Biblia");
+        if old {
+            config["names"]["clock"] = json!("Hodiny");
+        }
+        let body = config.to_string();
+        let put = http.put(&url).header("if-match", tag).body(body);
+        assert_eq!(put.send().await.unwrap().status(), 200);
+    };
+    set(false).await;
+    assert!(!log.text().contains("left out"), "{}", log.text());
+    set(true).await;
+    let line = log.line_with("left out of the settings");
+    assert!(line.contains("clock"), "{line}");
+    assert!(!line.contains("bible"), "{line}");
+}

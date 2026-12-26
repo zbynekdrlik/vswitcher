@@ -44,6 +44,12 @@ fn a_command_has_a_name_and_args() {
         json!({"name": "ndi", "args": {"output": "program", "on": true}}),
         json!({"name": "reload", "args": {"source": "bible"}}),
         json!({"name": "measurement-code", "args": {"active": true}}),
+        json!({"name": "scene", "args": {"scene": "guests", "name": "Hostia", "new": true,
+            "items": [{"source": "cam1", "on": true}, {"source": "cg", "on": false}]}}),
+        json!({"name": "scene", "args": {"scene": "guests", "items": []}}),
+        json!({"name": "add-scene-item", "args": {"scene": "guests", "source": "bible"}}),
+        json!({"name": "delete-scene-item", "args": {"scene": "guests", "source": "bible"}}),
+        json!({"name": "scene-item", "args": {"scene": "cg", "source": "presenter", "move": "up"}}),
     ];
     for case in cases {
         let command: Command = from_value(case.clone()).unwrap();
@@ -438,4 +444,42 @@ fn a_field_stays_in_its_column_and_row_when_its_area_is_divided_again() {
     assert_eq!(names(&layout.areas[0]), "cam1 cam3 bible");
     assert_eq!(layout.field_mut(0, 3), None);
     assert_eq!(layout.field_mut(1, 0), None);
+}
+
+/// The page does to its own copy what vswitcher will do.
+#[test]
+fn a_source_moves_by_one_and_stays_at_the_end() {
+    let moved = |source: &str, step| {
+        let mut items = ["cam1", "bible", "cg"].map(SceneItem::on);
+        move_item(&mut items, &source.into(), step);
+        items.map(|item| item.source.0).join(" ")
+    };
+    assert_eq!(moved("cam1", Step::Up), "bible cam1 cg");
+    assert_eq!(moved("bible", Step::Up), "cam1 cg bible");
+    assert_eq!(moved("cg", Step::Down), "cam1 cg bible");
+    assert_eq!(moved("bible", Step::Down), "bible cam1 cg");
+    assert_eq!(moved("cg", Step::Up), "cam1 bible cg");
+    assert_eq!(moved("cam1", Step::Down), "cam1 bible cg");
+    assert_eq!(moved("cam7", Step::Up), "cam1 bible cg");
+}
+
+#[test]
+fn a_source_is_added_once_and_in_cg_it_waits() {
+    let added = |scene: &str, source: &str, on| {
+        let mut items = vec![SceneItem::on("cam1")];
+        add_item(&mut items, &scene.into(), &source.into(), on);
+        let words = items.iter().map(|it| format!("{} {}", it.source, it.on));
+        words.collect::<Vec<_>>()
+    };
+    assert_eq!(added("guests", "bible", None), ["cam1 true", "bible true"]);
+    assert_eq!(added("cg", "bible", None), ["cam1 true", "bible false"]);
+    assert_eq!(
+        added("cg", "bible", Some(true)),
+        ["cam1 true", "bible true"]
+    );
+    assert_eq!(
+        added("guests", "bible", Some(false)),
+        ["cam1 true", "bible false"]
+    );
+    assert_eq!(added("guests", "cam1", Some(false)), ["cam1 true"]);
 }

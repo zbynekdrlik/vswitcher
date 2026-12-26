@@ -183,12 +183,11 @@ fn stream_of(address: &str) -> &str {
     }
 }
 
-/// Whether a source is in the program, alone or over something. The tally has also the camera that just leaves it.
+/// Whether a source is in the program, alone or over something. The tally has the cameras, also the one that just
+/// leaves it.
 fn is_seen(source: &SourceId, state: &State) -> bool {
-    let program = Look::of_program(state);
-    state.tally.program.contains(source)
-        || program.camera.as_ref() == Some(source)
-        || program.over.iter().any(|over| over.source == *source)
+    let over = Look::of_program(state).over;
+    state.tally.program.contains(source) || over.iter().any(|over| over.source == *source)
 }
 
 /// How vswitcher is, and why. That a source has no picture is told here only when it is seen: between the services

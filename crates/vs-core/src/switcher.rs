@@ -247,12 +247,10 @@ impl Switcher {
                 effects.push(self.repaired());
             }
             Command::SceneItem(a) => {
-                self.switch_item(a)?;
-                effects.push(self.repaired());
+                effects.push(self.change_items(|own| own.switch_item(a))?);
             }
             Command::AddSceneItem(a) => {
-                self.add_item(a)?;
-                effects.push(self.repaired());
+                effects.push(self.change_items(|own| own.add_item(a))?);
             }
             Command::DeleteSceneItem(a) => {
                 self.delete_item(a)?;

@@ -138,7 +138,7 @@ impl From<Config> for Settings {
 
 impl Config {
     /// Leaves out what is about sources that are not there. dcontroller puts back what it has kept, and people may
-    /// have deleted a source since. Gives their ids.
+    /// have deleted a source since. An output over NDI goes on with what it shows now. Gives the ids of the sources.
     fn leave_out_deleted(&mut self, state: &State) -> BTreeSet<SourceId> {
         let sources: BTreeSet<_> = state.sources.iter().map(|source| &source.id).collect();
         let pictures: BTreeSet<_> = vs_words::outputs(state)
@@ -163,8 +163,16 @@ impl Config {
         self.record_with_program
             .retain(|id| is_there(id, sources.contains(id)));
         self.buttons.retain(|id| is_there(id, sources.contains(id)));
-        self.ndi
-            .retain(|_, output| is_there(&output.show, pictures.contains(&output.show)));
+        self.ndi.retain(|id, output| {
+            if is_there(&output.show, pictures.contains(&output.show)) {
+                return true;
+            }
+            let now = state.ndi.get(id);
+            now.is_some_and(|now| {
+                output.show = now.show.clone();
+                true
+            })
+        });
         gone
     }
 }
