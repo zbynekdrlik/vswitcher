@@ -8,10 +8,12 @@ StartLimitIntervalSec=0
 ConditionPathExists=%h/.local/lib/vswitcher/bin/vswitcher-live
 
 [Service]
+Type=notify
 RuntimeDirectory=vswitcher-live
 ExecStart=%h/.local/lib/vswitcher/bin/vswitcher-live vswitcher/multiview %t/vswitcher-live/multiview.sock
+# The driver of the card can end it or hang, and nothing else ends or hangs with it.
+WatchdogSec=30
 TimeoutStopSec=5
-# The driver of the card can end it, and nothing else ends with it.
 Restart=always
 RestartSec=1
 

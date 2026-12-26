@@ -6121,8 +6121,8 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "wstack-view"
-version = "0.11.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.11.0#ae095f2d6cd735ba958bc91e5f8cc5288d36197a"
+version = "0.12.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.12.0#398073d21e9b812408da6fef6d1430b4e91b132e"
 dependencies = [
  "axum",
  "bytes",
@@ -6131,6 +6131,7 @@ dependencies = [
  "gloo-net",
  "gloo-timers",
  "js-sys",
+ "sd-notify",
  "tokio",
  "tracing",
  "wasm-bindgen",

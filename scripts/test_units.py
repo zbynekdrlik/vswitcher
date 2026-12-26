@@ -31,6 +31,12 @@ class Units(unittest.TestCase):
         for name in others:
             self.assertFalse({"Nice", "LimitNICE", "CPUWeight"} & service(name).keys(), name)
 
+    def test_a_driver_of_the_card_that_hangs_ends_whoever_uses_it(self):
+        for part in ("engine", "live", "media", "output@", "pages"):
+            unit = service(f"vswitcher-{part}.service")
+            self.assertEqual((unit["Type"], unit["Restart"]), ("notify", "always"), part)
+            self.assertLessEqual(int(unit["WatchdogSec"]), 30, part)
+
     def test_the_live_picture_is_taken_where_it_is_given(self):
         given = service("vswitcher-live.service")
         asked = service("vswitcher-server.service")["ExecStart"].split()
