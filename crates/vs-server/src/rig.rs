@@ -166,7 +166,7 @@ impl Link {
             let names: Vec<_> = pages.iter().map(|page| page.name.as_str()).collect();
             let ill = on.iter().filter(|page| page.signal != Signal::Ok);
             let problems: Vec<_> = ill
-                .map(|page| format!("{} {}", page.name, vs_words::signal(page.signal)))
+                .map(|page| format!("{}: {}", page.name, vs_words::signal(page.signal)))
                 .collect();
             Self {
                 id: format!("web/{host}"),
@@ -243,8 +243,8 @@ fn host_of(address: &str) -> Option<String> {
     Url::parse(address).ok()?.host_str().map(Into::into)
 }
 
-/// The sources that are in scenes and switched off in all of them. One that is in none can be seen alone, and what is
-/// in CG goes on and off all the time.
+/// The sources that are in scenes, switched off in all of them, and shown nowhere now. What is in CG goes on and off
+/// all the time.
 fn switched_off(state: &State) -> BTreeSet<&SourceId> {
     let (mut on, mut off) = (BTreeSet::new(), BTreeSet::new());
     for (scene, items) in &state.scenes {
@@ -253,8 +253,15 @@ fn switched_off(state: &State) -> BTreeSet<&SourceId> {
             if is_on { &mut on } else { &mut off }.insert(&item.source);
         }
     }
-    off.retain(|source| !on.contains(source));
+    off.retain(|source| !on.contains(source) && !is_shown(source, state));
     off
+}
+
+/// Whether a source is shown now, whatever the scenes say of it. One without a scene of its own is chosen by itself.
+fn is_shown(source: &SourceId, state: &State) -> bool {
+    let over_ndi = || state.ndi.values().any(|it| it.on && it.show == *source);
+    let is_chosen = || state.preview == *source || over_ndi();
+    is_seen(source, state) || (!state.scenes.contains_key(source) && is_chosen())
 }
 
 /// The name of a stream over NDI without its machine: `SP-program` of `RESOLUME-SNV (SP-program)`. The address can be

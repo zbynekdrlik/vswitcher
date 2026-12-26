@@ -358,18 +358,47 @@ async fn the_status_has_one_link_for_every_host_of_the_pages() {
     let all = [cameras, names, presenter.clone()];
     assert_eq!(told(&state).await, (all.to_vec(), json!("ok")));
 
-    // One of its two pages has no picture. Nobody sees it, so it is no problem of vswitcher.
+    // Its two pages are not well. Nobody sees them, so it is no problem of vswitcher.
     source_of(&mut state, "bible").signal = Signal::Lost;
+    source_of(&mut state, "presenter").signal = Signal::Late;
     presenter["health"] = json!("warn");
-    presenter["problems"] = json!(["Bible nemá obraz"]);
+    presenter["problems"] = json!(["Bible: nemá obraz", "Presenter: mešká"]);
     let (web, health) = told(&state).await;
     assert_eq!((&web[2], health), (&presenter, json!("ok")));
 
-    // Switched off, it is not judged any more.
+    // Switched off in one scene of two, it is still wanted.
+    source_of(&mut state, "presenter").signal = Signal::Ok;
+    presenter["problems"] = json!(["Bible: nemá obraz"]);
+    let off = |source: &str| SceneItem {
+        source: source.into(),
+        on: false,
+    };
+    let scene = state.scenes.get_mut(&"moderatori".into()).unwrap();
+    scene.push(off("bible"));
+    assert_eq!(told(&state).await.0[2], presenter);
+
+    // Switched off in both, it is not judged any more, also when its scene is chosen.
     switch_in_scenes(&mut state, "bible", false);
+    state.preview = "bible".into();
+    let ill = presenter.clone();
     presenter["health"] = json!("ok");
     presenter["problems"] = json!([]);
     assert_eq!(told(&state).await.0[2], presenter);
+
+    // Without a scene of its own it is chosen by itself: for the preview, the program or an output over NDI.
+    state.scenes.remove(&"bible".into());
+    assert_eq!(told(&state).await.0[2], ill);
+    state.preview = "cam1".into();
+    assert_eq!(told(&state).await.0[2], presenter);
+    state.program = "bible".into();
+    assert_eq!(told(&state).await.0[2], ill);
+    state.program = "cam2".into();
+    for (on, wanted) in [(true, &ill), (false, &presenter)] {
+        let output = state.ndi.values_mut().next().unwrap();
+        (output.show, output.on) = ("bible".into(), on);
+        assert_eq!(told(&state).await.0[2], *wanted);
+    }
+
     // CG goes off and on all the time, and is no less connected.
     switch_in_scenes(&mut state, "presenter", false);
     assert_eq!(told(&state).await.0[2], presenter);
@@ -381,10 +410,7 @@ async fn the_status_has_one_link_for_every_host_of_the_pages() {
 
     // When both pages are switched off, the connection is off.
     let scene = state.scenes.get_mut(&"moderatori".into()).unwrap();
-    scene.push(SceneItem {
-        source: "presenter".into(),
-        on: false,
-    });
+    scene.push(off("presenter"));
     presenter["state"] = json!("off");
     assert_eq!(told(&state).await.0[2], presenter);
 }
