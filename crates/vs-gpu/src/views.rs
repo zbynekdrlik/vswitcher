@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use ash::vk;
 
-use crate::card::{Card, Mapped, Work};
+use crate::card::{Card, Mapped, SETTINGS, Work};
 use crate::in_use::InUse;
 use crate::job::{DOWNLOADING, DRAWING, DRAWN, Job, READING, STAMPS, Stamps, UPLOADED};
 use crate::kept::Home;
@@ -31,6 +31,7 @@ const BLACK: u32 = 0xFF00_0000;
 type FieldSettings = [u32; OWN + size_of::<Over>() / 4 + 1];
 /// Those before the layers.
 const OWN: usize = 10;
+const _: () = assert!(size_of::<FieldSettings>() <= SETTINGS as usize);
 /// The place of what lies over a view, its size, and the width of the view.
 type OverSettings = [u32; 5];
 
@@ -475,7 +476,7 @@ impl Views {
                 ];
                 let (over, layers) = field.plan.over_on(&self.home)?;
                 recipe.layers = recipe.layers.max(layers);
-                let mut settings = FieldSettings::default();
+                let mut settings: FieldSettings = [0; _];
                 settings[..OWN].copy_from_slice(&own);
                 let over = over.as_flattened();
                 settings[OWN..OWN + over.len()].copy_from_slice(over);

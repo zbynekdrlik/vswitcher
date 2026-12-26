@@ -20,6 +20,10 @@ pub const CAMERA_ZOOM: RangeInclusive<u32> = 100..=200;
 /// How many letters a name of a source or of an output over NDI can have.
 pub const LONGEST_NAME: usize = 64;
 
+/// How long the id of a source or a scene can be. The names of the pictures of a page are made of it, and the system
+/// has little room for them.
+pub const LONGEST_ID: usize = 32;
+
 /// What stays the same between two starts of vswitcher.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

@@ -12,8 +12,7 @@ use std::time::Duration;
 
 use anyhow::anyhow;
 use tracing::{info, warn};
-use vs_api::{Signal, SourceId, SourceKind};
-use vs_core::SourceDef;
+use vs_api::{Signal, Source, SourceId, SourceKind};
 use vs_gpu::{Layer, Layers};
 use vs_grid::{Grid, Slot, Ticks};
 
@@ -45,7 +44,7 @@ pub trait Feed: Send {
 }
 
 /// Gives a source its feed, when it is a page or an NDI source.
-pub type Feeds = Box<dyn Fn(&SourceDef) -> Option<Box<dyn Feed>>>;
+pub type Feeds = Box<dyn Fn(&Source) -> Option<Box<dyn Feed>> + Send>;
 
 /// The real ones. `share` is where `vswitcher-pages` offers its pictures; without it there are no pages. `library`
 /// takes the sources of NDI.
@@ -75,7 +74,16 @@ struct Held {
     /// Empty when the guest is not used.
     address: String,
     is_transparent: bool,
+    /// The source was deleted.
+    is_over: bool,
     track: Track<Layer>,
+}
+
+impl Held {
+    /// Whether pictures from this address are still wanted.
+    fn wants(&self, address: &str) -> bool {
+        !self.is_over && self.address == address
+    }
 }
 
 struct Reception {
@@ -103,6 +111,7 @@ impl Guest {
         let held = Arc::new(Mutex::new(Held {
             address: String::new(),
             is_transparent: true,
+            is_over: false,
             track: Track::new(grid.rate()),
         }));
         let reception = Reception {
@@ -178,6 +187,14 @@ impl Guest {
     }
 }
 
+impl Guest {
+    /// The source was deleted. Its thread ends by itself, because the one who says it cannot wait.
+    pub fn leave(mut self) {
+        lock(&self.held).is_over = true;
+        self.thread = None;
+    }
+}
+
 impl Drop for Guest {
     fn drop(&mut self) {
         if let Some(thread) = self.thread.take() {
@@ -196,6 +213,9 @@ impl Reception {
         let mut layers = None;
         while !self.ending.is_told() {
             let held = lock(&self.held);
+            if held.is_over {
+                break;
+            }
             let (address, is_transparent) = (held.address.clone(), held.is_transparent);
             drop(held);
             if address.is_empty() {
@@ -235,7 +255,7 @@ impl Reception {
         let now = self.grid.slot_at(Ticks::now());
         let mut held = lock(&self.held);
         // It may have been sent elsewhere meanwhile.
-        if held.address == address {
+        if held.wants(address) {
             held.track.put(slot, now, layer);
         }
         Ok(())
@@ -245,7 +265,7 @@ impl Reception {
     fn rest(&self, address: &str) {
         let turns = AGAIN.as_millis() / TURN.as_millis();
         for _ in 0..turns {
-            if self.ending.is_told() || lock(&self.held).address != address {
+            if self.ending.is_told() || !lock(&self.held).wants(address) {
                 return;
             }
             thread::sleep(TURN);
@@ -267,15 +287,30 @@ impl Reception {
 #[cfg(test)]
 mod tests {
     use av_ndi::library::NdiLibrary;
+    use vs_core::Switcher;
 
     use super::*;
 
     #[test]
+    fn nothing_is_wanted_from_another_address_or_after_the_end() {
+        let mut held = Held {
+            address: "http://a/".into(),
+            is_transparent: true,
+            is_over: false,
+            track: Track::new(30),
+        };
+        assert!(held.wants("http://a/") && !held.wants("http://b/"));
+        held.is_over = true;
+        assert!(!held.wants("http://a/"));
+    }
+
+    #[test]
     fn pages_need_a_place_where_they_are_offered() {
         let setup = vs_desk::strih("test", "0.0.0");
+        let sources = Switcher::new(setup).unwrap().state().sources;
         let library = crate::library(NdiLibrary::Sdk, "/nowhere/mark".into());
         let ids = |feeds: Feeds| -> Vec<&str> {
-            let with = setup.sources.iter().filter(|it| feeds(it).is_some());
+            let with = sources.iter().filter(|it| feeds(it).is_some());
             with.map(|it| it.id.as_str()).collect()
         };
         let pages = [

@@ -311,7 +311,9 @@ async fn a_page_or_an_ndi_source_is_a_problem_only_when_it_is_seen() {
         text: id.into(),
     };
     state.alerts = sources.map(lost).into();
-    state.moderatori.over = Some("moderatori-ndi".into());
+    let scene = |ids: &[&str]| ids.iter().copied().map(SceneItem::on).collect();
+    let moderatori = scene(&["bible", "cam3", "moderatori-ndi"]);
+    state.scenes.insert("moderatori".into(), moderatori);
     let told = async |state: &State| {
         let service = Service::with(about(), still(state.clone())).await;
         let status = service.get("/api/status").await;
@@ -321,17 +323,27 @@ async fn a_page_or_an_ndi_source_is_a_problem_only_when_it_is_seen() {
     };
     assert_eq!(told(&state).await, json!([]));
     let layer = |state: &mut State, layer, phase| state.cg.get_mut(&layer).unwrap().state = phase;
-    layer(&mut state, CgLayer::Presenter, CgPhase::On);
+    layer(&mut state, SourceId::from("presenter"), CgPhase::On);
     assert_eq!(told(&state).await, json!(["presenter"]));
-    layer(&mut state, CgLayer::Presenter, CgPhase::Off);
-    layer(&mut state, CgLayer::SpProgram, CgPhase::FadingIn);
+    layer(&mut state, SourceId::from("presenter"), CgPhase::Off);
+    layer(&mut state, SourceId::from("sp-program"), CgPhase::FadingIn);
     assert_eq!(told(&state).await, json!(["sp-program"]));
     state.program = "bible".into();
     assert_eq!(told(&state).await, json!(["sp-program", "bible"]));
     // CG is not over Moderatori.
     state.program = "moderatori".into();
-    layer(&mut state, CgLayer::Presenter, CgPhase::On);
-    assert_eq!(told(&state).await, json!(["moderatori-ndi"]));
+    layer(&mut state, SourceId::from("presenter"), CgPhase::On);
+    assert_eq!(
+        told(&state).await,
+        json!(["moderatori-ndi"]),
+        "and a camera covers Bible"
+    );
+    let with_cg = scene(&["cam3", "cg"]);
+    state.scenes.insert("moderatori".into(), with_cg);
+    assert_eq!(told(&state).await, json!(["presenter", "sp-program"]));
+    let items = state.scenes.get_mut(&"moderatori".into()).unwrap();
+    items[1].on = false;
+    assert_eq!(told(&state).await, json!([]));
 }
 
 #[tokio::test]
@@ -706,6 +718,9 @@ async fn a_change_that_is_faster_than_the_writing_is_kept() {
                 Request::Replace { read, new, reply } => {
                     drop(reply.send(there.replace_settings(*read, *new).await));
                 }
+                Request::Watch { reply } => {
+                    drop(reply.send(there.watch().await.unwrap()));
+                }
                 other => panic!("nobody needs {other:?}"),
             }
         }
@@ -764,7 +779,6 @@ async fn wrong_settings_are_refused_with_the_reason() {
             with("names", json!({"cam1": 1})),
             "names.cam1: invalid type",
         ),
-        (with("names", json!({"cam9": "Nobody"})), "cam9"),
         (with("cgFadeMs", json!(60_000)), "60000"),
         (with("programMbps", json!(121)), "121"),
         (with("moderatoriOver", json!("cam1")), "cam1"),
@@ -859,6 +873,57 @@ async fn the_schema_describes_every_setting() {
     assert_eq!(cameras.unwrap().len(), 7);
     assert_eq!(cameras.unwrap()["cam3"]["title"], "Cam 3");
     assert_eq!(sources["errors"], json!([]));
+}
+
+/// dcontroller puts back what it has kept, and somebody may have deleted a source since.
+#[tokio::test]
+async fn what_is_said_of_a_deleted_source_is_left_out() {
+    let service = Service::new().await;
+    let (before, tag) = service.config().await;
+    let mut kept = before.clone();
+    kept["names"]["old"] = json!("Stará");
+    kept["names"]["bible"] = json!("Biblia");
+    kept["addresses"]["old"] = json!({"address": "http://old/", "zoom": 100});
+    kept["cameras"]["cam9"] = json!({"zoom": 105});
+    kept["moderatoriOver"] = json!("old");
+    kept["recordWithProgram"] = json!(["cam9", "cam5"]);
+    kept["buttons"] = json!(["cam1", "old", "cam2"]);
+    let mut outputs = before["ndi"].clone();
+    outputs["old"] = json!({"name": "STARY", "show": "old", "on": false});
+    outputs["clean"] = json!({"name": "CISTY", "show": "multiview", "on": false});
+    outputs["program"]["show"] = json!("old");
+    outputs["program"]["name"] = json!("PGM 2");
+    kept["ndi"] = outputs;
+    let (code, answer) = service.set_config(&kept, &tag).await;
+    assert_eq!(code, StatusCode::OK, "{answer}");
+    let (now, _) = service.config().await;
+    let mut wanted = before.clone();
+    wanted["names"]["bible"] = json!("Biblia");
+    wanted["recordWithProgram"] = json!(["cam5"]);
+    wanted["buttons"] = json!(["cam1", "cam2"]);
+    wanted["ndi"]["clean"] = json!({"name": "CISTY", "show": "multiview", "on": false});
+    // Whoever takes it does not lose it.
+    assert_eq!(wanted["ndi"]["program"]["show"], "program");
+    wanted["ndi"]["program"]["name"] = json!("PGM 2");
+    assert_eq!(now, wanted);
+}
+
+/// People can take everything that lies over the camera out of Moderatori.
+#[tokio::test]
+async fn the_settings_fit_the_schema_also_when_nothing_lies_over_the_camera() {
+    let service = Service::new().await;
+    let address = format!("{}/api/v1/scenes/moderatori/moderatori-page", service.url);
+    let gone = service.http.delete(address).send().await.unwrap();
+    assert_eq!(gone.status(), StatusCode::OK);
+    let (config, tag) = service.config().await;
+    assert_eq!(config.get("moderatoriOver"), None);
+    let mut schema = service.get("/api/schema").await;
+    let known = schema["properties"].as_object_mut().unwrap();
+    assert!(known.remove("moderatoriOver").is_some());
+    fits(&config, &schema, &service.get("/api/sources").await, "");
+    let (code, answer) = service.set_config(&config, &tag).await;
+    assert_eq!(code, StatusCode::OK, "{answer}");
+    assert_eq!(service.config().await.0, config);
 }
 
 /// dcontroller keeps settings from an older vswitcher, which knew nothing of transparency.

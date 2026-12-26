@@ -18,6 +18,15 @@ pub(super) struct Entry {
 }
 
 impl Entry {
+    /// Nothing has come from it yet.
+    pub fn new(def: SourceDef) -> Self {
+        Self {
+            def,
+            signal: Signal::Off,
+            reloads: 0,
+        }
+    }
+
     /// What is not used has no signal, whatever came before.
     pub fn signal(&self) -> Signal {
         match self.def.has_address() && self.def.address.is_empty() {
@@ -97,12 +106,7 @@ impl Switcher {
         CameraSetting { id, zoom }: &CameraSetting,
     ) -> Result<(), CommandError> {
         self.camera(id)?;
-        if !CAMERA_ZOOM.contains(zoom) {
-            let (least, most) = CAMERA_ZOOM.into_inner();
-            let text = format!("'{id}' has a zoom that is not between {least} and {most}");
-            return Err(CommandError::BadValue(text));
-        }
-        Ok(())
+        check_enlarged(id, *zoom)
     }
 
     pub(super) fn check_name(
@@ -110,14 +114,7 @@ impl Switcher {
         SourceName { id, name }: &SourceName,
     ) -> Result<(), CommandError> {
         self.find(id)?;
-        if name.trim().is_empty() {
-            return Err(CommandError::BadValue(format!("'{id}' has no name")));
-        }
-        if name.chars().count() > LONGEST_NAME {
-            let text = format!("the name of '{id}' is longer than {LONGEST_NAME}");
-            return Err(CommandError::BadValue(text));
-        }
-        Ok(())
+        check_name(id, name)
     }
 
     pub(super) fn rename(&mut self, SourceName { id, name }: SourceName) {
@@ -139,4 +136,25 @@ impl Switcher {
             s.def.transparent = new.transparent.unwrap_or(s.def.transparent);
         }
     }
+}
+
+pub(super) fn check_name(id: &SourceId, name: &str) -> Result<(), CommandError> {
+    if name.trim().is_empty() {
+        return Err(CommandError::BadValue(format!("'{id}' has no name")));
+    }
+    if name.chars().count() > LONGEST_NAME {
+        let text = format!("the name of '{id}' is longer than {LONGEST_NAME}");
+        return Err(CommandError::BadValue(text));
+    }
+    Ok(())
+}
+
+/// Whether a camera can be made so many percent large.
+pub(super) fn check_enlarged(id: &SourceId, zoom: u32) -> Result<(), CommandError> {
+    if !CAMERA_ZOOM.contains(&zoom) {
+        let (least, most) = CAMERA_ZOOM.into_inner();
+        let text = format!("'{id}' has a zoom that is not between {least} and {most}");
+        return Err(CommandError::BadValue(text));
+    }
+    Ok(())
 }

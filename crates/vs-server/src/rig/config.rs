@@ -1,7 +1,7 @@
 //! The settings as dcontroller reads and writes them. It makes a field for each value from the schema, and a map
 //! has a part for each of its names, so what is a list in API v1 is a map here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::RangeInclusive;
 
@@ -32,6 +32,8 @@ struct Config {
     /// What dcontroller has kept from an older vswitcher does not have it.
     #[serde(default)]
     cameras: BTreeMap<SourceId, Camera>,
+    /// Nothing may lie over the camera there.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
     moderatori_over: Option<SourceId>,
     fade_ms: u32,
     cg_fade_ms: u32,
@@ -134,6 +136,47 @@ impl From<Config> for Settings {
     }
 }
 
+impl Config {
+    /// Leaves out what is about sources that are not there. dcontroller puts back what it has kept, and people may
+    /// have deleted a source since. An output over NDI goes on with what it shows now. Gives the ids of the sources.
+    fn leave_out_deleted(&mut self, state: &State) -> BTreeSet<SourceId> {
+        let sources: BTreeSet<_> = state.sources.iter().map(|source| &source.id).collect();
+        let pictures: BTreeSet<_> = vs_words::outputs(state)
+            .into_iter()
+            .map(|it| it.0)
+            .collect();
+        let mut gone = BTreeSet::new();
+        let mut is_there = |id: &SourceId, is_there: bool| {
+            if !is_there {
+                gone.insert(id.clone());
+            }
+            is_there
+        };
+        self.names
+            .retain(|id, _| is_there(id, sources.contains(id)));
+        self.addresses
+            .retain(|id, _| is_there(id, sources.contains(id)));
+        self.cameras
+            .retain(|id, _| is_there(id, sources.contains(id)));
+        self.moderatori_over
+            .take_if(|id| !is_there(id, sources.contains(id)));
+        self.record_with_program
+            .retain(|id| is_there(id, sources.contains(id)));
+        self.buttons.retain(|id| is_there(id, sources.contains(id)));
+        self.ndi.retain(|id, output| {
+            if is_there(&output.show, pictures.contains(&output.show)) {
+                return true;
+            }
+            let now = state.ndi.get(id);
+            now.is_some_and(|now| {
+                output.show = now.show.clone();
+                true
+            })
+        });
+        gone
+    }
+}
+
 impl From<Failed> for Refused {
     fn from(failed: Failed) -> Self {
         Self(status(failed.error.code), failed.error.message)
@@ -199,7 +242,8 @@ pub(crate) async fn write(
 async fn change(app: &App, headers: &HeaderMap, body: &Bytes) -> Result<(Tagged, Tagged), Refused> {
     // It says which field is wrong.
     let from = &mut serde_json::Deserializer::from_slice(body);
-    let config: Config = serde_path_to_error::deserialize(&mut *from).map_err(Refused::wrong)?;
+    let mut config: Config =
+        serde_path_to_error::deserialize(&mut *from).map_err(Refused::wrong)?;
     from.end().map_err(Refused::wrong)?;
     if config.version != SHAPE {
         let text = format!("version {} is not {SHAPE}", config.version);
@@ -208,6 +252,10 @@ async fn change(app: &App, headers: &HeaderMap, body: &Bytes) -> Result<(Tagged,
     let Some(known) = headers.get(IF_MATCH) else {
         return Err(Refused::wrong("If-Match with the ETag is missing"));
     };
+    let gone = config.leave_out_deleted(&app.link.watch().await?.state);
+    if !gone.is_empty() {
+        warn!("left out of the settings, because it is not there: {gone:?}");
+    }
     let read = app.link.settings().await?;
     let before = Tagged::from(read.clone());
     let done = match known.as_bytes() == before.tag().as_bytes() {

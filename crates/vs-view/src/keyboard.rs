@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use vs_api::{CgLayer, TransitionKind};
+use vs_api::TransitionKind;
 use winit::event::ElementState;
 use winit::keyboard::{KeyCode, ModifiersState};
 
@@ -59,8 +59,8 @@ fn key(code: KeyCode, is_shift: bool) -> Option<Key> {
         KeyCode::Digit9 | KeyCode::Numpad9 => camera(9),
         KeyCode::Space => Key::Action(Action::Take(TransitionKind::Cut)),
         KeyCode::Enter | KeyCode::NumpadEnter => Key::Action(Action::Take(TransitionKind::Fade)),
-        KeyCode::KeyP => Key::Action(Action::Cg(CgLayer::Presenter)),
-        KeyCode::KeyS => Key::Action(Action::Cg(CgLayer::SpProgram)),
+        KeyCode::KeyP => Key::Action(Action::Cg("presenter".into())),
+        KeyCode::KeyS => Key::Action(Action::Cg("sp-program".into())),
         KeyCode::KeyM => Key::Action(Action::ChooseModeratori),
         KeyCode::Escape => Key::Cancel,
         _ => return None,
@@ -128,15 +128,18 @@ mod tests {
             for program in [false, true] {
                 let number = n + 1;
                 let wanted = Some(Key::Camera { number, program });
-                assert_eq!([key(digit, program), key(numpad, program)], [wanted; 2]);
+                assert_eq!(
+                    [key(digit, program), key(numpad, program)],
+                    [wanted.clone(), wanted]
+                );
             }
         }
         for (code, wanted) in [
             (KeyCode::Space, Action::Take(TransitionKind::Cut)),
             (KeyCode::Enter, Action::Take(TransitionKind::Fade)),
             (KeyCode::NumpadEnter, Action::Take(TransitionKind::Fade)),
-            (KeyCode::KeyP, Action::Cg(CgLayer::Presenter)),
-            (KeyCode::KeyS, Action::Cg(CgLayer::SpProgram)),
+            (KeyCode::KeyP, Action::Cg("presenter".into())),
+            (KeyCode::KeyS, Action::Cg("sp-program".into())),
             (KeyCode::KeyM, Action::ChooseModeratori),
         ] {
             assert_eq!(key(code, false), Some(Key::Action(wanted)));

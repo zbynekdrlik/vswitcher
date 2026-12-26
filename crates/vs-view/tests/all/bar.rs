@@ -1,7 +1,9 @@
 //! What the control bar says, and that nothing on it overlaps.
 
 use jiff::ZonedDateTime;
-use vs_api::{Alert, AlertCode, CgLayer, CgPhase, Fades, Recording, State, TransitionKind};
+use vs_api::{
+    Alert, AlertCode, CgPhase, Fades, Recording, SceneItem, SourceId, State, TransitionKind,
+};
 use vs_core::Switcher;
 use vs_look::{Pen, Rect, colour};
 use vs_view::{Action, Bar, Look, Shown};
@@ -83,7 +85,11 @@ fn it_says_the_state() {
 fn it_follows_what_happens() {
     let mut state = state();
     let presenter = |state: &mut State, phase, wanted| {
-        state.cg.get_mut(&CgLayer::Presenter).unwrap().state = phase;
+        state
+            .cg
+            .get_mut(&SourceId::from("presenter"))
+            .unwrap()
+            .state = phase;
         assert_eq!(buttons(&bar(state))[1], wanted);
     };
     let on = |note| ("Presenter", Some(note), Look::On);
@@ -239,8 +245,8 @@ fn without_a_connection_nothing_can_be_pressed() {
 fn a_press_finds_its_button() {
     let bar = bar(&state());
     let actions = [
-        Action::Cg(CgLayer::SpProgram),
-        Action::Cg(CgLayer::Presenter),
+        Action::Cg(SourceId::from("sp-program")),
+        Action::Cg(SourceId::from("presenter")),
         Action::Take(TransitionKind::Cut),
         Action::Take(TransitionKind::Fade),
         Action::ChooseModeratori,
@@ -254,7 +260,7 @@ fn a_press_finds_its_button() {
         } = button.place;
         let (right, bottom) = (x + width, y + height);
         for (x, y) in [(x, y), (right - 1, bottom - 1), (x + 9, y + 9)] {
-            assert_eq!(bar.action_at(x, y), Some(action));
+            assert_eq!(bar.action_at(x, y), Some(action.clone()));
         }
         for (x, y) in [(x - 1, y), (x, y - 1), (right, y), (x, bottom)] {
             assert_eq!(bar.action_at(x, y), None);
@@ -308,6 +314,68 @@ fn everything_has_a_place_of_its_own() {
     }
 }
 
+/// People can put up to five sources into CG, and give them long names.
+#[test]
+fn as_many_sources_of_cg_as_there_can_be_have_their_place() {
+    // The sixth place over a camera is for a page in the scene.
+    let all = ["bible", "ableset", "camera-info", "presenter", "sp-program"];
+    for (width, height) in [(2560, 160), (1280, 80)] {
+        for name in ["CG", "Odpočet do začiatku bohoslužby"] {
+            for count in 1..=all.len() {
+                let mut state = state();
+                let some = || all[..count].iter().map(|id| SourceId::from(*id));
+                let cg = *state.cg.values().next().unwrap();
+                state.cg = some().map(|id| (id, cg)).collect();
+                let items = some().map(SceneItem::on).collect();
+                state.scenes.insert(SourceId::CG.into(), items);
+                for source in &mut state.sources {
+                    source.name = name.into();
+                }
+                let bar = Bar::new(width, height, &shown(&state, &now()));
+                let (plate, unit) = (bar.plates()[0], width as f32 / 100.0);
+                let places: Vec<_> = bar.places().collect();
+                let is_on = |a: &&&Rect| a.x + a.width <= plate.x + plate.width;
+                let on: Vec<_> = places.iter().filter(is_on).collect();
+                let told = format!("{count} of {width}: {on:?} on {plate:?}");
+                // Two texts stand beside them.
+                assert_eq!(on.len(), count + 2, "{told}");
+                for (n, a) in on.iter().enumerate() {
+                    let is_inside = a.y > plate.y && a.y + a.height < plate.y + plate.height;
+                    assert!(a.x > plate.x && is_inside, "{told}");
+                    let is_large = a.width as f32 > 2.0 * unit && a.height as f32 > 1.3 * unit;
+                    assert!(is_large, "{told}");
+                    assert!(on[n + 1..].iter().all(|b| apart(a, b)), "{told}");
+                }
+                let left = on[..count].iter().map(|a| a.x).min().unwrap();
+                let used = (plate.x + plate.width - left) as f32 / plate.width as f32;
+                assert!(used < 0.8, "{used}: {told}");
+                let button = &bar.buttons[0];
+                let letters = |text: &str| text.chars().count();
+                assert!(letters(&button.label) >= letters(name).min(5), "{told}");
+                // Those of every day say it in words too.
+                assert_eq!(button.note.is_some(), count < 3);
+            }
+        }
+    }
+}
+
+/// The letters are as large as the bar, so on a small one as many of them fit.
+#[test]
+fn a_long_name_of_cg_is_cut_at_the_same_place_in_every_size() {
+    let mut state = state();
+    for source in &mut state.sources {
+        source.name = "Odpočet do začiatku bohoslužby".into();
+    }
+    let letters = |width, height| {
+        let bar = Bar::new(width, height, &shown(&state, &now()));
+        bar.buttons[0].label.chars().count()
+    };
+    let large = letters(2560, 160);
+    assert!((8..28).contains(&large), "{large}");
+    let small = letters(320, 20);
+    assert!(large.abs_diff(small) <= 1, "{large} and {small}");
+}
+
 struct Painted {
     width: u32,
     pixels: Vec<u8>,
@@ -344,7 +412,11 @@ impl Painted {
 #[test]
 fn it_is_painted_where_it_is_pressed() {
     let mut state = state();
-    state.cg.get_mut(&CgLayer::Presenter).unwrap().state = CgPhase::On;
+    state
+        .cg
+        .get_mut(&SourceId::from("presenter"))
+        .unwrap()
+        .state = CgPhase::On;
     let bar = bar(&state);
     let painted = Painted::of(&bar);
     assert_eq!(painted.pixels.len(), (WIDTH * HEIGHT * 4) as usize);

@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -131,12 +132,14 @@ async fn run(
     frames.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut recorder = Recorder::default();
     let mut reports = interval(Duration::from_secs(1));
+    let mut known = ids(&desk);
     loop {
         tokio::select! {
             _ = frames.tick() => desk.step(frame()),
             request = requests.recv() => match request {
                 Some(request) => {
                     desk.serve(request, frame(), pretend);
+                    show_new(&mut desk, &mut known);
                     if let Some(news) = recorder.follow(&desk.switcher().state(), &ZonedDateTime::now()) {
                         tell(&mut desk, news, frame());
                     }
@@ -155,6 +158,21 @@ async fn run(
             }
         }
     }
+}
+
+fn ids(desk: &Desk) -> BTreeSet<SourceId> {
+    let sources = desk.switcher().state().sources.into_iter();
+    sources.map(|source| source.id).collect()
+}
+
+/// A page or an NDI source that people have just added pretends a picture as the others do.
+fn show_new(desk: &mut Desk, known: &mut BTreeSet<SourceId>) {
+    let now = ids(desk);
+    for source in now.difference(known) {
+        // A scene has no picture of its own, so nothing is pretended for it.
+        let _ = desk.set_signal(source, Signal::Ok);
+    }
+    *known = now;
 }
 
 /// The real recorder sends its report over the network, as any other command.

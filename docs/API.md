@@ -9,7 +9,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - HTTP `http://<strih>:8780/api/v1/...`, WebSocket `ws://<strih>:8780/api/v1/ws`. JSON everywhere.
 - **WebSocket** is for a module: the whole state at connect, every change at once, commands on the same connection.
 - **HTTP** has the same commands and the same state, for scripts and for Companion's generic HTTP buttons.
-- **Ids, not names.** `cam1` ... `cam7`, `moderatori`, `bible`, `camera-info`, `ableset`, `presenter`, `moderatori-page`, `moderatori-ndi`, `sp-program`. An id never changes; the name shown to people (`name`) can. A module builds its lists from `sources`.
+- **Ids, not names.** `cam1` ... `cam7`, `moderatori`, `bible`, `camera-info`, `ableset`, `presenter`, `moderatori-page`, `moderatori-ndi`, `sp-program`, and what people add in the settings. An id never changes; the name shown to people (`name`) can. A module builds its lists from `sources`: a page, an NDI source or a scene can be added and deleted while vswitcher runs.
 - **Commands say the wanted result** (`"on": true`), so sending one twice does no harm. `"toggle"` exists for simple buttons. The exceptions are `take`, which swaps preview and program each time, and `"next"` for false colour.
 - **v1 only grows.** New fields, commands, messages and new values of the words in the state (a new `kind` of source, a new `code` of an alert) may come; a client passes over what it does not know. A change that would break a client becomes v2.
 - No password inside the strih's network, as with OBS today. Each client says its name (`hello` over WebSocket, the header `x-client` over HTTP), and the log keeps who sent which command. A web page may use the API only from the strih itself; a page from elsewhere asks its own server to do it.
@@ -32,6 +32,11 @@ The exact description is made from the code and served by vswitcher itself: a pa
   "cg": {
     "presenter":  { "state": "on",  "fadeMs": 500 },
     "sp-program": { "state": "off", "fadeMs": 500 }
+  },
+  "scenes": {
+    "cam5": [ { "source": "cam5", "on": true }, { "source": "cg", "on": true } ],
+    "moderatori": [ { "source": "cam3", "on": true }, { "source": "moderatori-page", "on": true } ],
+    "cg": [ { "source": "sp-program", "on": false }, { "source": "presenter", "on": true } ]
   },
   "moderatori": { "camera": "cam3", "over": "moderatori-page" },
   "grading": { "source": "cam3" },
@@ -81,8 +86,9 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - `fades` says how long a fade takes when the command does not say it: between two sources, and of a CG layer. `durationMs` and `fadeMs` are the length of the running fade or the last one.
 - `tally` lists the **cameras** really seen. With `moderatori` on air and camera 3 in it, `tally.program` is `["cam3"]`. During a fade both cameras are in it. A lamp needs nothing else.
 - `cg.*.state` is `off`, `fading-in`, `on` or `fading-out`.
-- CG is made of the sources `presenter` and `sp-program`, which have a signal like any other. It lies over the program, but never over `moderatori`, which has a layer of its own: `moderatori.over`, a page or an NDI source.
-- `kind` is `camera`, `composition` (Moderatori), `page` or `ndi`. A page and an NDI source have an `address`; one without it is not used.
+- `scenes` says what is seen when a source is cut, by its id: the sources in the scene from below, each switched `on` or off, as under [Scenes and sources](#scenes-and-sources). The scene `cg` is CG, and `cg` as a source in another scene is the place where CG lies over it. `cg` of the state has the same sources by their ids, with their fades. An older vswitcher does not have `scenes`.
+- `moderatori` is a short form of the scene `moderatori`: `camera` is the highest camera in it that is there, and `over` the highest page or NDI source that is on.
+- `kind` is `camera`, `composition` (Moderatori, and the scenes that people added), `page` or `ndi`. The `signal` of a composition is that of the highest camera seen in it, and without a camera that of the highest of the others. A page and an NDI source have an `address`; one without it is not used.
 - `signal` is `ok`, `late`, `lost`, or `off` for a source of which nothing has come yet: since the start, and of a page or an NDI source also since it has another address or the graphics card was opened again. A page or an NDI source that has an address and is `off` raises the alert `source_lost` too; a camera does not, because it may be left at home.
 - `views` are the layouts of the pictures put together from fields: `multiview`, `crew` (for the cameramen) and `shading`. A field shows a source, or `program`, `preview`, `grading`, `cg`, or with `status` whether vswitcher keeps up: the numbers of `GET /performance` in words and colours, one panel in each view, across the neighbouring fields of a row that have it. It needs 60 percent of the width of the view, and it is in the first place that has room for it. The width and the height are even. `falseColor` paints the brightness of a field in colours: `red-video`, `arri` or `spectrum`; `off` leaves it as it is.
 - `previews` says where each camera is in one more picture, with all of them small, for programs that measure or need many small pictures. Nobody changes it. Each camera is in it as it comes: without a name, a frame, false colour and `zoom`. A field is black while the `signal` of its camera is `lost` or `off`, and one without `source` always. When more than five cameras come over JPEG XS, those that are seen only small are decoded in half of their size, as under [Cameras](#cameras). The levels of such a field stay: the mean within a quarter of a step of 256, the percentiles up to 99.9 within two. A single point can differ by twenty and more, so do not measure with the brightest one. An older vswitcher does not have it.
@@ -178,6 +184,31 @@ The exact description is made from the code and served by vswitcher itself: a pa
 | `POST /measurement-code` | `{"active":true}` | puts a code for measuring over the program, or takes it off; only for tests |
 | `POST /sources/bible/reload` | | loads a web page again; `reloads` counts it |
 
+## Scenes and sources
+
+What can be cut is a source, and what is seen then is its scene: a list of sources that lie over each other, all as large as the picture. `cam1` is both, the camera and the scene that is cut with it; in a scene it is always the camera itself, so a scene is never in another one. Everything here can be changed while it is on air, and is seen from the next picture. It came in 1.6.0.
+
+| Request | Body | Does |
+|---|---|---|
+| `PUT /scenes/moderatori` | `{"items":[{"source":"cam3","on":true},{"source":"bible","on":true},{"source":"cg","on":false}]}` | what is in a scene, from below |
+| `PUT /scenes/guests` | `{"name":"Hostia","items":[{"source":"cam2","on":true}]}` | adds a scene, which has to have a name |
+| `PUT /scenes/moderatori/ableset` | `{}` or `{"on":false}` | puts a source over the others in a scene |
+| `POST /scenes/moderatori/bible` | `{"on":"toggle"}` or `{"move":"up"}` | switches a source in a scene on or off, or moves it one place `up` or `down` |
+| `DELETE /scenes/moderatori/ableset` | | takes a source out of a scene |
+| `DELETE /scenes/guests` | | deletes a scene that was added |
+| `PUT /sources/clock` | `{"kind":"page","name":"Hodiny","address":"http://clock.example/","zoom":150}` | adds a page or an NDI source |
+| `PUT /sources/clock` | `{"name":"Čas"}` | changes what is said and leaves the rest |
+| `DELETE /sources/clock` | | deletes a page or an NDI source |
+
+- A list is sent whole and replaces the one before. Whoever changes one source in it asks for that alone, and what somebody else changes at the same time stays. A source is in a scene once; added again, it stays as it is. A camera covers everything under it.
+- `cg` in a scene is the place of CG in it. What is not under it is over it, and a scene without it has no CG. In the scene `cg` itself, `on` is the switch of `POST /cg/<source>`, and it fades. A source that is added there is off when `on` does not say it, because CG is seen at once.
+- An id has at most 32 small letters, digits and `-`, and is none of the words that already mean something, such as `program`. `PUT` with an id that is not there yet adds it. With `"new":true` it only adds: a scene or a source that is there already is refused with `exists`, so two people who add one at once do not overwrite each other.
+- `POST /moderatori` puts another camera in the place of the highest one in Moderatori, switched on, and `moderatoriOver` of the settings another page or NDI source. `moderatori.camera` of the state is the highest camera that is on there, and without one the last that was.
+- The scenes of the cameras, `moderatori` and `cg` are always there, but can be empty. The scene of a page or an NDI source can be deleted alone: then the source is seen alone, with CG over it. A deleted source is out of its own scene, the buttons and the views too. A source that is in program, in preview, in another scene or in an output over NDI is not deleted. When the last of the chosen `buttons` goes with it, the usual ones are back.
+- There is room for 12 pages and NDI sources, 6 of them over each other with those of CG, and 32 compositions. More is refused with `full`.
+
+## Layouts and settings
+
 `GET` and `PUT /views/{multiview,crew,shading}` read and change a layout, `GET` and `PUT /settings` the settings. A layout is replaced as a whole: what is left out of a field is then not there, so a field without `falseColor` is shown as it is. Whoever changes one thing of a layout asks for that with the commands above, and what somebody else changes at the same time stays.
 
 ```json settings
@@ -224,11 +255,12 @@ The answer is one of:
 - Settings and layouts are in use at once and are stored behind it. When they do not get to the disk, the alert `not_stored` says so until they do; a restart in that time would bring the old ones back.
 - A second fade during a fade is refused with `transition_active`. A cut during a fade ends it at once.
 - A source without a picture can be put on air, also a camera into Moderatori that is on air, and CG can be turned on without one; the answer then carries the warning.
+- What is still used is not deleted: 409 with `in_use`, and the message says where.
 - CG asked for again while it still fades goes on; with a `fadeMs` it goes on with that length, so `"fadeMs":0` takes it off at once.
 
 ## WebSocket
 
-The commands have the same names as the addresses, with the body in `args`. `cg` takes the layer there too, `output` the connector, `reload` the source, and `false-color`, `field` and `divide` the view. `settings` has the body of `PUT /settings`; only a whole layout is changed over HTTP alone. The recording of a camera is `camera-recording` with the camera in `source`.
+The commands have the same names as the addresses, with the body in `args`. `cg` takes the source there too, as `layer`, `output` the connector, `reload` the source, and `false-color`, `field` and `divide` the view. `settings` has the body of `PUT /settings`; only a whole layout is changed over HTTP alone. The recording of a camera is `camera-recording` with the camera in `source`.
 
 ```json messages
 client: { "type": "hello", "client": "companion-snv" }
@@ -245,6 +277,13 @@ client: { "type": "command", "id": "24", "name": "divide", "args": { "view": "sh
 client: { "type": "command", "id": "26", "name": "measurement-code", "args": { "active": false } }
 client: { "type": "command", "id": "25", "name": "settings", "args": { "fadeMs": 800, "cgFadeMs": 500, "names": [], "addresses": [], "cameras": [] } }
 client: { "type": "level", "channels": [ { "peakDb": -14.2, "heldDb": -9.8 }, { "peakDb": -15.0, "heldDb": -10.1 } ], "lufs": -18.4 }
+client: { "type": "command", "id": "27", "name": "scene", "args": { "scene": "moderatori", "items": [ { "source": "cam3", "on": true }, { "source": "cg", "on": true } ] } }
+client: { "type": "command", "id": "28", "name": "scene-item", "args": { "scene": "moderatori", "source": "cg", "on": "toggle" } }
+client: { "type": "command", "id": "32", "name": "add-scene-item", "args": { "scene": "moderatori", "source": "ableset" } }
+client: { "type": "command", "id": "33", "name": "delete-scene-item", "args": { "scene": "moderatori", "source": "ableset" } }
+client: { "type": "command", "id": "29", "name": "delete-scene", "args": { "scene": "guests" } }
+client: { "type": "command", "id": "30", "name": "source", "args": { "source": "clock", "kind": "page", "name": "Hodiny" } }
+client: { "type": "command", "id": "31", "name": "delete-source", "args": { "source": "clock" } }
 client: { "type": "state" }
 server: { "type": "alive", "rev": 1844 }
 ```
@@ -264,7 +303,7 @@ These addresses follow the contract of the services on the rig, version 2 (`docs
 
 ```json status
 {
-  "app": "vswitcher", "version": "1.5.0", "run_id": "18f3d078c0198ed0",
+  "app": "vswitcher", "version": "1.6.0", "run_id": "18f3d078c0198ed0",
   "health": "warn", "problems": ["Cam 1 nemá obraz"],
   "contract": 2,
   "machine": { "name": "strih-snv", "addresses": ["10.0.0.22"] },
@@ -292,11 +331,11 @@ These addresses follow the contract of the services on the rig, version 2 (`docs
 - What comes or goes over JPEG XS has its `quality` in `detail`, in bits a pixel, now and the lowest of the last hour, as `GET /api/v1/performance` says it. A lower one alone is no `warn`.
 - `version` is the one of the server, and so of the page. The engine makes the pictures in a process of its own and can have another one: that is `version` in the state.
 - `PUT /api/state` with `{"state":"off"}` switches everything but the server off, and it stays off after a restart of the strih; `{"state":"on"}` switches it on. The answer, 202 with the status, comes when it is done. While it is off, API v1 answers 503.
-- `GET` and `PUT /api/config` are the settings above, with maps in the place of the lists, `GET /api/schema` describes them, and `GET /api/sources` has what can be chosen. `PUT` needs `If-Match` with the `ETag` of the settings that were changed, and answers 412 when somebody else has changed them meanwhile.
+- `GET` and `PUT /api/config` are the settings above, with maps in the place of the lists, `GET /api/schema` describes them, and `GET /api/sources` has what can be chosen. `PUT` needs `If-Match` with the `ETag` of the settings that were changed, and answers 412 when somebody else has changed them meanwhile. What is said there of a source that was deleted since is left out, and an output over NDI that showed one goes on with what it shows now.
 
 ## What a Companion module can make of it
 
-- **Actions:** the commands above.
+- **Actions:** the commands above. The sources of CG are those of the scene `cg`.
 - **Feedbacks:** source in program (red), in preview (green), CG on, recording, a camera recorded alone, source without a picture.
 - **Variables:** names of program and preview, camera in Moderatori and Grading, recording time, first alert.
 - **Presets:** generated from `sources`, so a new camera gets its button by itself.

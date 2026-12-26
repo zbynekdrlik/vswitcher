@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tracing::{info, warn};
 use vs_api::*;
+use vs_core::Look;
 
 use crate::parts::NotSwitched;
 use crate::reply::Who;
@@ -182,18 +183,11 @@ fn stream_of(address: &str) -> &str {
     }
 }
 
-/// Whether a source is in the program, alone or over something.
+/// Whether a source is in the program, alone or over something. The tally has the cameras, also the one that just
+/// leaves it.
 fn is_seen(source: &SourceId, state: &State) -> bool {
-    let program = state.sources.iter().find(|s| s.id == state.program);
-    let has_cg = program.is_none_or(|program| program.kind.has_cg());
-    let is_on = |layer| state.cg.get(&layer).is_some_and(|cg| cg.state.is_on());
-    let is_over = match has_cg {
-        true => {
-            (CgLayer::SOURCES.iter()).any(|(layer, id)| source.as_str() == *id && is_on(*layer))
-        }
-        false => state.moderatori.over.as_ref() == Some(source),
-    };
-    *source == state.program || state.tally.program.contains(source) || is_over
+    let over = Look::of_program(state).over;
+    state.tally.program.contains(source) || over.iter().any(|over| over.source == *source)
 }
 
 /// How vswitcher is, and why. That a source has no picture is told here only when it is seen: between the services

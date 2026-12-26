@@ -33,6 +33,14 @@ pub enum CommandError {
     NotFound(&'static str),
     #[error("{0}")]
     BadValue(String),
+    /// What was to be deleted, and where it is.
+    #[error("'{0}' is {1}")]
+    InUse(SourceId, String),
+    #[error("'{0}' is there already")]
+    Exists(SourceId),
+    /// Why nothing more fits.
+    #[error("{0}")]
+    Full(String),
 }
 
 impl From<CommandError> for Failed {
@@ -43,6 +51,9 @@ impl From<CommandError> for Failed {
             CommandError::TransitionActive => ErrorCode::TransitionActive,
             CommandError::NotFound(_) => ErrorCode::NotFound,
             CommandError::BadValue(_) => ErrorCode::BadRequest,
+            CommandError::InUse(..) => ErrorCode::InUse,
+            CommandError::Exists(_) => ErrorCode::Exists,
+            CommandError::Full(_) => ErrorCode::Full,
         };
         Failed::new(code, e.to_string())
     }

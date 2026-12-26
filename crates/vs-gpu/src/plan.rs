@@ -23,7 +23,7 @@ pub struct Side {
 
 impl Side {
     /// The most layers over one picture.
-    pub const OVER: usize = 3;
+    pub const OVER: usize = 6;
 }
 
 impl From<Kept> for Side {

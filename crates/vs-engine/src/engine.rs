@@ -10,9 +10,9 @@ use camera_box_jxs::jxs_send::LinkConfig;
 use jiff::Timestamp;
 use sd_notify::NotifyState;
 use tracing::{info, warn};
-use vs_api::{Reception, Signal, Source, SourceId, SourceKind, State, Way};
+use vs_api::{MAX_GUESTS, MAX_LAYERS, Reception, Signal, Source, SourceId, SourceKind, State, Way};
 use vs_desk::Desk;
-use vs_gpu::{Choice, Enlarger, Error, Kept, Picture, Size};
+use vs_gpu::{Choice, Enlarger, Error, Kept, Layer, Picture, Side, Size};
 use vs_grid::{Grid, Slot, Ticks};
 use vs_link::Link;
 
@@ -35,6 +35,8 @@ use crate::track::Counts;
 /// How many slots can be on the card at once. The engine waits for each before the next one, so the
 /// second place is for a slot that the card did not finish in time.
 const SLOTS: usize = 2;
+
+const _: () = assert!(MAX_LAYERS <= Side::OVER, "a scene has what cannot be mixed");
 
 /// The time between two attempts to open the card.
 const OPEN_AGAIN: Duration = Duration::from_secs(5);
@@ -82,15 +84,12 @@ impl Engine {
         let slot = Duration::from_nanos(grid.slot_length() * 100);
         let delay = config.delay.as_nanos() / slot.as_nanos();
         let delay = u64::try_from(delay).context("the delay is too long")?;
-        let guests: Vec<_> = (config.setup.sources.iter())
-            .filter_map(|source| Some((source.id.clone(), (config.feeds)(source)?)))
-            .collect();
         let mixing = Mixing::start(
             vs_gpu::Setup {
                 choice: config.card,
                 size: config.size,
                 pictures: places(config.cameras.len(), delay),
-                layers: rooms(guests.len(), delay),
+                layers: rooms(MAX_GUESTS, delay),
                 slots: SLOTS,
             },
             config.patience,
@@ -124,19 +123,13 @@ impl Engine {
                 )
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
-        let guests = guests
-            .into_iter()
-            .map(|(id, feed)| {
-                Guest::start(
-                    id,
-                    grid,
-                    mixing.shelf(),
-                    feed,
-                    GUESTS_PATIENCE,
-                    ending.clone(),
-                )
-            })
-            .collect::<Result<_, _>>()?;
+        let guests = Guests {
+            feeds: config.feeds,
+            grid,
+            shelf: mixing.shelf(),
+            ending,
+            all: Vec::new(),
+        };
         let target = config.program.target.clone();
         let output = Output::start(config.program, grid, config.size, config.program_waits)?;
         let gallery = Gallery::start(mixing.shelf(), VIEWS_PATIENCE, config.sharing.clone())?;
@@ -368,11 +361,73 @@ fn refused(error: &Error, size: Size) -> Refused {
     }
 }
 
+/// The pages and the NDI sources. They come and go with the sources.
+struct Guests {
+    feeds: Feeds,
+    grid: Grid,
+    shelf: Shelf,
+    ending: Arc<Ending>,
+    all: Vec<(SourceKind, Guest)>,
+}
+
+impl Guests {
+    /// What they have for a slot.
+    fn take(&mut self, slot: Slot) -> Vec<Came<Layer>> {
+        let all = self.all.iter_mut();
+        all.map(|(_, guest)| guest.take(slot)).collect()
+    }
+
+    /// Tells each where it is now. It never waits: the program is made in this thread.
+    fn follow(&mut self, sources: &[Source]) {
+        // Another one can have the same id by now.
+        let is_one = |(kind, guest): &(SourceKind, Guest), source: &Source| {
+            source.id == *guest.id() && source.kind == *kind
+        };
+        let is_gone = |own: &mut (SourceKind, Guest)| !sources.iter().any(|s| is_one(own, s));
+        for (_, gone) in self.all.extract_if(.., is_gone) {
+            info!("{}: deleted", gone.id());
+            gone.leave();
+        }
+        for source in sources {
+            let known = self.all.iter().position(|own| is_one(own, source));
+            let Some(at) = known.or_else(|| self.start(source)) else {
+                continue;
+            };
+            let (_, guest) = &self.all[at];
+            // Before the address, so that it holds for the first picture too.
+            guest.be_transparent(source.transparent.unwrap_or(true));
+            guest.follow(source.address.as_deref().unwrap_or_default());
+        }
+    }
+
+    /// Gives its place. `None` when it is no guest, or when there is no thread for it: with the next change it is
+    /// tried again.
+    fn start(&mut self, source: &Source) -> Option<usize> {
+        let feed = (self.feeds)(source)?;
+        let started = Guest::start(
+            source.id.clone(),
+            self.grid,
+            self.shelf.clone(),
+            feed,
+            GUESTS_PATIENCE,
+            Arc::clone(&self.ending),
+        );
+        match started {
+            Ok(guest) => self.all.push((source.kind, guest)),
+            Err(why) => {
+                warn!("{}: it cannot be received: {why}", source.id);
+                return None;
+            }
+        }
+        Some(self.all.len() - 1)
+    }
+}
+
 /// The thread of the program: what the cameras have for each slot goes through the mix to the output.
 struct Line {
     grid: Grid,
     cameras: Vec<Input>,
-    guests: Vec<Guest>,
+    guests: Guests,
     /// The state from which the guests have their addresses and the cameras their zoom.
     known: Option<Arc<State>>,
     /// From the slot of the cameras to the slot of the program that shows it.
@@ -397,7 +452,7 @@ impl Line {
             let started = Instant::now();
             self.follow_state();
             let mut shown = Shown {
-                layers: self.guests.iter_mut().map(|g| g.take(tick.slot)).collect(),
+                layers: self.guests.take(tick.slot),
                 ..Shown::default()
             };
             for camera in &mut self.cameras {
@@ -459,13 +514,7 @@ impl Line {
         if (self.known.as_ref()).is_some_and(|known| Arc::ptr_eq(known, &state)) {
             return;
         }
-        for guest in &self.guests {
-            let source = state.sources.iter().find(|s| s.id == *guest.id());
-            let address = source.and_then(|s| s.address.as_deref());
-            // Before the address, so that it holds for the first picture too.
-            guest.be_transparent(source.and_then(|s| s.transparent).unwrap_or(true));
-            guest.follow(address.unwrap_or_default());
-        }
+        self.guests.follow(&state.sources);
         for camera in &self.cameras {
             (camera.zoom).store(zoom(&state.sources, &camera.id), Ordering::Relaxed);
         }

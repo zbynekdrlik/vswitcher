@@ -13,6 +13,7 @@ mod layout;
 mod level;
 mod message;
 mod performance;
+mod scene;
 mod settings;
 mod state;
 
@@ -22,6 +23,7 @@ pub use layout::*;
 pub use level::*;
 pub use message::*;
 pub use performance::*;
+pub use scene::*;
 pub use settings::*;
 pub use state::*;
 

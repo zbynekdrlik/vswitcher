@@ -36,10 +36,16 @@ impl Moment {
             "grading" if self.state.grading.source.as_str() == "program" => {
                 Some(self.program.clone())
             }
-            "grading" => self.look(&self.state.grading.source),
-            "cg" => self.cut(&Look::cg()),
+            // Shading sets the camera itself, whatever lies over it in its scene.
+            "grading" => self.camera(&self.state.grading.source),
+            "cg" => self.cut(&Look::cg(&self.state)),
             _ => self.look(source),
         }
+    }
+
+    /// A camera alone, whatever lies over it in its scene.
+    pub(crate) fn camera(&self, id: &SourceId) -> Option<Plan> {
+        self.cut(&Look::camera(id.clone()))
     }
 
     /// A camera as it comes, also when it is made larger everywhere else. `None` when nothing comes from it now, so

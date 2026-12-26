@@ -1,5 +1,5 @@
 use jiff::{Timestamp, ZonedDateTime};
-use vs_api::{CgLayer, CgPhase, Source, SourceId, SourceKind, State, TransitionKind};
+use vs_api::{CgPhase, SceneItem, Source, SourceId, SourceKind, State, TransitionKind};
 use vs_look::colour::{
     ACCENT, BAR, BUTTON, DARK, LIGHT, MUTED, PANEL, PREVIEW, PROGRAM, WARNING, WHITE,
 };
@@ -134,39 +134,50 @@ impl Bar {
             } = b.place;
             (left..left + width).contains(&x) && (top..top + height).contains(&y)
         });
-        Some(button?.action)
+        Some(button?.action.clone())
     }
 
     fn cg(&mut self, mut plate: Plate, state: &State) {
-        for (layer, label) in [
-            (CgLayer::SpProgram, "SP-program"),
-            (CgLayer::Presenter, "Presenter"),
-        ] {
-            let Some(cg) = state.cg.get(&layer) else {
-                continue;
+        let sources = state.scenes.get(&SourceId::new(SourceId::CG));
+        let sources = sources.map_or(&[][..], Vec::as_slice);
+        // More than two are in two rows, so that their names can be read. There their colour alone says it.
+        let rows = if sources.len() > 2 { 2 } else { 1 };
+        let columns = sources.len().div_ceil(rows).max(1);
+        // So many beside each other leave room for the text.
+        let widest = (plate.right - plate.left) * 0.8 / columns as f32 - plate.gap();
+        // As wide for every note, so that nothing moves under the mouse.
+        let notes = [
+            CgPhase::On,
+            CgPhase::FadingIn,
+            CgPhase::FadingOut,
+            CgPhase::Off,
+        ]
+        .map(vs_words::cg);
+        let notes = if rows == 1 { &notes[..] } else { &[] };
+        for some in sources.chunks(rows) {
+            let label = |item: &SceneItem| {
+                let pen = Pen::text(TEXT * plate.unit);
+                pen.fit(&name(&item.source, state), widest - plate.padding())
             };
-            let look = if cg.state.is_on() {
-                Look::On
-            } else {
-                Look::Plain
-            };
-            let note = vs_words::cg(cg.state);
-            // As wide for every note, so that nothing moves under the mouse.
-            let widest = [
-                CgPhase::On,
-                CgPhase::FadingIn,
-                CgPhase::FadingOut,
-                CgPhase::Off,
-            ]
-            .map(vs_words::cg);
-            let place = plate.button_right(label, &widest);
-            self.buttons.push(Button {
-                place,
-                label: label.into(),
-                note: Some(note.into()),
-                look,
-                action: Action::Cg(layer),
-            });
+            let labels: Vec<_> = some.iter().map(label).collect();
+            let widths = labels.iter().map(|label| plate.width_of(label, notes));
+            let column = plate.cut_right(widths.fold(0.0, f32::max));
+            for ((item, label), place) in some.iter().zip(labels).zip(column.rows(rows)) {
+                let Some(cg) = state.cg.get(&item.source) else {
+                    continue;
+                };
+                self.buttons.push(Button {
+                    place: place.rect(),
+                    label,
+                    note: (rows == 1).then(|| vs_words::cg(cg.state).into()),
+                    look: if cg.state.is_on() {
+                        Look::On
+                    } else {
+                        Look::Plain
+                    },
+                    action: Action::Cg(item.source.clone()),
+                });
+            }
         }
         self.pair(
             &plate,
@@ -382,12 +393,22 @@ struct Plate {
 }
 
 impl Plate {
+    /// Between two things on it.
+    fn gap(&self) -> f32 {
+        INSIDE * self.unit
+    }
+
+    /// On both sides of the words on a button together.
+    fn padding(&self) -> f32 {
+        2.0 * self.unit
+    }
+
     fn cut_right(&mut self, width: f32) -> Self {
         let part = Self {
             left: self.right - width,
             ..*self
         };
-        self.right = part.left - INSIDE * self.unit;
+        self.right = part.left - self.gap();
         part
     }
 
@@ -396,7 +417,7 @@ impl Plate {
             right: self.left + width,
             ..*self
         };
-        self.left = part.right + INSIDE * self.unit;
+        self.left = part.right + self.gap();
         part
     }
 
@@ -404,6 +425,19 @@ impl Plate {
     fn button_right(&mut self, label: &str, notes: &[&str]) -> Rect {
         let width = self.width_of(label, notes);
         self.cut_right(width).rect()
+    }
+
+    /// So many places over each other.
+    fn rows(self, count: usize) -> impl Iterator<Item = Self> {
+        let height = (self.bottom - self.top + self.gap()) / count as f32;
+        (0..count).map(move |n| {
+            let top = self.top + n as f32 * height;
+            Self {
+                top,
+                bottom: top + height - self.gap(),
+                ..self
+            }
+        })
     }
 
     fn button_left(&mut self, label: &str) -> Rect {
@@ -414,7 +448,7 @@ impl Plate {
     fn width_of(&self, label: &str, notes: &[&str]) -> f32 {
         let label = Pen::text(TEXT * self.unit).width(label);
         let notes = notes.iter().map(|n| Pen::text(TEXT * self.unit).width(n));
-        notes.fold(label, f32::max) + 2.0 * self.unit
+        notes.fold(label, f32::max) + self.padding()
     }
 
     fn rect(&self) -> Rect {

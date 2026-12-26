@@ -46,7 +46,7 @@ pub fn Select(
 /// On or off.
 #[component]
 pub fn Turn(
-    #[prop(into)] label: String,
+    #[prop(into)] label: Signal<String>,
     #[prop(into)] is_on: Signal<bool>,
     #[prop(into)] turn: Callback<bool>,
 ) -> impl IntoView {
@@ -55,7 +55,7 @@ pub fn Turn(
             type="button"
             class="turn"
             role="switch"
-            aria-label=label
+            aria-label=move || label.get()
             aria-checked=move || is_on.get().to_string()
             on:click=move |_| turn.run(!is_on.get_untracked())
         >

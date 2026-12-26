@@ -43,38 +43,26 @@ struct Cut {
 
 impl Cut {
     fn of(moment: &Moment) -> Self {
-        let recorded = &moment.state.camera_recordings;
-        // A camera is recorded as it is, without what lies over the program. The recorder tells when one of them
-        // has no picture, so nothing takes its place.
-        let cameras = recorded
-            .keys()
-            .filter_map(|id| Some((id, moment.picture(id)?)));
+        // The recorder tells when a camera has no picture, so nothing takes its place.
+        let recorded = moment.state.camera_recordings.keys();
+        let recorded =
+            recorded.filter_map(|id| Some((vs_feed::recorded(id.as_str()), moment.camera(id)?)));
+        // The views are there for all who want them.
         let outputs = moment.state.ndi.values().filter(|output| output.on);
         let shown = outputs.map(|output| &output.show);
-        // The views are there for all who want them.
-        let sources = shown
-            .filter(|id| ViewId::named(id.as_str()).is_none() && !recorded.contains_key(*id))
-            .map(|id| {
-                let picture = moment.picture(id);
-                (
-                    id,
-                    picture.unwrap_or_else(|| Plan::cut(moment.black.clone())),
-                )
-            });
-        let program = SourceId::from(SourceId::PROGRAM);
-        let program = (&program, moment.program.clone());
-        let plans: BTreeMap<_, _> = [program]
-            .into_iter()
-            .chain(sources)
-            .chain(cameras)
-            .collect();
-        let plans = plans.into_iter();
+        let shown = shown.filter(|id| ViewId::named(id.as_str()).is_none());
+        let black = || Plan::cut(moment.black.clone());
+        let shown = shown.map(|id| {
+            let picture = moment.picture(id);
+            (vs_feed::take(id.as_str()), picture.unwrap_or_else(black))
+        });
+        let program = (vs_feed::take(SourceId::PROGRAM), moment.program.clone());
+        // Two outputs can show the same.
+        let plans: BTreeMap<_, _> = [program].into_iter().chain(shown).chain(recorded).collect();
         Self {
             grid_ns: moment.grid_ns,
             has_card: moment.has_card,
-            plans: plans
-                .map(|(id, plan)| (vs_feed::take(id.as_str()), plan))
-                .collect(),
+            plans: plans.into_iter().collect(),
         }
     }
 }
@@ -275,20 +263,47 @@ mod tests {
             cut.plans.iter().map(told).collect::<Vec<_>>()
         };
         let take = |id: &str, level, is_fade| (format!("vswitcher/take-{id}"), level, is_fade);
+        let alone = |id: &str, level| (format!("vswitcher/camera-{id}"), level, false);
         let program = || take("program", 1, true);
         // The outputs over NDI are there, but off.
         assert_eq!(taken(&[], &[]), [program()]);
         // The third camera has no picture, and nobody knows the last one.
         let camera = || take("cam2", 2, false);
         let cameras = ["cam2", "cam3", "cam9"];
-        assert_eq!(taken(&cameras, &[]), [camera(), program()]);
+        assert_eq!(taken(&cameras, &[]), [alone("cam2", 2), program()]);
         let shown = ["program", "multiview", "crew", "shading", "cam2", "cam3"];
         // An output shows black where there is nothing.
         let black = || take("cam3", 16, false);
         assert_eq!(taken(&[], &shown), [camera(), black(), program()]);
-        assert_eq!(taken(&["cam3"], &shown), [camera(), program()]);
+        // An output has its own picture of a camera that is recorded too.
+        let both = [alone("cam2", 2), camera(), black(), program()];
+        assert_eq!(taken(&["cam2", "cam3"], &shown), both);
         let grading = take("grading", 1, false);
         assert_eq!(taken(&[], &["grading"]), [grading, program()]);
+    }
+
+    /// People can put another camera, or a page, over a camera in its scene.
+    #[test]
+    fn a_recorded_camera_is_alone_whatever_is_in_its_scene() {
+        let inputs = Inputs::without_card(SIZE, 10).unwrap();
+        let mut state = state(&["cam2"]);
+        let scene = ["cam2", "cam1"].map(vs_api::SceneItem::on);
+        state.scenes.insert("cam2".into(), scene.into());
+        let output = NdiOutput {
+            name: String::new(),
+            show: "cam2".into(),
+            on: true,
+            signal: Signal::Off,
+            receivers: 0,
+        };
+        state.ndi.insert("clean".into(), output);
+        let cut = Cut::of(&moment(&inputs, state));
+        let level = |name: &str| {
+            let (_, plan) = cut.plans.iter().find(|(it, _)| it == name).unwrap();
+            plan.first.picture.picture().y[0]
+        };
+        assert_eq!(level("vswitcher/camera-cam2"), 2);
+        assert_eq!(level("vswitcher/take-cam2"), 1, "the output has the scene");
     }
 
     #[test]

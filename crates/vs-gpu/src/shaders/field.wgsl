@@ -6,6 +6,9 @@ struct Over {
     a: vec2<u32>,
     b: vec2<u32>,
     c: vec2<u32>,
+    d: vec2<u32>,
+    e: vec2<u32>,
+    f: vec2<u32>,
 }
 
 struct Settings {
@@ -63,7 +66,8 @@ fn lay(seen: u32, layer: vec2<u32>, at: u32) -> u32 {
 }
 
 fn side(picture: u32, at: u32, over: Over) -> u32 {
-    return lay(lay(lay(byte(picture + at), over.a, at), over.b, at), over.c, at);
+    let lower = lay(lay(lay(byte(picture + at), over.a, at), over.b, at), over.c, at);
+    return lay(lay(lay(lower, over.d, at), over.e, at), over.f, at);
 }
 
 // A byte of the picture in the field. The same numbers as in `mix.wgsl`.

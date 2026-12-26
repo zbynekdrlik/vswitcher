@@ -20,8 +20,8 @@ export class Vswitcher {
   }
 
   /** What another client does meanwhile. */
-  async command(name: string, body: object): Promise<void> {
-    await this.ask('POST', `/api/v1/${name}`, body);
+  async command(name: string, body: object, method = 'POST'): Promise<void> {
+    await this.ask(method, `/api/v1/${name}`, body);
   }
 
   async settings() {

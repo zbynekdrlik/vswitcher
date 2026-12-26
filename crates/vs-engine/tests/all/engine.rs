@@ -11,8 +11,9 @@ use burn_geom::code_read::decode_qr_luma_all;
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 use image::GrayImage;
 use vs_api::{
-    AlertCode, Area, CgArgs, CgLayer, Command, Field, Layout, MeasurementCodeArgs, Outcome,
-    PreviewArgs, Quality, Signal, SourceAddress, SourceKind, State, Switch, TakeArgs,
+    AlertCode, Area, CgArgs, Command, DeleteSourceArgs, Field, Layout, MeasurementCodeArgs,
+    Outcome, PreviewArgs, ProgramArgs, Quality, SceneArgs, SceneItem, SceneItemArgs, Signal,
+    SourceAddress, SourceArgs, SourceChange, SourceId, SourceKind, State, Switch, TakeArgs,
     TransitionKind, ViewId,
 };
 use vs_engine::{Engine, Feed, RUN, Subject};
@@ -535,7 +536,7 @@ fn every_page_and_ndi_source_comes_from_its_own_address() {
             assert!(Instant::now() < end, "never {what}, the last was {seen:?}");
         }
     };
-    for layer in [CgLayer::Presenter, CgLayer::SpProgram] {
+    for layer in [SourceId::from("presenter"), SourceId::from("sp-program")] {
         let on = Command::Cg(CgArgs {
             layer,
             on: Switch::Set(true),
@@ -626,7 +627,7 @@ fn an_ndi_source_without_transparency_covers_the_camera_also_after_a_start() {
     };
     let (engine, mut viewer, _) = open();
     let on = Command::Cg(CgArgs {
-        layer: CgLayer::SpProgram,
+        layer: SourceId::from("sp-program"),
         on: Switch::Set(true),
         fade_ms: Some(0),
     });
@@ -642,6 +643,82 @@ fn an_ndi_source_without_transparency_covers_the_camera_also_after_a_start() {
     let (_engine, mut viewer, first) = open();
     until(&mut viewer, "the source after a start", 235);
     assert_eq!(first.recv(), Ok(false), "told after its first picture");
+}
+
+#[test]
+fn sources_and_scenes_come_and_go_while_the_program_runs() {
+    let target = free_port();
+    let mut viewer = JxsReceiver::bind(ReceiverConfig::new(target)).unwrap();
+    let mut config = config(&[], target, Choice::Software);
+    config.feeds = Box::new(|source| match source.kind {
+        SourceKind::Page | SourceKind::Ndi => Some(Box::new(Painted)),
+        _ => None,
+    });
+    let engine = Engine::start(config).unwrap();
+    let run = |command| {
+        let outcome = block_on(engine.link.command(command));
+        assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
+    };
+    let add = |id: &str, kind, address: &str| {
+        run(Command::Source(SourceArgs {
+            source: id.into(),
+            change: SourceChange {
+                kind: Some(kind),
+                name: Some(id.into()),
+                address: Some(address.into()),
+                ..SourceChange::default()
+            },
+        }));
+    };
+    let cut = |id: &str| {
+        run(Command::Program(ProgramArgs {
+            source: id.into(),
+            kind: TransitionKind::Cut,
+            duration_ms: None,
+        }));
+    };
+    let mut until = |what: &str, wanted: [u8; 2]| {
+        let end = Instant::now() + LONG;
+        loop {
+            let frame = viewer.poll(LONG).unwrap().expect("no program");
+            let row = (HEIGHT / 2 * WIDTH) as usize;
+            let seen = [1, 3].map(|n| frame.planes.y()[row + WIDTH as usize * n / 4]);
+            if near(seen[0], wanted[0]) && near(seen[1], wanted[1]) {
+                return;
+            }
+            assert!(Instant::now() < end, "never {what}, the last was {seen:?}");
+        }
+    };
+    add("clock", SourceKind::Page, "http://left/");
+    add("stream", SourceKind::Ndi, "right");
+    run(Command::Scene(SceneArgs {
+        scene: "both".into(),
+        name: Some("Both".into()),
+        items: vec![SceneItem::on("clock"), SceneItem::on("stream")],
+        new: false,
+    }));
+    cut("both");
+    until("the new sources in the new scene", [235, 235]);
+    run(Command::SceneItem(SceneItemArgs {
+        scene: "both".into(),
+        source: "clock".into(),
+        on: Some(Switch::Set(false)),
+        step: None,
+    }));
+    until("the scene without one of them", [16, 235]);
+    run(Command::Scene(SceneArgs {
+        scene: "both".into(),
+        name: None,
+        items: vec![SceneItem::on("stream")],
+        new: false,
+    }));
+    run(Command::DeleteSource(DeleteSourceArgs {
+        source: "clock".into(),
+    }));
+    // Another one with the same id, and nothing is left of the first one.
+    add("clock", SourceKind::Ndi, "left");
+    cut("clock");
+    until("the one that came after it", [235, 16]);
 }
 
 #[test]

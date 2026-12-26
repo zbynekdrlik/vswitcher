@@ -225,6 +225,18 @@ fn the_later_layer_lies_above() {
     let off = Share::of(0, 1);
     let four = [&[(&white, off)], &three[..], &[(&white, off)]].concat();
     assert_eq!(luma(&four), 71);
+    // Each place counts, and each above those before it.
+    for n in 0..Side::OVER {
+        let mut all = [(&white, off); Side::OVER];
+        all[n].1 = whole();
+        assert_eq!(luma(&all), 235, "place {n}");
+        all[..n].fill((&black, whole()));
+        all[n].1 = half;
+        assert_eq!(
+            luma(&all[..n + 1]),
+            if n == 0 { luma(&[(&white, half)]) } else { 126 }
+        );
+    }
 }
 
 #[test]
@@ -270,10 +282,18 @@ fn a_field_of_a_view_looks_like_the_program() {
     };
     let made = [make(1), make(2), make(3)];
     let half = Share::of(1, 2);
-    let from = over(
-        camera(&inputs, SIZE, 1),
-        &[(&made[0], whole()), (&made[1], half), (&made[2], whole())],
-    );
+    // As many as there can be.
+    let few = Share::of(1, 5);
+    let list = [
+        (&made[0], whole()),
+        (&made[1], half),
+        (&made[2], whole()),
+        (&made[1], few),
+        (&made[0], half),
+        (&made[2], few),
+    ];
+    let from: Side = over(camera(&inputs, SIZE, 1), &list);
+    assert_eq!(from.over.len(), Side::OVER);
     let to = over(camera(&inputs, SIZE, 2), &[(&made[1], whole())]);
     let plans = [
         Plan::cut(from.clone()),
