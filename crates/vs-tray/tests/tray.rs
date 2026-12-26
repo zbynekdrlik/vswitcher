@@ -287,6 +287,14 @@ impl Desk {
             block_on(proxy).unwrap()
         };
         let item = proxy(path.into(), "org.kde.StatusNotifierItem");
+        // For a bar that shows it, and one that keeps by the other which icons are shown.
+        let title: String = block_on(item.get_property("Title")).unwrap();
+        let id: String = block_on(item.get_property("Id")).unwrap();
+        assert_eq!(title, "vswitcher");
+        assert!(
+            id.ends_with("vswitcher-tray"),
+            "another one at each start: {id}"
+        );
         let menu: OwnedObjectPath = block_on(item.get_property("Menu")).unwrap();
         proxy(menu.to_string(), "com.canonical.dbusmenu")
     }
