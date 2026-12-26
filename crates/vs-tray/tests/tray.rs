@@ -20,6 +20,7 @@ use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{ConnectionExt, CreateWindowAux, SelectionNotifyEvent, WindowClass};
 use x11rb::rust_connection::RustConnection;
 use zbus::connection::Builder;
+use zbus::proxy::{self, CacheProperties};
 use zbus::{Connection, OwnedObjectPath, OwnedVariant, Proxy, Structure, Variant};
 
 const LONG: Duration = Duration::from_secs(10);
@@ -278,46 +279,23 @@ impl Desk {
         }
     }
 
-    /// The menu of the first icon that came to the bar.
-    fn menu(&self) -> Proxy<'static> {
+    /// The first icon that came to the bar, and its menu.
+    fn icon(&self) -> [Proxy<'static>; 2] {
         let icon = self.icons.recv_timeout(LONG).expect("no icon came");
         let (name, path) = icon.split_at(icon.find('/').unwrap());
-        let proxy = |path: String, interface| {
-            let proxy = Proxy::new_owned(self.bus.clone(), name.to_owned(), path, interface);
-            block_on(proxy).unwrap()
+        let proxy = |path: String, interface: &'static str| {
+            let proxy = proxy::Builder::new(&self.bus)
+                .destination(name.to_owned())
+                .path(path)
+                .interface(interface)
+                // It is asked each time, as it is then.
+                .cache_properties(CacheProperties::No);
+            block_on(proxy.build()).unwrap()
         };
-        let item = proxy(path.into(), "org.kde.StatusNotifierItem");
-        // For a bar that shows it, and one that keeps by the other which icons are shown.
-        let title: String = block_on(item.get_property("Title")).unwrap();
-        let id: String = block_on(item.get_property("Id")).unwrap();
-        assert_eq!(title, "vswitcher");
-        assert!(
-            id.ends_with("vswitcher-tray"),
-            "another one at each start: {id}"
-        );
+        let item: Proxy = proxy(path.into(), "org.kde.StatusNotifierItem");
         let menu: OwnedObjectPath = block_on(item.get_property("Menu")).unwrap();
-        proxy(menu.to_string(), "com.canonical.dbusmenu")
-    }
-
-    /// The file of the picture that the bar has now, when there is just one.
-    fn picture(&self) -> Option<Vec<u8>> {
-        let folders = fs::read_dir(self.folder.path().join("vswitcher-tray-pictures")).ok()?;
-        let files = folders.filter_map(|folder| fs::read_dir(folder.ok()?.path()).ok());
-        let files: Vec<_> = files.flatten().collect();
-        let [Ok(only)] = files.as_slice() else {
-            return None;
-        };
-        fs::read(only.path()).ok().filter(|png| !png.is_empty())
-    }
-
-    /// Waits for a picture that is none of these.
-    fn drawn(&self, before: &[&Vec<u8>]) -> Vec<u8> {
-        let mut new = None;
-        until("no new picture", || {
-            new = self.picture().filter(|png| !before.contains(&png));
-            new.is_some()
-        });
-        new.unwrap()
+        let menu = proxy(menu.to_string(), "com.canonical.dbusmenu");
+        [item, menu]
     }
 
     /// What the browser was started with.
@@ -328,6 +306,29 @@ impl Desk {
         });
         fs::read_to_string(opened).unwrap()
     }
+}
+
+fn text(icon: &Proxy, name: &str) -> String {
+    block_on(icon.get_property(name)).unwrap()
+}
+
+/// The file of the picture that the bar is told of.
+fn file(icon: &Proxy) -> Option<Vec<u8>> {
+    let folder = text(icon, "IconThemePath");
+    let name = text(icon, "IconName") + ".png";
+    fs::read(Path::new(&folder).join(name))
+        .ok()
+        .filter(|png| !png.is_empty())
+}
+
+/// Waits for a picture that is none of these.
+fn drawn(icon: &Proxy, before: &[&Vec<u8>]) -> Vec<u8> {
+    let mut new = None;
+    until("no new picture", || {
+        new = file(icon).filter(|png| !before.contains(&png));
+        new.is_some()
+    });
+    new.unwrap()
 }
 
 /// Whether a program on the bus has an icon.
@@ -420,7 +421,14 @@ const WELL: &str =
 #[test]
 fn its_menu_says_how_vswitcher_is_and_opens_the_page() {
     let mut desk = Desk::new(WELL);
-    let menu = desk.menu();
+    let [icon, menu] = desk.icon();
+    // For a bar that shows it, and one that keeps by the other which icons are shown.
+    assert_eq!(text(&icon, "Title"), "vswitcher");
+    let id = text(&icon, "Id");
+    assert!(
+        id.ends_with("vswitcher-tray"),
+        "another one at each start: {id}"
+    );
     // For a moment the menu has no lines.
     let first = |wanted: &str| {
         let is = || lines(&menu).first().is_some_and(|line| line.1 == wanted);
@@ -437,20 +445,18 @@ fn its_menu_says_how_vswitcher_is_and_opens_the_page() {
         "Skryť ikonu (vswitcher beží ďalej)",
     ];
     assert_eq!(labels, expected);
-    let well = desk.drawn(&[]);
+    let well = drawn(&icon, &[]);
 
     *desk.says.lock().unwrap() = Some(WELL.replace("\"on\"", "\"off\""));
     first("vswitcher je vypnutý");
-    let off = desk.drawn(&[&well]);
+    let off = drawn(&icon, &[&well]);
     *desk.says.lock().unwrap() = None;
     first("vswitcher neodpovedá");
-    desk.drawn(&[&well, &off]);
+    drawn(&icon, &[&well, &off]);
 
     *desk.says.lock().unwrap() = Some(WELL.replace("[],\"state", "[\"A & B mešká\"],\"state"));
     first("vswitcher: A & B mešká");
-    until("the point stayed", || {
-        desk.picture().as_ref() == Some(&well)
-    });
+    until("the point stayed", || file(&icon).as_ref() == Some(&well));
 
     // A second one ends by itself, as a failure: systemd starts it again, until this one is gone.
     let mut second = start(&desk.screen, &desk.addresses, desk.folder.path());
