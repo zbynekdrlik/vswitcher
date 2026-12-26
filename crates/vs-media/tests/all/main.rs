@@ -2,6 +2,7 @@
 
 mod air;
 mod files;
+mod library;
 mod log;
 mod ndi;
 mod pretend;

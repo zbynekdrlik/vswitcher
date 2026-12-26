@@ -3,6 +3,8 @@ use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use av_ndi::library::NdiLibrary;
+use av_ndi::start_mark;
 use clap::Parser;
 use signal_hook::consts::{SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
@@ -28,6 +30,17 @@ struct Args {
     /// on in new files.
     #[arg(long, env = "VSWITCHER_MEMORY")]
     memory: Option<PathBuf>,
+    /// What NDI goes out through: `sdk`, the closed library, or `nstack`, our own. When that one cannot be used, the
+    /// closed one takes its place. A file beside the memory says that it ended the last start, and then it is left
+    /// alone until a start with `sdk`.
+    #[arg(
+        long,
+        env = "VSWITCHER_NDI",
+        default_value = "sdk",
+        value_parser = library,
+        requires_if("nstack", "memory")
+    )]
+    ndi: NdiLibrary,
     /// A part of the graphics card's name, the same as for the engine. Without it the fastest that encodes.
     #[arg(long)]
     card: Option<String>,
@@ -56,6 +69,15 @@ struct Args {
     dante_slot: u16,
 }
 
+/// Nothing at all is the closed one, as for the engine.
+fn library(text: &str) -> Result<NdiLibrary, String> {
+    match text {
+        "" | "sdk" => Ok(NdiLibrary::Sdk),
+        "nstack" => Ok(NdiLibrary::Nstack),
+        _ => Err("not sdk or nstack".into()),
+    }
+}
+
 fn main() -> anyhow::Result<()> {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     tracing_subscriber::fmt()
@@ -63,6 +85,10 @@ fn main() -> anyhow::Result<()> {
         .with_ansi(std::io::stdout().is_terminal())
         .init();
     let args = Args::parse();
+    // Before nstack is opened, which would else take the end of the process on itself.
+    let mut signals = Signals::new([SIGINT, SIGTERM])?;
+    let memory = args.memory.clone().unwrap_or_default();
+    let ndi = Ndi::open(args.ndi, memory.with_file_name("ndi-output-library"));
     let tape = Arc::new(Tape::default());
     let ears: Box<dyn Ears> = match args.dante {
         None => Box::new(Deaf),
@@ -86,12 +112,13 @@ fn main() -> anyhow::Result<()> {
     };
     let air = Air {
         feeds: Arc::new(CardFeeds::new(args.card.clone(), args.share.clone())),
-        network: Arc::new(Ndi),
+        network: Arc::new(ndi),
     };
     let card = Arc::new(GraphicsCard::new(args.card, args.share));
-    let mut signals = Signals::new([SIGINT, SIGTERM])?;
     let media = Media::start(setup, card, air, tape, ears)?;
     signals.forever().next();
+    // It ends because it was asked to, and not through what is on trial.
+    start_mark::take_back();
     media.stop();
     Ok(())
 }

@@ -138,7 +138,7 @@ fn in_place(known: &[(&str, u16)]) -> BTreeMap<String, u16> {
         .collect()
 }
 
-fn turn(vswitcher: &Vswitcher, output: &str, on: bool) {
+pub fn turn(vswitcher: &Vswitcher, output: &str, on: bool) {
     vswitcher.command(Command::Ndi(NdiArgs {
         output: output.into(),
         on: Switch::Set(on),
