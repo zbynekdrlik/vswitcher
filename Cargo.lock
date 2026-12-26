@@ -5079,7 +5079,7 @@ dependencies = [
 
 [[package]]
 name = "vs-api"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "schemars",
  "serde",
@@ -5088,7 +5088,7 @@ dependencies = [
 
 [[package]]
 name = "vs-client"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -5104,7 +5104,7 @@ dependencies = [
 
 [[package]]
 name = "vs-core"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5116,7 +5116,7 @@ dependencies = [
 
 [[package]]
 name = "vs-desk"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -5130,7 +5130,7 @@ dependencies = [
 
 [[package]]
 name = "vs-engine"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "anyhow",
  "av-ndi",
@@ -5171,7 +5171,7 @@ dependencies = [
 
 [[package]]
 name = "vs-feed"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "anyhow",
  "card-share",
@@ -5181,7 +5181,7 @@ dependencies = [
 
 [[package]]
 name = "vs-gpu"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -5195,14 +5195,14 @@ dependencies = [
 
 [[package]]
 name = "vs-grid"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "rig-core",
 ]
 
 [[package]]
 name = "vs-hand"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "serde_json",
  "vs-api",
@@ -5213,7 +5213,7 @@ dependencies = [
 
 [[package]]
 name = "vs-link"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5228,7 +5228,7 @@ dependencies = [
 
 [[package]]
 name = "vs-live"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5238,7 +5238,7 @@ dependencies = [
 
 [[package]]
 name = "vs-look"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "image",
  "swash",
@@ -5249,7 +5249,7 @@ dependencies = [
 
 [[package]]
 name = "vs-media"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -5289,7 +5289,7 @@ dependencies = [
 
 [[package]]
 name = "vs-out"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -5312,7 +5312,7 @@ dependencies = [
 
 [[package]]
 name = "vs-pages"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5338,7 +5338,7 @@ dependencies = [
 
 [[package]]
 name = "vs-server"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "aide",
  "anyhow",
@@ -5356,6 +5356,7 @@ dependencies = [
  "tokio-tungstenite 0.30.0",
  "tracing",
  "tracing-subscriber",
+ "url",
  "vs-api",
  "vs-core",
  "vs-link",
@@ -5366,7 +5367,7 @@ dependencies = [
 
 [[package]]
 name = "vs-sim"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5390,7 +5391,7 @@ dependencies = [
 
 [[package]]
 name = "vs-ui"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "console_error_panic_hook",
  "futures-channel",
@@ -5414,7 +5415,7 @@ dependencies = [
 
 [[package]]
 name = "vs-view"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "anyhow",
  "card-share",
@@ -5443,7 +5444,7 @@ dependencies = [
 
 [[package]]
 name = "vs-words"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "vs-api",
  "vs-core",

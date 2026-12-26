@@ -121,7 +121,7 @@ async fn the_status_says_who_it_is_and_what_it_is_connected_to() {
         assert_eq!(status[key], *value, "{key}");
     }
     let links = status["links"].as_array().unwrap();
-    assert_eq!(links.len(), 10);
+    assert_eq!(links.len(), 15);
     let cam2 = json!({
         "id": "camera/cam2", "to": "cam2", "kind": "jpeg-xs", "direction": "up", "health": "ok", "problems": [],
         "detail": "0.0.0.0:7002: kvalita 8 bpp, za hodinu najmenej 8; snímky: prijaté 0, poškodené 0, stratené 0, nezobrazené 0, zopakované 0",
@@ -131,12 +131,17 @@ async fn the_status_says_who_it_is_and_what_it_is_connected_to() {
         "id": "program", "to": "stream", "kind": "jpeg-xs", "direction": "down", "health": "ok", "problems": [],
         "detail": "stream.lan:7100: kvalita 8 bpp, za hodinu najmenej 8",
     });
-    assert_eq!(links[9], program);
+    assert_eq!(links[14], program);
     let sp_program = json!({
         "id": "source/sp-program", "to": "SP-program", "kind": "ndi", "direction": "up", "health": "ok",
         "problems": [], "detail": "RESOLUME (SP-program)",
     });
     assert_eq!(links[8], sp_program);
+    let bible = json!({
+        "id": "web/bible.example", "to": "bible.example", "kind": "web", "direction": "up", "health": "ok",
+        "problems": [], "detail": "Bible",
+    });
+    assert_eq!(links[10], bible);
 
     // With every start it is another one, but not with every question.
     assert_eq!(service.get("/api/status").await["run_id"], status["run_id"]);
@@ -242,11 +247,11 @@ async fn the_quality_of_every_stream_over_jpeg_xs_is_at_its_link() {
         "id": "program", "to": "10.0.0.4", "kind": "jpeg-xs", "direction": "down", "health": "warn",
         "problems": ["Program nikto neprijíma"], "detail": "10.0.0.4:7100",
     });
-    // Before it are the two cameras and the two NDI sources.
-    assert_eq!(links(&state, &performance).await[4..], [program]);
+    // Before it are the two cameras, the two NDI sources and the five pages.
+    assert_eq!(links(&state, &performance).await[9..], [program]);
     // One from before 1.2.0 says nothing of it.
     performance.stream = None;
-    assert_eq!(links(&state, &performance).await.len(), 4);
+    assert_eq!(links(&state, &performance).await.len(), 9);
 }
 
 #[tokio::test]
@@ -281,7 +286,9 @@ async fn the_status_says_by_name_what_comes_and_has_a_link_for_every_ndi_source_
         "id": "source/sp-program", "to": "SP-program", "kind": "ndi", "direction": "up", "health": "warn",
         "problems": ["nemá obraz"], "detail": "RESOLUME-SNV (SP-program)",
     });
-    assert_eq!(status["links"], json!([sp_program]));
+    let links = status["links"].as_array().unwrap().iter();
+    let ndi: Vec<_> = links.filter(|link| link["kind"] == "ndi").collect();
+    assert_eq!(ndi, [&sp_program]);
     // Nobody sees it, so it is no problem of vswitcher.
     assert_eq!(status["health"], "ok");
 
@@ -300,6 +307,86 @@ async fn the_status_says_by_name_what_comes_and_has_a_link_for_every_ndi_source_
         source.unwrap().address = Some(address.into());
         assert_eq!(told(&state).await["links"][0]["to"], to);
     }
+}
+
+fn source_of<'a>(state: &'a mut State, id: &str) -> &'a mut Source {
+    let mut sources = state.sources.iter_mut();
+    sources.find(|source| source.id.as_str() == id).unwrap()
+}
+
+/// Switches a source on or off in every scene that it is in.
+fn switch_in_scenes(state: &mut State, id: &str, on: bool) {
+    for item in state.scenes.values_mut().flatten() {
+        if item.source.as_str() == id {
+            item.on = on;
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_status_has_one_link_for_every_host_of_the_pages() {
+    let mut state = state().await;
+    for (id, address) in [
+        ("presenter", "http://Presenter.lan/graphics?key=secret"),
+        ("bible", "http://presenter.lan:8080/bible"),
+        ("moderatori-page", "https://names.example.org/"),
+        ("camera-info", "http://10.0.0.7:8000/names"),
+        // One that no vswitcher would take has no host.
+        ("ableset", "no address"),
+    ] {
+        source_of(&mut state, id).address = Some(address.into());
+    }
+    let told = async |state: &State| {
+        let service = Service::with(about(), still(state.clone())).await;
+        let status = service.get("/api/status").await;
+        let links = status["links"].as_array().unwrap().iter();
+        let web: Vec<_> = links
+            .filter(|link| link["kind"] == "web")
+            .cloned()
+            .collect();
+        (web, status["health"].clone())
+    };
+    let link = |host: &str, pages: &str| {
+        json!({
+            "id": format!("web/{host}"), "to": host, "kind": "web", "direction": "up", "health": "ok",
+            "problems": [], "detail": pages,
+        })
+    };
+    let names = link("names.example.org", "Moderatori – stránka");
+    let cameras = link("10.0.0.7", "Camera info");
+    let mut presenter = link("presenter.lan", "Bible, Presenter");
+    let all = [cameras, names, presenter.clone()];
+    assert_eq!(told(&state).await, (all.to_vec(), json!("ok")));
+
+    // One of its two pages has no picture. Nobody sees it, so it is no problem of vswitcher.
+    source_of(&mut state, "bible").signal = Signal::Lost;
+    presenter["health"] = json!("warn");
+    presenter["problems"] = json!(["Bible nemá obraz"]);
+    let (web, health) = told(&state).await;
+    assert_eq!((&web[2], health), (&presenter, json!("ok")));
+
+    // Switched off, it is not judged any more.
+    switch_in_scenes(&mut state, "bible", false);
+    presenter["health"] = json!("ok");
+    presenter["problems"] = json!([]);
+    assert_eq!(told(&state).await.0[2], presenter);
+    // CG goes off and on all the time, and is no less connected.
+    switch_in_scenes(&mut state, "presenter", false);
+    assert_eq!(told(&state).await.0[2], presenter);
+
+    // In no scene it can still be in program alone.
+    let cg = state.scenes.get_mut(&"cg".into()).unwrap();
+    cg.retain(|item| item.source.as_str() != "presenter");
+    assert_eq!(told(&state).await.0[2], presenter);
+
+    // When both pages are switched off, the connection is off.
+    let scene = state.scenes.get_mut(&"moderatori".into()).unwrap();
+    scene.push(SceneItem {
+        source: "presenter".into(),
+        on: false,
+    });
+    presenter["state"] = json!("off");
+    assert_eq!(told(&state).await.0[2], presenter);
 }
 
 /// Between the services Resolume and the computers with the pages are off.
@@ -570,7 +657,7 @@ async fn a_vswitcher_that_was_started_by_hand_is_not_off() {
         (&json!("on"), &json!("warn"))
     );
     assert_eq!(status["problems"].as_array().unwrap().len(), 1);
-    assert_eq!(status["links"].as_array().unwrap().len(), 10);
+    assert_eq!(status["links"].as_array().unwrap().len(), 15);
     assert_eq!(status["sources"]["sp-program"], "ok");
 }
 

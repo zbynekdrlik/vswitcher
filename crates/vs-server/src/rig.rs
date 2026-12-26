@@ -4,7 +4,7 @@
 
 pub(crate) mod config;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::net::IpAddr;
 
@@ -18,6 +18,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tracing::{info, warn};
+use url::Url;
 use vs_api::*;
 use vs_core::Look;
 
@@ -63,6 +64,16 @@ enum Health {
     Bad,
 }
 
+impl Health {
+    /// Of a connection.
+    fn of(problems: &[String]) -> Self {
+        match problems.is_empty() {
+            true => Self::Ok,
+            false => Self::Warn,
+        }
+    }
+}
+
 /// Whether vswitcher does its work. The server answers in both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -75,14 +86,39 @@ enum OnOff {
 #[derive(Debug, Serialize, JsonSchema)]
 struct Link {
     id: String,
-    /// The other machine. Of an NDI source the name of its stream, without the machine.
+    /// The other machine. Of an NDI source the name of its stream, without the machine, and of web pages the host as
+    /// their address names it.
     to: String,
-    kind: Way,
+    kind: Kind,
     /// `up` when pictures come from there, `down` when they go there.
     direction: &'static str,
     health: Health,
     problems: Vec<String>,
     detail: String,
+    /// Only here, and then `off`, when all that comes from there is switched off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<OnOff>,
+}
+
+/// What a connection carries.
+#[derive(Clone, Copy, Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+enum Kind {
+    JpegXs,
+    Ndi,
+    Web,
+    /// What only a newer engine knows.
+    Unknown,
+}
+
+impl From<Way> for Kind {
+    fn from(way: Way) -> Self {
+        match way {
+            Way::JpegXs => Self::JpegXs,
+            Way::Ndi => Self::Ndi,
+            Way::Unknown => Self::Unknown,
+        }
+    }
 }
 
 impl Link {
@@ -103,7 +139,7 @@ impl Link {
         }
         let id = format!("camera/{}", camera.camera);
         let to = camera.camera.to_string();
-        Self::coming(id, to, camera.way, camera.signal, detail)
+        Self::coming(id, to, camera.way.into(), camera.signal, detail)
     }
 
     /// From an NDI source, when it is set.
@@ -111,23 +147,55 @@ impl Link {
         let address = source.address.as_ref()?;
         let id = format!("source/{}", source.id);
         let to = stream_of(address).into();
-        let link = || Self::coming(id, to, Way::Ndi, source.signal, address.clone());
+        let link = || Self::coming(id, to, Kind::Ndi, source.signal, address.clone());
         (source.kind == SourceKind::Ndi).then(link)
     }
 
-    fn coming(id: String, to: String, kind: Way, signal: Signal, detail: String) -> Self {
-        let is_well = signal == Signal::Ok;
+    /// From the hosts of the pages, one for each of them.
+    fn web(state: &State) -> Vec<Self> {
+        let mut hosts = BTreeMap::<_, Vec<_>>::new();
+        for source in state.sources.iter().filter(|s| s.kind == SourceKind::Page) {
+            if let Some(host) = source.address.as_deref().and_then(host_of) {
+                hosts.entry(host).or_default().push(source);
+            }
+        }
+        let off = switched_off(state);
+        let link = |(host, pages): (String, Vec<&Source>)| {
+            let on: Vec<_> = pages.iter().filter(|s| !off.contains(&s.id)).collect();
+            // Not its path, which can have a key in it.
+            let names: Vec<_> = pages.iter().map(|page| page.name.as_str()).collect();
+            let ill = on.iter().filter(|page| page.signal != Signal::Ok);
+            let problems: Vec<_> = ill
+                .map(|page| format!("{} {}", page.name, vs_words::signal(page.signal)))
+                .collect();
+            Self {
+                id: format!("web/{host}"),
+                to: host,
+                kind: Kind::Web,
+                direction: "up",
+                health: Health::of(&problems),
+                problems,
+                detail: names.join(", "),
+                state: on.is_empty().then_some(OnOff::Off),
+            }
+        };
+        hosts.into_iter().map(link).collect()
+    }
+
+    fn coming(id: String, to: String, kind: Kind, signal: Signal, detail: String) -> Self {
+        let problems = match signal {
+            Signal::Ok => Vec::new(),
+            _ => vec![vs_words::signal(signal).into()],
+        };
         Self {
             id,
             to,
             kind,
             direction: "up",
-            health: if is_well { Health::Ok } else { Health::Warn },
-            problems: match is_well {
-                true => Vec::new(),
-                false => vec![vs_words::signal(signal).into()],
-            },
+            health: Health::of(&problems),
+            problems,
             detail,
+            state: None,
         }
     }
 
@@ -142,15 +210,12 @@ impl Link {
         Self {
             id: "program".into(),
             to: machine_at(&stream.address).into(),
-            kind: Way::JpegXs,
+            kind: Kind::JpegXs,
             direction: "down",
-            health: if problems.is_empty() {
-                Health::Ok
-            } else {
-                Health::Warn
-            },
+            health: Health::of(&problems),
             problems,
             detail: format!("{}{}", stream.address, quality.unwrap_or_default()),
+            state: None,
         }
     }
 }
@@ -171,6 +236,25 @@ fn machine_at(address: &str) -> &str {
         Ok(_) => host,
         Err(_) => host.split('.').next().unwrap_or(host),
     }
+}
+
+/// The host of a page, in small letters and without the port.
+fn host_of(address: &str) -> Option<String> {
+    Url::parse(address).ok()?.host_str().map(Into::into)
+}
+
+/// The sources that are in scenes and switched off in all of them. One that is in none can be seen alone, and what is
+/// in CG goes on and off all the time.
+fn switched_off(state: &State) -> BTreeSet<&SourceId> {
+    let (mut on, mut off) = (BTreeSet::new(), BTreeSet::new());
+    for (scene, items) in &state.scenes {
+        for item in items {
+            let is_on = item.on || scene.as_str() == SourceId::CG;
+            if is_on { &mut on } else { &mut off }.insert(&item.source);
+        }
+    }
+    off.retain(|source| !on.contains(source));
+    off
 }
 
 /// The name of a stream over NDI without its machine: `SP-program` of `RESOLUME-SNV (SP-program)`. The address can be
@@ -262,6 +346,7 @@ async fn look(app: &App) -> Status {
             Ok(watch) => {
                 let state = &watch.state;
                 links.extend(state.sources.iter().filter_map(Link::ndi));
+                links.extend(Link::web(state));
                 let stream = performance.stream.as_ref();
                 links.extend(stream.map(|stream| Link::down(stream, state)));
                 let signal = |source: &Source| (source.id.clone(), source.signal);
