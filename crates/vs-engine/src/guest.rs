@@ -145,7 +145,8 @@ impl Guest {
         }
     }
 
-    /// Whether the camera is seen where its pictures cover nothing, from the next one on. Never waits.
+    /// Whether the camera is seen where its pictures cover nothing. Never waits. The picture that is awaited just now
+    /// can still be as before.
     pub fn be_transparent(&self, is_it: bool) {
         lock(&self.held).is_transparent = is_it;
     }
