@@ -7,8 +7,8 @@
 use std::time::Duration;
 
 use vs_api::{
-    CgArgs, Command, Layout, ModeratoriArgs, PreviewArgs, ProgramArgs, SourceId, SourceKind, State,
-    Switch, TakeArgs, TransitionKind,
+    CgArgs, Command, Layout, ModeratoriArgs, PreviewArgs, ProgramArgs, Source, SourceId,
+    SourceKind, State, Switch, TakeArgs, TransitionKind,
 };
 use vs_look::spots;
 
@@ -62,12 +62,8 @@ impl Hand {
         since: Duration,
         now: Duration,
     ) -> Option<Command> {
-        // Grading is no source, but the one that shading looks at is.
-        let source = match source.as_str() {
-            "grading" => &state.grading.source,
-            _ => source,
-        };
-        let known = state.sources.iter().find(|s| s.id == *source)?;
+        let known = picked(source, state)?;
+        let source = &known.id;
         if self.is_choosing {
             if known.kind != SourceKind::Camera {
                 return None;
@@ -142,6 +138,16 @@ impl Hand {
             camera: camera.clone(),
         })
     }
+}
+
+/// The source that a click on a field with this in it means. `None` when there is nothing to choose.
+pub fn picked<'a>(shown: &SourceId, state: &'a State) -> Option<&'a Source> {
+    // Grading is no source, but the one that shading looks at is.
+    let id = match shown.as_str() {
+        "grading" => &state.grading.source,
+        _ => shown,
+    };
+    state.sources.iter().find(|source| source.id == *id)
 }
 
 /// The number of the field at a place in the view, and what it shows. The place is in pixels of the view.

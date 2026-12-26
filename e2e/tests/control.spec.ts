@@ -38,7 +38,7 @@ test('what another client does is seen at once', async ({ page, vswitcher }) => 
   await expect(page.getByLabel('Program', { exact: true })).toContainText('Cam 7');
   await vswitcher.signal('cam6', 'lost');
   await expect(page.getByRole('alert')).toContainText('Cam 6 nemá obraz');
-  await expect(page.getByRole('button', { name: /Cam 6/ })).toContainText('bez obrazu');
+  await expect(page.getByRole('button', { name: /^Cam 6/ })).toContainText('bez obrazu');
   await vswitcher.signal('cam6', 'ok');
   await expect(page.getByRole('alert')).toBeEmpty();
 });
@@ -197,7 +197,7 @@ test('nothing moves under the finger when something comes or goes', async ({ pag
   const settings = await vswitcher.settings();
   settings.names[4].name = 'Kamera na žeriave nad celým pódiom vľavo';
   await vswitcher.setSettings(settings);
-  await expect(page.getByRole('button', { name: 'Kamera na žeriave' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Kamera na žeriave/ })).toBeVisible();
   const cut = page.getByRole('button', { name: 'Strih' });
   const before = await cut.boundingBox();
   await vswitcher.signal('cam5', 'lost');

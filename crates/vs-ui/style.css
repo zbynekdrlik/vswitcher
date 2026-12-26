@@ -52,6 +52,16 @@ nav a[aria-current] { color: var(--text); border-color: var(--accent); }
 }
 .notice:empty { opacity: 0; }
 
+.multiview { position: relative; width: 100%; margin-bottom: 6px; background: var(--bg); overflow: hidden; user-select: none; }
+.multiview > * {
+    position: absolute; padding: 0; min-width: 0; border-radius: 0; background: var(--panel); color: var(--muted);
+    display: grid; place-content: center; text-align: center; overflow: hidden; overflow-wrap: anywhere;
+    font-size: clamp(9px, 1.6vw, 20px); line-height: 1.1; box-shadow: inset 0 0 0 1px var(--bg);
+}
+.multiview > p { background: var(--bg); }
+.multiview > .preview { box-shadow: inset 0 0 0 3px var(--pvw); color: var(--text); }
+.multiview > .program { box-shadow: inset 0 0 0 3px var(--pgm); color: var(--text); }
+
 .onair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px; }
 .onair p {
     border: 3px solid var(--pvw); border-radius: 8px; padding: 6px 10px;
@@ -174,3 +184,23 @@ details[open] { padding-bottom: 16px; }
 .add .big { min-height: 44px; font-size: 16px; padding: 0 16px; }
 .pair button { min-height: 44px; padding: 0 8px; }
 .sure { background: var(--pgm-deep); color: #fff; }
+
+/* A computer or a tablet that lies: the multiview is as big as it can be with the bar under it, as on the strih. */
+@media (min-width: 900px) and (orientation: landscape) {
+    .page.cuts { max-width: none; }
+    .cuts header { min-height: 44px; }
+    .cuts main { display: flex; flex-direction: column; }
+    .cuts main > * { flex: none; }
+    .multiview { width: min(100%, (100dvh - 44px - 82px) * 16 / 9); min-width: 480px; margin: 0 auto 6px; }
+    .cuts .pair { order: 1; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 0 0 6px; }
+    /* Beside the menu, where they cover nothing that is pressed and move nothing. */
+    .cuts .alerts {
+        position: fixed; z-index: 2; top: 6px; left: 280px; right: 120px; pointer-events: none;
+        display: flex; justify-content: flex-end; gap: 6px;
+    }
+    .cuts .alerts li { min-width: 0; margin: 0; padding: 7px 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .cuts .onair, .cuts .sources { order: 3; }
+    .cuts .sources { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+    .cuts .more { order: 4; width: 100%; max-width: 760px; margin: 12px auto 0; }
+    .cuts .onair.said { display: none; }
+}

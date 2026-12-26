@@ -5390,6 +5390,8 @@ dependencies = [
  "vs-api",
  "vs-core",
  "vs-desk",
+ "vs-hand",
+ "vs-look",
  "vs-words",
  "wasm-bindgen",
  "web-sys",

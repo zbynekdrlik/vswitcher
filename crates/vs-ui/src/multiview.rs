@@ -1,0 +1,76 @@
+//! The multiview on the control screen: what is in its fields, and what is said while there is no picture.
+
+use vs_api::*;
+use vs_look::{Caption, Fill, Mark, faces, spots};
+
+use crate::control::Look;
+
+/// A field of the multiview, as it is without its picture.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Field {
+    /// As `vs_hand` counts them.
+    pub number: usize,
+    /// What a click is about. `None` when there is nothing to choose.
+    pub source: Option<SourceId>,
+    pub name: String,
+    pub look: Look,
+    /// In percent of the picture: from the left and the top, and how wide and high it is.
+    pub place: [f64; 4],
+}
+
+/// The size of the multiview and its fields.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Multiview {
+    pub width: u32,
+    pub height: u32,
+    pub fields: Vec<Field>,
+}
+
+/// None when this vswitcher has no multiview.
+pub fn multiview(state: &State) -> Option<Multiview> {
+    let layout = state.views.get(&ViewId::Multiview)?;
+    let (width, height) = (layout.width, layout.height);
+    let faces = faces(&spots(layout), state, |_| Fill::Unseen);
+    let fields = faces.into_iter().enumerate().map(|(number, face)| {
+        let part = |length: u32, whole: u32| f64::from(length) * 100.0 / f64::from(whole.max(1));
+        let spot = &face.spot;
+        let picks = |id: &&SourceId| vs_hand::picked(id, state).is_some();
+        Field {
+            number,
+            source: spot.source.as_ref().filter(picks).cloned(),
+            name: match face.caption {
+                Some(Caption::Tag(name) | Caption::Name(name) | Caption::Lost(name)) => name,
+                None if spot.shows_status() => "Stav".into(),
+                None => String::new(),
+            },
+            look: match face.mark {
+                Some(Mark::Program) => Look::Program,
+                Some(Mark::Preview) => Look::Preview,
+                None => Look::Plain,
+            },
+            place: [
+                part(spot.x, width),
+                part(spot.y, height),
+                part(spot.width, width),
+                part(spot.height, height),
+            ],
+        }
+    });
+    Some(Multiview {
+        width,
+        height,
+        fields: fields.collect(),
+    })
+}
+
+/// Whether the multiview says itself what is in program and in preview.
+pub fn shows_on_air(state: &State) -> bool {
+    let layout = state.views.get(&ViewId::Multiview);
+    let areas = layout.into_iter().flat_map(|layout| &layout.areas);
+    let shown: Vec<_> = areas
+        .flat_map(|area| &area.fields)
+        .filter_map(|field| field.source.as_ref())
+        .map(SourceId::as_str)
+        .collect();
+    shown.contains(&"program") && shown.contains(&"preview")
+}

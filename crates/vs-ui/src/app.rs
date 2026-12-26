@@ -2,6 +2,7 @@
 
 mod control;
 mod layouts;
+mod multiview;
 mod parts;
 mod scenes;
 mod settings;
@@ -74,7 +75,11 @@ pub fn App() -> impl IntoView {
         view! { <a href=format!("#{name}") aria-current=current>{label}</a> }
     });
     view! {
-        <div class="page" class:away=move || remote.is_away.get()>
+        <div
+            class="page"
+            class:cuts=move || screen.get() == Screen::Control
+            class:away=move || remote.is_away.get()
+        >
             <header>
                 <nav>{links.collect_view()}</nav>
                 <p class="who">

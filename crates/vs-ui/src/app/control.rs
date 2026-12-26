@@ -8,7 +8,9 @@ use vs_api::*;
 use web_sys::HtmlElement;
 
 use super::News;
+use super::multiview::Multiview;
 use crate::control::{self, Choice, Look, Move, Names, Tile};
+use crate::multiview::shows_on_air;
 use crate::remote::Remote;
 
 #[component]
@@ -22,9 +24,11 @@ pub fn Control() -> impl IntoView {
             duration_ms: None,
         }))
     };
+    let is_said = remote.show(shows_on_air);
     view! {
-        <OnAir/>
-        <section class="tiles" aria-label="Zdroje">
+        <Multiview/>
+        <OnAir is_said=move || is_said.get() == Some(true)/>
+        <section class="tiles sources" aria-label="Zdroje">
             <For each=move || ids.get().unwrap_or_default() key=SourceId::clone let:id>
                 <Source id/>
             </For>
@@ -80,16 +84,16 @@ pub fn Control() -> impl IntoView {
     }
 }
 
-/// What is in program and in preview.
+/// What is in program and in preview. On a wide screen it is not there when the multiview above it says the same.
 #[component]
-fn OnAir() -> impl IntoView {
+fn OnAir(is_said: impl Fn() -> bool + Send + 'static) -> impl IntoView {
     let remote = expect_context::<Remote>();
     let name = |state: &State, id: &SourceId| vs_words::picture(state, id);
     let program = remote.show(move |state| name(state, &state.program));
     let preview = remote.show(move |state| name(state, &state.preview));
     let fades = remote.show(|state| state.transition.active);
     view! {
-        <section class="onair">
+        <section class="onair" class:said=is_said>
             <p class="preview" aria-label="Náhľad"><small>"NÁHĽAD"</small> {move || preview.get()}</p>
             <p
                 class="program"
