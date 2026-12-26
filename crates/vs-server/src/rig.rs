@@ -4,7 +4,7 @@
 
 pub(crate) mod config;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::net::IpAddr;
 
@@ -87,7 +87,7 @@ enum OnOff {
 struct Link {
     id: String,
     /// The other machine. Of an NDI source the name of its stream, without the machine, and of web pages the host as
-    /// their address names it.
+    /// their address names it, with its port when that is not the usual one.
     to: String,
     kind: Kind,
     /// `up` when pictures come from there, `down` when they go there.
@@ -151,7 +151,7 @@ impl Link {
         (source.kind == SourceKind::Ndi).then(link)
     }
 
-    /// From the hosts of the pages, one for each of them.
+    /// From the servers of the pages, one for each of them.
     fn web(state: &State) -> Vec<Self> {
         let mut servers = BTreeMap::<_, Vec<_>>::new();
         for source in state.sources.iter().filter(|s| s.kind == SourceKind::Page) {
@@ -159,9 +159,11 @@ impl Link {
                 servers.entry(server).or_default().push(source);
             }
         }
-        let off = switched_off(state);
         let link = |(server, pages): (String, Vec<&Source>)| {
-            let on: Vec<_> = pages.iter().filter(|s| !off.contains(&s.id)).collect();
+            let on: Vec<_> = pages
+                .iter()
+                .filter(|page| is_wanted(&page.id, state))
+                .collect();
             // Not its path, which can have a key in it.
             let names: Vec<_> = pages.iter().map(|page| page.name.as_str()).collect();
             let ill = on.iter().filter(|page| page.signal != Signal::Ok);
@@ -238,8 +240,8 @@ fn machine_at(address: &str) -> &str {
     }
 }
 
-/// The host of a page, in small letters, with the port when it is not the usual one: a computer can have several
-/// services.
+/// The host that a page comes from, in small letters, with the port when it is not the usual one: a computer can have
+/// several services.
 fn server_of(address: &str) -> Option<String> {
     let url = Url::parse(address).ok()?;
     let host = url.host_str()?;
@@ -249,25 +251,18 @@ fn server_of(address: &str) -> Option<String> {
     })
 }
 
-/// The sources that are in scenes, switched off in all of them, and shown nowhere now. What is in CG goes on and off
-/// all the time.
-fn switched_off(state: &State) -> BTreeSet<&SourceId> {
-    let (mut on, mut off) = (BTreeSet::new(), BTreeSet::new());
-    for (scene, items) in &state.scenes {
-        for item in items {
-            let is_on = item.on || scene.as_str() == SourceId::CG;
-            if is_on { &mut on } else { &mut off }.insert(&item.source);
-        }
-    }
-    off.retain(|source| !on.contains(source) && !is_shown(source, state));
-    off
-}
-
-/// Whether a source is shown now, whatever the scenes say of it. One without a scene of its own is chosen by itself.
-fn is_shown(source: &SourceId, state: &State) -> bool {
-    let over_ndi = || state.ndi.values().any(|it| it.on && it.show == *source);
-    let is_chosen = || state.preview == *source || over_ndi();
-    is_seen(source, state) || (!state.scenes.contains_key(source) && is_chosen())
+/// Whether a page is on in a scene, or chosen without one: for the program, the preview or an output over NDI. What is
+/// in CG goes on and off all the time.
+fn is_wanted(page: &SourceId, state: &State) -> bool {
+    let mut items =
+        (state.scenes.iter()).flat_map(|(id, items)| items.iter().map(move |it| (id, it)));
+    let is_in = |(scene, item): (&SourceId, &SceneItem)| {
+        item.source == *page && (item.on || scene.as_str() == SourceId::CG)
+    };
+    let over_ndi = state.ndi.values().filter(|it| it.on).map(|it| &it.show);
+    let mut chosen = [&state.program, &state.preview].into_iter().chain(over_ndi);
+    let shows = |look: Look| look.over.iter().any(|over| over.source == *page);
+    items.any(is_in) || chosen.any(|id| Look::of(id, state).is_some_and(shows))
 }
 
 /// The name of a stream over NDI without its machine: `SP-program` of `RESOLUME-SNV (SP-program)`. The address can be

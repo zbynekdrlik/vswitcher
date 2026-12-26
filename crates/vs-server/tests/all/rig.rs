@@ -405,15 +405,13 @@ async fn the_status_has_one_link_for_every_server_of_the_pages() {
     switch_in_scenes(&mut state, "presenter", false);
     assert_eq!(told(&state).await.0[1], presenter);
 
-    // In no scene it can still be in program alone.
+    // When nobody wants either page, the connection is off: one is in no scene any more, one is switched off.
     let cg = state.scenes.get_mut(&"cg".into()).unwrap();
     cg.retain(|item| item.source.as_str() != "presenter");
+    presenter["state"] = json!("off");
     assert_eq!(told(&state).await.0[1], presenter);
-
-    // When both pages are switched off, the connection is off.
     let scene = state.scenes.get_mut(&"moderatori".into()).unwrap();
     scene.push(off("presenter"));
-    presenter["state"] = json!("off");
     assert_eq!(told(&state).await.0[1], presenter);
 }
 
