@@ -8,10 +8,12 @@ license.workspace = true
 
 [dependencies]
 swash.workspace = true
+thiserror.workspace = true
 vs-api.workspace = true
 
 [dev-dependencies]
 image = { workspace = true, features = ["png"] }
+tempfile.workspace = true
 vs-core.workspace = true
 vs-desk.workspace = true
 
