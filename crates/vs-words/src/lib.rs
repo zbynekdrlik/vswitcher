@@ -1,7 +1,8 @@
 //! What people read about vswitcher, in Slovak. The window on the strih and the page in a browser say the same.
 
 use vs_api::{
-    CgPhase, ErrorCode, FalseColor, Lut, Signal, SourceId, SourceKind, State, ViewId, Warning,
+    AlertCode, CgPhase, ErrorCode, FalseColor, Lut, Signal, SourceId, SourceKind, State, ViewId,
+    Warning,
 };
 
 /// Why a command was not done.
@@ -55,6 +56,12 @@ pub fn trouble(signal: Signal) -> Option<&'static str> {
         Signal::Late => Some("mešká"),
         Signal::Lost | Signal::Off | Signal::Unknown => Some("bez obrazu"),
     }
+}
+
+/// Whether vswitcher says that this one should be recorded and is not. `None` is the program.
+pub fn is_not_recorded(state: &State, source: Option<&SourceId>) -> bool {
+    let mut alerts = state.alerts.iter();
+    alerts.any(|alert| alert.code == AlertCode::NotRecording && alert.source.as_ref() == source)
 }
 
 /// How long something goes on, as `00:42:10`.
@@ -144,6 +151,26 @@ mod tests {
         for (n, text) in texts.iter().enumerate() {
             assert!(!text.is_empty() && !texts[..n].contains(text), "{text}");
         }
+    }
+
+    #[test]
+    fn what_should_be_recorded_and_is_not_is_known_by_its_alert() {
+        let setup = vs_desk::strih("test", "0.0.0");
+        let mut state = vs_core::Switcher::new(setup).unwrap().state();
+        let (cam2, cam4) = (SourceId::from("cam2"), SourceId::from("cam4"));
+        let mut missing = |code, source: Option<&SourceId>| {
+            state.alerts = vec![vs_api::Alert {
+                code,
+                source: source.cloned(),
+                text: String::new(),
+                reason: None,
+            }];
+            [None, Some(&cam2), Some(&cam4)].map(|source| is_not_recorded(&state, source))
+        };
+        let code = AlertCode::NotRecording;
+        assert_eq!(missing(code, None), [true, false, false]);
+        assert_eq!(missing(code, Some(&cam4)), [false, false, true]);
+        assert_eq!(missing(AlertCode::SourceLost, Some(&cam4)), [false; 3]);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! The status screen: how it goes with everything, line by line.
 
 use vs_api::*;
+use vs_words::is_not_recorded;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mood {
@@ -112,17 +113,11 @@ fn sound(signal: Signal) -> Line {
     Line::new("Zvuk z pultu", value, mood)
 }
 
-/// Whether vswitcher says that this one should be recorded and is not. `None` is the program.
-fn is_missing(state: &State, source: Option<&SourceId>) -> bool {
-    let mut alerts = state.alerts.iter();
-    alerts.any(|alert| alert.code == AlertCode::NotRecording && alert.source.as_ref() == source)
-}
-
 fn recording(state: &State) -> Line {
     let recording = &state.recording;
     let (value, mood) = match (recording.active, begun(recording)) {
         (false, _) => ("nenahráva sa".into(), Mood::Plain),
-        (true, None) if is_missing(state, None) => ("nenahráva sa".into(), Mood::Bad),
+        (true, None) if is_not_recorded(state, None) => ("nenahráva sa".into(), Mood::Bad),
         (true, None) => ("začína sa".into(), Mood::Plain),
         (true, Some(time)) => (format!("od {time}"), Mood::Good),
     };
@@ -135,7 +130,7 @@ fn camera_recordings(state: &State) -> Line {
         let recording = state.camera_recordings.get(&source.id)?;
         let time = match begun(recording) {
             Some(time) => format!("od {time}"),
-            None if is_missing(state, Some(&source.id)) => "sa nenahráva".into(),
+            None if is_not_recorded(state, Some(&source.id)) => "sa nenahráva".into(),
             None => "sa začína".into(),
         };
         Some(format!("{} {time}", source.name))
@@ -144,7 +139,7 @@ fn camera_recordings(state: &State) -> Line {
     if all.is_empty() {
         Line::new(label, "nenahráva sa žiadna", Mood::Plain)
     } else {
-        let is_bad = |id| is_missing(state, Some(id));
+        let is_bad = |id| is_not_recorded(state, Some(id));
         let mood = match state.camera_recordings.keys().any(is_bad) {
             true => Mood::Bad,
             false => Mood::Good,

@@ -266,20 +266,21 @@ impl Recordings {
             .filter(|report| !report.recordings.is_empty() && report.disk.minutes_left < LITTLE);
         let little = little.map(|report| {
             let minutes = report.disk.minutes_left;
-            // They end first, and leave room for hours of the program.
-            let has_camera = report
-                .recordings
-                .iter()
-                .any(|r| r.source.as_str() != PROGRAM);
+            // The minutes are those of the cameras, which end first. One without a file counts too, as long as there would
+            // be room for it.
+            let has_room = |source: &SourceId| {
+                let mut troubles = report.troubles.iter();
+                !troubles.any(|t| t.source == *source && t.reason == TroubleReason::DiskFull)
+            };
+            let mut cameras = report.wanted.iter().filter(|it| it.as_str() != PROGRAM);
+            let whom = match cameras.any(has_room) {
+                true => " kamier",
+                false => "",
+            };
             Alert {
                 code: AlertCode::DiskLow,
                 source: None,
-                text: match has_camera {
-                    true => format!(
-                        "Kamery sa nahrajú ešte {minutes} min, potom je miesto už len pre program"
-                    ),
-                    false => format!("Na disku je miesto už len na {minutes} min nahrávania"),
-                },
+                text: format!("Na disku je miesto už len na {minutes} min nahrávania{whom}"),
                 reason: None,
             }
         });

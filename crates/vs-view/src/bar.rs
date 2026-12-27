@@ -259,6 +259,7 @@ impl Bar {
         let cameras: Vec<&str> = cameras.map(|source| source.name.as_str()).collect();
         let cameras = cameras.join(", ");
         let program = match since {
+            None if vs_words::is_not_recorded(state, None) => "Program sa nenahráva".into(),
             None => "Nahrávanie sa začína".into(),
             Some(since) => format!("Nahráva sa {}", elapsed(since, shown.now.timestamp())),
         };

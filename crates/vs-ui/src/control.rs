@@ -197,6 +197,15 @@ pub fn recorded(state: &State) -> Vec<Choice> {
     })
 }
 
+/// What the button of the recording says of the program, and beside it as long as there is no file to count the time of.
+pub fn recording(state: &State) -> (&'static str, &'static str) {
+    match state.recording.active {
+        false => ("Nahrávať program", "nie"),
+        true if vs_words::is_not_recorded(state, None) => ("Program sa nenahráva", "chyba"),
+        true => ("Program sa nahráva", "začína"),
+    }
+}
+
 /// The names of those that are recorded alone now, after what is said of the program. One that was asked for and has no
 /// file is not recorded.
 pub fn recorded_too(state: &State) -> String {
