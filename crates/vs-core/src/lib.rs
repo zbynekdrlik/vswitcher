@@ -16,6 +16,7 @@ mod recordings;
 mod scenes;
 mod setup;
 mod store;
+mod stream;
 mod switcher;
 
 pub use aside::PutAside;
@@ -25,4 +26,5 @@ pub use lut_table::{LutTable, LutTables};
 pub use outcome::{Applied, CommandError, Effect, Fading, OnAir};
 pub use setup::{Setup, SourceDef};
 pub use store::{Chosen, StoreError, Stored, StoredSource};
+pub use stream::STREAM_PATIENCE;
 pub use switcher::Switcher;

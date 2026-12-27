@@ -9,4 +9,5 @@ mod luts;
 mod page;
 mod process;
 mod rig;
+mod stream;
 mod ws;

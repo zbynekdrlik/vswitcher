@@ -12,6 +12,7 @@ mod page;
 mod parts;
 mod reply;
 mod rig;
+mod stream;
 mod ws;
 
 use std::net::SocketAddr;
@@ -30,6 +31,7 @@ use vs_link::Link;
 pub use machine::{Identity, Machine};
 pub use page::Files;
 pub use parts::Parts;
+pub use stream::follow_stream;
 
 /// What the server says about itself, and what it has beside the link.
 pub struct About {

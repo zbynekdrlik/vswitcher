@@ -56,3 +56,4 @@ One line for each ticket: when it was live, the ticket, the pull request, the ve
 - 27.12.2026 #78 an own LUT from a `.cube` file for any field of a view, given in the page or over the API: 1.9.0; the reader with `tests/all/cube.rs` of `vs-look` 3e217cb (red) → 2af52a7 (green); left: the time on the card of a strih
 - 27.12.2026 #79 the two layers of CG have fields of their own in the multiview, named CG Presenter and CG SP-program, with the frame of what is on air, and a click there does nothing: 1.9.0
 - 27.12.2026 #80 the memory of the programs that make the picture stays in the memory of the box, and the status says when that is almost full: 1.9.0; needs the file of zbynekdrlik/camera-box#1706 on the box
+- 27.12.2026 #81 the small picture of the stream over the program says whether we are live: 1.9.0

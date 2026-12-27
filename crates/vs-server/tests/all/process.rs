@@ -9,7 +9,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tokio::time::sleep;
+use vs_api::StreamSetting;
 use wstack_view::message::State;
+
+use crate::stream::{Answer, Computer};
 
 struct Process {
     child: Child,
@@ -98,5 +101,29 @@ async fn the_server_runs_without_the_engine_and_finds_it_when_it_comes() {
         engine.abort();
         let _ = engine.await;
         assert_eq!(server.get("/api/status").await["health"], "bad");
+    }
+}
+
+#[tokio::test]
+async fn the_server_asks_the_stream_computer() {
+    let folder = tempfile::tempdir().unwrap();
+    let simulator = vs_sim::start(vs_sim::strih("test-box"), None).await;
+    let link = simulator.unwrap().link;
+    let socket = vs_link::bind(&folder.path().join("engine.sock")).unwrap();
+    tokio::spawn(vs_link::serve(socket, link.clone()));
+    let computer = Computer::new(Answer::good(true, true)).await;
+    let mut settings = link.settings().await.unwrap();
+    settings.stream = Some(Some(StreamSetting {
+        source: "sp-program".into(),
+        status: computer.url.clone(),
+    }));
+    link.set_settings(settings).await;
+
+    let server = Process::start(folder.path());
+    let end = Instant::now() + Duration::from_secs(10);
+    let live = json!({"source": "sp-program", "live": "yes"});
+    while server.get("/api/v1/state").await["stream"] != live {
+        assert!(Instant::now() < end, "it does not ask");
+        sleep(Duration::from_millis(20)).await;
     }
 }

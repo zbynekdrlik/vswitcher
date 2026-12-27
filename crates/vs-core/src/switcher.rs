@@ -13,6 +13,7 @@ use crate::outcome::{Applied, CommandError, Effect};
 use crate::recordings::{PROGRAM, Recordings};
 use crate::scenes::{Scenes, usual};
 use crate::setup::Setup;
+use crate::stream::Stream;
 
 mod luts;
 mod scenes;
@@ -72,6 +73,7 @@ pub struct Switcher {
     aside: Vec<PutAside>,
     outputs: BTreeMap<String, Show>,
     ndi: Outputs,
+    stream: Stream,
     /// A part of the stored settings could not be used and nobody has set them again yet.
     settings_incomplete: bool,
     /// What was changed does not get to the disk.
@@ -122,6 +124,7 @@ impl Switcher {
             aside: Vec::new(),
             outputs: setup.outputs,
             ndi: Outputs::default(),
+            stream: Stream::new(setup.rate),
             settings_incomplete: false,
             card_failed: false,
             not_stored: false,
@@ -169,13 +172,14 @@ impl Switcher {
 
     /// Moves to a frame of the grid. A fade that has reached its end stops here.
     pub fn step(&mut self, frame: u64) -> Option<Change> {
-        // Between two commands only a fade and a recorder that is silent change the state, so an idle
-        // vswitcher costs nothing.
+        // Between two commands only a fade, a recorder that is silent and a stream of which nobody hears change
+        // the state, so an idle vswitcher costs nothing.
         let moves =
             |l: &Layer| matches!(l.phase(self.frame), CgPhase::FadingIn | CgPhase::FadingOut);
         let moving = self.fade.is_some()
             || self.cg.iter().any(|(_, layer)| moves(layer))
-            || self.recordings.changes(self.frame, frame);
+            || self.recordings.changes(self.frame, frame)
+            || self.stream.changes(self.frame, frame);
         self.move_to(frame);
         if moving { self.commit() } else { None }
     }
@@ -351,6 +355,7 @@ impl Switcher {
                 };
                 self.recordings.tell(report, self.frame, known);
             }
+            Command::Stream(a) => self.stream.tell(&a, self.frame)?,
             Command::Ndi(a) => {
                 let output = self.ndi.get(&a.output);
                 let output = output.ok_or(CommandError::NotFound("output over NDI"))?;
@@ -504,11 +509,14 @@ impl Switcher {
     /// Compares the state with the one the clients know and numbers the difference.
     fn commit(&mut self) -> Option<Change> {
         let new = parts(&self.state());
-        let set: Map<String, Value> = new
+        let changed = new
             .iter()
             .filter(|(key, value)| self.known.get(*key) != Some(*value))
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect();
+            .map(|(key, value)| (key.clone(), value.clone()));
+        // A part that is there only sometimes. Without a word its last value would stay with the clients.
+        let gone = self.known.keys().filter(|key| !new.contains_key(*key));
+        let gone = gone.map(|key| (key.clone(), Value::Null));
+        let set: Map<String, Value> = changed.chain(gone).collect();
         if set.is_empty() {
             return None;
         }

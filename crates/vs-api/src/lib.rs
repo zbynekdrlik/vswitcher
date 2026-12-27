@@ -17,6 +17,7 @@ mod performance;
 mod scene;
 mod settings;
 mod state;
+mod stream;
 
 pub use command::*;
 pub use follow::*;
@@ -28,6 +29,7 @@ pub use performance::*;
 pub use scene::*;
 pub use settings::*;
 pub use state::*;
+pub use stream::*;
 
 #[expect(
     clippy::trivially_copy_pass_by_ref,

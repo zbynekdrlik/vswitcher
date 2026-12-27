@@ -5,6 +5,8 @@ use crate::Colour;
 pub const PROGRAM: Colour = [0xff, 0x3b, 0x30, 255];
 pub const PREVIEW: Colour = [0x36, 0xd6, 0x7a, 255];
 pub const WARNING: Colour = [0xf5, 0xa6, 0x23, 255];
+/// Under words that say that something is off.
+pub const OFF: Colour = [0x5a, 0x5a, 0x6e, 255];
 pub const EDGE: Colour = [0, 0, 0, 255];
 pub const FREE: Colour = [0x05, 0x05, 0x08, 255];
 pub const STRIPES: [Colour; 2] = [[0x15, 0x15, 0x1f, 255], [0x10, 0x10, 0x18, 255]];

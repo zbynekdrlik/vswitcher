@@ -31,6 +31,7 @@ impl Switcher {
             record_with_program,
             sound_delay_ms,
             ndi,
+            stream,
             buttons,
         } = stored.settings;
         match check_fade(fade_ms) {
@@ -124,6 +125,12 @@ impl Switcher {
         if let Some(ndi) = ndi {
             match self.check_ndi(&ndi) {
                 Ok(()) => self.ndi.set(ndi),
+                Err(e) => left_out.push(e),
+            }
+        }
+        if let Some(stream) = stream {
+            match self.check_stream(stream.as_ref()) {
+                Ok(()) => self.stream.set(stream),
                 Err(e) => left_out.push(e),
             }
         }
@@ -298,6 +305,7 @@ impl Switcher {
             record_with_program: Some(self.record_with_program.clone()),
             sound_delay_ms: Some(self.sound_delay_ms),
             ndi: Some(self.ndi.settings()),
+            stream: Some(self.stream.setting().cloned()),
             buttons: Some(self.buttons.clone()),
         }
     }
@@ -333,6 +341,9 @@ impl Switcher {
         if let Some(ndi) = &settings.ndi {
             self.check_ndi(ndi)?;
         }
+        if let Some(stream) = &settings.stream {
+            self.check_stream(stream.as_ref())?;
+        }
         if let Some(buttons) = &settings.buttons {
             self.check_buttons(buttons)?;
         }
@@ -358,6 +369,9 @@ impl Switcher {
         self.sound_delay_ms = settings.sound_delay_ms.unwrap_or(self.sound_delay_ms);
         if let Some(ndi) = settings.ndi {
             self.ndi.set(ndi);
+        }
+        if let Some(stream) = settings.stream {
+            self.stream.set(stream);
         }
         if let Some(buttons) = settings.buttons {
             self.buttons = buttons;

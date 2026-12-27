@@ -77,6 +77,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
   "ndi": {
     "program": { "name": "2ME PGM", "show": "program", "on": true, "signal": "ok", "receivers": 2 }
   },
+  "stream": { "source": "stream", "live": "yes" },
   "health": { "missed": 0 },
   "buttons": ["cam5", "cam6", "moderatori", "bible"],
   "measurementCode": false,
@@ -102,6 +103,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - `sound` is the sound of the program, in the recordings and over NDI. Its `signal` is `off` when this vswitcher takes none; `lost` raises the alert `sound_lost`.
 - `outputs` are the screens connected to the strih outside of its desktop, by the names of their connectors. Each shows `program` or `multiview`.
 - `ndi` are the pictures that go out over NDI, by their ids. `name` is the name in the network after the one of the computer, and `show` is `program`, `preview`, `grading`, `cg`, one of the `views` or a source. The program has its sound with it. `receivers` says how many take it. One that is `on` and does not go out is `lost`, and the alert `ndi_lost` comes; a camera that is off goes out black, and that is `ok`.
+- `stream` is there only when the settings have it. Its `source` is the one with the picture that the stream computer sends to the people, and `live` says whether they see it: `yes`, `no`, or `unknown` when nobody has said it for five seconds. In the views, the field that shows this source says so in the place of its name. It came in 1.9.0.
 - `measurementCode` says that a code for measuring lies over the program: in the lower left corner, in the recording of the program, in what goes to the stream and in the program over NDI, but not in the views and not on the screens. The release test of the strih reads it: a number for each picture and the time of its slot. It is off after every start, and while it is on, the alert `measurement_code` says so.
 - `health.missed` counts the pictures of the program since the start of vswitcher that were not made in their time; the one before stayed for them. It stands still when all is well.
 
@@ -227,6 +229,7 @@ What can be cut is a source, and what is seen then is its scene: a list of sourc
   "moderatoriOver": "moderatori-page",
   "programMbps": 20, "cameraMbps": 100, "recordWithProgram": ["cam2"], "soundDelayMs": 64,
   "ndi": [ { "id": "program", "name": "2ME PGM", "show": "program", "on": true } ],
+  "stream": { "source": "stream", "status": "http://stream-snv.lan:8910/api/status" },
   "buttons": ["cam5", "cam6", "moderatori", "bible"]
 }
 ```
@@ -242,6 +245,8 @@ What can be cut is a source, and what is seen then is its scene: a list of sourc
 `recordWithProgram` are the cameras that are recorded together with the program: their recordings begin and end with its one. Another list holds from the next beginning. A camera that is recorded already goes on when the program ends, and one that was stopped stays stopped until the next beginning. Left out, the list stays.
 
 `ndi` is the whole list of the outputs over NDI, up to 32: one that is not in it is gone, and left out, all of them stay. An `id` has small letters, digits and `-`, and every `name` is there once.
+
+`stream` names the source with the picture that the stream computer sends to the people, and the address that says whether it is live. The server of vswitcher asks there every second. The answer is JSON, as restreamer gives it: the stream is live when `event_live` and `obs_streaming` are both `true`. It is not when `event_live` is `false`, whatever OBS does, or when `obs_streaming` is. An answer with `event_live` `true` and without `obs_streaming` says nothing, because OBS there does not answer. Nor does one that has no `event_live`, takes longer than a second, is longer than 256 kB or leads to another address. The address starts with `http://`, because vswitcher asks without encryption, and has no password in it. `null` takes the setting away, and so does deleting the source; left out, it stays. It came in 1.9.0.
 
 `buttons` are the sources that have a button on the control screen in a browser, in their order, the same in the settings and in the state. An empty list means the cameras and the compositions; left out, the buttons stay.
 
@@ -305,17 +310,19 @@ client: { "type": "command", "id": "29", "name": "delete-scene", "args": { "scen
 client: { "type": "command", "id": "30", "name": "source", "args": { "source": "clock", "kind": "page", "name": "Hodiny" } }
 client: { "type": "command", "id": "31", "name": "delete-source", "args": { "source": "clock" } }
 client: { "type": "command", "id": "34", "name": "delete-lut", "args": { "lut": "warm" } }
+client: { "type": "command", "id": "35", "name": "stream", "args": { "status": "http://stream-snv.lan:8910/api/status", "live": true } }
 client: { "type": "state" }
 server: { "type": "alive", "rev": 1844 }
 ```
 
 - The first message is `{"type":"state","state":{...}}` with the whole state.
-- `change` carries every changed top-level part whole; the client replaces that part. `rev` grows by one with each change, and `atMs` is the one of the new state. After a gap the client asks for `state` again; a client that is too slow gets it without asking.
+- `change` carries every changed top-level part whole; the client replaces that part. One that is not there any more is `null`; until now that is only `stream`. `rev` grows by one with each change, and `atMs` is the one of the new state. After a gap the client asks for `state` again; a client that is too slow gets it without asking.
 - The change a command made comes before its `result`.
 - `alive` comes every second. Nothing for 3 seconds means the connection is dead: connect again and take the new whole state.
 - The server sends a WebSocket ping with it, which the libraries answer by themselves. A client that has not been heard for 3 seconds is disconnected: what it sent into a network that stands still must not be done later, when nobody expects it any more.
 - After `unavailable`, vswitcher does not answer and the server ends the connection: the commands behind that one would only wait. Connect again.
 - The command `recorder` and the message `level` are only for the part of vswitcher that writes the recordings and sends over NDI. `recorder` says every second what it does. `level` says about thirty times a second how loud the program is, for the meter in the multiview: `peakDb` is the bar of a channel and `heldDb` its highest peak of the last moments, both in dBTP, and `lufs` the loudness of the last three seconds, which silence does not have. It has no answer, and the state does not have it.
+- The command `stream` is only for the server of vswitcher. It says what the stream computer has answered, and which address was asked: when the settings have another one meanwhile, or none, it is refused with `not_found`.
 - All clients see the same changes, whoever caused them: the Stream Deck, the mouse on the multiview, the phone.
 
 ## For the Map of dcontroller
@@ -355,7 +362,7 @@ These addresses follow the contract of the services on the rig, version 2 (`docs
 - What comes or goes over JPEG XS has its `quality` in `detail`, in bits a pixel, now and the lowest of the last hour, as `GET /api/v1/performance` says it. A lower one alone is no `warn`.
 - `version` is the one of the server, and so of the page. The engine makes the pictures in a process of its own and can have another one: that is `version` in the state.
 - `PUT /api/state` with `{"state":"off"}` switches everything but the server off, and it stays off after a restart of the strih; `{"state":"on"}` switches it on. The answer, 202 with the status, comes when it is done. While it is off, API v1 answers 503.
-- `GET` and `PUT /api/config` are the settings above, with maps in the place of the lists, `GET /api/schema` describes them, and `GET /api/sources` has what can be chosen. `PUT` needs `If-Match` with the `ETag` of the settings that were changed, and answers 412 when somebody else has changed them meanwhile. What is in the scenes is there too, but not what the operator chooses with a button: the scene `cg` does not say what is on, and in `moderatori` the camera is called `moderatori`, whichever it is. All of it is put back in one step or nothing: a source in `pages` or `ndiSources` and a scene that vswitcher does not have are made again, and those that only vswitcher has stay. What was kept before 1.7.0 has neither, and nothing is made from it. What is said of a source that is not there, or is of another kind now, is left out, and an output over NDI that showed it goes on with what it shows now.
+- `GET` and `PUT /api/config` are the settings above, with maps in the place of the lists, `GET /api/schema` describes them, and `GET /api/sources` has what can be chosen. `PUT` needs `If-Match` with the `ETag` of the settings that were changed, and answers 412 when somebody else has changed them meanwhile. What is in the scenes is there too, but not what the operator chooses with a button: the scene `cg` does not say what is on, and in `moderatori` the camera is called `moderatori`, whichever it is. All of it is put back in one step or nothing: a source in `pages` or `ndiSources` and a scene that vswitcher does not have are made again, and those that only vswitcher has stay. What was kept before 1.7.0 has neither, and nothing is made from it. `stream` has the source as the name of its only part, and none when there is no stream; what was kept before 1.9.0 does not have it and leaves it as it is. What is said of a source that is not there, or is of another kind now, is left out, and an output over NDI that showed it goes on with what it shows now.
 
 ## What a Companion module can make of it
 

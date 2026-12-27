@@ -101,6 +101,7 @@ impl Switcher {
                 .map(|(name, show)| (name.clone(), Output { show: *show }))
                 .collect(),
             ndi: self.ndi.state(self.recordings.ndi(self.frame)),
+            stream: self.stream.state(self.frame),
             health: self.health,
             buttons: self.buttons.clone(),
             measurement_code: self.measurement_code,

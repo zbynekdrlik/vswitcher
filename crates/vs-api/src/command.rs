@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::{
     DeleteLutArgs, Disk, FalseColor, Lut, SceneItem, Settings, Show, Signal, SoundCounts, SourceId,
-    SourceKind, TransitionKind, ViewId, is_false,
+    SourceKind, StreamArgs, TransitionKind, ViewId, is_false,
 };
 
 /// The longest fade vswitcher accepts.
@@ -69,6 +69,8 @@ pub enum Command {
     MeasurementCode(MeasurementCodeArgs),
     /// What the recorder of vswitcher does. Only it sends this, every second.
     Recorder(Report),
+    /// Whether the stream is live. Only the server of vswitcher sends this, every second in which it was told.
+    Stream(StreamArgs),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

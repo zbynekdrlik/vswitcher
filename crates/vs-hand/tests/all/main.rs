@@ -3,7 +3,9 @@
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use vs_api::{Area, CgPhase, Command, Field, Layout, SceneItem, SourceId, State, TransitionKind};
+use vs_api::{
+    Area, CgPhase, Command, Field, Layout, SceneItem, SourceId, State, TransitionKind, ViewId,
+};
 use vs_core::Switcher;
 use vs_hand::{Action, DOUBLE_CLICK, Hand, Key, field_at};
 
@@ -258,4 +260,34 @@ fn a_place_in_the_view_is_a_field() {
     assert_eq!(at(1280.0, 719.9), None);
     assert_eq!(at(1920.0, 800.0), None, "a free field");
     assert_eq!(at(1500.0, 1440.0), None);
+}
+
+/// The picture of the stream is seen small over the program, and nobody cuts to it by a click there.
+#[test]
+fn a_click_on_a_small_picture_over_the_program_does_nothing() {
+    let mut state = state();
+    let mut stream = state.sources[0].clone();
+    stream.id = "stream".into();
+    state.sources.push(stream);
+    let layout = state.views.get_mut(&ViewId::Multiview).unwrap();
+    layout.areas.push(Area {
+        x: 2076,
+        y: 496,
+        width: 384,
+        height: 216,
+        cols: 1,
+        rows: 1,
+        fields: vec![Field::of("stream")],
+    });
+    let layout = state.views[&ViewId::Multiview].clone();
+    let now = Duration::from_secs(9);
+    for (x, y) in [(2076.0, 496.0), (2268.0, 604.0), (2459.0, 711.0)] {
+        let (number, clicked) = field_at(&layout, x, y).unwrap();
+        assert_eq!((number, clicked.as_str()), (1, "program"));
+        let command = Hand::default().field(number, &clicked, &state, now, now);
+        assert_eq!(command, None);
+    }
+    // Where it has a field of its own, it is a source like any other.
+    let command = Hand::default().field(20, &"stream".into(), &state, now, now);
+    assert_eq!(json(command), preview("stream"));
 }
