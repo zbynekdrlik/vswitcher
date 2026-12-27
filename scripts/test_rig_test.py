@@ -730,7 +730,8 @@ class Rig(unittest.TestCase):
         whole = self.plan
         days = [f"{rig_test.now():%A}".lower()]
         for self.plan in ([], whole | {"stop": True}, whole | {"now": None}, whole | {"plan": None}, whole | {"plan": []},
-                          whole | {"plan": [{"slot": "sunday"}]}, whole | {"plan": [slot(*days, (None, "07:00", "No time"))]},
+                          whole | {"now": time.time() - 2 * 86400}, whole | {"now": time.time() + 2 * 86400},
+                          whole | {"plan": [{"slot": "sunday"}]}, whole | {"plan": [{"slot": days[0], "events": None}]}, whole | {"plan": [slot(*days, (None, "07:00", "No time"))]},
                           *({key: whole[key] for key in whole if key != left_out} for left_out in whole)):
             code, said = self.run_it()
             self.assertEqual((code, self.calls), (3, []), said)
@@ -994,6 +995,9 @@ class Services(unittest.TestCase):
         self.kept([THURSDAY], {"2027-01-09 21:00": True, "2027-01-10 07:30": True})
         self.kept([SUNDAY], {"2027-01-06 16:30": True, "2027-01-07 16:30": False}, "pp")
         self.kept([slot("wednesday")], {"2027-01-10 07:30": True}, "pp")
+        # Who has moved it for good reads where the old hours come from.
+        got = {"now": when("2027-01-07 16:30").timestamp(), "stop": False, "plan": [SUNDAY]}
+        self.assertIn("by rig_test.py", rig_test.service(when("2027-01-07 16:30"), rig_test.kept(got, rig_test.VENUES["snv"])))
 
     def test_the_day_is_the_one_of_the_answer(self):
         # Asked in the last second of a year, and answered in the next one.
