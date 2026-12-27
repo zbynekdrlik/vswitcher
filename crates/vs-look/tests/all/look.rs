@@ -509,6 +509,20 @@ fn a_name_stands_in_the_middle_of_the_lower_edge() {
     assert!(short.bounds(|p| p == ORANGE).is_none());
 }
 
+#[test]
+fn the_name_in_a_low_field_leaves_the_frame_whole() {
+    let face = Face {
+        spot: spot(100, 100, 80, 40, None),
+        fill: Fill::Picture,
+        mark: Some(Mark::Program),
+        caption: Some(Caption::Name("Cam 1".into())),
+    };
+    let painted = Painted(paint(ViewId::Multiview, WIDTH, HEIGHT, &[face]));
+    for y in 137..140 {
+        assert!((100..180).all(|x| painted.at(x, y) == RED), "{y}");
+    }
+}
+
 /// In a field of 384x216 in the multiview of 2560x1440, as it lies over the program.
 #[test]
 fn the_stream_has_a_frame_and_a_small_tag_that_say_whether_it_is_live() {

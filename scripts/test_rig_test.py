@@ -154,8 +154,8 @@ class Rig(unittest.TestCase):
         self.log.write_text("10:00:00.000: OBS 32.0.0\n")
         self.program(42, "obs", "/srv/other", self.log)
         self.live, self.camera, self.beat, self.calls = False, False, 200, []
-        # Always one, long before or after: a plan without any event is no plan.
-        self.plan = {"stop": False, "upcoming": [event("Far away", 4e9, 4e9 + 7200)], "plan": []}
+        # No event on the days that have one every week, so that the tests run on them too.
+        self.plan = {"now": time.time(), "stop": False, "plan": [slot(day) for day in ("wednesday", "thursday", "sunday")]}
         self.acquire, self.gives_back, self.thinks_s = [200], [200], 0
         rig = self
 
@@ -715,9 +715,9 @@ class Rig(unittest.TestCase):
             self.assertIn(why, said)
 
     def test_the_hours_of_an_event_are_left_alone(self):
-        now = time.time()
         # Its time is over the hour before, and it is kept for an hour more.
-        self.plan["upcoming"] = [event("Sunday service", now - 7200, now - 1800)]
+        start, end = (rig_test.now() - datetime.timedelta(seconds=before) for before in (7200, 1800))
+        self.plan["plan"].append(slot(f"{start:%Y-%m-%d}", (f"{start:%H:%M}", f"{end:%H:%M}", "Sunday service")))
         code, said = self.run_it()
         self.assertEqual((code, self.calls), (3, []), said)
         self.assertIn("Sunday service", said)
@@ -727,10 +727,11 @@ class Rig(unittest.TestCase):
         self.assertEqual((code, self.calls), (3, []), said)
 
     def test_a_plan_that_says_stop_or_nothing_leaves_the_strih_alone(self):
-        whole, days = self.plan, self.plan["upcoming"]
-        for self.plan in (whole | {"stop": True}, {"stop": False}, {"upcoming": days, "plan": []}, whole | {"upcoming": []},
-                          [], whole | {"upcoming": None}, whole | {"upcoming": [{"own": False}]}, whole | {"plan": None},
-                          whole | {"upcoming": [event("No time", 0, 0) | {"events": [{"name": "No time", "start": None, "end": 7}]}]}):
+        whole = self.plan
+        days = [f"{rig_test.now():%A}".lower()]
+        for self.plan in ([], whole | {"stop": True}, whole | {"now": None}, whole | {"plan": None}, whole | {"plan": []},
+                          whole | {"plan": [{"slot": "sunday"}]}, whole | {"plan": [slot(*days, (None, "07:00", "No time"))]},
+                          *({key: whole[key] for key in whole if key != left_out} for left_out in whole)):
             code, said = self.run_it()
             self.assertEqual((code, self.calls), (3, []), said)
             self.assertIn("Not run", said)
@@ -955,48 +956,54 @@ class Looks(unittest.TestCase):
 
 
 class Services(unittest.TestCase):
-    def kept(self, days: list[dict], times: dict[str, bool], plan: tuple[dict, ...] = ()) -> None:
-        """As dcontroller answers at that time: its days begin with today."""
+    def kept(self, plan: list[dict], times: dict[str, bool], house: str = "snv") -> None:
         for at, kept in times.items():
-            midnight = when(at).replace(hour=0, minute=0).timestamp()
-            to_come = [day for day in days if day["events"][-1]["start"] >= midnight]
-            got = {"stop": False, "upcoming": to_come, "plan": list(plan)}
-            self.assertEqual(bool(rig_test.service(when(at), rig_test.kept(got, when(at)))), kept, at)
+            got = {"now": when(at).timestamp(), "stop": False, "plan": plan}
+            self.assertEqual(bool(rig_test.service(when(at), rig_test.kept(got, rig_test.VENUES[house]))), kept, at)
 
     def test_the_strih_is_kept_for_an_event(self):
         # One in the afternoon has it from noon on, one in the morning from the evening before.
-        thursday = event("Thursday service", when("2027-01-07 17:00").timestamp(), when("2027-01-07 21:00").timestamp())
-        sunday = event("Sunday service", when("2027-01-10 08:00").timestamp(), when("2027-01-10 13:00").timestamp())
-        self.kept([thursday, sunday], {
+        self.kept([THURSDAY, SUNDAY], {
             "2027-01-07 11:59": False, "2027-01-07 12:00": True, "2027-01-07 21:59": True, "2027-01-07 22:00": False,
             "2027-01-09 19:59": False, "2027-01-09 20:00": True, "2027-01-10 13:59": True, "2027-01-10 14:00": False,
-            "2027-01-14 18:00": False})
+            "2027-01-13 18:00": False})
 
     def test_a_day_with_an_event_of_its_own_is_kept_from_its_beginning(self):
         # It ends with the day, and the next one is another year.
-        times = when("2026-12-31 17:00").timestamp(), when("2027-01-01 00:00").timestamp()
-        own = {"slot": "2026-12-31", "events": [{"from": "17:00", "to": "00:00", "name": "New Year service"}]}
-        weekly = {"slot": "thursday", "events": [{"from": "17:00", "to": "21:00", "name": "Thursday service"}]}
-        self.kept([event("New Year service", *times, own=True)], {
+        self.kept([THURSDAY, SUNDAY, slot("2026-12-31", ("17:00", "00:00", "New Year service"))], {
             "2026-12-30 23:59": False, "2026-12-31 00:00": True, "2026-12-31 23:59": True, "2027-01-01 00:59": True,
-            "2027-01-01 01:00": False}, (weekly, own))
-        times = when("2027-01-06 09:00").timestamp(), when("2027-01-06 11:00").timestamp()
-        self.kept([event("Epiphany", *times, own=True)], {"2027-01-05 19:59": False, "2027-01-05 20:00": True})
+            "2027-01-01 01:00": False})
+        self.kept([THURSDAY, SUNDAY, slot("2027-01-06", ("09:00", "11:00", "Epiphany"))], {
+            "2027-01-05 19:59": False, "2027-01-05 20:00": True, "2027-01-06 11:59": True, "2027-01-06 12:00": False})
 
     def test_an_event_of_every_week_that_ends_after_midnight_has_its_hour_too(self):
-        friday = {"slot": "friday", "events": [{"from": "20:00", "to": "00:30", "name": "Night of worship"}]}
-        self.kept([], {"2027-01-09 01:29": True, "2027-01-09 01:30": False, "2027-01-10 01:00": False}, (friday,))
-        # That one Friday has nothing.
-        self.kept([], {"2027-01-09 01:00": False}, (friday, {"slot": "2027-01-08", "events": []}))
+        self.kept([slot("friday", ("20:00", "00:30", "Night of worship"))], {
+            "2027-01-09 01:29": True, "2027-01-09 01:30": False})
 
     def test_the_strih_is_kept_between_two_events_of_a_day(self):
-        day = event("Morning", when("2027-01-09 08:00").timestamp(), when("2027-01-09 10:00").timestamp())
-        day["events"] += event("Evening", when("2027-01-09 18:00").timestamp(), when("2027-01-09 20:00").timestamp())["events"]
-        self.kept([day], {"2027-01-08 19:59": False, "2027-01-08 20:00": True, "2027-01-09 12:00": True, "2027-01-09 20:59": True,
-                          "2027-01-09 21:00": False})
+        self.kept([slot("saturday", ("18:00", "20:00", "Evening"), ("08:00", "10:00", "Morning")), slot("sunday")], {
+            "2027-01-08 19:59": False, "2027-01-08 20:00": True, "2027-01-09 12:00": True, "2027-01-09 20:59": True,
+            "2027-01-09 21:00": False})
+
+    def test_an_event_that_was_cancelled_keeps_nobody_away(self):
+        self.kept([THURSDAY, SUNDAY, slot("2027-01-07")], {
+            "2027-01-07 18:00": False, "2027-01-08 00:30": False, "2027-01-10 09:00": True, "2027-01-14 18:00": True})
+
+    def test_a_service_that_the_plan_has_lost_is_known_here(self):
+        self.kept([SUNDAY], {"2027-01-07 16:30": True, "2027-01-06 16:30": False})
+        self.kept([THURSDAY], {"2027-01-09 21:00": True, "2027-01-10 07:30": True})
+        self.kept([SUNDAY], {"2027-01-06 16:30": True, "2027-01-07 16:30": False}, "pp")
+        self.kept([slot("wednesday")], {"2027-01-10 07:30": True}, "pp")
+
+    def test_the_day_is_the_one_of_the_answer(self):
+        # Asked in the last second of a year, and answered in the next one.
+        got = {"now": when("2027-01-01 00:00").timestamp(), "stop": False,
+               "plan": [slot("2026-12-31", ("17:00", "00:00", "New Year service"))]}
+        self.assertTrue(rig_test.service(when("2026-12-31 23:59"), rig_test.kept(got, rig_test.VENUES["snv"])))
+        self.assertTrue(rig_test.service(when("2027-01-01 00:14"), rig_test.kept(got, rig_test.VENUES["snv"])))
 
     def test_each_house_is_judged_by_its_own_plan_and_its_own_stream(self):
-        got = json.dumps({"stop": False, "upcoming": [event("Far away", 4e9, 4e9 + 7200)], "plan": []})
+        got = json.dumps({"now": when("2027-01-12 10:00").timestamp(), "stop": False, "plan": [THURSDAY, SUNDAY]})
         for house, way, stream in (("snv", [], "http://stream-snv.lan:8910"),
                                    ("pp", ["--resolve", "dcontroller.newlevel.media:443:10.76.8.205"], "http://10.76.8.204:8910")):
             with (mock.patch.object(rig_test.subprocess, "run", return_value=mock.Mock(stdout=got)) as curl,
@@ -1010,9 +1017,13 @@ def when(text: str) -> datetime.datetime:
     return datetime.datetime.fromisoformat(text).replace(tzinfo=rig_test.ZONE)
 
 
-def event(name: str, start: float, end: float, own: bool = False) -> dict:
-    """A day of dcontroller's plan."""
-    return {"own": own, "events": [{"name": name, "start": int(start), "end": int(end)}]}
+def slot(day: str, *events: tuple[str | None, str, str]) -> dict:
+    """What dcontroller's plan has for a weekday or a date."""
+    return {"slot": day, "events": [dict(zip(("from", "to", "name"), event, strict=True)) for event in events]}
+
+
+THURSDAY = slot("thursday", ("17:00", "21:00", "Thursday service"))
+SUNDAY = slot("sunday", ("08:00", "13:00", "Sunday service"))
 
 
 if __name__ == "__main__":
