@@ -477,6 +477,15 @@ class Rig(unittest.TestCase):
         # An installed vswitcher that cuts would go on under the new units.
         self.assertRegex(asked, r"(?s)daemon-reload.*stop vswitcher.target \S.* vswitcher-engine.service.*start vswitcher-server")
 
+    def test_a_release_is_looked_at_with_the_own_luts_of_the_box(self):
+        archive = self.release()
+        luts = self.rig / "home/.local/state/vswitcher/vswitcher.luts"
+        luts.mkdir()
+        (luts / "warm.json").write_text("the colours of warm")
+        code, said = self.run_it(f"r.LOOK = 'cat {self.rig}/shm/state/vswitcher.luts/warm.json'", "release", archive)
+        self.assertEqual(code, 0, said)
+        self.assertIn("the colours of warm", said)
+
     def test_a_release_whose_lease_is_gone_does_nothing_there_any_more(self):
         self.beat = 409
         look = f"r.LOOK = \"bash -c 'sleep 6; echo vswitcher > {self.rig}/cuts'\""
