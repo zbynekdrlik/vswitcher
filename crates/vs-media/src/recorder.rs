@@ -65,6 +65,15 @@ impl Rooms {
             false => self.program,
         }
     }
+
+    /// For the log.
+    fn trouble(self) -> String {
+        match (self.program, self.camera) {
+            (Room::Full(left), _) => format!("only {} GB are left", left / 1_000_000_000),
+            (_, Room::Full(_)) => "what is left is for the program, not for cameras".into(),
+            _ => String::new(),
+        }
+    }
 }
 
 /// The rates in Mb/s, without the sound.
@@ -313,12 +322,7 @@ impl Recorder {
         let program = then(self.rooms.program, Disk::KEPT);
         let camera = then(self.rooms.camera, self.kept_by_cameras());
         self.rooms = Rooms { program, camera };
-        let trouble = match (&left, program, camera) {
-            (Err(why), ..) => why.to_string(),
-            (_, Room::Full(left), _) => format!("only {} GB are left", left / 1_000_000_000),
-            (.., Room::Full(_)) => "what is left is for the program, not for cameras".into(),
-            _ => String::new(),
-        };
+        let trouble = left.map_or_else(|why| why.to_string(), |_| self.rooms.trouble());
         if self.trouble.is_new(&trouble) {
             warn!("the disk of the recordings: {trouble}");
         }
@@ -966,6 +970,16 @@ mod tests {
         let names = names.map(|file| file.unwrap().file_name().into_string().unwrap());
         let programs = names.filter(|name| !name.contains("cam2")).count();
         assert_eq!(programs, 1);
+    }
+
+    #[test]
+    fn the_log_says_what_is_wrong_with_the_disk() {
+        let (free, full) = (Room::Free(9_000_000_000), Room::Full(1_900_000_000));
+        let trouble = |program, camera| Rooms { program, camera }.trouble();
+        assert_eq!(trouble(free, free), "");
+        assert_eq!(trouble(full, full), "only 1 GB are left");
+        let alone = "what is left is for the program, not for cameras";
+        assert_eq!(trouble(free, full), alone);
     }
 
     /// Whoever looks before the production sees what it will need.
