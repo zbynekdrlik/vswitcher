@@ -16,7 +16,7 @@ pub struct Field {
     /// `None` when there is nothing to choose.
     pub source: Option<SourceId>,
     pub name: String,
-    /// When it is the picture of the stream: whether the name says that it is live.
+    /// When it is the picture of the stream: whether it is live.
     pub live: Option<Live>,
     pub look: Look,
     /// In percent of the picture: from the left and the top, and how wide and high it is.
@@ -24,13 +24,13 @@ pub struct Field {
 }
 
 impl Field {
-    /// The class of the name in the style sheet.
+    /// Its class in the style sheet. The frame of the stream says whether it is live, and nothing else.
     pub fn class(&self) -> &'static str {
         match self.live {
-            None => "",
-            Some(Live::Yes) => "is-live",
-            Some(Live::No) => "not-live",
-            Some(Live::Unknown) => "maybe-live",
+            None => self.look.class(),
+            Some(Live::Yes) => "stream is-live",
+            Some(Live::No) => "stream not-live",
+            Some(Live::Unknown) => "stream maybe-live",
         }
     }
 }

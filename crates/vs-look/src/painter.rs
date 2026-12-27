@@ -11,8 +11,8 @@ pub const THIN: f32 = 0.18;
 pub const THICK: f32 = 0.3;
 const TAG: f32 = 1.15;
 const NAME: f32 = 1.05;
-/// Whether the stream is live. It is read with one look, also in a small field.
-const STREAM: f32 = 1.5;
+/// The tag of the stream, whose field is a small one over the program.
+const STREAM: f32 = 0.9;
 /// The letters for the cameramen, who look at a small monitor, are so many times bigger.
 const FOR_CREW: f32 = 2.1;
 const STRIPE: f32 = 0.7;
@@ -78,7 +78,8 @@ fn face(canvas: &mut Canvas, unit: Units, face: &Face, room: u32) {
     match &face.caption {
         None => {}
         Some(Caption::Tag(text)) => {
-            tag(canvas, unit, spot, text, face.mark);
+            let look = face.mark.map_or((VEIL, LIGHT), of);
+            tag(canvas, spot, text, TAG * unit.letter, look);
             if face.fill == Fill::Picture {
                 let left = Rect {
                     width: spot.width.saturating_sub(room),
@@ -90,32 +91,44 @@ fn face(canvas: &mut Canvas, unit: Units, face: &Face, room: u32) {
         Some(Caption::Name(text)) => name(canvas, unit, spot, text, LIGHT),
         Some(Caption::Lost(text)) => name(canvas, unit, spot, text, WARNING),
         Some(Caption::Stream(live, text)) => {
-            let (ground, letters) = match live {
-                Live::Yes => (PROGRAM, WHITE),
-                Live::No => (OFF, WHITE),
-                Live::Unknown => (WARNING, DARK),
-            };
-            let size = STREAM * unit.letter;
-            let word = Word {
-                pen: Pen::tag(size),
-                size,
-                ground,
-                letters,
-            };
-            below(canvas, unit, spot, text, word);
+            tag(canvas, spot, text, STREAM * unit.letter, of_stream(*live));
         }
     }
-    let tagged = matches!(face.caption, Some(Caption::Tag(_)));
-    let (thickness, colour) = match face.mark {
-        None => (THIN, EDGE),
-        Some(mark) => (if tagged { THIN } else { THICK }, colour(mark)),
+    let (thickness, colour) = match (&face.caption, face.mark) {
+        // Red is there only for live, also when the stream itself is in program.
+        (Some(Caption::Stream(live, _)), _) => (THICK, of_stream(*live).0),
+        (_, None) => (THIN, EDGE),
+        (Some(Caption::Tag(_)), Some(mark)) => (THIN, of(mark).0),
+        (_, Some(mark)) => (THICK, of(mark).0),
     };
     canvas.frame(spot, pixels(thickness * unit.line), colour);
 }
 
-/// In the top left corner, on the colour of the frame.
-fn tag(canvas: &mut Canvas, unit: Units, spot: Rect, text: &str, mark: Option<Mark>) {
-    let size = TAG * unit.letter;
+/// The colour of a frame, and of the letters in a tag on it.
+fn of(mark: Mark) -> (Colour, Colour) {
+    match mark {
+        Mark::Preview => (PREVIEW, DARK),
+        Mark::Program => (PROGRAM, WHITE),
+    }
+}
+
+/// The same for the picture that goes out to the people.
+fn of_stream(live: Live) -> (Colour, Colour) {
+    match live {
+        Live::Yes => (PROGRAM, WHITE),
+        Live::No => (OFF, WHITE),
+        Live::Unknown => (WARNING, DARK),
+    }
+}
+
+/// In the top left corner, mostly on the colour of the frame. `size` is the one of its letters.
+fn tag(
+    canvas: &mut Canvas,
+    spot: Rect,
+    text: &str,
+    size: f32,
+    (ground, letters): (Colour, Colour),
+) {
     let pen = Pen::tag(size);
     let padding = 0.6 * size;
     let text = pen.fit(text, between(spot.width, padding));
@@ -124,11 +137,6 @@ fn tag(canvas: &mut Canvas, unit: Units, spot: Rect, text: &str, mark: Option<Ma
         width: pixels(pen.width(&text) + 2.0 * padding).min(spot.width),
         height: pixels(height).min(spot.height),
         ..spot
-    };
-    let (ground, letters) = match mark {
-        None => (VEIL, LIGHT),
-        Some(Mark::Preview) => (PREVIEW, DARK),
-        Some(Mark::Program) => (PROGRAM, WHITE),
     };
     canvas.fill(under, ground);
     canvas.write(&pen, spot.x as f32 + padding, under, &text, letters);
@@ -154,34 +162,10 @@ fn colours(canvas: &mut Canvas, unit: Units, spot: Rect, legend: &[[u8; 3]]) {
     }
 }
 
+/// In the middle of the lower edge.
 fn name(canvas: &mut Canvas, unit: Units, spot: Rect, text: &str, colour: Colour) {
     let size = NAME * unit.letter;
-    let word = Word {
-        pen: Pen::text(size),
-        size,
-        ground: SHADE,
-        letters: colour,
-    };
-    below(canvas, unit, spot, text, word);
-}
-
-/// How the text under a picture looks.
-struct Word {
-    pen: Pen,
-    /// Of its letters.
-    size: f32,
-    ground: Colour,
-    letters: Colour,
-}
-
-/// In the middle of the lower edge.
-fn below(canvas: &mut Canvas, unit: Units, spot: Rect, text: &str, word: Word) {
-    let Word {
-        pen,
-        size,
-        ground,
-        letters,
-    } = word;
+    let pen = Pen::text(size);
     let padding = 0.5 * size;
     // The frame stays free.
     let text = pen.fit(text, between(spot.width, padding + THICK * unit.line));
@@ -197,15 +181,8 @@ fn below(canvas: &mut Canvas, unit: Units, spot: Rect, text: &str, word: Word) {
         width,
         height,
     };
-    canvas.fill(under, ground);
-    canvas.write(&pen, under.x as f32 + padding, under, &text, letters);
-}
-
-fn colour(mark: Mark) -> Colour {
-    match mark {
-        Mark::Preview => PREVIEW,
-        Mark::Program => PROGRAM,
-    }
+    canvas.fill(under, SHADE);
+    canvas.write(&pen, under.x as f32 + padding, under, &text, colour);
 }
 
 /// What is left of a width between two margins.
