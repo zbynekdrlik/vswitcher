@@ -2,7 +2,7 @@
 
 use std::io::Write;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::common::{listen, server};
 use crate::stream::{Answer, Computer, with_stream};
@@ -156,9 +156,21 @@ async fn only_what_is_new_of_the_stream_is_there() {
         let lines = text.lines().filter(|line| line.contains("the stream"));
         lines.map(Into::into).collect()
     };
+    let come = async |count: usize| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while lines().len() < count {
+            assert!(Instant::now() < end, "{:?}", lines());
+            sleep(Duration::from_millis(10)).await;
+        }
+    };
     let computer = Computer::new(Answer::good(true, true)).await;
     let server = with_stream(&computer.url).await;
     computer.is_asked(3).await;
+    // The state says still that it is live, and so does the log.
+    computer.says(Answer::Text(500, String::new()));
+    computer.is_asked(2).await;
+    computer.says(Answer::good(true, true));
+    computer.is_asked(2).await;
     let said = lines();
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains("INFO"), "{said:?}");
@@ -169,7 +181,9 @@ async fn only_what_is_new_of_the_stream_is_there() {
     let forged = format!("\nINFO forged {}", "x".repeat(10_000));
     let wrong = json!({"event_live": forged}).to_string();
     computer.says(Answer::Text(200, wrong));
-    computer.is_asked(3).await;
+    come(2).await;
+    assert_eq!(server.get("/state").await.1["stream"]["live"], "unknown");
+    computer.is_asked(2).await;
     let said = lines();
     assert_eq!(said.len(), 2, "{said:?}");
     assert!(said[1].contains("WARN"), "{said:?}");
@@ -181,7 +195,7 @@ async fn only_what_is_new_of_the_stream_is_there() {
     assert!(said[1].len() < 500, "{said:?}");
 
     computer.says(Answer::good(false, true));
-    server.becomes("no").await;
+    come(3).await;
     computer.is_asked(2).await;
     let said = lines();
     assert_eq!(said.len(), 3, "{said:?}");

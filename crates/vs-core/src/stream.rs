@@ -4,12 +4,12 @@ use vs_api::{Live, OnStream, SourceId, StreamArgs, StreamSetting};
 
 use crate::CommandError;
 
-/// After so many seconds without an answer nobody knows.
-const PATIENCE: u64 = 5;
+/// After so many seconds without an answer nobody knows whether the stream is live.
+pub const STREAM_PATIENCE: u64 = 5;
 
 #[derive(Clone)]
 pub(crate) struct Stream {
-    /// [`PATIENCE`] in frames.
+    /// [`STREAM_PATIENCE`] in frames.
     patience: u64,
     setting: Option<StreamSetting>,
     /// What was said last, and its frame.
@@ -19,7 +19,7 @@ pub(crate) struct Stream {
 impl Stream {
     pub fn new(rate: u32) -> Self {
         Self {
-            patience: PATIENCE * u64::from(rate),
+            patience: STREAM_PATIENCE * u64::from(rate),
             setting: None,
             told: None,
         }
@@ -73,5 +73,32 @@ impl Stream {
             source: setting.source.clone(),
             live,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn time_alone_changes_something_only_when_the_patience_ends() {
+        let mut stream = Stream::new(30);
+        assert!(!stream.changes(0, 1000), "nothing was said");
+        let status = "http://stream.example/".to_string();
+        stream.set(Some(StreamSetting {
+            source: "cam1".into(),
+            status: status.clone(),
+        }));
+        let live = true;
+        stream.tell(&StreamArgs { status, live }, 100).unwrap();
+        for (from, to, changes) in [
+            (100, 249, false),
+            (100, 250, true),
+            (249, 250, true),
+            (249, 900, true),
+            (250, 251, false),
+        ] {
+            assert_eq!(stream.changes(from, to), changes, "from {from} to {to}");
+        }
     }
 }

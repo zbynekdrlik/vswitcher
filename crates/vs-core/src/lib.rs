@@ -22,4 +22,5 @@ pub use looks::{Look, Over};
 pub use outcome::{Applied, CommandError, Effect, Fading, OnAir};
 pub use setup::{Setup, SourceDef};
 pub use store::{Chosen, StoreError, Stored, StoredSource};
+pub use stream::STREAM_PATIENCE;
 pub use switcher::Switcher;

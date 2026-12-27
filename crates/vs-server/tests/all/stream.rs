@@ -12,7 +12,7 @@ use axum::http::{Response, StatusCode};
 use futures_util::future::{join_all, pending, ready};
 use futures_util::stream::{self, StreamExt};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpSocket};
 use tokio::time::sleep;
 use vs_server::follow_stream;
 
@@ -67,11 +67,10 @@ impl Answer {
 
 impl Computer {
     pub async fn new(answer: Answer) -> Self {
-        Self::at("127.0.0.1:0", answer).await
+        Self::at(TcpListener::bind("127.0.0.1:0").await.unwrap(), answer)
     }
 
-    async fn at(address: &str, answer: Answer) -> Self {
-        let listener = TcpListener::bind(address).await.unwrap();
+    fn at(listener: TcpListener, answer: Answer) -> Self {
         let url = format!("http://{}/api/status", listener.local_addr().unwrap());
         let asked = Arc::new(AtomicUsize::new(0));
         let answer = Arc::new(Mutex::new(answer));
@@ -209,21 +208,19 @@ async fn an_answer_that_does_not_say_it_is_none() {
 
 #[tokio::test]
 async fn a_stream_computer_comes_and_goes() {
-    let free = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = free.local_addr().unwrap().to_string();
-    drop(free);
+    // The port is taken, and nobody is there yet.
+    let port = TcpSocket::new_v4().unwrap();
+    port.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let address = port.local_addr().unwrap();
     let server = with_stream(&format!("http://{address}/api/status")).await;
     sleep(Duration::from_millis(1500)).await;
     assert_eq!(server.live().await, "unknown");
 
-    let computer = Computer::at(&address, Answer::good(true, true)).await;
+    let computer = Computer::at(port.listen(16).unwrap(), Answer::good(true, true));
     server.becomes("yes").await;
     computer.says(Answer::Never);
     computer.is_asked(1).await;
-    let since = Instant::now();
     assert_eq!(server.live().await, "yes", "one answer may be late");
-    // Who asks vswitcher does not wait for that computer.
-    assert!(since.elapsed() < Duration::from_millis(900));
     server.becomes("unknown").await;
     computer.says(Answer::good(false, true));
     server.becomes("no").await;

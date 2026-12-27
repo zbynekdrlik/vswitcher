@@ -7,9 +7,10 @@ use anyhow::{Context, bail};
 use reqwest::Client;
 use reqwest::redirect::Policy;
 use serde::Deserialize;
-use tokio::time::{MissedTickBehavior, interval, timeout};
+use tokio::time::{Instant, MissedTickBehavior, interval, timeout};
 use tracing::{info, warn};
 use vs_api::{Command, StreamArgs, StreamSetting};
+use vs_core::STREAM_PATIENCE;
 use vs_link::Link;
 
 use crate::reply::OneLine;
@@ -58,8 +59,7 @@ pub fn follow_stream(link: Link) -> anyhow::Result<()> {
 async fn follow(link: &Link, client: &Client) {
     let mut ticks = interval(EVERY);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    // What was learned last, and where. The log has only what is new.
-    let mut known = None;
+    let mut said = None::<Said>;
     loop {
         ticks.tick().await;
         // Whoever looks at vswitcher sees that it does not answer.
@@ -67,16 +67,16 @@ async fn follow(link: &Link, client: &Client) {
             continue;
         };
         let Some(StreamSetting { status, .. }) = settings.stream.flatten() else {
-            known = None;
+            said = None;
             continue;
         };
+        let said = match &mut said {
+            Some(said) if said.status == status => said,
+            other => other.insert(Said::about(status.clone())),
+        };
         let learned = ask(client, &status).await;
-        let now = (status, learned.as_ref().ok().copied());
-        if known.as_ref() != Some(&now) {
-            note(&now.0, &learned);
-        }
-        known = Some(now.clone());
-        if let (status, Some(live)) = now {
+        said.note(&learned);
+        if let Ok(live) = learned {
             // It is refused when the settings have changed meanwhile, and then the next one is right.
             link.command(Command::Stream(StreamArgs { status, live }))
                 .await;
@@ -84,14 +84,44 @@ async fn follow(link: &Link, client: &Client) {
     }
 }
 
-fn note(status: &str, learned: &anyhow::Result<bool>) {
-    match learned {
-        Ok(true) => info!("the stream is live, says {status}"),
-        Ok(false) => info!("the stream is not live, says {status}"),
-        Err(e) => {
-            let why: String = format!("{e:#}").chars().take(LONGEST_REASON).collect();
-            let why = OneLine(&why);
-            warn!("nobody knows whether the stream is live, {status} does not say it: {why}");
+/// What the log has about one address: only what is new, and one late answer is nothing new.
+struct Said {
+    status: String,
+    /// When there was a good answer, or when it was first asked.
+    heard: Instant,
+    /// The last line. `Some(None)` when it was that nobody knows.
+    line: Option<Option<bool>>,
+}
+
+impl Said {
+    fn about(status: String) -> Self {
+        Self {
+            status,
+            heard: Instant::now(),
+            line: None,
+        }
+    }
+
+    /// As the state has it: nobody knows only after some time without a good answer.
+    fn note(&mut self, learned: &anyhow::Result<bool>) {
+        let live = learned.as_ref().ok().copied();
+        if live.is_some() {
+            self.heard = Instant::now();
+        } else if self.heard.elapsed() < Duration::from_secs(STREAM_PATIENCE) {
+            return;
+        }
+        if self.line.replace(live) == Some(live) {
+            return;
+        }
+        let status = &self.status;
+        match learned {
+            Ok(true) => info!("the stream is live, says {status}"),
+            Ok(false) => info!("the stream is not live, says {status}"),
+            Err(e) => {
+                let why: String = format!("{e:#}").chars().take(LONGEST_REASON).collect();
+                let why = OneLine(&why);
+                warn!("nobody knows whether the stream is live, {status} does not say it: {why}");
+            }
         }
     }
 }
