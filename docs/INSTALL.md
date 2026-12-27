@@ -43,6 +43,13 @@ An empty vswitcher knows the sources but not where they come from. All of this i
 
 It keeps them, and also what is on air: after another start everything goes on as it was. A recording that ran goes on by itself in a new file when vswitcher is back within 15 minutes; after a longer time it has to be begun again.
 
+Beside every recording of the program, such as `2026-12-27 10-00-00.mkv`, lie two lists of what was on air in it:
+
+- `2026-12-27 10-00-00 cuts.json` is for an AI and for scripts, and says in itself how it is read: which camera was seen from when to when, whether it came with a cut or a fade, the graphics, and the cameras that were recorded alone meanwhile. All of it is in seconds and in pictures of the recording.
+- `2026-12-27 10-00-00 cuts.xml` is the same for DaVinci Resolve and Premiere Pro (the XML of Final Cut Pro 7), a timeline with the program divided at each cut and the cameras under it. It names the files without a folder: keep it in one folder with the recordings, or show the program where they are.
+
+They are there while it is still recorded, at most ten seconds behind. When they cannot be written, the log of `vswitcher-media` says why, and the recording goes on.
+
 What vswitcher keeps itself is in `~/.local/state/vswitcher` (names, layouts, settings, what is on air, what is recorded) and `~/.local/state/vswitcher-pages`. A new version leaves both.
 
 The ports: 8780 for the API and the page, on every address of the box, and the ports of the cameras from `engine.env`. OBS uses the same ones for the cameras, so only one of the two can run.

@@ -83,7 +83,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 }
 ```
 
-- `atMs` is the time of the picture of the program from which on all of this holds, in whole ms since 1970, rounded down. A cut is seen first in the picture of that time, and a fade begins with it. The pictures are on the grid that all boxes of the rig share, 30 in a second, and those in a recording have the same times. So whoever has the pictures finds the change in them. An older vswitcher does not have it.
+- `atMs` is the time of the picture of the program from which on all of this holds, in whole ms since 1970, rounded down. A cut is seen first in the picture of that time, and a fade begins with it. The pictures are on the grid that all boxes of the rig share, 30 in a second, and those in a recording have the same times. So whoever has the pictures finds the change in them. For a recording of the program that is done already: the lists that lie beside it say what was on air in it (`docs/INSTALL.md`). An older vswitcher does not have `atMs`.
 - `program` is the target from the first frame of a fade; `transition.from` is the source that is fading away, only while `active` is true.
 - `fades` says how long a fade takes when the command does not say it: between two sources, and of a CG layer. `durationMs` and `fadeMs` are the length of the running fade or the last one.
 - `tally` lists the **cameras** really seen. With `moderatori` on air and camera 3 in it, `tally.program` is `["cam3"]`. During a fade both cameras are in it. A lamp needs nothing else.
