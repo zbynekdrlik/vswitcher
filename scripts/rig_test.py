@@ -45,7 +45,7 @@ BEAT_S = 25
 # strih from here any more: it would press the buttons of what is on air for real.
 UNWOUND_S = 75
 # The longest that a release takes to begin to cut, that the look at it takes, and the browsers. With less left it does not
-# begin to cut.
+# begin to cut. The browsers have also what the others leave: they are slow when the computer here has much to do.
 OVER_S, LOOK_S, PRESS_S = 200, 180, 100
 # So long the lease is offered back to a server that does not answer. Then it ends by itself.
 GIVE_BACK_S = 60
@@ -301,7 +301,7 @@ def release(strih: Strih, archive: Path, left: float) -> int:
         # The look may go on there, or the guard may have put back what cuts for real. Nobody presses anything then.
         return looked
     # The browsers are here, as a phone is somewhere in the network of the strih.
-    return strih.follow(["npx", "playwright", "test", "--config", "rig.config.ts"], PRESS_S, cwd=E2E,
+    return strih.follow(["npx", "playwright", "test", "--config", "rig.config.ts"], left - (time.monotonic() - began), cwd=E2E,
                         env=os.environ | {"VSWITCHER_AT": PAGE})
 
 
