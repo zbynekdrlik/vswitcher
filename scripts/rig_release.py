@@ -31,6 +31,10 @@ AT = STATUS["vswitcher"]
 PARTS = ("vswitcher-live", "vswitcher-media", "vswitcher-pages", "vswitcher-view", "vswitcher-server", "vswitcher-engine")
 FOLDERS = {"%h/.local/lib/vswitcher/": f"{HOME}/release/", "%h/.local/state/vswitcher-pages": f"{HOME}/pages",
            "%h/.local/state/vswitcher/": f"{HOME}/state/", "${FOLDER}": f"{HOME}/recordings"}
+# The recordings of the test go into the memory of the box, where there is no room for hours of the program, and then no camera
+# would be recorded. `media.env` of the box counts more than `Environment=` of a unit, and this counts more than both.
+SMALL = {"ExecStart=%h/.local/lib/vswitcher/bin/vswitcher-media ":
+         "ExecStart=/usr/bin/env VSWITCHER_PROGRAM_HOURS=0 %h/.local/lib/vswitcher/bin/vswitcher-media "}
 COMES_S = 30
 # What the engine writes for a slot that the card did not make, and when it has no card at all.
 BY_PROCESSOR = ("is made by the processor", "the processor makes the program")
@@ -47,10 +51,9 @@ GOES = re.compile(r"jxs send: fps=[\d.]+ bpp=(\d+) ")
 
 def moved(unit: str) -> str:
     """A unit of the release with the folders of this test in the place of the installed ones."""
-    for installed, here in FOLDERS.items():
+    for installed, here in (SMALL | FOLDERS).items():
         unit = unit.replace(installed, here)
-    # The memory of the box has no room for three hours of the program, and cameras are recorded there only beside them.
-    return unit.replace("[Service]\n", "[Service]\nEnvironment=VSWITCHER_PROGRAM_HOURS=0\n")
+    return unit
 
 
 def said(state: dict, cameras: list[dict]) -> list[str]:

@@ -917,8 +917,11 @@ class Looks(unittest.TestCase):
                 moved = rig_release.moved(unit.read_text())
                 self.assertNotIn("%h/.local", moved, unit.name)
                 self.assertNotIn("${FOLDER}", moved, unit.name)
-                # Without it no camera is recorded into the memory of the box, which is small.
-                self.assertIn("[Service]\nEnvironment=VSWITCHER_PROGRAM_HOURS=0\n", moved, unit.name)
+
+    def test_the_recordings_need_no_room_for_hours(self):
+        moved = rig_release.moved((HERE.parent / "systemd/vswitcher-media.service").read_text())
+        here = f"ExecStart=/usr/bin/env VSWITCHER_PROGRAM_HOURS=0 {rig_release.HOME}/release/bin/vswitcher-media "
+        self.assertIn(here, moved)
 
 
 class Services(unittest.TestCase):
