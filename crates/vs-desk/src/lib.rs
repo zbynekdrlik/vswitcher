@@ -12,7 +12,9 @@ use std::sync::Arc;
 use anyhow::Context;
 use tokio::sync::broadcast;
 use tracing::{error, info, warn};
-use vs_api::{Change, Done, Failed, Health, Outcome, Performance, Reception, Signal, SourceId};
+use vs_api::{
+    Change, Done, Failed, Health, Outcome, Performance, Reception, Signal, SourceId, State,
+};
 use vs_core::{Applied, CommandError, Effect, Setup, StoreError, Stored, Switcher};
 use vs_link::{Kept, Request, Watch};
 
@@ -27,6 +29,10 @@ pub struct Desk {
     saves: Option<Saves>,
     cameras: Vec<Reception>,
     performance: Arc<Performance>,
+    /// The time of the picture that is made now, in ms since 1970.
+    now_ms: Option<u64>,
+    /// The one from which on the state is as it is.
+    since_ms: Option<u64>,
 }
 
 impl Desk {
@@ -39,6 +45,8 @@ impl Desk {
             saves: None,
             cameras: Vec::new(),
             performance: Arc::default(),
+            now_ms: None,
+            since_ms: None,
         };
         if let Some(path) = store {
             let is_unread = desk.restore(&path);
@@ -69,6 +77,22 @@ impl Desk {
 
     pub fn switcher(&self) -> &Switcher {
         &self.switcher
+    }
+
+    /// The state with the time from which on it holds.
+    pub fn state(&self) -> State {
+        State {
+            at_ms: self.since_ms,
+            ..self.switcher.state()
+        }
+    }
+
+    /// Says which picture of the program is made now, by its time in ns since 1970. What changes from here on holds
+    /// from this one on.
+    pub fn set_time(&mut self, grid_ns: i64) {
+        self.now_ms = u64::try_from(grid_ns / 1_000_000).ok();
+        // Before the first picture there is nothing that it could hold for.
+        self.since_ms = self.since_ms.or(self.now_ms);
     }
 
     /// Moves to a frame of the program.
@@ -176,7 +200,7 @@ impl Desk {
             }
             Request::Watch { reply } => {
                 let _ = reply.send(Watch {
-                    state: self.switcher.state(),
+                    state: self.state(),
                     changes: self.changes.subscribe(),
                 });
             }
@@ -226,8 +250,10 @@ impl Desk {
         reply(Outcome::Done(done));
     }
 
-    fn tell(&self, change: Option<Change>) {
-        if let Some(change) = change {
+    fn tell(&mut self, change: Option<Change>) {
+        if let Some(mut change) = change {
+            change.at_ms = self.now_ms;
+            self.since_ms = self.now_ms;
             // An error only means that nobody listens now.
             let _ = self.changes.send(change);
         }

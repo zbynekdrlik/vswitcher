@@ -351,6 +351,44 @@ fn a_client_follows_the_state_change_by_change() {
 }
 
 #[test]
+fn a_client_knows_from_which_picture_on_the_state_holds() {
+    let mut follower = Follower::default();
+    let mut state = json!({
+        "api": 1, "version": "1.9.0", "box": "strih-snv", "rev": 7, "atMs": 1_798_362_000_033_u64,
+        "program": "cam1", "preview": "cam2",
+        "transition": {"active": false, "kind": "cut", "durationMs": 500},
+        "fades": {"sourcesMs": 500, "cgMs": 500},
+        "tally": {"program": ["cam1"], "preview": ["cam2"]},
+        "cg": {}, "moderatori": {"camera": "cam3"}, "grading": {"source": "cam3"},
+        "crew": {"cam4": false},
+        "recording": {"active": false}, "sources": [], "views": {}, "alerts": []
+    });
+    let mut hear = |value: serde_json::Value| match follower.hear(&message(value)).unwrap() {
+        Heard::State(state) => (state.rev, state.at_ms),
+        other => panic!("{other:?}"),
+    };
+    let whole = |state: &serde_json::Value| json!({"type": "state", "state": state});
+    assert_eq!(hear(whole(&state)), (7, Some(1_798_362_000_033)));
+    let change = json!({"rev": 8, "atMs": 1_798_362_000_066_u64, "set": {"program": "cam2"}});
+    let read: Change = from_value(change.clone()).unwrap();
+    assert_eq!(to_value(read).unwrap(), change);
+    let mut change = change;
+    change["type"] = "change".into();
+    assert_eq!(hear(change), (8, Some(1_798_362_000_066)));
+
+    // An older vswitcher says no time, and nobody makes one up.
+    let older = json!({"type": "change", "rev": 9, "set": {"program": "cam1"}});
+    assert_eq!(hear(older), (9, None));
+    let older = json!({"rev": 9, "set": {"program": "cam1"}});
+    let read: Change = from_value(older.clone()).unwrap();
+    assert_eq!(to_value(read).unwrap(), older);
+    state.as_object_mut().unwrap().remove("atMs");
+    assert_eq!(hear(whole(&state)), (7, None));
+    let read: State = from_value(state).unwrap();
+    assert_eq!(to_value(read).unwrap().get("atMs"), None);
+}
+
+#[test]
 fn a_client_hears_answers_and_what_is_no_news() {
     let mut follower = Follower::default();
     let mut hear = |value: serde_json::Value| follower.hear(&message(value));

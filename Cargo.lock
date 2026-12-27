@@ -5397,6 +5397,7 @@ dependencies = [
  "vs-api",
  "vs-core",
  "vs-desk",
+ "vs-grid",
  "vs-link",
  "vs-server",
  "wstack-view",

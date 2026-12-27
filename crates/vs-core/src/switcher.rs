@@ -505,7 +505,11 @@ impl Switcher {
         }
         self.known = new;
         self.rev += 1;
-        Some(Change { rev: self.rev, set })
+        Some(Change {
+            rev: self.rev,
+            at_ms: None,
+            set,
+        })
     }
 }
 

@@ -3,7 +3,7 @@
 
 use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -15,12 +15,14 @@ use tracing::info;
 use vs_api::{Recorded, SourceId, TroubleReason};
 use vs_grid::{Grid, Slot, Ticks};
 
+use crate::cuts::Footage;
 use crate::disk::{Busy, Later, Store};
 use crate::film::{Film, Head};
 use crate::h265::Colour;
 use crate::held;
 use crate::slots::{Due, Slots};
 use crate::tape::{Frame, Tape};
+use crate::time_code::TimeCode;
 use crate::track::Track;
 
 /// How long one wait for a picture or a packet is.
@@ -193,11 +195,40 @@ impl Teller {
     }
 }
 
+/// What is in the file of a recording, for whoever reads along. A recording that is over has given it away.
+#[derive(Debug, Default)]
+pub(crate) struct Content {
+    /// As it was when it began.
+    begun: OnceLock<Footage>,
+    pictures: AtomicU64,
+}
+
+impl Content {
+    /// There is a file now. To be called once.
+    pub fn begin(&self, footage: Footage) {
+        let _ = self.begun.set(footage);
+    }
+
+    /// One more picture is in it.
+    pub fn grow(&self) {
+        self.pictures.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// As far as it has come. `None` without a file.
+    pub fn footage(&self) -> Option<Footage> {
+        Some(Footage {
+            pictures: self.pictures.load(Ordering::Relaxed),
+            ..self.begun.get()?.clone()
+        })
+    }
+}
+
 /// Runs until it is stopped or something fails.
 pub(crate) struct Recording {
     stop: Arc<AtomicBool>,
     told: Arc<Mutex<Told>>,
     pace: Arc<Pace>,
+    content: Arc<Content>,
     thread: JoinHandle<Result<(), Failure>>,
 }
 
@@ -211,14 +242,16 @@ impl Recording {
         let stop = Arc::new(AtomicBool::new(false));
         let told = Arc::default();
         let pace = Arc::<Pace>::default();
+        let content = Arc::<Content>::default();
         let teller = Teller {
             told: Arc::clone(&told),
             news: Arc::new(news),
         };
         let thread = thread::Builder::new().name("pictures".into()).spawn({
             let (stop, pace) = (Arc::clone(&stop), Arc::clone(&pace));
+            let content = Arc::clone(&content);
             move || {
-                let ended = record(order, &place, &stop, &teller, &pace);
+                let ended = record(order, &place, &stop, &teller, &pace, content);
                 if let Err(failure) = &ended {
                     teller.failed(failure.reason);
                 }
@@ -229,8 +262,13 @@ impl Recording {
             stop,
             told,
             pace,
+            content,
             thread,
         })
+    }
+
+    pub fn content(&self) -> Arc<Content> {
+        Arc::clone(&self.content)
     }
 
     pub fn told(&self) -> Told {
@@ -296,6 +334,7 @@ fn record(
     stop: &AtomicBool,
     teller: &Teller,
     pace: &Arc<Pace>,
+    content: Arc<Content>,
 ) -> Result<(), Failure> {
     let source = order.source.clone();
     let mut reel = place.card.reel(&source).because(CannotEncode)?;
@@ -322,6 +361,7 @@ fn record(
         folder: Arc::clone(&place.folder),
         teller: teller.clone(),
         pace: Arc::clone(pace),
+        content,
     };
     let binder = thread::Builder::new().name("file".into());
     let binder = binder.spawn(move || binding.bind(encoding));
@@ -442,6 +482,7 @@ struct Binding {
     folder: Arc<dyn Store>,
     teller: Teller,
     pace: Arc<Pace>,
+    content: Arc<Content>,
 }
 
 impl Binding {
@@ -458,14 +499,13 @@ impl Binding {
         let grid = &self.track.grid;
         let start = grid.start_ns(self.first);
         let begun = zoned(start).because(CannotWrite)?;
-        let rate = grid.rate();
         let head = Head {
             width,
             height,
             colour: self.order.quality.colour,
             rate: self.order.quality.rate,
             start,
-            time_code: format!("{}:{:02}", begun.strftime("%H:%M:%S"), self.first.0 % rate),
+            time_code: TimeCode::of(self.first, &begun, grid).to_string(),
         };
         let source = &self.order.source;
         let begin = || self.folder.begin(source, &begun);
@@ -475,6 +515,14 @@ impl Binding {
         let (later, writing) =
             Later::new(file, Arc::clone(&self.pace.disk)).because(CannotWrite)?;
         let mut film = Film::begin(later, &head, &packet.data).because(CannotWrite)?;
+        self.content.begin(Footage {
+            source: source.clone(),
+            file: name.clone(),
+            first: self.first,
+            start: begun,
+            size: (width, height),
+            pictures: 0,
+        });
         self.teller.tell(|told| told.file = Some(recorded));
 
         loop {
@@ -483,6 +531,7 @@ impl Binding {
                 .because(CannotWrite)?;
             film.sound(at, &self.sound(packet.grid_ns))
                 .because(CannotWrite)?;
+            self.content.grow();
             packet = match next()? {
                 Some(next) => next,
                 None => break,

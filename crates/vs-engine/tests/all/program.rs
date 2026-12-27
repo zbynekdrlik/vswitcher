@@ -151,6 +151,56 @@ async fn the_same_show_gives_the_same_program() {
     assert!(colour.iter().all(|byte| *byte == 128));
 }
 
+/// Whoever has the pictures finds the cut in them by this time.
+#[tokio::test]
+async fn a_change_says_the_time_of_the_first_picture_that_shows_it() {
+    let (mut program, link) = program(Choice::Software);
+    let mut changes = None;
+    let mut shown_from = None;
+    let at = |slot: i64| 1_798_362_000_000_000_000 + slot * 1_000_000_000 / 30;
+    for slot in 0..8 {
+        let cameras = (1..=2).map(|n| {
+            let bytes = captured(n, slot);
+            let picture = program.mixing().shelf().keep(&SIZE.split(&bytes).unwrap());
+            camera(&format!("cam{n}"), Some(picture.unwrap()), Signal::Ok)
+        });
+        let shown = Shown {
+            cameras: cameras.collect(),
+            ..Shown::default()
+        };
+        let mut asked = pin!(async {
+            match slot {
+                0 => changes = Some(link.watch().await.unwrap().changes),
+                5 => drop(link.command(command(3).unwrap()).await),
+                _ => {}
+            }
+        });
+        let early = asked.as_mut().now_or_never();
+        let due = Due {
+            missed: 0,
+            slot: slot as u64,
+            grid_ns: at(slot as i64),
+        };
+        let look = |p: &vs_gpu::Picture| {
+            if [p.y, p.u, p.v].concat() == captured(2, slot) {
+                shown_from.get_or_insert(slot as i64);
+            }
+        };
+        program.make(due, &shown, look).unwrap();
+        if early.is_none() {
+            asked.await;
+        }
+    }
+    let mut changes = changes.unwrap();
+    let mut told = std::iter::from_fn(|| changes.try_recv().ok());
+    let cut = told.find(|it| it.set.contains_key("program")).unwrap();
+    assert_eq!(cut.set["program"], "cam2");
+    assert_eq!(shown_from, Some(5));
+    assert_eq!(cut.at_ms, Some(at(5) as u64 / 1_000_000));
+    // The views hear of it, too.
+    assert_eq!(program.state().at_ms, cut.at_ms);
+}
+
 #[tokio::test]
 async fn missed_slots_do_not_make_a_fade_longer() {
     let (mut program, link) = program(Choice::Software);

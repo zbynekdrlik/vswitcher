@@ -24,6 +24,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
   "version": "0.1.0",
   "box": "strih-snv",
   "rev": 1842,
+  "atMs": 1797932512033,
   "program": "cam5",
   "preview": "cam2",
   "transition": { "active": true, "kind": "fade", "durationMs": 500, "from": "cam2" },
@@ -82,6 +83,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 }
 ```
 
+- `atMs` is the time of the picture of the program from which on all of this holds, in whole ms since 1970, rounded down. A cut is seen first in the picture of that time, and a fade begins with it. The pictures are on the grid that all boxes of the rig share, 30 in a second, and those in a recording have the same times. So whoever has the pictures finds the change in them. For a recording of the program that is done already: the lists that lie beside it say what was on air in it (`docs/INSTALL.md`). An older vswitcher does not have `atMs`.
 - `program` is the target from the first frame of a fade; `transition.from` is the source that is fading away, only while `active` is true.
 - `fades` says how long a fade takes when the command does not say it: between two sources, and of a CG layer. `durationMs` and `fadeMs` are the length of the running fade or the last one.
 - `tally` lists the **cameras** really seen. With `moderatori` on air and camera 3 in it, `tally.program` is `["cam3"]`. During a fade both cameras are in it. A lamp needs nothing else.
@@ -264,7 +266,7 @@ The commands have the same names as the addresses, with the body in `args`. `cg`
 
 ```json messages
 client: { "type": "hello", "client": "companion-snv" }
-server: { "type": "change", "rev": 1843, "set": { "program": "cam2", "preview": "cam5" } }
+server: { "type": "change", "rev": 1843, "atMs": 1797932512966, "set": { "program": "cam2", "preview": "cam5" } }
 client: { "type": "command", "id": "17", "name": "take", "args": { "kind": "fade" } }
 server: { "type": "result", "id": "17", "ok": true, "rev": 1844 }
 client: { "type": "command", "id": "18", "name": "cg", "args": { "layer": "presenter", "on": "toggle" } }
@@ -289,7 +291,7 @@ server: { "type": "alive", "rev": 1844 }
 ```
 
 - The first message is `{"type":"state","state":{...}}` with the whole state.
-- `change` carries every changed top-level part whole; the client replaces that part. `rev` grows by one with each change. After a gap the client asks for `state` again; a client that is too slow gets it without asking.
+- `change` carries every changed top-level part whole; the client replaces that part. `rev` grows by one with each change, and `atMs` is the one of the new state. After a gap the client asks for `state` again; a client that is too slow gets it without asking.
 - The change a command made comes before its `result`.
 - `alive` comes every second. Nothing for 3 seconds means the connection is dead: connect again and take the new whole state.
 - The server sends a WebSocket ping with it, which the libraries answer by themselves. A client that has not been heard for 3 seconds is disconnected: what it sent into a network that stands still must not be done later, when nobody expects it any more.

@@ -52,3 +52,4 @@ One line for each ticket: when it was live, the ticket, the pull request, the ve
 - 26.12.2026 #72 nstack 0.6.5 on strih-snv: the multiview over NDI costs 16 points of a core in place of 36, no picture missing in half an hour
 - 27.12.2026 #73 the scenes and the added sources are in the settings that dcontroller keeps: 1.7.0, cuts strih-snv since 00:29 CET
 - 27.12.2026 #55 the live multiview in the page, for cutting from another computer: 1.7.0, cuts strih-snv since 00:29 CET; left: a real tablet, and the card with no free encoder
+- 27.12.2026 #77 beside every recording of the program lie two lists of what was on air in it, for an AI and for DaVinci Resolve and Premiere Pro, and the API says from which picture on a state holds (`atMs`): 1.9.0; left: opening the timeline in the two programs themselves
