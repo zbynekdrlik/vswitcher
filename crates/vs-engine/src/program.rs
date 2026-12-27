@@ -190,8 +190,9 @@ impl Program {
 
     /// The state after the last program.
     pub fn state(&mut self) -> Arc<State> {
+        let switcher = self.desk.switcher();
         match &self.state {
-            Some(state) if state.rev == self.desk.switcher().rev() => Arc::clone(state),
+            Some(state) if state.rev == switcher.rev() => Arc::clone(state),
             _ => Arc::clone(self.state.insert(Arc::new(self.desk.state()))),
         }
     }

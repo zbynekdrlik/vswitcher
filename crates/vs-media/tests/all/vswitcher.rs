@@ -29,11 +29,16 @@ impl Vswitcher {
         Self::start_at(([127, 0, 0, 1], 0).into())
     }
 
+    /// Ends it and leaves nobody at its address.
+    pub fn end(&mut self) {
+        let old = std::mem::replace(&mut self.runtime, Runtime::new().unwrap());
+        old.shutdown_timeout(LIMIT);
+    }
+
     /// Ends it and starts another one at the same address, which knows nothing of what was.
     pub fn restart(&mut self) {
         // The old one has to be gone before the new one can take its address.
-        let old = std::mem::replace(&mut self.runtime, Runtime::new().unwrap());
-        old.shutdown_timeout(LIMIT);
+        self.end();
         *self = Self::start_at(self.address);
     }
 
@@ -46,10 +51,11 @@ impl Vswitcher {
         runtime.spawn(async move {
             // It makes no pictures, but it says as the engine does in which one something is so.
             let grid = Grid::new(30.try_into().unwrap());
+            let first = grid.slot_at(Ticks::now());
             let frame = |desk: &mut Desk| {
                 let slot = grid.slot_at(Ticks::now());
                 desk.set_time(grid.start_ns(slot));
-                slot.0
+                slot.0 - first.0
             };
             let mut frames = tokio::time::interval(Duration::from_millis(33));
             loop {

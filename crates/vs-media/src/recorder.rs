@@ -123,6 +123,13 @@ impl Recorder {
         self.before = before;
     }
 
+    /// The connection to vswitcher is away. What is recorded goes on, only the lists have to know.
+    pub fn lose(&self) {
+        if let Some(lists) = &self.lists {
+            lists.lose();
+        }
+    }
+
     /// Takes over what vswitcher wants. It must have heard a report before: one that has just started knows
     /// nothing of the recordings that run, and they would be stopped.
     pub fn follow(&mut self, state: &State) {
@@ -528,6 +535,34 @@ mod tests {
         // Only a complete file knows its length.
         let duration = probe(&dir.path().join(file))["format"]["duration"].clone();
         assert!(duration.is_string(), "{duration}");
+    }
+
+    /// Whoever writes the list sees by that when a file is complete.
+    #[test]
+    fn a_recording_that_is_over_gives_its_content_away() {
+        let dir = tempdir().unwrap();
+        let mut recorder = recorder(dir.path(), &Arc::default());
+        recorder.follow(&state(true));
+        wait("the file", || {
+            !recorder.report(Signal::Off).recordings.is_empty()
+        });
+        let mut content = recorder.running[&SourceId::from("program")].content();
+        assert!(Arc::get_mut(&mut content).is_none());
+        let file = recorder.report(Signal::Off).recordings.remove(0).file;
+        recorder.follow(&state(false));
+        let end = Instant::now() + Duration::from_secs(20);
+        while Arc::get_mut(&mut content).is_none() {
+            assert!(Instant::now() < end, "somebody keeps it");
+            sleep(Duration::from_millis(5));
+            recorder.tend();
+        }
+        let footage = content.footage().unwrap();
+        let is = probe(&dir.path().join(&file));
+        let packets = is["packets"].as_array().unwrap().iter();
+        let pictures = packets.filter(|packet| packet["stream_index"] == 0).count();
+        assert_eq!((footage.file, footage.pictures), (file, pictures as u64));
+        assert_eq!(footage.size, (WIDTH, HEIGHT));
+        recorder.end(Instant::now() + Duration::from_secs(20));
     }
 
     /// Takes recordings and breaks whoever writes a list.

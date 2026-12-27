@@ -134,24 +134,25 @@ fn cameras(list: &List) -> impl Iterator<Item = Vec<Clip<'_>>> {
     let mut tracks = BTreeMap::<_, Vec<Clip>>::new();
     for (number, camera) in (1..).zip(&list.cameras) {
         let recording = &camera.recording;
-        let end = camera.starts_at_picture + recording.pictures as i64;
-        let start = camera.starts_at_picture.max(0) as u64;
-        let clip = Clip {
-            id: format!("camera-{number}"),
-            name: &camera.name,
-            file: number,
-            recording,
-            start,
-            end: list.program.pictures.min(end.max(0) as u64),
-            first: (-camera.starts_at_picture).max(0) as u64,
-            channel: None,
-        };
         let track = tracks.entry(&camera.source).or_default();
-        if let Some(before) = track.last_mut() {
-            // It can have taken one more picture when the next one had begun. A track has room for one.
-            before.end = before.end.min(clip.start);
+        // One file can have a picture or two that the one before it has, too. A track has room for one.
+        let free = track.last().map_or(0, |before| before.end);
+        let starts_at = camera.starts_at_picture;
+        let ends_at = starts_at + recording.pictures as i64;
+        let start = free.max(starts_at.max(0) as u64);
+        let end = list.program.pictures.min(ends_at.max(0) as u64);
+        if start < end {
+            track.push(Clip {
+                id: format!("camera-{number}"),
+                name: &camera.name,
+                file: number,
+                recording,
+                start,
+                end,
+                first: (start as i64 - starts_at) as u64,
+                channel: None,
+            });
         }
-        track.push(clip);
     }
     tracks.into_values()
 }
@@ -379,10 +380,12 @@ mod tests {
     #[test]
     fn a_camera_stands_beside_the_program_as_far_as_that_goes() {
         let xml = timeline(vec![], 300, |rehearsal| {
-            // The second one began before the first one had taken its last picture.
+            // The second one began before the first one had taken its last picture, and what is in the third one is
+            // in them, too.
             let mut cameras = vec![
                 rehearsal.file("cam2", 60, 42),
                 rehearsal.file("cam2", 100, 900),
+                rehearsal.file("cam2", 90, 910),
             ];
             let mut before = rehearsal.file("cam1", 60, 1000);
             before.first = before.first.back(70);
@@ -396,7 +399,7 @@ mod tests {
         });
         let expected = [
             ["0", "300", "10", "310"],
-            ["60 100", "100 300", "0 0", "40 200"],
+            ["60 102", "102 300", "0 2", "42 200"],
             // The program, and both channels of its sound.
             ["0", "300", "0", "300"],
             ["0", "300", "0", "300"],

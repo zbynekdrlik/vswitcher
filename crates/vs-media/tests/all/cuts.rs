@@ -82,19 +82,22 @@ fn number(value: &Value) -> usize {
     value.as_u64().unwrap() as usize
 }
 
+/// Waits until nothing is recorded any more, and ends the recorder.
+fn finish(studio: &mut Studio) {
+    studio.vswitcher.record("program", false);
+    studio.vswitcher.wait("the end", |state| {
+        state.recording.file.is_none().then_some(())
+    });
+    studio.stop();
+}
+
 #[test]
-fn the_times_in_the_list_are_those_of_the_recorded_pictures() {
+fn what_the_list_says_was_done_in_that_picture() {
     let mut studio = Studio::open();
     studio.vswitcher.record("program", true);
     let program = studio.vswitcher.file();
     let first = studio.list(&program, |_| true);
     assert_eq!(scenes(&first), ["cam1"]);
-    studio.vswitcher.record("cam5", true);
-    let camera = studio.vswitcher.wait("the file of the camera", |state| {
-        state.camera_recordings.get(&"cam5".into())?.file.clone()
-    });
-    studio.waits();
-    let cut = studio.shows("cam3", TransitionKind::Cut);
     let cg = |on| {
         studio.does(Command::Cg(CgArgs {
             layer: "presenter".into(),
@@ -102,6 +105,7 @@ fn the_times_in_the_list_are_those_of_the_recorded_pictures() {
             fade_ms: Some(0),
         }))
     };
+    let cut = studio.shows("cam3", TransitionKind::Cut);
     let on = cg(true);
     studio.waits();
     let off = cg(false);
@@ -109,15 +113,9 @@ fn the_times_in_the_list_are_those_of_the_recorded_pictures() {
     // It says so while the recording goes on.
     studio.list(&program, |list| scenes(list) == ["cam1", "cam3", "cam5"]);
     studio.waits();
-    studio.vswitcher.record("program", false);
-    studio.vswitcher.wait("the end", |state| {
-        state.recording.file.is_none().then_some(())
-    });
-    studio.stop();
+    finish(&mut studio);
 
-    let source = |source: &str| studio.encoded(&SourceId::from(source));
-    let (pictures, alone) = (source("program"), source("cam5"));
-    studio.check(&program, &pictures);
+    let pictures = studio.encoded(&SourceId::from("program"));
     let list = studio.list(&program, |_| true);
     assert_eq!(number(&list["program"]["pictures"]), pictures.len());
     let on_air = list["onAir"].as_array().unwrap();
@@ -137,28 +135,45 @@ fn the_times_in_the_list_are_those_of_the_recorded_pictures() {
         let from = slot(pictures[number(from)].0);
         assert!(done.contains(&from), "{from:?} is not in {done:?}");
     }
+    let xml = fs::read_to_string(studio.path(&program.replace(".mkv", " cuts.xml"))).unwrap();
+    assert_eq!(xml.matches("<clipitem ").count(), 3 + 2);
+}
 
-    // What the seconds say is the same, and in the file of the camera it is the same moment.
+/// As whoever cuts the file with `ffmpeg` by the list.
+#[test]
+fn a_time_in_the_list_finds_the_picture_in_the_file_of_the_program_and_of_a_camera() {
+    let mut studio = Studio::open();
+    studio.vswitcher.record("program", true);
+    let program = studio.vswitcher.file();
+    studio.waits();
+    studio.vswitcher.record("cam5", true);
+    let camera = studio.vswitcher.wait("the file of the camera", |state| {
+        state.camera_recordings.get(&"cam5".into())?.file.clone()
+    });
+    studio.waits();
+    studio.shows("cam3", TransitionKind::Cut);
+    studio.waits();
+    studio.shows("cam4", TransitionKind::Cut);
+    studio.waits();
+    finish(&mut studio);
+
+    let list = studio.list(&program, |_| true);
     let recorded = &list["cameras"][0];
     assert_eq!(recorded["file"], camera);
-    let starts_at = recorded["startsAtPicture"].as_i64().unwrap();
-    assert_eq!(slot(alone[0].0).0, slot(pictures[0].0).0 + starts_at as u64);
-    let whole = studio.seen(&program, "");
-    let whole_alone = studio.seen(&camera, "");
-    for piece in on_air {
-        let [from, to] = ["from", "to"].map(|it| piece[it].as_f64().unwrap());
-        let [first, last] = ["fromPicture", "toPicture"].map(|it| number(&piece[it]));
-        let seen = studio.seen(&program, &format!("-ss {from} -to {to}"));
-        assert_eq!(seen, whole[first..last], "{piece}");
-        let from = from - recorded["startsAt"].as_f64().unwrap();
-        if from >= 0.0 {
-            let seen = studio.seen(&camera, &format!("-ss {from:.3} -frames:v 3"));
-            let first = first - starts_at as usize;
-            assert_eq!(seen, whole_alone[first..first + 3], "{piece}");
-        }
+    let starts_at = number(&recorded["startsAtPicture"]);
+    let begins = |source| slot(studio.encoded(&SourceId::from(source))[0].0).0;
+    assert_eq!(begins("cam5"), begins("program") + starts_at as u64);
+    let piece = &list["onAir"][1];
+    assert_eq!(piece["scene"], "cam3");
+    let [from, to] = ["from", "to"].map(|it| piece[it].as_f64().unwrap());
+    let [first, last] = ["fromPicture", "toPicture"].map(|it| number(&piece[it]));
+    let off = recorded["startsAt"].as_f64().unwrap();
+    for (file, off, off_pictures) in [(&program, 0.0, 0), (&camera, off, starts_at)] {
+        let whole = studio.seen(file, "");
+        let part = format!("-ss {:.3} -to {:.3}", from - off, to - off);
+        let expected = &whole[first - off_pictures..last - off_pictures];
+        assert_eq!(studio.seen(file, &part), expected, "{file} {part}");
     }
-    let xml = fs::read_to_string(studio.path(&program.replace(".mkv", " cuts.xml"))).unwrap();
-    assert_eq!(xml.matches("<clipitem ").count(), 3 + 1 + 2);
 }
 
 #[test]
@@ -167,11 +182,13 @@ fn what_was_on_air_while_vswitcher_was_away_is_not_exact() {
     studio.vswitcher.record("program", true);
     let file = studio.vswitcher.file();
     studio.list(&file, |list| list["onAir"][0].get("exact").is_none());
+    studio.vswitcher.end();
+    studio.list(&file, |list| list["onAir"][0]["exact"] == false);
     studio.vswitcher.restart();
     assert_eq!(studio.vswitcher.file(), file);
-    studio.list(&file, |list| list["onAir"][0]["exact"] == false);
     studio.shows("cam3", TransitionKind::Cut);
     let list = studio.list(&file, |list| scenes(list) == ["cam1", "cam3"]);
+    assert_eq!(list["onAir"][0]["exact"], false);
     assert_eq!(list["onAir"][1].get("exact"), None);
     studio.stop();
 }

@@ -1,32 +1,18 @@
 //! What was on air, by the states of vswitcher, and the list of it for a recording of the program. It knows no files and
 //! no clock: a state says from which picture on it holds, and a recording which pictures are in it.
 
+mod list;
+
 use std::collections::BTreeMap;
 
 use jiff::ZonedDateTime;
-use serde::Serialize;
 use vs_api::{CgPhase, SourceId, State, TransitionKind};
 use vs_core::Look;
 use vs_grid::{Grid, Slot};
 
 use crate::time_code::TimeCode;
-
-/// How the list is read, for one who has nothing but the list.
-const ABOUT: &str = "What was on air in the recording `program.file`, as vswitcher, which cuts the cameras, wrote it \
-    down. That recording is what the viewers saw: it is cut already and has the graphics and the sound. `cameras` are \
-    the cameras that were recorded alone at the same time, without graphics and with the same sound. All files are in \
-    the folder of this one. Every time counts from the first picture of `program.file`: `from` and `to` in seconds, \
-    `fromPicture` and `toPicture` in pictures, `rate` of which are a second. What is at `to` does not belong to it any \
-    more. `timecode` is the time of the day in hours, minutes, seconds and pictures. The picture n of `program.file` \
-    is the picture n - startsAtPicture in the file of a camera, and a time in seconds less `startsAt` is the time \
-    there. `onAir` says without a gap what was seen: `scene` is what was cut, with the `name` that people see, and \
-    `camera` is the camera in it, the `source` of one of the `cameras` if it was recorded alone; without `camera` none \
-    was seen. `by` says how it came, with a `cut` or with a `fade`, and then the one before is seen too during \
-    `fadeSeconds`. The first one was on air before the recording began. `cg` says from when to when each of the \
-    graphics was switched on, with its fades; a scene can be made so that they are not seen in it. `exact` is false \
-    where the connection to vswitcher was away: the times there can be wrong and something can be missing. While it \
-    is being recorded, and after a crash, the list can end ten seconds before the files. A camera that was recorded \
-    for longer than the program can have more `pictures` than it says here.";
+use list::ABOUT;
+pub(crate) use list::{Camera, Cg, List, OnAir, Recording, Span};
 
 /// What is in the file of a recording so far.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,7 +36,7 @@ impl Footage {
 
     /// Whether both have a picture of the same slot.
     pub fn overlaps(&self, other: &Self) -> bool {
-        self.first < other.end() && other.first < self.end()
+        self.first.max(other.first) < self.end().min(other.end())
     }
 }
 
@@ -79,15 +65,18 @@ struct Layer {
 pub(crate) struct Past {
     shots: Vec<Shot>,
     layers: Vec<Layer>,
-    /// From when to when states of vswitcher were missed.
+    /// From when to when something can have been missed.
     gaps: Vec<(Slot, Slot)>,
+    /// The connection is away since the state that holds from here.
+    away_since: Option<Slot>,
 }
 
 impl Past {
     /// Whether everything is known of what was there in these slots. What came with the end of a gap can have been
     /// there sooner.
     fn is_exact(&self, from: Slot, to: Slot) -> bool {
-        let mut gaps = self.gaps.iter();
+        let away = self.away_since.map(|since| (since, to));
+        let mut gaps = self.gaps.iter().copied().chain(away);
         !gaps.any(|gap| gap.0 < to && from <= gap.1)
     }
 }
@@ -136,6 +125,22 @@ impl Cuts {
         self.last.is_none_or(|(_, slot)| slot.later(1) >= end)
     }
 
+    /// The connection is away. What holds is known again with the next state.
+    pub fn lose(&mut self) {
+        self.past.away_since = self.last.map(|(_, slot)| slot);
+    }
+
+    /// The slots `from` here to the last state, when that is not before them.
+    pub fn heard_since(&self, from: Slot) -> Option<(Slot, Slot)> {
+        let (_, last) = self.last?;
+        (from <= last).then_some((from, last))
+    }
+
+    /// What was heard in these slots can be of another time.
+    pub fn doubt(&mut self, slots: (Slot, Slot)) {
+        self.past.gaps.push(slots);
+    }
+
     /// Takes in a state. They have to come in their order.
     pub fn hear(&mut self, state: &State) {
         let Some(slot) = self.slot(state) else {
@@ -158,6 +163,7 @@ impl Cuts {
             }
         };
         self.last = Some((state.rev, slot));
+        self.past.away_since = None;
         self.hear_program(state, slot, from);
         self.hear_cg(state, slot, from);
     }
@@ -222,6 +228,7 @@ impl Cuts {
             shots,
             layers,
             gaps,
+            ..
         } = &mut self.past;
         shots.drain(..shots.len().saturating_sub(1));
         layers.retain(|layer| layer.to.is_none());
@@ -238,6 +245,7 @@ impl Cuts {
         for layer in &mut after.past.layers {
             layer.from = Slot(0);
         }
+        after.past.away_since = after.past.away_since.and(Some(Slot(0)));
         after.last = after.last.map(|(rev, _)| (rev, Slot(0)));
         after
     }
@@ -357,85 +365,6 @@ impl Cuts {
         let down = (-pictures * 1000).div_euclid(self.grid.rate() as i64);
         -down as f64 / 1000.0
     }
-}
-
-/// What was on air in one recording of the program. As JSON it is for programs that edit, and for an AI.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct List {
-    about: &'static str,
-    made_by: &'static str,
-    /// Pictures a second.
-    pub rate: u64,
-    pub program: Recording,
-    pub cameras: Vec<Camera>,
-    pub on_air: Vec<OnAir>,
-    pub cg: Vec<Cg>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub(crate) struct Recording {
-    pub file: String,
-    start: String,
-    pub timecode: TimeCode,
-    pub pictures: u64,
-    #[serde(skip)]
-    pub size: (u32, u32),
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Camera {
-    pub source: SourceId,
-    pub name: String,
-    #[serde(flatten)]
-    pub recording: Recording,
-    /// Below zero, when it was recorded before the program was.
-    starts_at: f64,
-    pub starts_at_picture: i64,
-}
-
-/// From its first picture to the one after its last.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Span {
-    from: f64,
-    to: f64,
-    pub from_picture: u64,
-    pub to_picture: u64,
-    #[serde(skip_serializing_if = "is_usual")]
-    pub exact: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct OnAir {
-    #[serde(flatten)]
-    pub span: Span,
-    timecode: TimeCode,
-    scene: SourceId,
-    name: String,
-    /// The name, with the one of the camera in it when that is another one.
-    #[serde(skip)]
-    pub title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    camera: Option<SourceId>,
-    by: TransitionKind,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub fade_seconds: Option<f64>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub(crate) struct Cg {
-    source: SourceId,
-    name: String,
-    #[serde(flatten)]
-    span: Span,
-}
-
-/// Only what is not exact says so.
-fn is_usual(exact: &bool) -> bool {
-    *exact
 }
 
 #[cfg(test)]
@@ -787,6 +716,61 @@ mod tests {
     }
 
     #[test]
+    fn nothing_is_exact_from_when_the_connection_is_away_until_it_is_clear_what_was_missed() {
+        let mut rehearsal = Rehearsal::new();
+        let exact = |cuts: &Cuts, rehearsal: &Rehearsal| {
+            let list = cuts.list(&rehearsal.file("program", 0, 100), []);
+            on_air(&list).iter().map(|it| it.5).collect::<Vec<_>>()
+        };
+        let mut cuts = Cuts::new(rehearsal.grid);
+        cuts.lose();
+        assert_eq!(cuts.past(), &Past::default(), "nothing was heard yet");
+        cuts.hear(&rehearsal.state_at(0));
+        let told = rehearsal.at(30, cut("cam2"));
+        cuts.hear(&told[0]);
+        for _ in 0..2 {
+            cuts.lose();
+            assert_eq!(exact(&cuts, &rehearsal), [true, false]);
+        }
+        let after = cuts.after_the_clock_was_set();
+        assert_eq!(exact(&after, &rehearsal), [false]);
+        // Nothing was missed.
+        cuts.hear(&told[0]);
+        assert_eq!(exact(&cuts, &rehearsal), [true, true]);
+        cuts.lose();
+        let next = rehearsal.at(50, cut("cam3"));
+        cuts.hear(&next[0]);
+        assert_eq!(exact(&cuts, &rehearsal), [true, true, true]);
+        cuts.lose();
+        rehearsal.at(60, cut("cam4"));
+        let next = rehearsal.at(70, cut("cam5"));
+        cuts.hear(&next[0]);
+        assert_eq!(exact(&cuts, &rehearsal), [true, true, false, false]);
+    }
+
+    #[test]
+    fn what_can_be_of_another_time_is_not_exact() {
+        let mut rehearsal = Rehearsal::new();
+        let commands = vec![(30, cut("cam2")), (60, cut("cam3")), (90, cut("cam4"))];
+        let mut cuts = heard(&mut rehearsal, commands);
+        let since = |from| cuts.heard_since(rehearsal.slot(from));
+        assert_eq!(since(91), None);
+        let last = rehearsal.slot(90);
+        assert_eq!(since(90), Some((last, last)));
+        let doubted = since(50).unwrap();
+        assert_eq!(doubted, (rehearsal.slot(50), last));
+        cuts.doubt(doubted);
+        let list = cuts.list(&rehearsal.file("program", 0, 200), []);
+        let exact = on_air(&list).into_iter().map(|it| it.5);
+        assert!(exact.eq([true, false, false, false]));
+        assert_eq!(
+            Cuts::new(rehearsal.grid).heard_since(Slot(0)),
+            None,
+            "nothing"
+        );
+    }
+
+    #[test]
     fn the_same_state_again_and_a_new_vswitcher_are_told_apart() {
         let mut rehearsal = Rehearsal::new();
         let mut cuts = heard(&mut rehearsal, vec![(30, cut("cam2"))]);
@@ -889,6 +873,7 @@ mod tests {
             shots,
             layers,
             gaps,
+            ..
         } = cuts.past();
         assert_eq!((shots.len(), layers.len(), gaps.len()), (1, 1, 0));
         assert_eq!(cuts.list(&program, []), before);
@@ -925,5 +910,7 @@ mod tests {
                 camera.overlaps(&program)
             });
         assert_eq!(overlaps, [false, true, true, true, false]);
+        // One that has only its file yet has nothing to show.
+        assert!(!program.overlaps(&rehearsal.file("cam2", 120, 0)));
     }
 }

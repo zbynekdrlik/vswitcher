@@ -196,6 +196,10 @@ fn run(
                 }
             }
             // What is recorded and what goes out goes on without vswitcher.
+            Ok(Wake::News(News::Away)) => {
+                recorder.lose();
+                continue;
+            }
             Ok(Wake::News(_)) => continue,
             Ok(Wake::Changed) => {}
             Ok(Wake::Stop) | Err(RecvTimeoutError::Disconnected) => break,

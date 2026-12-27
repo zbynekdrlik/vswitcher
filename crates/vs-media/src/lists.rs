@@ -34,6 +34,8 @@ pub(crate) struct Lists {
 
 enum Job {
     State(Arc<State>),
+    /// There is no connection to vswitcher.
+    Away,
     /// A recording began.
     Add(Arc<Content>),
 }
@@ -54,6 +56,11 @@ impl Lists {
     pub fn hear(&self, state: &Arc<State>) {
         // The thread is gone only after a panic, which is in the log.
         let _ = self.to.send(Job::State(Arc::clone(state)));
+    }
+
+    /// To be called when the connection to vswitcher is away.
+    pub fn lose(&self) {
+        let _ = self.to.send(Job::Away);
     }
 
     /// Takes every recording as it begins.
@@ -138,10 +145,11 @@ impl Writer {
     }
 
     fn run(&mut self, jobs: &Receiver<Job>) {
-        let mut due = Instant::now() + EVERY;
+        let mut due = Instant::now();
         loop {
             match jobs.recv_timeout(due.saturating_duration_since(Instant::now())) {
                 Ok(Job::State(state)) => self.hear(&state),
+                Ok(Job::Away) => self.now.cuts.lose(),
                 Ok(Job::Add(content)) => self.waiting.push(content),
                 Err(RecvTimeoutError::Timeout) => {
                     self.look(false);
@@ -202,7 +210,14 @@ impl Writer {
                 continue;
             };
             if self.now.has_later(&footage) {
+                // Nobody knows on which side of it these were heard.
+                let unsure = self.now.cuts.heard_since(footage.first);
                 self.clock_was_set();
+                if let Some(slots) = unsure {
+                    for side in self.before.last_mut().into_iter().chain([&mut self.now]) {
+                        side.cuts.doubt(slots);
+                    }
+                }
             }
             let is_program = footage.source.as_str() == SourceId::PROGRAM;
             let roll = Roll {
@@ -340,14 +355,16 @@ mod tests {
     use std::fs;
     use std::path::Path;
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
+    use jiff::ZonedDateTime;
     use serde_json::Value;
     use tempfile::{TempDir, tempdir};
-    use vs_api::Command;
+    use vs_api::{Command, Recorded};
 
     use super::*;
-    use crate::disk::Folder;
     use crate::disk::standing::Standing;
+    use crate::disk::{Begun, Folder, Room};
     use crate::rehearsal::{Rehearsal, cut, fade};
 
     const PROGRAM: &str = "2026-12-27 10-00-00";
@@ -472,6 +489,22 @@ mod tests {
         assert_eq!(after(soon, false), 30);
         // It is the last time.
         assert_eq!(after(soon, true), 50);
+    }
+
+    #[test]
+    fn a_list_in_which_nothing_is_new_is_not_written_again() {
+        let mut desk = Desk::new();
+        let program = desk.records("program", 0);
+        grow(&program, 10);
+        desk.writer.look(false);
+        for file in desk.files() {
+            fs::remove_file(desk.folder.path().join(file)).unwrap();
+        }
+        let written = desk.writer.now.programs[0].written.as_mut().unwrap();
+        written.at = Instant::now().checked_sub(LONGER).unwrap();
+        desk.writer.look(false);
+        desk.writer.look(true);
+        assert_eq!(desk.files().len(), 0);
     }
 
     #[test]
@@ -648,6 +681,37 @@ mod tests {
         }
     }
 
+    /// States are rare, so only the new file shows that. What came meanwhile can be of both times.
+    #[test]
+    fn a_cut_from_around_the_time_when_the_clock_was_set_back_is_not_exact() {
+        for (meanwhile, exact) in [(true, [false, false]), (false, [true, true])] {
+            let mut desk = Desk::new();
+            desk.does(9000, cut("cam2"));
+            let first = desk.records("program", 9000);
+            grow(&first, 200);
+            desk.writer.look(false);
+            drop(first);
+            desk.rehearsal.at(9230, cut("cam3"));
+            let state = earlier(&desk.rehearsal, 9230, 150);
+            if meanwhile {
+                desk.writer.hear(&state);
+            }
+            let second = desk.records("program", 9070);
+            grow(&second, 50);
+            desk.writer.look(false);
+            if !meanwhile {
+                desk.writer.hear(&state);
+                desk.writer.look(false);
+            }
+            let is = ["2026-12-27 10-05-00", "2026-12-27 10-05-02"].map(|name| {
+                let list = desk.list(name).unwrap();
+                let on_air = list["onAir"].as_array().unwrap().clone();
+                on_air.iter().all(|it| it.get("exact").is_none())
+            });
+            assert_eq!(is, exact);
+        }
+    }
+
     /// It takes a picture or two before it hears that it is over.
     #[test]
     fn an_old_recording_that_is_just_ending_does_not_mean_that_the_clock_was_set() {
@@ -709,6 +773,68 @@ mod tests {
         let list = read(folder.path(), PROGRAM);
         assert_eq!(pictures(list.clone()), 101);
         assert_eq!(cuts(list), [0, 50]);
+    }
+
+    /// Counts how often something is written.
+    struct Counting(Folder, Arc<AtomicU32>);
+
+    impl Store for Counting {
+        fn room(&self, before: Room) -> io::Result<Room> {
+            self.0.room(before)
+        }
+
+        fn begin(&self, source: &SourceId, start: &ZonedDateTime) -> io::Result<(Begun, Recorded)> {
+            self.0.begin(source, start)
+        }
+
+        fn replace(&self, name: &str, text: &[u8]) -> io::Result<()> {
+            self.1.fetch_add(1, Ordering::Relaxed);
+            self.0.replace(name, text)
+        }
+    }
+
+    #[test]
+    fn it_is_written_at_most_once_a_second() {
+        let mut rehearsal = Rehearsal::new();
+        let folder = tempdir().unwrap();
+        let times = Arc::<AtomicU32>::default();
+        let store = Counting(Folder::new(folder.path()), Arc::clone(&times));
+        let start = Instant::now();
+        let lists = Lists::start(Arc::new(store), 30.try_into().unwrap()).unwrap();
+        lists.hear(&Arc::new(rehearsal.state_at(0)));
+        let program = Arc::<Content>::default();
+        program.begin(rehearsal.file("program", 0, 0));
+        lists.add(Arc::clone(&program));
+        for n in 1..=50 {
+            grow(&program, 1);
+            let other = ["cam2", "cam3"][n % 2];
+            for state in rehearsal.at(n as u64, cut(other)) {
+                lists.hear(&Arc::new(state));
+            }
+            thread::sleep(Duration::from_millis(40));
+        }
+        // Both files each time, and one look is at the start.
+        let times = times.load(Ordering::Relaxed);
+        let most = 2 * (start.elapsed().as_secs() as u32 + 1);
+        assert!((2..=most).contains(&times), "{times} times, not {most}");
+        lists.end(soon());
+    }
+
+    #[test]
+    fn a_connection_that_is_away_is_in_the_list_at_once() {
+        let rehearsal = Rehearsal::new();
+        let folder = tempdir().unwrap();
+        let store = Arc::new(Folder::new(folder.path()));
+        let lists = Lists::start(store, 30.try_into().unwrap()).unwrap();
+        lists.hear(&Arc::new(rehearsal.state_at(0)));
+        let program = Arc::<Content>::default();
+        program.begin(rehearsal.file("program", 0, 0));
+        grow(&program, 100);
+        lists.add(program);
+        lists.lose();
+        lists.end(soon());
+        let list = read(folder.path(), PROGRAM).unwrap();
+        assert_eq!(list["onAir"][0]["exact"], false);
     }
 
     #[test]

@@ -33,7 +33,8 @@ pub struct Simulator {
 
 /// Starts vswitcher. Settings and layouts are kept in `store`, or nowhere without one.
 pub async fn start(setup: Setup, store: Option<PathBuf>) -> anyhow::Result<Simulator> {
-    let grid = Grid::new(NonZeroU32::new(setup.rate).context("no pictures at all")?);
+    let rate = setup.rate;
+    let grid = Grid::new(NonZeroU32::new(rate).context("no pictures at all")?);
     // Reading the settings may wait for the disk.
     let mut desk = tokio::task::spawn_blocking(move || Desk::open(setup, store)).await??;
     let clock = Clock::start(grid);
@@ -48,7 +49,7 @@ pub async fn start(setup: Setup, store: Option<PathBuf>) -> anyhow::Result<Simul
     tell(&mut desk, report, frame);
     let (link, requests) = Link::new();
     let (pretend, pretends) = mpsc::channel(8);
-    tokio::spawn(run(desk, clock, requests, pretends));
+    tokio::spawn(run(desk, rate, clock, requests, pretends));
     Ok(Simulator { link, pretend })
 }
 
@@ -151,12 +152,12 @@ fn tell_cameras(desk: &mut Desk) {
 
 async fn run(
     mut desk: Desk,
+    rate: u32,
     clock: Clock,
     mut requests: mpsc::Receiver<Request>,
     mut pretends: mpsc::Receiver<Pretend>,
 ) {
-    // As long as a slot, in units of 100 ns.
-    let mut frames = interval(Duration::from_nanos(clock.grid.slot_length() * 100));
+    let mut frames = interval(Duration::from_secs(1) / rate);
     frames.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut recorder = Recorder::default();
     let mut reports = interval(Duration::from_secs(1));
