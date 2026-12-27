@@ -48,7 +48,8 @@ struct OnDisk {
 }
 
 impl Saves {
-    /// `luts` has what is in the files of the LUTs. `is_unread`: there are settings which could not be read, or not all of them could be used. They are kept.
+    /// `luts` knows what is in the files of the LUTs. `is_unread`: there are settings which could not be read, or not
+    /// all of them could be used. They are kept.
     pub(crate) fn start(
         path: PathBuf,
         mut luts: LutFiles,

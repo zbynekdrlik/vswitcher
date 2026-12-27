@@ -86,7 +86,7 @@ fn the_operator_sees_what_was_asked_for() {
     ask(divide(ViewId::Shading, 2, 3));
     // After the division it is the one that was the third.
     ask(show(ViewId::Shading, 3, Some("cam6")));
-    ask(color(3, arri));
+    ask(color(3, arri.clone()));
     ask(show(ViewId::Shading, 0, None));
     ask(divide(ViewId::Crew, 0, 5));
     // Those that are not there, one that only vswitcher can count, and one of something else.

@@ -1,10 +1,17 @@
 //! What more screens have.
 
+use std::time::Duration;
+
+use gloo_timers::future::sleep;
 use leptos::prelude::*;
+use leptos::task::spawn_local;
 use vs_api::SourceId;
 use web_sys::HtmlSelectElement;
 
 use crate::status::{Line, Mood};
+
+/// How long the question before something is deleted stays.
+const SURE: Duration = Duration::from_secs(5);
 
 /// What people choose from: ids with their names.
 pub type Options = Vec<(SourceId, String)>;
@@ -60,6 +67,48 @@ pub fn Turn(
             on:click=move |_| turn.run(!is_on.get_untracked())
         >
             {move || if is_on.get() { "zapnuté" } else { "vypnuté" }}
+        </button>
+    }
+}
+
+/// It asks once more before it deletes.
+#[component]
+pub fn Delete(
+    label: &'static str,
+    /// What is read out, when it is not clear from the label.
+    #[prop(optional, into)]
+    name: Option<Signal<String>>,
+    #[prop(into)] is_possible: Signal<bool>,
+    #[prop(into)] delete: Callback<()>,
+) -> impl IntoView {
+    let is_asked = RwSignal::new(false);
+    let press = move |_| {
+        if is_asked.get_untracked() {
+            is_asked.set(false);
+            delete.run(());
+            return;
+        }
+        is_asked.set(true);
+        spawn_local(async move {
+            sleep(SURE).await;
+            is_asked.try_set(false);
+        });
+    };
+    let words = move || {
+        if is_asked.get() {
+            "Naozaj zmazať?"
+        } else {
+            label
+        }
+    };
+    view! {
+        <button
+            class:sure=is_asked
+            aria-label=move || name.map(|name| format!("{}: {}", name.get(), words()))
+            disabled=move || !is_possible.get()
+            on:click=press
+        >
+            {words}
         </button>
     }
 }

@@ -1,6 +1,3 @@
-use std::time::Duration;
-
-use gloo_timers::future::sleep;
 use leptos::attr::custom::custom_attribute;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -10,12 +7,9 @@ use vs_api::{
 };
 use web_sys::HtmlInputElement;
 
-use super::parts::{Options, Turn};
+use super::parts::{Delete, Options, Turn};
 use crate::remote::Remote;
 use crate::scenes::{self, Item, Part, Place, Row, Scenes};
-
-/// How long the question before something is deleted stays.
-const SURE: Duration = Duration::from_secs(5);
 
 /// The scenes as they are, with what was just changed here.
 fn now(remote: Remote) -> Memo<Option<Scenes>> {
@@ -476,48 +470,6 @@ fn Add(scene: SourceId, stored: Memo<Vec<SceneItem>>) -> impl IntoView {
         <Show when=move || is_full.get()>
             <p class="hint">{scenes::full_words(&scene.get_value())}</p>
         </Show>
-    }
-}
-
-/// It asks once more before it deletes.
-#[component]
-fn Delete(
-    label: &'static str,
-    /// What is read out, when it is not clear from the label.
-    #[prop(optional, into)]
-    name: Option<Signal<String>>,
-    #[prop(into)] is_possible: Signal<bool>,
-    #[prop(into)] delete: Callback<()>,
-) -> impl IntoView {
-    let is_asked = RwSignal::new(false);
-    let press = move |_| {
-        if is_asked.get_untracked() {
-            is_asked.set(false);
-            delete.run(());
-            return;
-        }
-        is_asked.set(true);
-        spawn_local(async move {
-            sleep(SURE).await;
-            is_asked.try_set(false);
-        });
-    };
-    let words = move || {
-        if is_asked.get() {
-            "Naozaj zmazať?"
-        } else {
-            label
-        }
-    };
-    view! {
-        <button
-            class:sure=is_asked
-            aria-label=move || name.map(|name| format!("{}: {}", name.get(), words()))
-            disabled=move || !is_possible.get()
-            on:click=press
-        >
-            {words}
-        </button>
     }
 }
 

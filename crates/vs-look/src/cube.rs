@@ -101,8 +101,8 @@ impl Cube {
                 low + part[n] * (high - low)
             });
         }
-        // From the lowest corner of the cell to the highest, first along the axis on which the colour is the farthest: the
-        // four corners on that way are those of the tetrahedron it lies in. Greys stay grey so.
+        // From the lowest corner of the cell to the highest, first along the axis on which the colour is the farthest:
+        // the four corners on that way are those of the tetrahedron it lies in. Greys stay grey so.
         let step = [1, self.points, self.points.pow(2)];
         let mut axes = [0, 1, 2];
         axes.sort_by(|a, b| part[*b].total_cmp(&part[*a]));

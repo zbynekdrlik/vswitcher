@@ -2,6 +2,7 @@
 
 mod control;
 mod layouts;
+mod luts;
 mod multiview;
 mod parts;
 mod scenes;
