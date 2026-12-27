@@ -586,6 +586,49 @@ mod tests {
         assert_eq!(bible.get("camera"), None, "{bible}");
     }
 
+    /// A key of the Stream Deck can send several commands at once.
+    #[test]
+    fn of_several_commands_in_one_picture_only_the_last_was_seen() {
+        let mut rehearsal = Rehearsal::new();
+        let commands = vec![
+            (10, cut("cam2")),
+            (10, cut("cam1")),
+            (20, cut("cam3")),
+            (20, fade("cam4", 1000)),
+            (60, fade("moderatori", 1000)),
+            (60, moderatori("cam5")),
+        ];
+        let cuts = heard(&mut rehearsal, commands);
+        let list = cuts.list(&rehearsal.file("program", 0, 100), []);
+        let expected = [
+            (0, 20, "cam1", "cam1", 0.0, true),
+            (20, 60, "cam4", "cam4", 1.0, true),
+            (60, 100, "moderatori", "cam5", 1.0, true),
+        ];
+        assert_eq!(on_air(&list), expected);
+    }
+
+    #[test]
+    fn a_fade_goes_on_when_another_camera_comes_into_the_scene() {
+        let mut rehearsal = Rehearsal::new();
+        let commands = vec![
+            (10, fade("moderatori", 1000)),
+            (25, moderatori("cam5")),
+            (50, moderatori("cam6")),
+        ];
+        let cuts = heard(&mut rehearsal, commands);
+        let list = cuts.list(&rehearsal.file("program", 0, 100), []);
+        let on_air = on_air(&list).into_iter();
+        let on_air: Vec<_> = on_air.map(|it| (it.0, it.1, it.3, it.4)).collect();
+        let expected = [
+            (0, 10, "cam1", 0.0),
+            (10, 25, "cam3", 0.5),
+            (25, 50, "cam5", 0.5),
+            (50, 100, "cam6", 0.0),
+        ];
+        assert_eq!(on_air, expected);
+    }
+
     #[test]
     fn a_fade_is_as_long_as_it_ran() {
         let mut rehearsal = Rehearsal::new();
@@ -819,7 +862,7 @@ mod tests {
         ];
         let mut cuts = heard(&mut rehearsal, commands);
         let back = |to| cuts.goes_back(&rehearsal.state_at(to));
-        assert_eq!([1001, 970, 969].map(back), [false, false, true]);
+        assert_eq!([1001, 940, 939].map(back), [false, false, true]);
 
         let after = cuts.after_the_clock_was_set();
         let mut later = after.clone();

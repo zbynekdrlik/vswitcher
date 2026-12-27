@@ -500,6 +500,42 @@ fn the_settings_speak_only_of_luts_that_are_on_the_disk() {
     assert_eq!(stored.luts[0].id, "warm");
 }
 
+/// What is on air has to be right after a crash, whatever becomes of the LUT.
+#[test]
+fn a_lut_that_cannot_be_written_holds_nothing_else() {
+    let folder = Folder::new("lut-alone");
+    let mut desk = desk(Some(folder.store()));
+    fs::write(folder.0.join("vswitcher.luts"), "").unwrap();
+    give_lut(&mut desk, "warm", table([0.5; 3]));
+    let args = FalseColorArgs {
+        view: ViewId::Shading,
+        area: 0,
+        field: 0,
+        false_color: FalseColorWish::Set(FalseColor::Lut("warm".into())),
+    };
+    for wanted in [Command::FalseColor(args), cut()] {
+        let (request, answer) = command(wanted);
+        desk.serve(request, 0, nothing);
+        done(answer);
+    }
+    rename(&mut desk, "Afterwards");
+    wait_for_alert(&mut desk, true);
+    assert_eq!(stored_name(&folder), "Afterwards");
+    let stored = Stored::load(&folder.store()).unwrap().unwrap();
+    let on_air = desk.switcher().state().program;
+    assert_eq!(stored.chosen.unwrap().program, on_air);
+    // It speaks nowhere of the LUT, so the next start takes all of it.
+    assert_eq!(stored.luts, []);
+    let field = &stored.views[&ViewId::Shading].areas[0].fields[0];
+    assert_eq!(field.false_color, FalseColor::Off);
+
+    fs::remove_file(folder.0.join("vswitcher.luts")).unwrap();
+    wait_for_alert(&mut desk, false);
+    let stored = Stored::load(&folder.store()).unwrap().unwrap();
+    let field = &stored.views[&ViewId::Shading].areas[0].fields[0];
+    assert_eq!(field.false_color, FalseColor::Lut("warm".into()));
+}
+
 #[test]
 fn a_file_too_many_holds_nothing() {
     let folder = Folder::new("lut-stays");

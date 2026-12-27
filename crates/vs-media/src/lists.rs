@@ -365,7 +365,7 @@ mod tests {
     use super::*;
     use crate::disk::standing::Standing;
     use crate::disk::{Begun, Folder, Room};
-    use crate::rehearsal::{Rehearsal, cut, fade};
+    use crate::rehearsal::{Rehearsal, cg, cut, fade};
 
     const PROGRAM: &str = "2026-12-27 10-00-00";
 
@@ -649,6 +649,22 @@ mod tests {
             at_ms: rehearsal.state_at(picture - by).at_ms,
             ..rehearsal.switcher.state()
         }
+    }
+
+    /// The file is a little behind the states, so a step back that is long for them can be short for it.
+    #[test]
+    fn a_file_that_goes_on_after_a_step_of_the_clock_keeps_its_list() {
+        let mut desk = Desk::new();
+        let program = desk.records("program", 0);
+        desk.does(50, cut("cam2"));
+        desk.does(100, cg("presenter", true));
+        grow(&program, 98);
+        desk.rehearsal.at(101, cut("cam3"));
+        let state = earlier(&desk.rehearsal, 101, 33);
+        desk.writer.hear(&state);
+        grow(&program, 50);
+        desk.writer.look(false);
+        assert_eq!(cuts(desk.list(PROGRAM)), [0, 50, 100]);
     }
 
     #[test]
