@@ -649,6 +649,11 @@ class Rig(unittest.TestCase):
         self.assertIn("the page at http://strih.lan:8780: playwright test --config rig.config.ts", said)
         self.assertEqual(self.cuts(), "obs")
 
+    def test_the_browsers_have_all_the_time_that_is_left(self):
+        code, said = self.run_it("r.LOOK = 'true'; r.PRESS_S = 1", "release", self.release(), PRESSES="3")
+        self.assertEqual(code, 0, said)
+        self.assertNotIn("took too long", said)
+
     def test_a_spare_picture_on_another_port_is_said(self):
         code, said = self.run_it("r.LOOK = 'true'", "release", self.release(), SPARE_PEER="10.0.0.9")
         self.assertEqual(code, 1, said)
