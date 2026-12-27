@@ -174,7 +174,8 @@ fn name(canvas: &mut Canvas, unit: Units, spot: Rect, text: &str, colour: Colour
     }
     let width = pixels(pen.width(&text) + 2.0 * padding).min(spot.width);
     let height = pixels(LINE * size).min(spot.height);
-    let above_edge = pixels(0.05 * spot.height as f32).min(spot.height - height);
+    let above_edge = pixels((0.05 * spot.height as f32).max(THICK * unit.line));
+    let above_edge = above_edge.min(spot.height - height);
     let under = Rect {
         x: spot.x + (spot.width - width) / 2,
         y: spot.y + spot.height - height - above_edge,

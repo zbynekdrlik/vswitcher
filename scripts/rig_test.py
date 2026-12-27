@@ -73,16 +73,21 @@ class Venue:
     page: str
     # Those that a test may use. The intercom has others for itself.
     cores: str
+    # Its events of every week, as the plan has them. They hold also when the plan has lost one: camera-box's second lock.
+    weekly: dict[str, list[dict]]
     # How curl gets to the dcontroller of that house, when its name leads to the other one here.
     to_plan: tuple[str, ...] = ()
     # What rig_box.py has to know there, when it is not as on strih-snv.
     box: str = ""
 
 
+SUNDAY = [{"from": "08:00", "to": "13:00", "name": "Sunday service"}]
 VENUES = {
-    "snv": Venue("strih-snv", "stream-snv", "http://stream-snv.lan:8910", "http://strih.lan:8780", "4-15"),
+    "snv": Venue("strih-snv", "stream-snv", "http://stream-snv.lan:8910", "http://strih.lan:8780", "4-15",
+                 {"thursday": [{"from": "17:00", "to": "21:00", "name": "Thursday service"}], "sunday": SUNDAY}),
     # The two halves of a core are 0 and 8 there. Its stream computer has no spare picture from the strih.
     "pp": Venue("strih-pp", "stream-pp", "http://10.76.8.204:8910", "http://10.76.8.202:8780", "2-7,10-15",
+                {"wednesday": [{"from": "17:00", "to": "21:00", "name": "Wednesday service"}], "sunday": SUNDAY},
                 ("--resolve", "dcontroller.newlevel.media:443:10.76.8.205"), "VSW_RIG_CORES=2-7,10-15 VSW_RIG_STREAM= "),
 }
 
@@ -126,42 +131,43 @@ def service(at: datetime.datetime, days: list[Kept]) -> str:
     return next((f"{at:%A %H:%M} belongs to an event: {day.what}" for day in days if day.since <= at < day.until), "")
 
 
-def of_day(events: list[tuple[datetime.datetime, datetime.datetime, str]], own: bool) -> Kept:
+def of_day(day: datetime.date, events: list[dict], own: bool) -> Kept:
     """Also the time between two events is the crew's. While one is prepared, `event_live` comes too late."""
-    start, end = min(event[0] for event in events), max(event[1] for event in events)
+    times = []
+    for event in events:
+        start, end = (datetime.datetime.combine(day, datetime.time.fromisoformat(event[key]), ZONE) for key in ("from", "to"))
+        # One that ends at an earlier hour than it begins ends on the next day.
+        times.append((start, end if end > start else end + datetime.timedelta(days=1)))
+    start, end = min(time[0] for time in times), max(time[1] for time in times)
     since = start.replace(hour=0 if own else 12, minute=0)
     if start.hour < 16:
         since = (start - datetime.timedelta(days=1)).replace(hour=20, minute=0)
-    names = ", ".join(event[2] for event in events)
+    names = ", ".join(event["name"] for event in events)
     return Kept(since, end + datetime.timedelta(hours=1), f"{names}, {start:%d.%m. %H:%M} to {end:%H:%M}")
 
 
-def kept(plan: dict, now: datetime.datetime) -> list[Kept]:
-    """By an answer of dcontroller. Its days begin with today, and an event of yesterday can have ended after midnight."""
-    at = lambda event, key: datetime.datetime.fromtimestamp(event[key], ZONE)
-    days = [of_day([(at(event, "start"), at(event, "end"), event["name"]) for event in day["events"]], day["own"])
-            for day in plan["upcoming"]]
-    yesterday = now.date() - datetime.timedelta(days=1)
-    slots = {slot["slot"]: slot["events"] for slot in plan["plan"]}
-    # What is planned for a date takes the place of its weekday.
-    own = str(yesterday) in slots
-    events = slots[str(yesterday)] if own else slots.get(f"{yesterday:%A}".lower(), [])
-    if events:
-        on = lambda event, key: datetime.datetime.combine(yesterday, datetime.time.fromisoformat(event[key]), ZONE)
-        over = lambda event: datetime.timedelta(days=on(event, "to") <= on(event, "from"))
-        days.append(of_day([(on(event, "from"), on(event, "to") + over(event), event["name"]) for event in events], own))
+def kept(got: dict, venue: Venue) -> list[Kept]:
+    """By an answer of dcontroller, for its yesterday, which can have ended after midnight, its today and its tomorrow."""
+    plan = venue.weekly | {slot["slot"]: slot["events"] for slot in got["plan"]}
+    today = datetime.datetime.fromtimestamp(got["now"], ZONE).date()
+    days = []
+    for day in (today + datetime.timedelta(days=more) for more in (-1, 0, 1)):
+        # What is planned for a date takes the place of its weekday, also when that is nothing.
+        own = str(day) in plan
+        if events := plan[str(day)] if own else plan.get(f"{day:%A}".lower()):
+            days.append(of_day(day, events, own))
     return days
 
 
-def planned(venue: Venue, now: datetime.datetime) -> list[Kept]:
+def planned(venue: Venue) -> list[Kept]:
     """Fails while an event runs, and when the plan cannot be read. There are services every week, so an empty one is broken."""
     try:
         done = subprocess.run(["curl", "--silent", "--show-error", "--fail", "--max-time", "10", *venue.to_plan, PLAN], check=True,
                               capture_output=True, text=True, timeout=15)
         got = json.loads(done.stdout)
-        days, stops = kept(got, now), got["stop"]
-        if not got["upcoming"]:
-            raise ValueError("no event is in it")
+        days, stops = kept(got, venue), got["stop"]
+        if not got["plan"]:
+            raise ValueError("nothing is in it")
     except (OSError, subprocess.SubprocessError, ArithmeticError, ValueError, KeyError, TypeError, AttributeError) as error:
         raise NotToBeHad(f"the plan of the events was not read: {error!r}") from error
     if stops is not False:
@@ -171,7 +177,7 @@ def planned(venue: Venue, now: datetime.datetime) -> list[Kept]:
 
 def quiet(venue: Venue, now: datetime.datetime) -> None:
     """Fails when an event comes before the lease would end, while one is live, and when that cannot be read."""
-    days = planned(venue, now)
+    days = planned(venue)
     for at in (now, now + datetime.timedelta(seconds=HOLD_S)):
         if why := service(at, days):
             raise NotToBeHad(why)
