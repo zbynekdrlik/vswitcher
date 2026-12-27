@@ -130,7 +130,7 @@ impl Form {
     ) -> Result<Option<Option<StreamSetting>>, &'static str> {
         const SOURCE: &str = "K adrese streamu treba vybrať aj zdroj";
         const ADDRESS: &str = "Adresa stavu streamu začína http://";
-        const GONE: &str = "Stream medzitým niekto zrušil. Zahoďte zmeny a nastavte ho znova.";
+        const GONE: &str = "Stream medzitým niekto zrušil. Zahoď zmeny a nastav ho znova.";
         let is_other = self.stream != before.stream;
         if !is_other && self.stream_status == before.stream_status {
             return Ok(None);

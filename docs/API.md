@@ -166,7 +166,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - `stream` is the program on its way out of the strih over JPEG XS, and `address` is where it goes.
 - `quality` is that of a stream over JPEG XS, and only what comes or goes that way has it. Its sender takes 4 to 8 bits a pixel: it goes down as soon as a picture is lost or late or its computer does not keep up, and up again by one after ten good seconds or more. `bitsPerPixel` is what it takes now. For a camera it is measured from what came, so a change is seen after three seconds; for the program it is told every five. `quality` is left out when no picture comes from the camera, and while nobody takes the program.
 - `lowestInHour` is the lowest of the last hour. A sender begins at 4, so its way up in the first minute after it came does not count; a fall in that minute does, and so does the way up of a camera that was away for less than ten seconds.
-- `clockLocked` says whether the clock of the strih goes with the one that all cameras go by, as dsync says it. `cardPercent` is how busy the graphics card is, and `processorPercent` all cores together. `memoryPercent` is how much of the memory of the strih all programs take, and `memoryLocked` says whether the one of the engine stays in place when others want it: without it a picture can wait for the disk. What cannot be read is left out.
+- `clockLocked` says whether the clock of the strih goes with the one that all cameras go by, as dsync says it. `cardPercent` is how busy the graphics card is, and `processorPercent` all cores together. `memoryPercent` is how much of the memory of the strih all programs take; from 95 on the panel in the views and the Map of dcontroller warn of it. And `memoryLocked` says whether the one of the engine stays in place when others want it: without it a picture can wait for the disk. What cannot be read is left out.
 
 ## Commands
 
@@ -266,6 +266,8 @@ A LUT from another program or from the maker of a camera can be given to vswitch
 - The fields with a deleted LUT are shown as they are.
 - There is room for 16 LUTs. More is refused with `full`.
 
+## Answers
+
 The answer to a command or a change is one of:
 
 ```json answers
@@ -359,6 +361,7 @@ These addresses follow the contract of the services on the rig, version 2 (`docs
 - An NDI source that is set has a link too, `source/<name>`. Its `to` is the name of the stream without its machine, `SP-program` of `RESOLUME-SNV (SP-program)`. Set the whole name as the address, as NDI programs list it: a part of it is enough for the picture, but the stream in it can only be guessed. It is `warn` while no picture comes, and among the `problems` only while it is seen.
 - The web pages have a link for each host, `web/<host>`, with the names of its pages in `detail`. Its `to` is the host as the address names it, in small letters, and with the port when that is not the usual one of http or https: `songs-snv.lan` and `songs-snv.lan:8940` are two links. It is `warn` while one of its pages has no picture or comes late, and its own `problems` say which one; that is among the `problems` of vswitcher only while the page is seen. Only pages that somebody wants are judged: one that is on in a scene, one of CG, and one that is seen in program, in preview, in a field of a view or in an NDI output that is on. A host with no such page has `"state": "off"`, which no other link has.
 - The link `program` goes to the machine that takes the program. It is `warn` while nobody takes it.
+- A memory of the strih that is almost full, from 95 % on, is among the `problems` and makes the `health` `warn`: pictures can come late then.
 - What comes or goes over JPEG XS has its `quality` in `detail`, in bits a pixel, now and the lowest of the last hour, as `GET /api/v1/performance` says it. A lower one alone is no `warn`.
 - `version` is the one of the server, and so of the page. The engine makes the pictures in a process of its own and can have another one: that is `version` in the state.
 - `PUT /api/state` with `{"state":"off"}` switches everything but the server off, and it stays off after a restart of the strih; `{"state":"on"}` switches it on. The answer, 202 with the status, comes when it is done. While it is off, API v1 answers 503.

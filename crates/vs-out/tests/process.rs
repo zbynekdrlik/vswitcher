@@ -82,11 +82,15 @@ impl Output {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        Self {
+        let mut output = Self {
             lines: BufReader::new(process.stdout.take().unwrap()).lines(),
             systemd,
             _process: Process(process),
-        }
+        };
+        // Whether it stays in place depends on the computer. The tests are about what comes after that.
+        let line = output.line();
+        assert!(line.contains("vs_memory: the memory "), "{line}");
+        output
     }
 
     fn line(&mut self) -> String {

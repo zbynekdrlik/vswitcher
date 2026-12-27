@@ -68,8 +68,8 @@ fn a_table_has_every_colour_in_ten_bits() {
 #[test]
 fn only_what_the_card_can_take_is_read_as_a_table() {
     let text = |colours: &[u32]| {
-        let bytes: Vec<u8> = colours.iter().flat_map(|one| one.to_le_bytes()).collect();
-        BASE64_STANDARD.encode(bytes)
+        let bytes: Vec<_> = colours.iter().map(|one| one.to_le_bytes()).collect();
+        BASE64_STANDARD.encode(bytes.as_flattened())
     };
     let read = |change: fn(&mut Vec<u32>)| {
         let mut colours = vec![1020 | 1020 << 10 | 1020 << 20; COLOURS];
@@ -393,7 +393,8 @@ fn the_file_of_a_lut_that_is_not_taken_stays() {
     let mut stored = switcher().stored();
     let ids: Vec<_> = (0..=MAX_LUTS).map(|n| format!("lut-{n:02}")).collect();
     stored.luts = ids.iter().map(|id| lut(id, "Look")).collect();
-    let tables = ids.iter().map(|id| (id.clone(), table([0.5; 3])));
+    let grey = table([0.5; 3]);
+    let tables = ids.iter().map(|id| (id.clone(), grey.clone()));
     stored.lut_tables = Arc::new(tables.collect());
     LutFiles::beside(&path).write(&stored.lut_tables).unwrap();
     stored.save(&path).unwrap();

@@ -7,6 +7,7 @@ use crate::common::{ask, server, server_with};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::{sleep, timeout};
+use vs_core::LutTable;
 
 const NEGATIVE: &str = "LUT_1D_SIZE 2\n1 1 1\n0 0 0\n";
 
@@ -62,8 +63,9 @@ async fn the_colours_of_the_file_are_what_is_stored() {
         std::fs::read(&stored).unwrap()
     };
     let read = timeout(Duration::from_secs(5), read).await.unwrap();
-    let colours: Vec<u32> = serde_json::from_slice(&read).unwrap();
+    let table: LutTable = serde_json::from_slice(&read).unwrap();
     let white = 1020 | 1020 << 10 | 1020 << 20;
+    let colours = table.colours();
     assert_eq!((colours[0], colours.last()), (white, Some(&0)));
 }
 

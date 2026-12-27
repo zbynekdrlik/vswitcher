@@ -66,8 +66,8 @@ impl TryFrom<String> for LutTable {
 
 impl From<LutTable> for String {
     fn from(table: LutTable) -> Self {
-        let bytes: Vec<_> = table.0.iter().flat_map(|one| one.to_le_bytes()).collect();
-        BASE64_STANDARD.encode(bytes)
+        let bytes: Vec<_> = table.0.iter().map(|one| one.to_le_bytes()).collect();
+        BASE64_STANDARD.encode(bytes.as_flattened())
     }
 }
 

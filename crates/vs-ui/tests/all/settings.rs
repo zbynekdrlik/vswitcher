@@ -178,7 +178,7 @@ fn a_new_address_belongs_to_the_stream_that_somebody_else_has_set() {
 
     // What somebody took away does not come back with an address, only when it is chosen.
     let (_, state) = set(None);
-    const GONE: &str = "Stream medzitým niekto zrušil. Zahoďte zmeny a nastavte ho znova.";
+    const GONE: &str = "Stream medzitým niekto zrušil. Zahoď zmeny a nastav ho znova.";
     assert_eq!(sent(&address, &state), Err(GONE));
     assert_eq!(sent(&source, &state), Ok(own));
 }

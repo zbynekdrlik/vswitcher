@@ -1,4 +1,6 @@
+use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
+use std::thread;
 use std::time::Instant;
 
 use tempfile::tempdir;
@@ -17,9 +19,14 @@ fn the_program_says_what_it_cannot_do_and_ends_when_it_is_asked() {
         .args(["--card", "no such card"])
         // As its unit does it.
         .env("VSWITCHER_MEMORY", folder.path().join("recorded.json"))
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .spawn()
         .unwrap();
+    // Whether its memory stays in place depends on the computer.
+    let mut said = BufReader::new(media.stdout.take().unwrap()).lines();
+    let first = said.next().unwrap().unwrap();
+    assert!(first.contains("vs_memory: the memory "), "{first}");
+    thread::spawn(move || said.for_each(drop));
     let disk = vswitcher.wait("the recorder", |state| state.recorder.disk);
     assert!(disk.free_gb > 0);
     vswitcher.record("program", true);
@@ -33,7 +40,7 @@ fn the_program_says_what_it_cannot_do_and_ends_when_it_is_asked() {
             break ended;
         }
         assert!(Instant::now() < end, "it does not end");
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        thread::sleep(std::time::Duration::from_millis(10));
     };
     assert!(ended.success(), "{ended}");
     let kept = std::fs::read_to_string(folder.path().join("recorded.json")).unwrap();
