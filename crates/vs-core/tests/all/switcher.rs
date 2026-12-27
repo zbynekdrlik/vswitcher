@@ -703,8 +703,8 @@ fn layouts_start_as_agreed_with_the_owner() {
         .collect();
     assert_eq!((grid.cols, grid.rows), (6, 3));
     assert_eq!(shown[5], Some("bible"));
-    assert_eq!(shown[11], Some("cg"));
-    assert_eq!(shown[12], Some("grading"));
+    assert_eq!(shown[11], Some("presenter"));
+    assert_eq!(shown[12], Some("sp-program"));
     // Chosen by the owner on 24.12.2026 (#44, A).
     assert_eq!(shown[13..], [Some("status"); 5]);
     let shading = &v[&ViewId::Shading].areas;

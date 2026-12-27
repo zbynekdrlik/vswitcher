@@ -51,8 +51,8 @@ pub(crate) fn defaults() -> BTreeMap<ViewId, Layout> {
                     "cam7",
                     "moderatori",
                     "ableset",
-                    "cg", //
-                    "grading",
+                    "presenter", //
+                    "sp-program",
                     SourceId::STATUS,
                     SourceId::STATUS,
                     SourceId::STATUS,

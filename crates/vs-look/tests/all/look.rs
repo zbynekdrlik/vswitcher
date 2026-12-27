@@ -1,12 +1,13 @@
 //! What the operator sees in and around the fields.
 
 use vs_api::{
-    Area, ChannelLevel, FalseColor, Field, Layout, Level, Lut, Signal, SourceId, State, ViewId,
+    Area, CgPhase, ChannelLevel, FalseColor, Field, Layout, Level, Lut, SceneItem, Signal,
+    SourceId, State, ViewId,
 };
 use vs_core::Switcher;
 use vs_look::{
-    Caption, FALSE_COLOURS, Face, Fill, Mark, Meter, Plate, Spot, faces, paint, scale, spots,
-    spots_now,
+    Caption, FALSE_COLOURS, Face, Fill, Mark, Meter, Plate, Spot, faces, is_layer, paint, scale,
+    spots, spots_now,
 };
 
 const RED: [u8; 4] = [0xff, 0x3b, 0x30, 255];
@@ -167,8 +168,8 @@ fn the_multiview_says_what_is_where() {
     assert_eq!(shown[4], (Fill::Picture, None, name("Cam 3")));
     assert_eq!(shown[5], (Fill::Missing, None, name("Cam 4")));
     assert_eq!(shown[6], (Fill::Missing, None, name("Camera info")));
-    assert_eq!(shown[13], (Fill::Missing, None, name("CG")));
-    assert_eq!(shown[14], (Fill::Missing, None, name("Grading")));
+    assert_eq!(shown[13], (Fill::Missing, None, name("CG Presenter")));
+    assert_eq!(shown[14], (Fill::Missing, None, name("CG SP-program")));
     // How vswitcher keeps up is one panel in the five that are left of the last row. It is laid over them.
     assert_eq!(shown[15], (Fill::Free, None, None));
     let panel = &faces[15].spot;
@@ -248,6 +249,95 @@ fn a_picture_that_stands_still_is_told() {
     for other in [Signal::Ok, Signal::Late, Signal::Off] {
         assert_eq!(signal(&mut state, other), Caption::Name("Cam 4".into()));
     }
+}
+
+fn put(state: &mut State, scene: &str, items: &[&str]) {
+    let items = items.iter().map(|id| SceneItem::on(*id)).collect();
+    state.scenes.insert(scene.into(), items);
+}
+
+fn turn(state: &mut State, layer: &str, phase: CgPhase) {
+    state.cg.get_mut(&layer.into()).unwrap().state = phase;
+}
+
+#[test]
+fn a_layer_of_cg_is_marked_as_long_as_it_is_seen_in_the_program() {
+    let mut state = state();
+    state.preview = "presenter".into();
+    for (phase, mark) in [
+        (CgPhase::Off, Some(Mark::Preview)),
+        (CgPhase::FadingIn, Some(Mark::Program)),
+        (CgPhase::On, Some(Mark::Program)),
+        (CgPhase::FadingOut, Some(Mark::Program)),
+        (CgPhase::Unknown, Some(Mark::Preview)),
+    ] {
+        turn(&mut state, "presenter", phase);
+        assert_eq!(mark_of("presenter", &state), mark, "{phase:?}");
+        assert_eq!(mark_of("sp-program", &state), None, "{phase:?}");
+    }
+}
+
+/// CG can be on, and the scene of the program shows none of it.
+#[test]
+fn a_layer_of_cg_that_the_program_does_not_show_is_not_marked() {
+    let mut state = state();
+    turn(&mut state, "presenter", CgPhase::On);
+    let seen = |state: &State| mark_of("presenter", state) == Some(Mark::Program);
+    assert!(seen(&state));
+    state.program = "moderatori".into();
+    put(&mut state, "moderatori", &["cam3", "moderatori-page"]);
+    assert!(!seen(&state), "it is not in the scene");
+    put(&mut state, "moderatori", &["cg", "cam3"]);
+    assert!(!seen(&state), "it is under the camera");
+    put(&mut state, "moderatori", &["cam3", "cg", "moderatori-page"]);
+    assert!(seen(&state));
+    let off = |id: &str| SceneItem {
+        on: false,
+        ..SceneItem::on(id)
+    };
+    let mut only = |items| {
+        state.scenes.insert("moderatori".into(), items);
+        seen(&state)
+    };
+    let (camera, cg) = (SceneItem::on("cam3"), SceneItem::on("cg"));
+    let is_seen = only(vec![camera.clone(), off("cg")]);
+    assert!(!is_seen, "it is switched off in the scene");
+    let is_seen = only(vec![camera, cg, off("cam4")]);
+    assert!(is_seen, "the camera over it is switched off");
+    // Something of the scene before is still seen.
+    put(&mut state, "moderatori", &["cam3"]);
+    state.transition.from = Some("cam2".into());
+    assert!(seen(&state));
+    // A source without a scene of its own is seen with CG over it.
+    state.transition.from = None;
+    state.program = "sp-program".into();
+    assert!(seen(&state));
+}
+
+#[test]
+fn a_layer_of_cg_says_so_unless_it_has_a_scene_of_its_own() {
+    let mut state = state();
+    let name = |id: &str, state: &State| match face_of(id, state).caption {
+        Some(Caption::Name(name) | Caption::Lost(name)) => name,
+        other => panic!("{other:?}"),
+    };
+    assert!(is_layer(&"presenter".into(), &state));
+    assert_eq!(name("presenter", &state), "CG Presenter");
+    assert_eq!(name("bible", &state), "Bible");
+    // One that people cut to lies in CG as well.
+    put(&mut state, "cg", &["sp-program", "presenter", "bible"]);
+    assert!(!is_layer(&"bible".into(), &state));
+    assert_eq!(name("bible", &state), "Bible");
+    // And one that was taken out of CG is a source like any other.
+    put(&mut state, "cg", &["presenter"]);
+    assert!(!is_layer(&"sp-program".into(), &state));
+    assert_eq!(name("sp-program", &state), "SP-program");
+    let source = state
+        .sources
+        .iter_mut()
+        .find(|s| s.id == "presenter".into());
+    source.unwrap().signal = Signal::Lost;
+    assert_eq!(name("presenter", &state), "CG Presenter · bez signálu");
 }
 
 #[test]

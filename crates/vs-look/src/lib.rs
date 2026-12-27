@@ -24,7 +24,7 @@ mod spot;
 
 pub use canvas::{Canvas, Colour, Pen, Rect};
 pub use cube::{Cube, CubeError};
-pub use face::{Caption, Face, Fill, Mark, faces};
+pub use face::{Caption, Face, Fill, Mark, faces, is_layer};
 pub use false_colour::{FALSE_COLOURS, Scale, scale};
 pub use meter::{Meter, Plate};
 pub use painter::paint;
