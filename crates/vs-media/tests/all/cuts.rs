@@ -165,14 +165,16 @@ fn a_time_in_the_list_finds_the_picture_in_the_file_of_the_program_and_of_a_came
     assert_eq!(begins("cam5"), begins("program") + starts_at as u64);
     let piece = &list["onAir"][1];
     assert_eq!(piece["scene"], "cam3");
-    let [from, to] = ["from", "to"].map(|it| piece[it].as_f64().unwrap());
     let [first, last] = ["fromPicture", "toPicture"].map(|it| number(&piece[it]));
-    let off = recorded["startsAt"].as_f64().unwrap();
-    for (file, off, off_pictures) in [(&program, 0.0, 0), (&camera, off, starts_at)] {
+    // The list says the times for the file of the program, and how they are made for that of a camera.
+    let time = |picture: usize| (picture * 1000 / 30) as f64 / 1000.0;
+    let times = ["from", "to"].map(|it| piece[it].as_f64().unwrap());
+    assert_eq!(times, [first, last].map(time));
+    for (file, off) in [(&program, 0), (&camera, starts_at)] {
+        let (first, last) = (first - off, last - off);
+        let part = format!("-ss {:.3} -to {:.3}", time(first), time(last));
         let whole = studio.seen(file, "");
-        let part = format!("-ss {:.3} -to {:.3}", from - off, to - off);
-        let expected = &whole[first - off_pictures..last - off_pictures];
-        assert_eq!(studio.seen(file, &part), expected, "{file} {part}");
+        assert_eq!(studio.seen(file, &part), whole[first..last], "{part}");
     }
 }
 

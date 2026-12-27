@@ -879,22 +879,40 @@ mod tests {
         assert_eq!(cuts.list(&program, []), before);
     }
 
-    /// As `ffmpeg -ss` does it: the first picture that is not before the time, by times in whole ms.
+    /// As the files have it.
+    fn time_of(picture: u64) -> u64 {
+        picture * 1000 / 30
+    }
+
+    /// As `ffmpeg -ss` does it: the first picture that is not before the time.
+    fn picture_at(seconds: f64) -> u64 {
+        let ms = (seconds * 1000.0).round() as u64;
+        (0..).find(|n| time_of(*n) >= ms).unwrap()
+    }
+
     #[test]
-    fn a_time_in_seconds_finds_its_picture_in_every_file() {
-        let rehearsal = Rehearsal::new();
-        let cuts = Cuts::new(rehearsal.grid);
-        let found = |seconds: f64| {
-            let ms = (seconds * 1000.0).round() as u64;
-            (0..).find(|n| n * 1000 / 30 >= ms).unwrap()
-        };
+    fn the_times_of_a_piece_find_all_its_pictures_and_no_other() {
+        let cuts = Cuts::new(Rehearsal::new().grid);
+        for from in 100..130_u64 {
+            for to in from + 1..from + 40 {
+                let [start, end] = [from, to].map(|picture| cuts.seconds(picture));
+                assert_eq!(picture_at(start), from);
+                // It counts the length of the piece from the first picture that it found.
+                let end = end - start + time_of(from) as f64 / 1000.0;
+                assert_eq!(picture_at(end), to, "from {from}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_time_less_the_start_of_a_camera_finds_the_picture_in_its_file() {
+        let cuts = Cuts::new(Rehearsal::new().grid);
         for starts_at in [-91, -2, -1, 0, 1, 2, 3, 91] {
             let off = cuts.rounded_up(starts_at);
             for picture in 100..200_u64 {
-                let time = cuts.seconds(picture);
-                assert_eq!(found(time), picture);
                 let there = picture.checked_add_signed(-starts_at).unwrap();
-                assert_eq!(found(time - off), there, "{picture} from {starts_at}");
+                let found = picture_at(cuts.seconds(picture) - off);
+                assert_eq!(found, there, "{picture} from {starts_at}");
             }
         }
     }
