@@ -8,4 +8,5 @@ mod log;
 mod page;
 mod process;
 mod rig;
+mod stream;
 mod ws;

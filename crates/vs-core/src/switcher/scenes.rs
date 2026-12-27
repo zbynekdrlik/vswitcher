@@ -413,6 +413,7 @@ impl Switcher {
         self.sources.retain(|s| s.def.id != *id);
         self.scenes.remove(id);
         self.buttons.retain(|button| button != id);
+        self.stream.forget(id);
         self.aside
             .retain(|one| one.field.source.as_ref() != Some(id));
         let areas = self.views.values_mut().flat_map(|view| &mut view.areas);

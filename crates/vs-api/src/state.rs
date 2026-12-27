@@ -4,7 +4,7 @@ use std::fmt;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Layout, SceneItem, TroubleReason, ViewId};
+use crate::{Layout, OnStream, SceneItem, TroubleReason, ViewId};
 
 /// The fixed id of a source, for example `cam1` or `moderatori`. It never changes; the name shown
 /// to people can.
@@ -98,6 +98,9 @@ pub struct State {
     /// The pictures that go out over NDI, by their ids. A part of the settings. They came in 0.7.0.
     #[serde(default)]
     pub ndi: BTreeMap<String, NdiOutput>,
+    /// Which source is the stream, and whether it is live. Only when the settings say it. It came in 1.9.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream: Option<OnStream>,
     /// It came in 0.8.0.
     #[serde(default)]
     pub health: Health,

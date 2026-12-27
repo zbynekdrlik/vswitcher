@@ -28,7 +28,9 @@ async fn the_example_of_the_state_is_whole() {
     let example = block("state");
     check::<State>(example);
     let example: Value = serde_json::from_str(example).unwrap();
-    let (_, real) = server().await.get("/state").await;
+    let s = server().await;
+    s.set_stream("http://stream.example/status").await;
+    let (_, real) = s.get("/state").await;
     let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
     assert_eq!(keys(&example), keys(&real));
 }
@@ -86,6 +88,7 @@ async fn the_example_of_the_settings_can_be_sent() {
     check::<Settings>(example);
     let example: Value = serde_json::from_str(example).unwrap();
     let s = server().await;
+    s.add_stream().await;
     let (status, answer) = s.send("PUT", "/settings", Some(example)).await;
     assert_eq!(status, 200, "{answer}");
     let (_, state) = s.get("/state").await;
@@ -95,6 +98,7 @@ async fn the_example_of_the_settings_can_be_sent() {
     assert_eq!(bible["zoom"], 150);
     let sp_program = sources.iter().find(|s| s["id"] == "sp-program").unwrap();
     assert_eq!(sp_program["transparent"], false);
+    assert_eq!(state["stream"]["source"], "stream");
 }
 
 #[test]
@@ -108,7 +112,7 @@ fn the_messages_can_be_read() {
         }
         seen += 1;
     }
-    assert_eq!(seen, 23);
+    assert_eq!(seen, 24);
     block("answers").lines().for_each(check::<Outcome>);
 }
 

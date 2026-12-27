@@ -40,6 +40,7 @@ fn a_command_has_a_name_and_args() {
             "cut": [{"source": "cam3", "reason": "cannot_write"}],
             "ndi": {"program": {"signal": "ok", "receivers": 2}}
         }}),
+        json!({"name": "stream", "args": {"status": "http://stream.example/status", "live": true}}),
         json!({"name": "output", "args": {"output": "HDMI-1", "show": "multiview"}}),
         json!({"name": "ndi", "args": {"output": "program", "on": true}}),
         json!({"name": "reload", "args": {"source": "bible"}}),
@@ -175,6 +176,7 @@ fn an_old_client_reads_the_state_of_a_newer_vswitcher() {
             "fields": [{"source": "cam1", "falseColor": "zebra"}]
         }]}},
         "outputs": {"HDMI-1": {"show": "clock"}},
+        "stream": {"source": "resolume", "live": "paused"},
         "alerts": [{"code": "disk_full", "text": "Disk je plný"}]
     }))
     .unwrap();
@@ -194,6 +196,7 @@ fn an_old_client_reads_the_state_of_a_newer_vswitcher() {
     let field = &state.views[&ViewId::Unknown].areas[0].fields[0];
     assert_eq!(field.false_color, FalseColor::Unknown);
     assert_eq!(state.outputs["HDMI-1"].show, Show::Unknown);
+    assert_eq!(state.stream.unwrap().live, Live::Unknown);
     assert_eq!(state.alerts[0].code, AlertCode::Unknown);
 }
 
@@ -216,6 +219,7 @@ fn a_new_client_reads_the_state_of_an_older_vswitcher() {
     assert_eq!(state.moderatori.over, None);
     assert_eq!(state.camera_recordings, Default::default());
     assert_eq!(state.recorder, Recorder::default());
+    assert_eq!(state.stream, None);
     assert_eq!(
         to_value(state.sound).unwrap(),
         json!({"signal": "off", "delayMs": 0})
@@ -246,6 +250,34 @@ fn settings_without_addresses_can_be_read() {
         (settings.addresses, settings.moderatori_over),
         (vec![], None)
     );
+}
+
+/// To say nothing about the stream is not the same as to take it away.
+#[test]
+fn the_stream_is_set_taken_away_or_left_as_it_is() {
+    let settings =
+        json!({"fadeMs": 500, "cgFadeMs": 400, "names": [], "addresses": [], "cameras": []});
+    let of = |stream: Option<serde_json::Value>| {
+        let mut settings = settings.clone();
+        if let Some(stream) = stream {
+            settings["stream"] = stream;
+        }
+        let read: Settings = from_value(settings.clone()).unwrap();
+        assert_eq!(
+            to_value(&read).unwrap(),
+            settings,
+            "it is written as it was read"
+        );
+        read.stream
+    };
+    assert_eq!(of(None), None);
+    assert_eq!(of(Some(json!(null))), Some(None));
+    let stream = json!({"source": "stream", "status": "http://stream.example/status"});
+    let wanted = StreamSetting {
+        source: "stream".into(),
+        status: "http://stream.example/status".into(),
+    };
+    assert_eq!(of(Some(stream)), Some(Some(wanted)));
 }
 
 #[test]
@@ -345,8 +377,20 @@ fn a_client_follows_the_state_change_by_change() {
     assert_eq!((second.rev, second.program.as_str()), (8, "cam2"));
     assert_eq!(second.preview, first.preview);
     assert_eq!(second.buttons, [SourceId::from("cam2")]);
+    let stream = |rev: u64, stream: serde_json::Value| {
+        message(json!({"type": "change", "rev": rev, "set": {"stream": stream}}))
+    };
+    let live = json!({"source": "stream", "live": "yes"});
+    let heard = [live, json!(null)].into_iter().zip(9..).map(|(is, rev)| {
+        let Heard::State(state) = follower.hear(&stream(rev, is)).unwrap() else {
+            panic!("it is a change");
+        };
+        state.stream.as_ref().map(|stream| stream.live)
+    });
+    let heard: Vec<_> = heard.collect();
+    assert_eq!(heard, [Some(Live::Yes), None], "it was taken away");
     // One was missed, and one came twice.
-    assert_eq!(follower.hear(&change(10)).unwrap(), Heard::Gap);
+    assert_eq!(follower.hear(&change(12)).unwrap(), Heard::Gap);
     assert_eq!(follower.hear(&change(8)).unwrap(), Heard::Gap);
 }
 

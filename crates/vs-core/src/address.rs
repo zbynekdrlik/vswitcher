@@ -35,3 +35,14 @@ pub(crate) fn check(kind: SourceKind, address: &str) -> Result<(), &'static str>
     }
     Ok(())
 }
+
+/// Whether vswitcher can ask this address for the status of the stream. It asks without encryption, so there would
+/// never be an answer from `https://`.
+pub(crate) fn check_status(address: &str) -> Result<(), &'static str> {
+    if address.is_empty() {
+        return Err("is empty");
+    }
+    check(SourceKind::Page, address)?;
+    let is_plain = Url::parse(address).is_ok_and(|url| url.scheme() == "http");
+    is_plain.then_some(()).ok_or("does not begin with http://")
+}

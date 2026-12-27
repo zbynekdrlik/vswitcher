@@ -16,6 +16,7 @@ mod performance;
 mod scene;
 mod settings;
 mod state;
+mod stream;
 
 pub use command::*;
 pub use follow::*;
@@ -26,6 +27,7 @@ pub use performance::*;
 pub use scene::*;
 pub use settings::*;
 pub use state::*;
+pub use stream::*;
 
 /// The version of the API. It only changes when an old client would break.
 pub const API_VERSION: u32 = 1;

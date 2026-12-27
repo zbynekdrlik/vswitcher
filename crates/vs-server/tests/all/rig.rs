@@ -1072,6 +1072,51 @@ async fn what_is_said_of_a_deleted_source_is_left_out() {
     assert_eq!(now, wanted);
 }
 
+/// A map has a part for each of its names, so the source is the name of the only one.
+#[tokio::test]
+async fn the_stream_is_kept_with_the_other_settings() {
+    let service = Service::new().await;
+    let (without, _) = service.config().await;
+    assert_eq!(without["stream"], json!({}));
+    let status = json!({"status": "http://stream.example:8910/api/status"});
+    let mut with = without.clone();
+    with["stream"] = json!({"sp-program": status});
+    assert_eq!(service.put_back(&with).await, with);
+    let settings = service.get("/api/v1/settings").await;
+    let wanted = json!({"source": "sp-program", "status": status["status"]});
+    assert_eq!(settings["stream"], wanted);
+    let schema = service.get("/api/schema").await;
+    let sources = service.get("/api/sources").await;
+    fits(&with, &schema, &sources, "");
+
+    // A copy from before it does not say it, and one with a source that is gone cannot be put back.
+    let mut old = without.clone();
+    old.as_object_mut().unwrap().remove("stream");
+    assert_eq!(service.put_back(&old).await, with);
+    let mut gone = without.clone();
+    gone["stream"] = json!({"old": status});
+    assert_eq!(service.put_back(&gone).await, with);
+    // One that says that there was none takes it away.
+    assert_eq!(service.put_back(&without).await, without);
+
+    let (_, tag) = service.config().await;
+    for (wrong, why) in [
+        (json!({"cam1": status, "cam2": status}), "only one source"),
+        (
+            json!({"cam1": {"status": "stream"}}),
+            "is not a web address",
+        ),
+        (json!({"cam1": {}}), "stream.cam1: missing field `status`"),
+    ] {
+        let mut config = without.clone();
+        config["stream"] = wrong;
+        let (code, answer) = service.set_config(&config, &tag).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{why}");
+        assert!(answer["error"].as_str().unwrap().contains(why), "{answer}");
+    }
+    assert_eq!(service.config().await.0, without);
+}
+
 impl Service {
     async fn change(&self, method: Method, path: &str, body: Value) {
         let url = format!("{}/api/v1/{path}", self.url);

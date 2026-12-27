@@ -3,6 +3,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use clap::Parser;
+use tokio::runtime::Runtime;
 use tracing::error;
 use tracing_subscriber::EnvFilter;
 use vs_link::Link;
@@ -31,8 +32,16 @@ struct Args {
     multiview: Option<PathBuf>,
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    let runtime = Runtime::new()?;
+    let ended = runtime.block_on(serve());
+    // The name of the stream computer may just be looked up, for as long as the network needs to say that it does not
+    // know it. The next start is not to wait for that.
+    runtime.shutdown_background();
+    ended
+}
+
+async fn serve() -> anyhow::Result<()> {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     tracing_subscriber::fmt()
         .with_env_filter(filter)
@@ -49,7 +58,9 @@ async fn main() -> anyhow::Result<()> {
         multiview: args.multiview,
         ..About::new(env!("CARGO_PKG_VERSION"), "")
     };
-    let router = vs_server::router(about, Link::to(args.link));
+    let link = Link::to(args.link);
+    vs_server::follow_stream(link.clone())?;
+    let router = vs_server::router(about, link);
     vs_server::run(args.listen, router).await?;
     Ok(())
 }

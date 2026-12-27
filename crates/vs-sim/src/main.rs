@@ -40,6 +40,7 @@ async fn main() -> anyhow::Result<()> {
     };
     let simulator = vs_sim::start(setup, args.store).await?;
     let control = vs_sim::control_router(vs_sim::Control::from(&simulator));
+    vs_server::follow_stream(simulator.link.clone())?;
     let router = vs_server::router(about, simulator.link).merge(control);
     vs_server::run(args.listen, router).await?;
     Ok(())

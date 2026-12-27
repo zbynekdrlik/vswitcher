@@ -14,6 +14,7 @@ mod recordings;
 mod scenes;
 mod setup;
 mod store;
+mod stream;
 mod switcher;
 
 pub use aside::PutAside;

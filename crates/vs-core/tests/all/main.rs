@@ -7,4 +7,5 @@ mod ndi;
 mod recordings;
 mod scenes;
 mod store;
+mod stream;
 mod switcher;

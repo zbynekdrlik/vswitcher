@@ -97,6 +97,61 @@ fn what_cannot_be_set_is_said_and_nothing_is_sent() {
 }
 
 #[test]
+fn the_stream_is_a_source_with_the_address_of_its_status() {
+    const STATUS: &str = "http://stream.example:8910/api/status";
+    let mut switcher = switcher();
+    let before = Form::of(&switcher.settings());
+    assert_eq!((&before.stream, before.stream_status.as_str()), (&None, ""));
+    // What is sent when these are written.
+    let mut write = |source: Option<&str>, status: &str| {
+        let before = Form::of(&switcher.settings());
+        let now = Form {
+            stream: source.map(SourceId::from),
+            stream_status: status.into(),
+            ..before.clone()
+        };
+        let new = now.changes(&before, &switcher.state())?;
+        switcher.set_settings(new.clone()).unwrap();
+        let read = Form::of(&switcher.settings());
+        Ok::<_, &str>((new.stream, read.stream, read.stream_status))
+    };
+    let set = |source: &str, status: &str| {
+        let setting = StreamSetting {
+            source: source.into(),
+            status: status.into(),
+        };
+        let sent = Some(Some(setting));
+        Ok((sent, Some(source.into()), status.to_string()))
+    };
+    assert_eq!(write(None, ""), Ok((None, None, String::new())));
+    let first = write(Some("sp-program"), &format!(" {STATUS} "));
+    assert_eq!(first, set("sp-program", STATUS));
+    let same = Ok((None, Some("sp-program".into()), STATUS.into()));
+    assert_eq!(write(Some("sp-program"), STATUS), same);
+    assert_eq!(write(Some("cam7"), STATUS), set("cam7", STATUS));
+    let other = "http://other.example/";
+    assert_eq!(write(Some("cam7"), other), set("cam7", other));
+
+    const ADDRESS: &str = "Adresa stavu streamu začína http://";
+    for wrong in ["", "stream.example", "https://stream.example/"] {
+        assert_eq!(write(Some("cam7"), wrong), Err(ADDRESS), "{wrong}");
+    }
+    // Without a source it is gone, and its address too.
+    let gone = Ok((Some(None), None, String::new()));
+    assert_eq!(write(None, other), gone);
+    const SOURCE: &str = "K adrese streamu treba vybrať aj zdroj";
+    assert_eq!(write(None, STATUS), Err(SOURCE));
+}
+
+#[test]
+fn every_source_can_be_the_stream() {
+    let state = switcher().state();
+    let all = sources(&state);
+    assert_eq!(all.len(), state.sources.len());
+    assert_eq!(all[0], ("cam1".into(), "Cam 1".into()));
+}
+
+#[test]
 fn a_change_made_by_somebody_else_meanwhile_stays() {
     let mut switcher = switcher();
     let before = Form::of(&switcher.settings());
