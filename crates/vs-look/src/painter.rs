@@ -75,6 +75,14 @@ fn face(canvas: &mut Canvas, unit: Units, face: &Face, room: u32) {
             canvas.write(&pen, left, spot, &text, WARNING);
         }
     }
+    let (thickness, colour) = match (&face.caption, face.mark) {
+        // Red is there only for live, also when the stream itself is in program.
+        (Some(Caption::Stream(live, _)), _) => (THICK, of_stream(*live).0),
+        (_, None) => (THIN, EDGE),
+        (Some(Caption::Tag(_)), Some(mark)) => (THIN, of(mark).0),
+        (_, Some(mark)) => (THICK, of(mark).0),
+    };
+    canvas.frame(spot, pixels(thickness * unit.line), colour);
     match &face.caption {
         None => {}
         Some(Caption::Tag(text)) => {
@@ -94,14 +102,6 @@ fn face(canvas: &mut Canvas, unit: Units, face: &Face, room: u32) {
             tag(canvas, spot, text, STREAM * unit.letter, of_stream(*live));
         }
     }
-    let (thickness, colour) = match (&face.caption, face.mark) {
-        // Red is there only for live, also when the stream itself is in program.
-        (Some(Caption::Stream(live, _)), _) => (THICK, of_stream(*live).0),
-        (_, None) => (THIN, EDGE),
-        (Some(Caption::Tag(_)), Some(mark)) => (THIN, of(mark).0),
-        (_, Some(mark)) => (THICK, of(mark).0),
-    };
-    canvas.frame(spot, pixels(thickness * unit.line), colour);
 }
 
 /// The colour of a frame, and of the letters in a tag on it.

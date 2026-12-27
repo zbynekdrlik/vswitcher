@@ -112,38 +112,68 @@ def answer(url: str, body: dict | None = None, key: str = "") -> tuple[int, dict
         raise OSError(f"the answer broke off: {error!r}") from error
 
 
-def service(at: datetime.datetime, plan: list[dict]) -> str:
-    """Which event the strih is kept for then, or nothing. While it is prepared, `event_live` comes too late."""
-    for day in plan:
-        for event in day["events"]:
-            start, end = (datetime.datetime.fromtimestamp(event[key], ZONE) for key in ("start", "end"))
-            since = start.replace(hour=0 if day["own"] else 12, minute=0)
-            if start.hour < 16:
-                since = (start - datetime.timedelta(days=1)).replace(hour=20, minute=0)
-            if since <= at < end + datetime.timedelta(hours=1):
-                return f"{at:%A %H:%M} belongs to an event: {event['name']}, {start:%d.%m. %H:%M} to {end:%H:%M}"
-    return ""
+@dataclass(frozen=True)
+class Kept:
+    """How long the strih is kept for the events of one day."""
+
+    since: datetime.datetime
+    until: datetime.datetime
+    what: str
 
 
-def events(venue: Venue) -> list[dict]:
-    """The days with an event from today on. Fails while one runs, and when the plan cannot be read."""
+def service(at: datetime.datetime, days: list[Kept]) -> str:
+    """Which event the strih is kept for then, or nothing."""
+    return next((f"{at:%A %H:%M} belongs to an event: {day.what}" for day in days if day.since <= at < day.until), "")
+
+
+def of_day(events: list[tuple[datetime.datetime, datetime.datetime, str]], own: bool) -> Kept:
+    """Also the time between two events is the crew's. While one is prepared, `event_live` comes too late."""
+    start, end = min(event[0] for event in events), max(event[1] for event in events)
+    since = start.replace(hour=0 if own else 12, minute=0)
+    if start.hour < 16:
+        since = (start - datetime.timedelta(days=1)).replace(hour=20, minute=0)
+    names = ", ".join(event[2] for event in events)
+    return Kept(since, end + datetime.timedelta(hours=1), f"{names}, {start:%d.%m. %H:%M} to {end:%H:%M}")
+
+
+def kept(plan: dict, now: datetime.datetime) -> list[Kept]:
+    """By an answer of dcontroller. Its days begin with today, and an event of yesterday can have ended after midnight."""
+    at = lambda event, key: datetime.datetime.fromtimestamp(event[key], ZONE)
+    days = [of_day([(at(event, "start"), at(event, "end"), event["name"]) for event in day["events"]], day["own"])
+            for day in plan["upcoming"]]
+    yesterday = now.date() - datetime.timedelta(days=1)
+    slots = {slot["slot"]: slot["events"] for slot in plan["plan"]}
+    # What is planned for a date takes the place of its weekday.
+    own = str(yesterday) in slots
+    events = slots[str(yesterday)] if own else slots.get(f"{yesterday:%A}".lower(), [])
+    if events:
+        on = lambda event, key: datetime.datetime.combine(yesterday, datetime.time.fromisoformat(event[key]), ZONE)
+        over = lambda event: datetime.timedelta(days=on(event, "to") <= on(event, "from"))
+        days.append(of_day([(on(event, "from"), on(event, "to") + over(event), event["name"]) for event in events], own))
+    return days
+
+
+def planned(venue: Venue, now: datetime.datetime) -> list[Kept]:
+    """Fails while an event runs, and when the plan cannot be read. There are services every week, so an empty one is broken."""
     try:
         done = subprocess.run(["curl", "--silent", "--show-error", "--fail", "--max-time", "10", *venue.to_plan, PLAN], check=True,
                               capture_output=True, text=True, timeout=15)
         got = json.loads(done.stdout)
-        plan, stops = got["upcoming"], got["stop"]
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError) as error:
+        days, stops = kept(got, now), got["stop"]
+        if not got["upcoming"]:
+            raise ValueError("no event is in it")
+    except (OSError, subprocess.SubprocessError, ArithmeticError, ValueError, KeyError, TypeError, AttributeError) as error:
         raise NotToBeHad(f"the plan of the events was not read: {error!r}") from error
     if stops is not False:
         raise NotToBeHad("an event runs by the plan of dcontroller")
-    return plan
+    return days
 
 
 def quiet(venue: Venue, now: datetime.datetime) -> None:
     """Fails when an event comes before the lease would end, while one is live, and when that cannot be read."""
-    plan = events(venue)
+    days = planned(venue, now)
     for at in (now, now + datetime.timedelta(seconds=HOLD_S)):
-        if why := service(at, plan):
+        if why := service(at, days):
             raise NotToBeHad(why)
     try:
         live = answer(f"{os.environ.get('RIG_RESTREAMER_AT', venue.restreamer)}/api/status")[1].get("event_live")

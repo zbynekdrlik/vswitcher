@@ -723,7 +723,7 @@ class Rig(unittest.TestCase):
         self.assertIn("Sunday service", said)
 
     def test_a_service_that_comes_before_the_lease_ends_is_enough(self):
-        code, said = self.run_it("r.service = lambda at, plan: 'soon' if at > r.now() + r.datetime.timedelta(seconds=800) else ''")
+        code, said = self.run_it("r.service = lambda at, days: 'soon' if at > r.now() + r.datetime.timedelta(seconds=800) else ''")
         self.assertEqual((code, self.calls), (3, []), said)
 
     def test_a_plan_that_says_stop_or_nothing_leaves_the_strih_alone(self):

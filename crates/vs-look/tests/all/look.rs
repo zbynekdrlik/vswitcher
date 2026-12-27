@@ -559,10 +559,14 @@ fn the_stream_has_a_frame_and_a_small_tag_that_say_whether_it_is_live() {
         assert_eq!(picture[40][tag / 2], NOTHING);
         assert!(height(&picture, letters) >= 14, "{text}");
     }
-    // The frame lies under the letters: what is over the Y stays.
-    let not_live = |text: &str| picture(Caption::Stream(Live::No, text.into()), None);
-    let [with, without] = ["VÝSTUP", "VYSTUP"].map(|text| height(&not_live(text), WHITE));
-    assert!(with >= without + 5, "{with} and {without}");
+    // The frame lies under the letters: what is over the Y stays, though its edges are not wholly white.
+    let first = |text: &str| {
+        let picture = picture(Caption::Stream(Live::No, text.into()), None);
+        let is_bright = |pixel: &[u8; 4]| pixel[0] > 0xa0;
+        picture.iter().position(|row| row.iter().any(is_bright))
+    };
+    let (with, without) = (first("VÝSTUP").unwrap(), first("VYSTUP").unwrap());
+    assert!(with + 4 <= without, "{with} and {without}");
     // Smaller than what is said of the program, and still read.
     let live = picture(Caption::Stream(Live::Yes, "LIVE".into()), None);
     let (small, large) = (height(&live, WHITE), height(&program, WHITE));
