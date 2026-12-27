@@ -50,6 +50,9 @@ fn a_command_has_a_name_and_args() {
         json!({"name": "add-scene-item", "args": {"scene": "guests", "source": "bible"}}),
         json!({"name": "delete-scene-item", "args": {"scene": "guests", "source": "bible"}}),
         json!({"name": "scene-item", "args": {"scene": "cg", "source": "presenter", "move": "up"}}),
+        json!({"name": "false-color", "args":
+            {"view": "crew", "area": 0, "field": 1, "falseColor": "lut:night-2"}}),
+        json!({"name": "delete-lut", "args": {"lut": "night-2"}}),
     ];
     for case in cases {
         let command: Command = from_value(case.clone()).unwrap();
@@ -213,6 +216,7 @@ fn a_new_client_reads_the_state_of_an_older_vswitcher() {
     .unwrap();
     assert!(state.outputs.is_empty());
     assert!(state.ndi.is_empty());
+    assert!(state.luts.is_empty());
     assert_eq!(state.moderatori.over, None);
     assert_eq!(state.camera_recordings, Default::default());
     assert_eq!(state.recorder, Recorder::default());
@@ -295,20 +299,65 @@ fn false_colour_is_a_type_or_the_next_one() {
     assert_eq!(next.false_color, FalseColorWish::NEXT);
     let arri = FalseColorWish::Set(FalseColor::Arri);
     assert_eq!(args("arri").false_color, arri);
-    assert_eq!(arri.resolve(FalseColor::Off), FalseColor::Arri);
+    assert_eq!(arri.resolve(&FalseColor::Off, &[]), FalseColor::Arri);
     // Of a newer vswitcher.
     let unknown = FalseColorWish::Set(FalseColor::Unknown);
     assert_eq!(args("something").false_color, unknown);
 
-    let mut now = FalseColor::Off;
-    let mut seen = Vec::new();
-    for _ in 0..4 {
-        now = FalseColorWish::NEXT.resolve(now);
-        seen.push(to_value(now).unwrap());
+    let from_off = |luts: &[Lut], times| {
+        let mut now = FalseColor::Off;
+        let next = |_| {
+            now = FalseColorWish::NEXT.resolve(&now, luts);
+            to_value(&now).unwrap()
+        };
+        (0..times).map(next).collect::<Vec<_>>()
+    };
+    assert_eq!(from_off(&[], 4), ["red-video", "arri", "spectrum", "off"]);
+    let own = ["warm", "night"].map(|id| Lut {
+        id: id.into(),
+        name: "Look".into(),
+        points: 33,
+    });
+    let after = from_off(&own, 7).split_off(2);
+    assert_eq!(
+        after,
+        ["spectrum", "lut:warm", "lut:night", "off", "red-video"]
+    );
+    // One that is gone, or of a newer vswitcher.
+    for lost in [FalseColor::Unknown, FalseColor::Lut("summer".into())] {
+        assert_eq!(FalseColorWish::NEXT.resolve(&lost, &own), FalseColor::Off);
     }
-    assert_eq!(seen, ["red-video", "arri", "spectrum", "off"]);
-    let from_unknown = FalseColorWish::NEXT.resolve(FalseColor::Unknown);
-    assert_eq!(from_unknown, FalseColor::Off);
+}
+
+#[test]
+fn a_type_of_false_colour_is_one_word() {
+    let lut = FalseColor::Lut("warm-2".into());
+    let words = ["off", "red-video", "arri", "spectrum", "lut:warm-2"];
+    for (one, word) in FalseColor::TYPES.into_iter().chain([lut]).zip(words) {
+        assert_eq!(from_value::<FalseColor>(json!(word)).unwrap(), one);
+        assert_eq!(to_value(one).unwrap(), word);
+    }
+    for unknown in ["zebra", "lut", "LUT:warm", ""] {
+        let read: FalseColor = from_value(json!(unknown)).unwrap();
+        assert_eq!(read, FalseColor::Unknown, "{unknown}");
+    }
+    assert!(from_value::<FalseColor>(json!(7)).is_err());
+    let schema = to_value(schema_for!(FalseColor)).unwrap();
+    assert_eq!(schema["type"], "string");
+    assert_eq!(schema["anyOf"][0]["enum"], json!(words[..4]));
+    assert_eq!(schema["anyOf"][1]["pattern"], "^lut:[a-z0-9-]+$");
+}
+
+#[test]
+fn a_lut_is_given_with_its_name_and_its_text() {
+    let json = json!({"name": "Night", "text": "LUT_3D_SIZE 2", "new": true});
+    let body: LutBody = from_value(json.clone()).unwrap();
+    assert!(body.new);
+    assert_eq!(to_value(body).unwrap(), json);
+    let json = json!({"name": "Night", "text": ""});
+    let body: LutBody = from_value(json.clone()).unwrap();
+    assert!(!body.new);
+    assert_eq!(to_value(body).unwrap(), json);
 }
 
 fn message(message: serde_json::Value) -> String {

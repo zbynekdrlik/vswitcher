@@ -708,7 +708,10 @@ fn layouts_start_as_agreed_with_the_owner() {
     // Chosen by the owner on 24.12.2026 (#44, A).
     assert_eq!(shown[13..], [Some("status"); 5]);
     let shading = &v[&ViewId::Shading].areas;
-    let colors: Vec<FalseColor> = shading.iter().map(|a| a.fields[0].false_color).collect();
+    let colors: Vec<FalseColor> = shading
+        .iter()
+        .map(|a| a.fields[0].false_color.clone())
+        .collect();
     assert_eq!(colors[..2], [FalseColor::Off, FalseColor::RedVideo]);
     assert_eq!((shading[2].cols, shading[3].cols), (2, 3));
     assert_eq!(v[&ViewId::Crew].areas.len(), 4);

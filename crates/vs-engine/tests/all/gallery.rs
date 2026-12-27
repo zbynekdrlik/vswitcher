@@ -6,12 +6,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use vs_api::{
-    Area, ChannelLevel, FalseColor, Field, Layout, Level, Performance, SceneItem, Second, Signal,
-    SourceId, State, ViewId,
+    Area, ChannelLevel, FalseColor, Field, Layout, Level, Lut, Performance, SceneItem, Second,
+    Signal, SourceId, State, ViewId,
 };
-use vs_core::Switcher;
+use vs_core::{LutTable, Switcher};
 use vs_engine::{Came, Drawing, Gallery, Mixing, Moment, Shown, Subject, Taker};
 use vs_gpu::{Choice, Form, Kept, Layer, Plan, Setup, Share, Side, Size};
+use vs_look::Cube;
 
 use crate::common::CardsRest;
 
@@ -102,6 +103,7 @@ fn moment(mixing: &Mixing, frame: u64, state: &Arc<State>) -> Moment {
         state: Arc::clone(state),
         level: None,
         performance: Arc::default(),
+        lut_tables: Arc::default(),
         program: Plan::cut(white.clone()),
         black: grey(mixing, 16),
         shown: Shown {
@@ -532,6 +534,7 @@ fn pictures_of_a_card_that_was_open_before_are_taken_over() {
         shown: moment.shown.clone(),
         black: moment.black.clone(),
         performance: Arc::clone(&moment.performance),
+        lut_tables: Arc::clone(&moment.lut_tables),
         ..moment
     });
     let drawing = taker.next(LONG).unwrap();
@@ -685,8 +688,54 @@ fn a_field_in_false_colour_shows_how_bright_it_is() {
     let levels = [0, 1, 2, 3, 4].map(|field| level(&drawing, field));
     // Camera 1 is white, camera 2 is at 50 %, which is grey in both types with bands.
     let (red, grey) = ([0xe8, 0x26, 0x1c], [128; 3]);
-    let spectrum = vs_look::scale(FalseColor::Spectrum).unwrap()[235];
+    let spectrum = vs_look::scale(&FalseColor::Spectrum).unwrap()[235];
     assert_eq!(levels, [red, grey, grey, spectrum, grey]);
+}
+
+#[test]
+fn a_field_with_an_own_lut_shows_the_colours_that_the_file_says() {
+    let mixing = mixing(Choice::Software);
+    let mut gallery = Gallery::start(mixing.shelf(), LONG, None).unwrap();
+    let mut taker = gallery.wall().take(ViewId::Multiview);
+    let mut program = gallery.wall().take(Subject::Program);
+    let mut switcher = Switcher::new(vs_desk::strih("test", "0.0.0")).unwrap();
+    let mut give = |id: &str, text: &str| {
+        let cube = Cube::read(text).unwrap();
+        let lut = Lut {
+            id: id.into(),
+            name: id.into(),
+            points: cube.points() as u32,
+        };
+        let table = LutTable::of(|of| cube.colour(of));
+        switcher.set_lut(lut, table, true).unwrap();
+        Arc::clone(switcher.lut_tables())
+    };
+    // The first makes blue of dark and yellow of light, the second turns everything around.
+    give("cold", "LUT_1D_SIZE 2\n0 0 1\n1 1 0\n");
+    let luts = give("negative", "LUT_1D_SIZE 2\n1 1 1\n0 0 0\n");
+
+    let mut state = state(&["cam1", "cam2", "cam1", "cam2", "cam2"]);
+    let layout = state.views.get_mut(&ViewId::Multiview).unwrap();
+    let ids = ["cold", "cold", "negative", "gone"];
+    for (field, id) in layout.areas[0].fields.iter_mut().zip(ids) {
+        field.false_color = FalseColor::Lut(id.into());
+    }
+    let state = Arc::new(state);
+    let next = |frame| Moment {
+        lut_tables: Arc::clone(&luts),
+        ..moment(&mixing, frame, &state)
+    };
+    let drawing = until_drawn(&mut gallery, &mut taker, next);
+    let levels = [0, 1, 2, 3, 4].map(|field| level(&drawing, field));
+    // Camera 1 is white and camera 2 is in the middle.
+    let grey = [128; 3];
+    assert_eq!(levels, [[255, 255, 0], [128, 128, 127], [0; 3], grey, grey]);
+    let drawing = program.next(LONG).unwrap();
+    assert_eq!(
+        pixel(&drawing, 9, 9),
+        [255; 3],
+        "the program stays as it is"
+    );
 }
 
 #[test]

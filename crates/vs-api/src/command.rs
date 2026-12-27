@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    Disk, FalseColor, SceneItem, Settings, Show, Signal, SoundCounts, SourceId, SourceKind,
-    TransitionKind, ViewId,
+    DeleteLutArgs, Disk, FalseColor, Lut, SceneItem, Settings, Show, Signal, SoundCounts, SourceId,
+    SourceKind, TransitionKind, ViewId, is_false,
 };
 
 /// The longest fade vswitcher accepts.
@@ -33,6 +33,8 @@ pub enum Command {
     Crew(CrewArgs),
     /// Shows a field of a view in false colour, or as it is.
     FalseColor(FalseColorArgs),
+    /// Deletes an own LUT. The fields that have it show their pictures as they are.
+    DeleteLut(DeleteLutArgs),
     /// Chooses what a field of a view shows.
     Field(FieldArgs),
     /// Divides an area of a view into other columns and rows. Every field that is still there keeps its place.
@@ -258,7 +260,7 @@ pub struct CrewArgs {
     pub cam4: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FalseColorArgs {
     pub view: ViewId,
@@ -270,7 +272,7 @@ pub struct FalseColorArgs {
 }
 
 /// The body of `POST /views/{view}/false-color`, where the view is in the address.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FalseColorBody {
     /// The number of the area in the view, from 0.
@@ -333,8 +335,9 @@ pub struct DivideBody {
     pub rows: u32,
 }
 
-/// A type of false colour, `off`, or `next` for the one after the present one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// A type of false colour, `lut:<id>`, `off`, or `next` for the one after the present one. The own LUTs come after the
+/// types.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum FalseColorWish {
     // The first, because a type that is not known is read as `Unknown`.
@@ -351,16 +354,14 @@ pub enum NextWord {
 impl FalseColorWish {
     pub const NEXT: Self = Self::Next(NextWord::Next);
 
-    /// The wanted one, given the present one.
-    pub fn resolve(self, now: FalseColor) -> FalseColor {
+    /// The wanted one, given the present one and the own LUTs.
+    pub fn resolve(self, now: &FalseColor, luts: &[Lut]) -> FalseColor {
         match self {
             Self::Set(wanted) => wanted,
-            Self::Next(_) => match now {
-                FalseColor::Off => FalseColor::RedVideo,
-                FalseColor::RedVideo => FalseColor::Arri,
-                FalseColor::Arri => FalseColor::Spectrum,
-                FalseColor::Spectrum | FalseColor::Unknown => FalseColor::Off,
-            },
+            Self::Next(_) => {
+                let mut all = FalseColor::all(luts).skip_while(|one| one != now);
+                all.nth(1).unwrap_or_default()
+            }
         }
     }
 }
@@ -542,7 +543,7 @@ pub enum ErrorCode {
     InUse,
     /// What was to be added as new is there already. It came in 1.6.0, and so did the next one.
     Exists,
-    /// There is no room for another source or scene, or for another source over the others.
+    /// There is no room for another source, scene or LUT, or for another source over the others.
     Full,
     /// Nothing is at this address: no such command, layout, scene or CG layer.
     NotFound,
@@ -556,12 +557,4 @@ pub enum ErrorCode {
     #[serde(other)]
     #[schemars(skip)]
     Unknown,
-}
-
-#[expect(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "serde asks for it like this"
-)]
-fn is_false(is_so: &bool) -> bool {
-    !is_so
 }

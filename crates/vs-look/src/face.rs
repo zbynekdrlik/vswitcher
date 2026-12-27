@@ -84,22 +84,22 @@ fn caption(spot: &Spot, source: &SourceId, state: &State) -> Caption {
     };
     match tag.filter(|_| spot.is_alone) {
         Some((what, source)) => {
-            let false_colour = false_colour::name(spot.false_color);
-            let false_colour = false_colour.map(|name| format!(" · FC {name}"));
+            let false_colour = false_colour::name(&spot.false_color, &state.luts);
+            let false_colour = false_colour.map(|name| format!(" · {name}"));
             let name = name(source, state);
             Caption::Tag(format!(
                 "{what} · {name}{}",
                 false_colour.unwrap_or_default()
             ))
         }
-        None => name_of(source, spot.false_color, state),
+        None => name_of(source, &spot.false_color, state),
     }
 }
 
-fn name_of(source: &SourceId, false_color: FalseColor, state: &State) -> Caption {
+fn name_of(source: &SourceId, false_color: &FalseColor, state: &State) -> Caption {
     let mut name = name(source, state);
-    if false_color != FalseColor::Off {
-        name += " · FC";
+    if let Some(mark) = false_colour::mark(false_color) {
+        name = format!("{name} · {mark}");
     }
     let lost = |s: &&vs_api::Source| s.id == *source && s.signal == Signal::Lost;
     if state.sources.iter().any(|s| lost(&s)) {

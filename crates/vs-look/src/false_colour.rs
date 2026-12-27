@@ -1,7 +1,7 @@
 //! False colour: a colour for each brightness of a picture, so that the exposure can be read. The bounds and the
 //! colours are those of `docs/mockups/shading-view-v3.html`.
 
-use vs_api::FalseColor;
+use vs_api::{FalseColor, Lut};
 
 /// The colour of each level of the brightness as cameras send it, where black is 16 and white is 235.
 pub type Scale = [[u8; 3]; 256];
@@ -53,19 +53,19 @@ const ARRI: [Band; 9] = [
 /// The colours of the legend of a scale without bands.
 const SAMPLES: u32 = 10;
 
-/// The scale of a type. `None` for a picture as it is.
-pub fn scale(of: FalseColor) -> Option<Scale> {
+/// The scale of a type. `None` for a picture as it is and for a LUT, which has a colour for each colour.
+pub fn scale(of: &FalseColor) -> Option<Scale> {
     let colour: fn(u32) -> [u8; 3] = match of {
         FalseColor::RedVideo => |light| banded(&RED_VIDEO, light),
         FalseColor::Arri => |light| banded(&ARRI, light),
         FalseColor::Spectrum => spectrum,
-        FalseColor::Off | FalseColor::Unknown => return None,
+        FalseColor::Off | FalseColor::Lut(_) | FalseColor::Unknown => return None,
     };
     Some(std::array::from_fn(|level| colour(light(level as u32))))
 }
 
 /// Its colours, from the darkest.
-pub fn legend(of: FalseColor) -> Vec<[u8; 3]> {
+pub fn legend(of: &FalseColor) -> Vec<[u8; 3]> {
     let bands: &[Band] = match of {
         FalseColor::RedVideo => &RED_VIDEO,
         FalseColor::Arri => &ARRI,
@@ -73,18 +73,32 @@ pub fn legend(of: FalseColor) -> Vec<[u8; 3]> {
             let middle = |n| (2 * n + 1) * 1000 / (2 * SAMPLES);
             return (0..SAMPLES).map(|n| spectrum(middle(n))).collect();
         }
-        FalseColor::Off | FalseColor::Unknown => &[],
+        FalseColor::Off | FalseColor::Lut(_) | FalseColor::Unknown => &[],
     };
     bands.iter().filter_map(|(_, colour)| *colour).collect()
 }
 
-/// What people call it.
-pub fn name(of: FalseColor) -> Option<&'static str> {
+/// What a big field says of it, with the name that people know it by.
+pub fn name(of: &FalseColor, luts: &[Lut]) -> Option<String> {
+    let name = match of {
+        FalseColor::RedVideo => "RED Video",
+        FalseColor::Arri => "ARRI",
+        FalseColor::Spectrum => "Spektrum",
+        FalseColor::Lut(id) => {
+            let lut = luts.iter().find(|lut| lut.id == *id);
+            return Some(format!("LUT {}", lut.map_or(id, |lut| &lut.name)));
+        }
+        FalseColor::Off | FalseColor::Unknown => return None,
+    };
+    Some(format!("FC {name}"))
+}
+
+/// What a small one has room for.
+pub fn mark(of: &FalseColor) -> Option<&'static str> {
     match of {
-        FalseColor::RedVideo => Some("RED Video"),
-        FalseColor::Arri => Some("ARRI"),
-        FalseColor::Spectrum => Some("Spektrum"),
-        FalseColor::Off | FalseColor::Unknown => None,
+        FalseColor::Off => None,
+        FalseColor::Lut(_) => Some("LUT"),
+        _ => Some("FC"),
     }
 }
 
@@ -119,8 +133,8 @@ mod tests {
 
     #[test]
     fn the_legend_of_the_spectrum_has_the_middle_of_each_tenth() {
-        let scale = scale(FalseColor::Spectrum).unwrap();
-        let legend = legend(FalseColor::Spectrum);
+        let scale = scale(&FalseColor::Spectrum).unwrap();
+        let legend = legend(&FalseColor::Spectrum);
         assert_eq!(legend.len(), 10);
         for (tenth, colour) in legend.iter().enumerate() {
             let middle = scale[16 + (tenth * 219 + 110) / 10];

@@ -22,14 +22,18 @@ const OVER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/over.spv"));
 const GROUP: u32 = 8;
 /// The bytes of a scale on the card.
 const SCALE: usize = size_of::<Scale>() / 3 * 4;
+/// How many points of red, of green and of blue a LUT has, as written in the shader.
+pub const LUT_SIDE: usize = 33;
+/// The bytes of a LUT on the card.
+const LUT: usize = LUT_SIDE.pow(3) * 4;
 /// The most that commands can carry in themselves, by the rules of Vulkan.
 const MOST_INLINE: usize = 65536;
 /// Black that covers everything, as the card stores it.
 const BLACK: u32 = 0xFF00_0000;
 
 /// The settings of the shader for one field, in the order in which it has them.
-type FieldSettings = [u32; OWN + size_of::<Over>() / 4 + 1];
-/// Those before the layers.
+type FieldSettings = [u32; OWN + size_of::<Over>() / 4 + 2];
+/// Those before the layers. After them come the scale and the LUT.
 const OWN: usize = 10;
 const _: () = assert!(size_of::<FieldSettings>() <= SETTINGS as usize);
 /// The place of what lies over a view, its size, and the width of the view.
@@ -46,11 +50,29 @@ pub struct ViewsSetup {
     pub slots: usize,
     /// The scales that a field can have.
     pub scales: Vec<Scale>,
+    /// How many different LUTs all views of one slot can have together.
+    pub luts: usize,
 }
 
 /// Red, green and blue for each level of the brightness, as it is in the pictures. A field with a scale is
 /// painted with them in the place of its own colours.
 pub type Scale = [[u8; 3]; 256];
+
+/// A colour for each of [`LUT_SIDE`]³ colours, where red changes the fastest. Red, green and blue have 10 bits each, red
+/// the lowest, in quarters of a step of 8 bits, so 1020 is the most. The colours between them are mixed.
+pub type Lut = Arc<[u32]>;
+
+/// What a field makes of the colours of its picture.
+#[derive(Debug, Clone, Default)]
+pub enum Tint {
+    /// They stay as they are.
+    #[default]
+    Own,
+    /// The number of a scale among those of the [`ViewsSetup`].
+    Scale(usize),
+    /// It goes to the card once and stays there for as long as the scenes have the same one.
+    Lut(Lut),
+}
 
 /// What one view shows.
 #[derive(Debug, Clone)]
@@ -81,8 +103,7 @@ pub struct Field {
     pub size: Size,
     /// The picture or the two of a fade, as in the program.
     pub plan: Plan,
-    /// The number of its scale among those of the [`ViewsSetup`].
-    pub scale: Option<usize>,
+    pub tint: Tint,
 }
 
 /// What lies over the fields of a view. It goes to the card once and stays there for as long as the scenes
@@ -113,6 +134,8 @@ pub struct Views {
     pictures: usize,
     /// All scales, one after another, as the card has them.
     scales: Vec<u8>,
+    /// How many LUTs the views of a slot can have.
+    luts: usize,
     places: Vec<Place>,
     field: Pass,
     over: Pass,
@@ -138,7 +161,18 @@ struct Place {
     /// Its pictures on the card, one after another.
     pictures: vk::Buffer,
     scales: vk::Buffer,
+    luts: Luts,
     canvases: Vec<Canvas>,
+}
+
+/// The room for the LUTs of a slot.
+struct Luts {
+    /// Those that are in the memory of the computer, each at its place.
+    there: Vec<Option<Lut>>,
+    bytes: Mapped,
+    system: vk::Buffer,
+    /// From here the card reads them, thousands of times for each field.
+    card: vk::Buffer,
 }
 
 /// One view of one slot.
@@ -233,14 +267,23 @@ impl Views {
         let places = kit
             .command_buffers(setup.slots)?
             .into_iter()
-            .map(|commands| Place::new(&mut kit, commands, pictures, scales.len(), &setup.views))
+            .map(|commands| {
+                let bytes = [pictures, scales.len()];
+                Place::new(&mut kit, commands, bytes, setup.luts, &setup.views)
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let mut of_fields = Vec::new();
         let mut of_overs = Vec::new();
         let mut of_patches = Vec::new();
         for place in &places {
             for canvas in &place.canvases {
-                of_fields.push([place.pictures, home.layers, canvas.view, place.scales]);
+                let Place {
+                    pictures,
+                    scales,
+                    luts,
+                    ..
+                } = place;
+                of_fields.push([*pictures, home.layers, canvas.view, *scales, luts.card]);
                 of_overs.push([canvas.over_card, canvas.view]);
                 of_patches.extend(canvas.small.iter().map(|small| [small.buffer, canvas.view]));
             }
@@ -257,6 +300,7 @@ impl Views {
             picture,
             pictures: setup.pictures,
             scales,
+            luts: setup.luts,
             places,
             field,
             over,
@@ -325,6 +369,10 @@ impl Views {
             }
             if !self.scales.is_empty() {
                 device.cmd_update_buffer(commands, place.scales, 0, &self.scales);
+            }
+            place.luts.lay(&recipe.luts);
+            if let Some(whole) = place.luts.whole(recipe.luts.len()) {
+                device.cmd_copy_buffer(commands, place.luts.system, place.luts.card, &[whole]);
             }
             for (canvas, scene) in place.shown(scenes) {
                 canvas.lay(&scene.over);
@@ -446,7 +494,14 @@ impl Views {
         for (view, (scene, size)) in scenes.iter().zip(&self.sizes).enumerate() {
             let Some(scene) = scene else { continue };
             let scales = self.scales.len() / SCALE;
-            let fits = |f: &Field| f.is_inside(*size) && f.scale.is_none_or(|scale| scale < scales);
+            let fits = |f: &Field| {
+                let is_there = match &f.tint {
+                    Tint::Own => true,
+                    Tint::Scale(scale) => *scale < scales,
+                    Tint::Lut(lut) => size_of_val(&**lut) == LUT,
+                };
+                is_there && f.is_inside(*size)
+            };
             let patches_fit = scene.patches.len() <= Patch::MOST
                 && scene.patches.iter().all(|patch| patch.fits(*size));
             if scene.over.size != *size || !patches_fit || !scene.fields.iter().all(fits) {
@@ -480,7 +535,12 @@ impl Views {
                 settings[..OWN].copy_from_slice(&own);
                 let over = over.as_flattened();
                 settings[OWN..OWN + over.len()].copy_from_slice(over);
-                settings[OWN + over.len()] = field.scale.map_or(0, |scale| scale as u32 + 1);
+                let (scale, lut) = match &field.tint {
+                    Tint::Own => (0, 0),
+                    Tint::Scale(scale) => (scale + 1, 0),
+                    Tint::Lut(lut) => (0, recipe.lut(lut, self.luts)? + 1),
+                };
+                settings[OWN + over.len()..].copy_from_slice(&[scale as u32, lut as u32]);
                 recipe.plans.push(field.plan.clone());
                 recipe.fields.push(FieldWork {
                     view,
@@ -507,6 +567,8 @@ impl Drop for Views {
 struct Recipe {
     /// Where the pictures are in the buffer of the kept ones, each of them once.
     pictures: Vec<u64>,
+    /// Each of them once, too.
+    luts: Vec<Lut>,
     fields: Vec<FieldWork>,
     /// Those whose pictures are used.
     plans: Vec<Plan>,
@@ -533,6 +595,18 @@ impl Recipe {
         }
         self.pictures.push(at);
         Ok(self.pictures.len() - 1)
+    }
+
+    /// The same for a LUT.
+    fn lut(&mut self, lut: &Lut, places: usize) -> Result<usize, Error> {
+        if let Some(number) = self.luts.iter().position(|other| Arc::ptr_eq(other, lut)) {
+            return Ok(number);
+        }
+        if self.luts.len() == places {
+            return Err(Error::Full);
+        }
+        self.luts.push(Arc::clone(lut));
+        Ok(self.luts.len() - 1)
     }
 }
 
@@ -599,8 +673,8 @@ impl Place {
     fn new(
         kit: &mut Kit,
         commands: vk::CommandBuffer,
-        pictures: usize,
-        scales: usize,
+        [pictures, scales]: [usize; 2],
+        luts: usize,
         views: &[Size],
     ) -> Result<Self, Error> {
         use vk::BufferUsageFlags as Usage;
@@ -613,6 +687,7 @@ impl Place {
             pictures: kit.card_buffer(pictures, input)?,
             // Without a scale nobody looks into it, but a shader has to have one.
             scales: kit.card_buffer(scales.max(SCALE), input)?,
+            luts: Luts::new(kit, luts)?,
             canvases: views
                 .iter()
                 .map(|size| Canvas::new(kit, *size))
@@ -627,6 +702,46 @@ impl Place {
     ) -> impl Iterator<Item = (&'a mut Canvas, &'a Scene)> {
         let all = self.canvases.iter_mut().zip(scenes);
         all.filter_map(|(canvas, scene)| Some((canvas, scene.as_ref()?)))
+    }
+}
+
+impl Luts {
+    fn new(kit: &mut Kit, count: usize) -> Result<Self, Error> {
+        use vk::BufferUsageFlags as Usage;
+        // As with the scales.
+        let bytes = count.max(1) * LUT;
+        let (system, mapped) = kit.system_buffer(bytes, Usage::TRANSFER_SRC)?;
+        Ok(Self {
+            there: vec![None; count],
+            bytes: mapped,
+            system,
+            card: kit.card_buffer(bytes, Usage::STORAGE_BUFFER | Usage::TRANSFER_DST)?,
+        })
+    }
+
+    /// Writes the LUTs of a slot for the card, unless they are there already. All of them have a place.
+    ///
+    /// # Safety
+    ///
+    /// The card is open and does not use this place.
+    unsafe fn lay(&mut self, luts: &[Lut]) {
+        // SAFETY: the caller answers for it.
+        let bytes = unsafe { self.bytes.bytes_mut() };
+        let places = self.there.iter_mut().zip(bytes.as_chunks_mut::<LUT>().0);
+        for (lut, (there, bytes)) in luts.iter().zip(places) {
+            if there.as_ref().is_some_and(|own| Arc::ptr_eq(own, lut)) {
+                continue;
+            }
+            for (bytes, colour) in bytes.as_chunks_mut().0.iter_mut().zip(&**lut) {
+                *bytes = colour.to_ne_bytes();
+            }
+            *there = Some(Arc::clone(lut));
+        }
+    }
+
+    /// The first of them, so many. Nothing to copy when there are none.
+    fn whole(&self, count: usize) -> Option<vk::BufferCopy> {
+        (count > 0).then(|| vk::BufferCopy::default().size((count * LUT) as u64))
     }
 }
 
@@ -739,6 +854,7 @@ mod tests {
                 pictures: 1,
                 slots: 1,
                 scales: vec![],
+                luts: 0,
             })
             .unwrap();
         (inputs, renderer, views)
@@ -754,7 +870,7 @@ mod tests {
             y: 0,
             size: SIZE,
             plan: Plan::cut(picture),
-            scale: None,
+            tint: Tint::Own,
         };
         [Some(Scene {
             fields: vec![whole],
@@ -835,6 +951,7 @@ mod tests {
             pictures: 1,
             slots: 1,
             scales: vec![],
+            luts: 0,
         };
         let gate = Gate::close(&renderer.home, Work::Views);
         views
@@ -856,7 +973,7 @@ mod tests {
             y,
             size: Size { width, height },
             plan: plan.clone(),
-            scale: None,
+            tint: Tint::Own,
         };
         let middle = field(10, 20, 30, 40);
         for (other, touches) in [

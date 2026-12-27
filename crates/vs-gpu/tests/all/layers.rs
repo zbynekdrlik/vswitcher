@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use vs_gpu::{
     Choice, Error, Field, Form, Inputs, Kept, Layer, Layers, Overlay, Plan, Renderer, Scene, Setup,
-    Share, Side, Size, ViewsSetup, cpu,
+    Share, Side, Size, Tint, ViewsSetup, cpu,
 };
 
 /// Rows that do not end with a whole word.
@@ -313,6 +313,7 @@ fn a_field_of_a_view_looks_like_the_program() {
                 pictures: 2,
                 slots: 1,
                 scales: vec![],
+                luts: 0,
             })
             .unwrap();
         for plan in &plans {
@@ -323,7 +324,7 @@ fn a_field_of_a_view_looks_like_the_program() {
                         y: 0,
                         size,
                         plan,
-                        scale: None,
+                        tint: Tint::Own,
                     }],
                     over: Arc::new(Overlay::clear(size)),
                     patches: Vec::new(),

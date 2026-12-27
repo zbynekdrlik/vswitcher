@@ -1,7 +1,7 @@
 //! What people read about vswitcher, in Slovak. The window on the strih and the page in a browser say the same.
 
 use vs_api::{
-    CgPhase, ErrorCode, FalseColor, Signal, SourceId, SourceKind, State, ViewId, Warning,
+    CgPhase, ErrorCode, FalseColor, Lut, Signal, SourceId, SourceKind, State, ViewId, Warning,
 };
 
 /// Why a command was not done.
@@ -13,7 +13,7 @@ pub fn refused(code: ErrorCode) -> &'static str {
         ErrorCode::InUse => "Nedá sa zmazať, ešte sa používa",
         ErrorCode::Exists => "Medzitým to pridal niekto iný, skús to znova",
         ErrorCode::Full => {
-            "Viac sa nezmestí: cez seba leží najviac 6 zdrojov, spolu je 12 stránok a NDI zdrojov a 32 pridaných scén"
+            "Viac sa nezmestí: cez seba leží najviac 6 zdrojov, spolu je 12 stránok a NDI zdrojov, 32 pridaných scén a 16 LUT"
         }
         _ => "Príkaz sa nepodaril",
     }
@@ -72,14 +72,20 @@ pub fn view(view: ViewId) -> &'static str {
     }
 }
 
-pub fn false_color(kind: FalseColor) -> &'static str {
-    match kind {
+/// A LUT has the name that somebody gave it.
+pub fn false_color(of: &FalseColor, luts: &[Lut]) -> String {
+    let word = match of {
         FalseColor::Off => "Bez false color",
         FalseColor::RedVideo => "RED Video",
         FalseColor::Arri => "ARRI",
         FalseColor::Spectrum => "Spektrum",
+        FalseColor::Lut(id) => {
+            let lut = luts.iter().find(|lut| lut.id == *id);
+            lut.map_or(id, |lut| &lut.name)
+        }
         FalseColor::Unknown => "Neznámy typ",
-    }
+    };
+    word.into()
 }
 
 /// What a source is.
@@ -171,8 +177,17 @@ mod tests {
             .map(signal),
         );
         differ(&ViewId::ALL.map(view));
-        use FalseColor::{Arri, RedVideo, Spectrum, Unknown};
-        differ(&[FalseColor::Off, RedVideo, Arri, Spectrum, Unknown].map(false_color));
+        let luts = [Lut {
+            id: "night".into(),
+            name: "Nočné kino".into(),
+            points: 33,
+        }];
+        let lut = |id: &str| FalseColor::Lut(id.into());
+        let types = FalseColor::TYPES.into_iter();
+        let types = types.chain([lut("night"), lut("gone"), FalseColor::Unknown]);
+        let types: Vec<_> = types.map(|of| false_color(&of, &luts)).collect();
+        differ(&types.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(types[4..6], ["Nočné kino", "gone"]);
         assert_eq!(view(ViewId::Unknown), "Neznámy obraz");
         let kinds = [
             SourceKind::Camera,

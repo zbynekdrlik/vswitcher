@@ -19,7 +19,8 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::sleep;
 use tracing::{debug, info, warn};
-use vs_api::{Command, ErrorCode, Failed, Layout, Level, Outcome, ViewId};
+use vs_api::{Command, ErrorCode, Failed, Layout, Level, Lut, Outcome, ViewId};
+use vs_core::LutTable;
 
 use crate::{Kept, Link, Request, Watch};
 
@@ -31,6 +32,11 @@ enum Ask {
     SetView {
         view: ViewId,
         layout: Layout,
+    },
+    SetLut {
+        lut: Lut,
+        table: LutTable,
+        new: bool,
     },
     Settings,
     Replace {
@@ -117,6 +123,7 @@ async fn reply(line: &str, link: Link, to: &mut OwnedWriteHalf) -> io::Result<()
     let outcome = match serde_json::from_str(line) {
         Ok(Ask::Command(command)) => link.command(command).await,
         Ok(Ask::SetView { view, layout }) => link.set_view(view, layout).await,
+        Ok(Ask::SetLut { lut, table, new }) => link.set_lut(lut, table, new).await,
         Ok(Ask::Settings) => match link.settings().await {
             Ok(settings) => return say(to, &settings).await,
             Err(failed) => Outcome::Failed(failed),
@@ -185,6 +192,12 @@ pub(crate) async fn carry(path: PathBuf, mut requests: mpsc::Receiver<Request>) 
                     layout,
                     reply,
                 } => way.ask(&Ask::SetView { view, layout }, reply).await,
+                Request::SetLut {
+                    lut,
+                    table,
+                    new,
+                    reply,
+                } => way.ask(&Ask::SetLut { lut, table, new }, reply).await,
                 Request::Settings { reply } => way.ask(&Ask::Settings, reply).await,
                 Request::Replace {
                     read,

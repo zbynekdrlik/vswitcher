@@ -1,5 +1,7 @@
 //! The sources: finding one, and whether it fits where it is wanted.
 
+use std::fmt::Display;
+
 use vs_api::{
     CAMERA_ZOOM, CameraSetting, LONGEST_NAME, Signal, SourceAddress, SourceId, SourceKind,
     SourceName,
@@ -138,7 +140,7 @@ impl Switcher {
     }
 }
 
-pub(super) fn check_name(id: &SourceId, name: &str) -> Result<(), CommandError> {
+pub(super) fn check_name(id: impl Display, name: &str) -> Result<(), CommandError> {
     if name.trim().is_empty() {
         return Err(CommandError::BadValue(format!("'{id}' has no name")));
     }

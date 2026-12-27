@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use vs_api::{AREA_SPLIT, Area, FalseColor, Field, Layout, SourceId, ViewId};
+use vs_api::{AREA_SPLIT, Area, FalseColor, Field, Layout, Lut, SourceId, ViewId};
 
 use crate::CommandError;
 
@@ -147,16 +147,28 @@ pub(crate) fn check_split(area: usize, cols: u32, rows: u32) -> Result<(), Layou
     Err(LayoutError::Wrong(text))
 }
 
+/// Whether it is a LUT that is not there.
+pub(crate) fn is_lost(of: &FalseColor, luts: &[Lut]) -> bool {
+    matches!(of, FalseColor::Lut(id) if !luts.iter().any(|lut| lut.id == *id))
+}
+
+pub(crate) fn check_false_color(of: &FalseColor, luts: &[Lut]) -> Result<(), LayoutError> {
+    match of {
+        FalseColor::Unknown => Err(LayoutError::Wrong("an unknown type of false colour".into())),
+        FalseColor::Lut(id) if is_lost(of, luts) => {
+            Err(LayoutError::Wrong(format!("there is no LUT '{id}'")))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// `known` says whether there is such a source.
 pub(crate) fn check_field(
-    area: usize,
     field: &Field,
+    luts: &[Lut],
     known: impl Fn(&SourceId) -> bool,
 ) -> Result<(), LayoutError> {
-    if field.false_color == FalseColor::Unknown {
-        let text = format!("area {area} has an unknown type of false colour");
-        return Err(LayoutError::Wrong(text));
-    }
+    check_false_color(&field.false_color, luts)?;
     let is_own = |source: &str| SPECIAL.contains(&source) || source == SourceId::STATUS;
     let is_strange = |source: &&SourceId| !is_own(source.as_str()) && !known(source);
     match field.source.as_ref().filter(is_strange) {
@@ -165,7 +177,12 @@ pub(crate) fn check_field(
     }
 }
 
-pub(crate) fn check(layout: &Layout, known: impl Fn(&SourceId) -> bool) -> Result<(), LayoutError> {
+/// The same `known` as in [`check_field`].
+pub(crate) fn check(
+    layout: &Layout,
+    luts: &[Lut],
+    known: impl Fn(&SourceId) -> bool,
+) -> Result<(), LayoutError> {
     let wrong = |text: String| Err(LayoutError::Wrong(text));
     let side = 1..=MAX_SIDE;
     if !side.contains(&layout.width) || !side.contains(&layout.height) {
@@ -197,7 +214,7 @@ pub(crate) fn check(layout: &Layout, known: impl Fn(&SourceId) -> bool) -> Resul
             ));
         }
         for field in &a.fields {
-            check_field(n, field, &known)?;
+            check_field(field, luts, &known)?;
         }
     }
     Ok(())

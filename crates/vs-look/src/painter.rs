@@ -82,7 +82,7 @@ fn face(canvas: &mut Canvas, unit: Units, face: &Face, room: u32) {
                     width: spot.width.saturating_sub(room),
                     ..spot
                 };
-                colours(canvas, unit, left, &legend(face.spot.false_color));
+                colours(canvas, unit, left, &legend(&face.spot.false_color));
             }
         }
         Some(Caption::Name(text)) => name(canvas, unit, spot, text, LIGHT),

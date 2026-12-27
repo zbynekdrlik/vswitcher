@@ -6,7 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use tracing::{error, info, warn};
-use vs_core::Stored;
+use vs_core::{LutFiles, StoreError, Stored};
 
 /// How long a disk may take before it is told. One that is busy with recordings can need seconds.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -48,15 +48,19 @@ struct OnDisk {
 }
 
 impl Saves {
-    /// `is_unread`: there are settings which could not be read, or not all of them could be used. They are kept.
-    pub(crate) fn start(path: PathBuf, is_unread: bool) -> std::io::Result<Self> {
+    /// `luts` has what is in the files of the LUTs. `is_unread`: there are settings which could not be read, or not all of them could be used. They are kept.
+    pub(crate) fn start(
+        path: PathBuf,
+        mut luts: LutFiles,
+        is_unread: bool,
+    ) -> std::io::Result<Self> {
         let (to, jobs) = channel();
         let disk = Arc::<OnDisk>::default();
         let (ends, ended) = channel::<()>();
         thread::Builder::new().name("settings".into()).spawn({
             let disk = Arc::clone(&disk);
             move || {
-                run(&path, is_unread, &jobs, &disk);
+                run(&path, &mut luts, is_unread, &jobs, &disk);
                 drop(ends);
             }
         })?;
@@ -105,17 +109,28 @@ impl Drop for Saves {
     }
 }
 
-fn run(path: &Path, mut is_unread: bool, jobs: &Receiver<Save>, disk: &OnDisk) {
+fn run(
+    path: &Path,
+    luts: &mut LutFiles,
+    mut is_unread: bool,
+    jobs: &Receiver<Save>,
+    disk: &OnDisk,
+) {
     let mut store = |stored: &Stored| {
+        // First, so that the settings never speak of a LUT that is not there.
+        luts.write(&stored.lut_tables)?;
         if !is_unread {
-            return stored.save(path);
-        }
-        if let Some(kept) = stored.save_beside(path)? {
+            stored.save(path)?;
+        } else if let Some(kept) = stored.save_beside(path)? {
             let kept = kept.display();
             warn!("the settings that could not be read are kept as {kept}");
         }
         is_unread = false;
-        Ok(())
+        // Everything is stored also when a file too many stays.
+        if let Err(e) = luts.clean(&stored.lut_tables) {
+            warn!("the file of a deleted LUT stays: {e}");
+        }
+        Ok::<_, StoreError>(())
     };
     while let Ok(mut save) = jobs.recv() {
         let mut is_end = false;

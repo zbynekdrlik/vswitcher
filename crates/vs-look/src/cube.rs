@@ -115,13 +115,6 @@ impl Cube {
         }
         colour
     }
-
-    /// The same as a cube with so many points a side and for all colours from 0 to 1. Red changes the fastest.
-    pub fn resized(&self, side: usize) -> Vec<[f32; 3]> {
-        let at = |n| n as f32 / (side - 1) as f32;
-        let colour = |n| self.colour([n % side, n / side % side, n / side.pow(2)].map(at));
-        (0..side.pow(3)).map(colour).collect()
-    }
 }
 
 /// Whether it is a curve, and how many points it has. It is looked for first, so that a file that is something else is

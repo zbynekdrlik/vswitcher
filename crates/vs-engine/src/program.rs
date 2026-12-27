@@ -180,6 +180,7 @@ impl Program {
             state: self.state(),
             level: self.desk.switcher().level().copied(),
             performance: Arc::clone(self.desk.performance()),
+            lut_tables: Arc::clone(self.desk.switcher().lut_tables()),
             program: self.plan.clone()?,
             black: self.black.clone()?,
             shown,

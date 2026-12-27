@@ -5,6 +5,7 @@ use std::fs;
 use std::io::Write as _;
 use std::process::{Command, Stdio};
 
+use vs_core::LutTable;
 use vs_look::{Cube, CubeError};
 
 /// Every point of a side, from 0 to 1.
@@ -254,21 +255,6 @@ fn what_is_wrong_is_said_in_words() {
     );
 }
 
-#[test]
-fn every_lut_can_have_the_same_size() {
-    let swap = |[r, g, b]: [f32; 3]| [b, g, r];
-    let from = read(&cube(5, swap));
-    let resized = from.resized(9);
-    assert_eq!(resized.len(), 9 * 9 * 9);
-    let at = |red: usize, green: usize, blue: usize| resized[red + 9 * green + 81 * blue];
-    is_near(at(8, 0, 0), [0.0, 0.0, 1.0]);
-    is_near(at(0, 4, 0), [0.0, 0.5, 0.0]);
-    is_near(at(1, 2, 3), [0.375, 0.25, 0.125]);
-    // A curve and a domain are in it.
-    let curve = read("LUT_1D_SIZE 2\nDOMAIN_MAX 2 1 1\n0 0 0\n1 0.5 1\n").resized(3);
-    is_near(curve[2 + 3 + 9], [0.5, 0.25, 0.5]);
-}
-
 /// A look as a camera maker would make one: flat colours of a camera get contrast and more colour, and the shadows are
 /// colder than the lights.
 fn look(of: [f32; 3]) -> [f32; 3] {
@@ -315,10 +301,13 @@ fn a_look_is_the_same_as_in_another_program() {
     let curve = ("lut1d=look.cube", curves(1024, look));
     for (filter, text) in [cube_of(17), cube_of(33), cube_of(65), curve] {
         let wanted = by_ffmpeg(filter, &text, &pixels);
-        // As vswitcher keeps it.
-        let kept = read(&text).resized(33);
-        let rows = kept.iter().map(|[r, g, b]| format!("{r} {g} {b}\n"));
-        let kept = read(&format!("LUT_3D_SIZE 33\n{}", rows.collect::<String>()));
+        // As vswitcher keeps it: the same points for every file, in quarters of a step.
+        let lut = read(&text);
+        let kept = LutTable::of(|of| lut.colour(of));
+        let level = |packed: &u32, by: u32| (packed >> by & 1023) as f32 / 1020.0;
+        let row = |of| format!("{} {} {}\n", level(of, 0), level(of, 10), level(of, 20));
+        let rows: String = kept.colours().iter().map(row).collect();
+        let kept = read(&format!("LUT_3D_SIZE {}\n{rows}", LutTable::SIDE));
         assert_eq!(wanted.len(), pixels.len());
         for (of, wanted) in pixels.chunks(3).zip(wanted.chunks(3)) {
             let found = kept.colour([0, 1, 2].map(|n| f32::from(of[n]) / 255.0));

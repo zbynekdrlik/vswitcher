@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::oneshot::{self, Receiver};
 use vs_api::*;
-use vs_core::{Effect, Stored};
+use vs_core::{Effect, LutTable, Stored};
 use vs_desk::{Desk, strih};
 use vs_link::{Kept, Request, Watch};
 
@@ -359,6 +359,129 @@ fn a_store_that_cannot_be_read_is_told() {
     let desk = desk(Some(folder.store()));
     let alerts = desk.switcher().state().alerts;
     assert_eq!(alerts[0].code, AlertCode::SettingsIncomplete);
+}
+
+/// Every colour becomes this one.
+fn table(colour: [f32; 3]) -> LutTable {
+    LutTable::of(|_| colour)
+}
+
+fn give_lut(desk: &mut Desk, id: &str, table: LutTable) -> Outcome {
+    let (reply, answer) = oneshot::channel();
+    let lut = Lut {
+        id: id.into(),
+        name: "Look".into(),
+        points: 33,
+    };
+    let new = true;
+    let request = Request::SetLut {
+        lut,
+        table,
+        new,
+        reply,
+    };
+    desk.serve(request, 0, |effect| panic!("nobody else does {effect:?}"));
+    answer.blocking_recv().unwrap()
+}
+
+fn lut_ids(desk: &Desk) -> Vec<String> {
+    let luts = desk.switcher().state().luts.into_iter();
+    luts.map(|lut| lut.id).collect()
+}
+
+#[test]
+fn an_own_lut_is_there_after_a_start_until_it_is_deleted() {
+    let folder = Folder::new("luts");
+    let file = |id: &str| folder.0.join(format!("vswitcher.luts/{id}.json"));
+    let mut first = desk(Some(folder.store()));
+    let mut changes = watch(&mut first).changes;
+    let given = give_lut(&mut first, "warm", table([0.5; 3]));
+    assert!(matches!(given, Outcome::Done(_)), "{given:?}");
+    let change = changes.try_recv().unwrap();
+    assert_eq!(change.set["luts"][0]["id"], "warm", "everybody hears of it");
+    let again = give_lut(&mut first, "warm", table([0.1; 3]));
+    assert!(matches!(again, Outcome::Failed(_)), "{again:?}");
+    give_lut(&mut first, "cold", table([0.7; 3]));
+    drop(first);
+
+    let mut second = desk(Some(folder.store()));
+    assert_eq!(lut_ids(&second), ["warm", "cold"]);
+    assert_eq!(second.switcher().lut_tables()["warm"], table([0.5; 3]));
+    assert_eq!(second.switcher().state().alerts, []);
+    // What is there is not written with every cut.
+    let written = fs::metadata(file("cold")).unwrap().modified().unwrap();
+    let lut = "warm".into();
+    for command in [Command::DeleteLut(DeleteLutArgs { lut }), cut()] {
+        let (request, answer) = self::command(command);
+        second.serve(request, 0, nothing);
+        done(answer);
+    }
+    drop(second);
+    assert!(!file("warm").exists());
+    let now = fs::metadata(file("cold")).unwrap().modified().unwrap();
+    assert_eq!(now, written);
+    assert_eq!(lut_ids(&desk(Some(folder.store()))), ["cold"]);
+}
+
+#[test]
+fn a_lut_whose_file_is_damaged_is_written_down_and_left_out() {
+    let folder = Folder::new("damaged-lut");
+    let log = folder.0.join("log");
+    let to_log = Arc::new(fs::File::create(&log).unwrap());
+    tracing_subscriber::fmt().with_writer(to_log).init();
+    let mut first = desk(Some(folder.store()));
+    give_lut(&mut first, "warm", table([0.5; 3]));
+    give_lut(&mut first, "cold", table([0.7; 3]));
+    drop(first);
+    fs::write(folder.0.join("vswitcher.luts/warm.json"), "[]").unwrap();
+
+    let second = desk(Some(folder.store()));
+    assert_eq!(lut_ids(&second), ["cold"]);
+    let alerts = second.switcher().state().alerts;
+    assert_eq!(alerts[0].code, AlertCode::SettingsIncomplete);
+    let log = fs::read_to_string(&log).unwrap();
+    assert!(log.contains("warm.json is damaged"), "{log}");
+    assert!(log.contains("the LUT 'warm' has lost its colours"), "{log}");
+}
+
+/// Else a start after a power cut would miss what they speak of.
+#[test]
+fn the_settings_speak_only_of_luts_that_are_on_the_disk() {
+    let folder = Folder::new("lut-first");
+    let mut desk = desk(Some(folder.store()));
+    rename(&mut desk, "First");
+    // The tables cannot be in a folder that is a file.
+    let place = folder.0.join("vswitcher.luts");
+    fs::write(&place, "").unwrap();
+    give_lut(&mut desk, "warm", table([0.5; 3]));
+    wait_for_alert(&mut desk, true);
+    let stored = Stored::load(&folder.store()).unwrap();
+    assert_eq!(stored.map_or(0, |stored| stored.luts.len()), 0);
+    fs::remove_file(&place).unwrap();
+    wait_for_alert(&mut desk, false);
+    let stored = Stored::load(&folder.store()).unwrap().unwrap();
+    assert_eq!(stored.luts[0].id, "warm");
+}
+
+#[test]
+fn a_file_too_many_holds_nothing() {
+    let folder = Folder::new("lut-stays");
+    let mut desk = desk(Some(folder.store()));
+    give_lut(&mut desk, "warm", table([0.5; 3]));
+    let file = folder.0.join("vswitcher.luts/warm.json");
+    while !file.exists() {
+        thread::sleep(Duration::from_millis(5));
+    }
+    // A folder is no file that can be deleted.
+    fs::rename(&file, folder.0.join("elsewhere")).unwrap();
+    fs::create_dir(&file).unwrap();
+    let lut = "warm".into();
+    let (request, answer) = command(Command::DeleteLut(DeleteLutArgs { lut }));
+    desk.serve(request, 0, nothing);
+    done(answer);
+    drop(desk);
+    let stored = Stored::load(&folder.store()).unwrap().unwrap();
+    assert_eq!(stored.luts, []);
 }
 
 /// Goes on with the frames until the alert of the disk is there, or is gone, and says how long that took.

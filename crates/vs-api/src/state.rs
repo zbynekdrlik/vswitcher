@@ -4,7 +4,7 @@ use std::fmt;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Layout, SceneItem, TroubleReason, ViewId};
+use crate::{Layout, Lut, SceneItem, TroubleReason, ViewId};
 
 /// The fixed id of a source, for example `cam1` or `moderatori`. It never changes; the name shown
 /// to people can.
@@ -88,6 +88,10 @@ pub struct State {
     pub scenes: BTreeMap<SourceId, Vec<SceneItem>>,
     /// The pictures put together from fields.
     pub views: BTreeMap<ViewId, Layout>,
+    /// The own LUTs that a field can have as its false colour, in the order in which they were given. They came in
+    /// 1.9.0.
+    #[serde(default)]
+    pub luts: Vec<Lut>,
     /// Where each camera is in the picture with all cameras small, each as it comes: without a name, a frame,
     /// false colour and zoom. Nobody changes it. `None` without cameras. It came in 0.13.0.
     #[serde(default, skip_serializing_if = "Option::is_none")]

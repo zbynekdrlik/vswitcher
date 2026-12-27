@@ -1,7 +1,7 @@
 //! What the operator sees in and around the fields.
 
 use vs_api::{
-    Area, ChannelLevel, FalseColor, Field, Layout, Level, Signal, SourceId, State, ViewId,
+    Area, ChannelLevel, FalseColor, Field, Layout, Level, Lut, Signal, SourceId, State, ViewId,
 };
 use vs_core::Switcher;
 use vs_look::{
@@ -478,7 +478,7 @@ fn percent(level: usize) -> f64 {
 
 /// The colours of the mockup with their bounds: from the first number to below the second one.
 fn every_level(of: FalseColor, bands: &[(f64, f64, [u8; 3])]) {
-    let scale = scale(of).unwrap();
+    let scale = scale(&of).unwrap();
     for (level, colour) in scale.into_iter().enumerate() {
         let percent = percent(level);
         let band = (bands.iter()).find(|(from, to, _)| (*from..*to).contains(&percent));
@@ -523,13 +523,14 @@ fn the_bands_of_false_colour_are_where_they_were_agreed() {
         (99.0, 101.0, RED),
     ];
     every_level(FalseColor::Arri, &arri);
-    assert_eq!(scale(FalseColor::Off), None);
-    assert_eq!(scale(FalseColor::Unknown), None);
+    assert_eq!(scale(&FalseColor::Off), None);
+    assert_eq!(scale(&FalseColor::Unknown), None);
+    assert_eq!(scale(&FalseColor::Lut("night".into())), None);
 }
 
 #[test]
 fn the_spectrum_goes_from_purple_to_red() {
-    let scale = scale(FalseColor::Spectrum).unwrap();
+    let scale = scale(&FalseColor::Spectrum).unwrap();
     // From the table in the mockup: the step of half a percent, and red, green and blue there.
     for (step, wanted) in [
         (0, [0.250, 0.036, 0.356]),
@@ -585,6 +586,22 @@ fn the_shading_view_says_what_is_in_false_colour() {
     assert_eq!(shown[0], tag("GRADING · PGM · FC Spektrum"));
     assert_eq!(shown[1], tag("GRADING · PGM · FC ARRI"));
     assert_eq!(shown[2], name(preview, "PVW"));
+
+    state.luts = ["day", "night"]
+        .map(|id| Lut {
+            id: id.into(),
+            name: format!("The {id}"),
+            points: 33,
+        })
+        .into();
+    let layout = state.views.get_mut(&ViewId::Shading).unwrap();
+    layout.areas[0].fields[0].false_color = FalseColor::Lut("night".into());
+    layout.areas[1].fields[0].false_color = FalseColor::Lut("gone".into());
+    layout.areas[2].fields[0].false_color = FalseColor::Lut("day".into());
+    let shown = captions(&state);
+    assert_eq!(shown[0], tag("GRADING · PGM · LUT The night"));
+    assert_eq!(shown[1], tag("GRADING · PGM · LUT gone"));
+    assert_eq!(shown[2], name(preview, "PVW · LUT"));
 }
 
 #[test]
@@ -622,12 +639,13 @@ fn a_big_field_in_false_colour_has_a_legend() {
 
     for (of, fill, width, height) in [
         (FalseColor::Off, Fill::Picture, 400, 200),
+        (FalseColor::Lut("night".into()), Fill::Picture, 400, 200),
         (FalseColor::Arri, Fill::Missing, 400, 200),
         // 6 colours and the room beside them.
         (FalseColor::Arri, Fill::Picture, 109, 200),
         (FalseColor::Arri, Fill::Picture, 400, 28),
     ] {
-        let painted = painted(of, fill, width, height);
+        let painted = painted(of.clone(), fill, width, height);
         assert_eq!(painted.bounds(|p| p == first), None, "{of:?} {width}");
     }
     for (width, height) in [(110, 200), (400, 29)] {
@@ -698,7 +716,7 @@ fn the_cameramen_have_big_letters_and_pages_without_a_name() {
 #[test]
 fn every_type_of_false_colour_has_a_scale() {
     for of in FALSE_COLOURS {
-        let scale = scale(of).unwrap();
+        let scale = scale(&of).unwrap();
         assert_ne!(scale[16], scale[126], "{of:?}");
     }
 }

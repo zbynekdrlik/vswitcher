@@ -37,7 +37,7 @@ pub enum CommandError {
     #[error("'{0}' is {1}")]
     InUse(SourceId, String),
     #[error("'{0}' is there already")]
-    Exists(SourceId),
+    Exists(String),
     /// Why nothing more fits.
     #[error("{0}")]
     Full(String),

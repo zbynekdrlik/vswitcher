@@ -91,6 +91,7 @@ impl Switcher {
                 .collect(),
             scenes: self.all_scenes(),
             views: self.views.clone(),
+            luts: self.luts.clone(),
             previews: self.previews(),
             outputs: self
                 .outputs
