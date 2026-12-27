@@ -26,7 +26,7 @@ impl LutTable {
         let colours = (0..Self::SIDE.pow(3)).map(|n| {
             let point = [n, n / Self::SIDE, n / Self::SIDE.pow(2)].map(at);
             let [red, green, blue] = colour(point).map(whole);
-            red | green << 10 | blue << 20
+            red + (green << 10) + (blue << 20)
         });
         Self(colours.collect())
     }
