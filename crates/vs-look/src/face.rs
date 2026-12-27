@@ -41,7 +41,7 @@ pub enum Caption {
     Name(String),
     /// The same for a source whose picture stands still because nothing comes any more.
     Lost(String),
-    /// Under the picture that goes out to the people, in the place of its name: whether they see it.
+    /// In the corner of the picture that goes out to the people: what it is, and whether they see it.
     Stream(Live, String),
 }
 
@@ -104,8 +104,8 @@ fn name_of(source: &SourceId, false_color: &FalseColor, state: &State) -> Captio
     let live = stream.map(|stream| stream.live);
     let mut name = match live {
         Some(Live::Yes) => "LIVE".into(),
-        Some(Live::No) => "NIE SME LIVE".into(),
-        Some(Live::Unknown) => "LIVE?".into(),
+        Some(Live::No) => "VÝSTUP STREAMU".into(),
+        Some(Live::Unknown) => "VÝSTUP STREAMU · LIVE?".into(),
         None if is_layer(source, state) => format!("CG {}", name(source, state)),
         None => name(source, state),
     };

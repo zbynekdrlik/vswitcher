@@ -45,15 +45,18 @@ test('the picture of the stream over the program says whether we are live', asyn
   await show(vswitcher);
   await vswitcher.setSettings({ ...(await vswitcher.settings()), stream: { source: 'stream', status: computer.address } });
   const field = (text: string) => page.getByRole('region', { name: 'Multiview' }).getByText(text, { exact: true });
+  const frame = (text: string) => field(text).locator('..');
   await expect(field('LIVE')).toHaveCSS('background-color', RED);
+  await expect(frame('LIVE')).toHaveCSS('box-shadow', `${RED} 0px 0px 0px 3px inset`);
   // Nobody cuts to it by a click there: it is over the program.
   await press(field('LIVE'));
   await page.waitForTimeout(400);
   expect(await vswitcher.state()).toMatchObject({ program: 'cam1', preview: 'cam2' });
   computer.status = { event_live: true, obs_streaming: false };
-  await expect(field('NIE SME LIVE')).toHaveCSS('background-color', GREY);
+  await expect(field('VÝSTUP STREAMU')).toHaveCSS('background-color', GREY);
+  await expect(frame('VÝSTUP STREAMU')).toHaveCSS('box-shadow', `${GREY} 0px 0px 0px 3px inset`);
   computer.stop();
-  await expect(field('LIVE?')).toHaveCSS('background-color', ORANGE, { timeout: 15_000 });
+  await expect(field('VÝSTUP STREAMU · LIVE?')).toHaveCSS('background-color', ORANGE, { timeout: 15_000 });
 });
 
 test('which source is the stream is written in the settings, and taken away there', async ({ page, vswitcher, press, computer }) => {

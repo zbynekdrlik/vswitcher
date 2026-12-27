@@ -368,7 +368,7 @@ fn the_field_of_the_stream_says_whether_it_is_live() {
             other => panic!("{live:?}: {other:?}"),
         }
     });
-    assert_eq!(words, ["LIVE", "NIE SME LIVE", "LIVE?"]);
+    assert_eq!(words, ["LIVE", "VÝSTUP STREAMU", "VÝSTUP STREAMU · LIVE?"]);
 }
 
 #[test]
@@ -409,7 +409,7 @@ fn the_stream_is_told_in_a_big_field_too() {
     let captions: Vec<_> = captions.map(|face| face.caption).collect();
     let wanted = [
         Some(Caption::Tag("NÁHĽAD · Bible".into())),
-        Some(Caption::Stream(Live::No, "NIE SME LIVE".into())),
+        Some(Caption::Stream(Live::No, "VÝSTUP STREAMU".into())),
         None,
     ];
     assert_eq!(captions, wanted);
@@ -509,50 +509,85 @@ fn a_name_stands_in_the_middle_of_the_lower_edge() {
     assert!(short.bounds(|p| p == ORANGE).is_none());
 }
 
+#[test]
+fn the_name_in_a_low_field_leaves_the_frame_whole() {
+    let face = Face {
+        spot: spot(100, 100, 80, 40, None),
+        fill: Fill::Picture,
+        mark: Some(Mark::Program),
+        caption: Some(Caption::Name("Cam 1".into())),
+    };
+    let painted = Painted(paint(ViewId::Multiview, WIDTH, HEIGHT, &[face]));
+    for y in 137..140 {
+        assert!((100..180).all(|x| painted.at(x, y) == RED), "{y}");
+    }
+    // And it is not higher than that.
+    let [.., bottom] = painted.bounds(|p| p == [0, 0, 0, 0x99]).unwrap();
+    assert_eq!(bottom, 136);
+}
+
 /// In a field of 384x216 in the multiview of 2560x1440, as it lies over the program.
 #[test]
-fn the_word_about_the_stream_is_read_with_one_look() {
-    let field = spot(2076, 496, 384, 216, Some("sp-program"));
-    let picture = |caption: Caption| {
+fn the_stream_has_a_frame_and_a_small_tag_that_say_whether_it_is_live() {
+    const SIZE: (usize, usize) = (384, 216);
+    let picture = |caption: Caption, mark: Option<Mark>| {
         let face = Face {
-            spot: field.clone(),
+            spot: spot(2076, 496, 384, 216, Some("sp-program")),
             fill: Fill::Picture,
-            mark: None,
+            mark,
             caption: Some(caption),
         };
-        paint(ViewId::Multiview, 2560, 1440, &[face])
+        let whole = paint(ViewId::Multiview, 2560, 1440, &[face]);
+        let rows = whole.as_chunks::<4>().0.chunks(2560);
+        // Its rows, only as wide as the field.
+        let rows = rows.skip(496).take(SIZE.1);
+        rows.map(|row| row[2076..2076 + SIZE.0].to_vec())
+            .collect::<Vec<_>>()
     };
-    /// Where the pixels are that `is` holds for: left, top, right, bottom.
-    fn bounds(picture: &[u8], is: impl Fn([u8; 4]) -> bool) -> [usize; 4] {
-        let pixels = picture.as_chunks::<4>().0.iter();
-        let places = pixels.enumerate().filter(|(_, pixel)| is(**pixel));
-        let places = places.map(|(at, _)| (at % 2560, at / 2560));
-        places.fold([usize::MAX, usize::MAX, 0, 0], |[l, t, r, b], (x, y)| {
-            [l.min(x), t.min(y), r.max(x), b.max(y)]
-        })
+    /// How high the letters of this colour are.
+    fn height(picture: &[Vec<[u8; 4]>], letters: [u8; 4]) -> usize {
+        let has = |row: &&Vec<[u8; 4]>| row.contains(&letters);
+        picture.iter().filter(has).count()
     }
-    let name = picture(Caption::Name("LIVE".into()));
-    let [_, name_top, _, name_bottom] = bounds(&name, |p| p == [0, 0, 0, 0x99]);
+    let program = picture(Caption::Tag("LIVE".into()), Some(Mark::Program));
     for (live, text, ground, letters) in [
         (Live::Yes, "LIVE", RED, WHITE),
-        (Live::No, "NIE SME LIVE", GREY, WHITE),
-        (Live::Unknown, "LIVE?", ORANGE, DARK),
+        (Live::No, "VÝSTUP STREAMU", GREY, WHITE),
+        (Live::Unknown, "VÝSTUP STREAMU · LIVE?", ORANGE, DARK),
     ] {
-        let picture = picture(Caption::Stream(live, text.into()));
-        let [left, top, right, bottom] = bounds(&picture, |p| p == ground);
-        // In the place of the name, and larger.
-        assert_eq!(bottom, name_bottom, "{text}");
-        assert!(name_top - top > 10, "{text}: {top} and {name_top}");
-        assert!((left + right + 1).abs_diff(2 * 2076 + 384) <= 1, "{text}");
-        assert!(left > 2076 + 60 && right < 2460 - 60, "{left} to {right}");
-        let [in_left, in_top, in_right, in_bottom] = bounds(&picture, |p| p == letters);
-        assert!(in_bottom - in_top >= 24, "{text}: {in_top} to {in_bottom}");
-        assert!(left < in_left && in_right < right, "{text}");
-        assert!(top < in_top && in_bottom < bottom, "{text}");
-        // Nothing is behind it, whatever the picture is.
-        let line = &picture[(top + 1) * 2560 * 4..][left * 4..=right * 4 + 3];
-        assert!(line.as_chunks().0.iter().all(|p| *p == ground), "{text}");
+        // Also when the stream itself is in program: red would say that we are live.
+        for mark in [None, Some(Mark::Program), Some(Mark::Preview)] {
+            let picture = picture(Caption::Stream(live, text.into()), mark);
+            // The frame has 8 pixels, and below the tag there is nothing but the frame.
+            for (y, row) in picture.iter().enumerate().skip(40) {
+                for (x, pixel) in row.iter().enumerate() {
+                    let is_frame = x < 8 || x >= SIZE.0 - 8 || y >= SIZE.1 - 8;
+                    let wanted = if is_frame { ground } else { NOTHING };
+                    assert_eq!(*pixel, wanted, "{text} at {x} {y}");
+                }
+            }
+            assert!(picture[0].iter().all(|pixel| *pixel == ground), "{text}");
+        }
+        let picture = picture(Caption::Stream(live, text.into()), None);
+        // The tag is in the corner and ends before the picture does.
+        let tag = picture[20].iter().take_while(|p| **p != NOTHING).count();
+        assert!((40..SIZE.0 * 2 / 3).contains(&tag), "{text}: {tag}");
+        assert_eq!(picture[30][tag / 2], ground);
+        assert_eq!(picture[40][tag / 2], NOTHING);
+        assert!(height(&picture, letters) >= 14, "{text}");
     }
+    // The frame lies under the letters: what is over the Y stays, though its edges are not wholly white.
+    let first = |text: &str| {
+        let picture = picture(Caption::Stream(Live::No, text.into()), None);
+        let is_bright = |pixel: &[u8; 4]| pixel[0] > 0xa0;
+        picture.iter().position(|row| row.iter().any(is_bright))
+    };
+    let (with, without) = (first("VÝSTUP").unwrap(), first("VYSTUP").unwrap());
+    assert!(with + 4 <= without, "{with} and {without}");
+    // Smaller than what is said of the program, and still read.
+    let live = picture(Caption::Stream(Live::Yes, "LIVE".into()), None);
+    let (small, large) = (height(&live, WHITE), height(&program, WHITE));
+    assert!(small >= 14 && small < large, "{small} and {large}");
 }
 
 #[test]

@@ -5,7 +5,7 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tracing::warn;
+use tracing::{info, warn};
 use vs_api::{Disk, Report, Signal, SourceId, State, Trouble, TroubleReason};
 
 use crate::Said;
@@ -324,7 +324,10 @@ impl Recorder {
         self.rooms = Rooms { program, camera };
         let trouble = left.map_or_else(|why| why.to_string(), |_| self.rooms.trouble());
         if self.trouble.is_new(&trouble) {
-            warn!("the disk of the recordings: {trouble}");
+            match trouble.as_str() {
+                "" => info!("the disk of the recordings has room again"),
+                why => warn!("the disk of the recordings: {why}"),
+            }
         }
     }
 

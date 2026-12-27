@@ -122,9 +122,9 @@ fn the_small_stream_over_the_program_says_whether_it_is_live_and_is_no_button() 
     // The second one begins over camera 1, and its middle is over camera 2, which gets the click, as in the window.
     layout.areas.extend([small(2076, 496), small(350, 740)]);
     for (live, words, class) in [
-        (Live::Yes, "LIVE", "is-live"),
-        (Live::No, "NIE SME LIVE", "not-live"),
-        (Live::Unknown, "LIVE?", "maybe-live"),
+        (Live::Yes, "LIVE", "stream is-live"),
+        (Live::No, "VÝSTUP STREAMU", "stream not-live"),
+        (Live::Unknown, "VÝSTUP STREAMU · LIVE?", "stream maybe-live"),
     ] {
         state.stream = Some(OnStream {
             source: "sp-program".into(),
@@ -140,7 +140,9 @@ fn the_small_stream_over_the_program_says_whether_it_is_live_and_is_no_button() 
             (Some(live), class)
         );
         // This source has a field of its own as well, and the others have nothing to say.
-        let says = others.iter().filter(|field| !field.class().is_empty());
+        let says = others
+            .iter()
+            .filter(|field| field.class().starts_with("stream"));
         assert_eq!(says.count(), 1);
         assert_eq!(over_program.source, None);
         assert_eq!(over_camera.source, Some("cam2".into()));

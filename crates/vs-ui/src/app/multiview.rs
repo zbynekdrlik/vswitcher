@@ -136,19 +136,19 @@ fn Pane(
         if is_picked.get() {
             view! {
                 <button
-                    class=move || look().class()
+                    class=class
                     style=style
                     aria-label=move || name().map(|name| format!("Obraz {name}"))
                     aria-description=move || look().words()
                     on:click=press
                 >
-                    <span class=class>{name}</span>
+                    <span>{name}</span>
                 </button>
             }
             .into_any()
         } else {
             view! {
-                <p class=move || look().class() style=style><span class=class>{name}</span></p>
+                <p class=class style=style><span>{name}</span></p>
             }
             .into_any()
         }

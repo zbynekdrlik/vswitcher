@@ -46,7 +46,10 @@ OURS_S = float(os.environ.get("VSW_RIG_OURS_S", 180 - SWITCH_S))
 SPARE_S = float(os.environ.get("VSW_RIG_SPARE_S", "40"))
 TESTS = "vsw-rig-test.service"
 GUARD = "vsw-rig-guard.service"
-# The program of the strih over NDI. stream-snv holds it as its spare picture, and finds it by the port.
+# Not those of the intercom.
+CORES = os.environ.get("VSW_RIG_CORES", "4-15")
+# The program of the strih over NDI. stream-snv holds it as its spare picture, and finds it by the port. Empty is a house in
+# which nobody does.
 SPARE = 5961
 STREAM = os.environ.get("VSW_RIG_STREAM", "stream-snv.lan")
 # What can come out of a question to OBS or vswitcher when one of them does not say, or both say the same.
@@ -302,7 +305,7 @@ def begin(when: float) -> int:
     clear()
     (HOME / "before").write_text(cuts())
     wound(when)
-    subprocess.run(["systemd-run", "--user", "--quiet", "--collect", f"--unit={GUARD}", "--property=CPUAffinity=4-15",
+    subprocess.run(["systemd-run", "--user", "--quiet", "--collect", f"--unit={GUARD}", f"--property=CPUAffinity={CORES}",
                     sys.executable, "-I", str(Path(__file__).resolve()), "guard"], check=True)
     print(f"{(HOME / 'before').read_text()} cuts, the guard runs", flush=True)
     return 0
@@ -340,6 +343,8 @@ def guard() -> None:
 def spare() -> bool:
     """Whether stream-snv has the program of the strih as its spare picture again (camera-box, vswitcher#39). When that
     cannot be read it is not so, but what cut before is back."""
+    if not STREAM:
+        return True
     until, why = time.monotonic() + SPARE_S, ""
     while time.monotonic() < until:
         try:
