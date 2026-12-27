@@ -250,7 +250,11 @@ impl Bar {
             return;
         };
         let since = (state.recording.since.as_ref()).and_then(|since| since.parse().ok());
-        let recorded = |source: &&Source| state.camera_recordings.contains_key(&source.id);
+        // One that was asked for and has no file is not recorded.
+        let recorded = |source: &&Source| {
+            let recording = state.camera_recordings.get(&source.id);
+            recording.is_some_and(|recording| recording.file.is_some())
+        };
         let cameras = state.sources.iter().filter(recorded);
         let cameras: Vec<&str> = cameras.map(|source| source.name.as_str()).collect();
         let cameras = cameras.join(", ");

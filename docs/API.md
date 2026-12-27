@@ -46,7 +46,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
   "cameraRecordings": {
     "cam2": { "active": true, "since": "2026-12-22T10:00:00+01:00", "file": "2026-12-22 10-00-00 cam2.mkv", "withProgram": true }
   },
-  "recorder": { "programMbps": 20, "cameraMbps": 100, "withProgram": ["cam5"], "disk": { "freeGb": 347, "minutesLeft": 365 } },
+  "recorder": { "programMbps": 20, "cameraMbps": 100, "withProgram": ["cam5"], "disk": { "freeGb": 347, "minutesLeft": 332 } },
   "sound": { "signal": "ok", "delayMs": 64 },
   "sources": [
     { "id": "cam5", "name": "Cam 5", "kind": "camera", "signal": "ok", "zoom": 100 },

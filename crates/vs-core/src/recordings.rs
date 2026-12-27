@@ -264,14 +264,24 @@ impl Recordings {
         });
         let little = report
             .filter(|report| !report.recordings.is_empty() && report.disk.minutes_left < LITTLE);
-        let little = little.map(|report| Alert {
-            code: AlertCode::DiskLow,
-            source: None,
-            text: format!(
-                "Na disku je miesto už len na {} min nahrávania",
-                report.disk.minutes_left
-            ),
-            reason: None,
+        let little = little.map(|report| {
+            let minutes = report.disk.minutes_left;
+            // They end first, and leave room for hours of the program.
+            let has_camera = report
+                .recordings
+                .iter()
+                .any(|r| r.source.as_str() != PROGRAM);
+            Alert {
+                code: AlertCode::DiskLow,
+                source: None,
+                text: match has_camera {
+                    true => format!(
+                        "Kamery sa nahrajú ešte {minutes} min, potom je miesto už len pre program"
+                    ),
+                    false => format!("Na disku je miesto už len na {minutes} min nahrávania"),
+                },
+                reason: None,
+            }
         });
         let silent = (self.sound(frame) == Signal::Lost).then(|| Alert {
             code: AlertCode::SoundLost,

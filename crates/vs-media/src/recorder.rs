@@ -329,7 +329,10 @@ impl Recorder {
     }
 
     fn kept_by_cameras(&self) -> u64 {
-        Disk::kept_by_cameras(self.program_hours, self.next.program)
+        // The file that is written keeps its rate until its end.
+        let now = self.wanted.get(&SourceId::from(SourceId::PROGRAM));
+        let mbps = now.map_or(self.next.program, |order| order.quality.mbps);
+        Disk::kept_by_cameras(self.program_hours, mbps)
     }
 
     pub fn report(&self, sound: Signal) -> Report {

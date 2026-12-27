@@ -45,7 +45,7 @@ pub fn whole(state: &State, server: Option<&str>) -> Vec<Line> {
         missed(state.health.missed),
         cameras(state),
         sound(state.sound.signal),
-        recording(&state.recording),
+        recording(state),
         camera_recordings(state),
         disk(state.recorder.disk),
         version(&state.version, server),
@@ -112,9 +112,17 @@ fn sound(signal: Signal) -> Line {
     Line::new("Zvuk z pultu", value, mood)
 }
 
-fn recording(recording: &Recording) -> Line {
+/// Whether vswitcher says that this one should be recorded and is not. `None` is the program.
+fn is_missing(state: &State, source: Option<&SourceId>) -> bool {
+    let mut alerts = state.alerts.iter();
+    alerts.any(|alert| alert.code == AlertCode::NotRecording && alert.source.as_ref() == source)
+}
+
+fn recording(state: &State) -> Line {
+    let recording = &state.recording;
     let (value, mood) = match (recording.active, begun(recording)) {
         (false, _) => ("nenahráva sa".into(), Mood::Plain),
+        (true, None) if is_missing(state, None) => ("nenahráva sa".into(), Mood::Bad),
         (true, None) => ("začína sa".into(), Mood::Plain),
         (true, Some(time)) => (format!("od {time}"), Mood::Good),
     };
@@ -125,14 +133,23 @@ fn camera_recordings(state: &State) -> Line {
     let label = "Nahrávanie kamier";
     let recorded = |source: &Source| {
         let recording = state.camera_recordings.get(&source.id)?;
-        let time = begun(recording).map_or("sa začína".into(), |time| format!("od {time}"));
+        let time = match begun(recording) {
+            Some(time) => format!("od {time}"),
+            None if is_missing(state, Some(&source.id)) => "sa nenahráva".into(),
+            None => "sa začína".into(),
+        };
         Some(format!("{} {time}", source.name))
     };
     let all: Vec<String> = state.sources.iter().filter_map(recorded).collect();
     if all.is_empty() {
         Line::new(label, "nenahráva sa žiadna", Mood::Plain)
     } else {
-        Line::new(label, all.join(", "), Mood::Good)
+        let is_bad = |id| is_missing(state, Some(id));
+        let mood = match state.camera_recordings.keys().any(is_bad) {
+            true => Mood::Bad,
+            false => Mood::Good,
+        };
+        Line::new(label, all.join(", "), mood)
     }
 }
 
