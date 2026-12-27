@@ -84,9 +84,17 @@ mod tests {
         assert_eq!(lock(limit), Err(NotKept::Limited(8 << 20)));
     }
 
+    /// How much memory of this process is like that, in kB.
+    fn memory(name: &str) -> u64 {
+        let status = fs::read_to_string("/proc/self/status").unwrap();
+        let line = status.lines().find(|line| line.starts_with(name)).unwrap();
+        line.split_whitespace().nth(1).unwrap().parse().unwrap()
+    }
+
     /// Under the real limit of this computer the kernel refuses more than it allows, and says so.
     #[test]
     fn the_kernel_is_asked_when_everything_may_be_kept() {
+        const LATER: usize = 64 << 20;
         let room = getrlimit(Resource::Memlock).current;
         let endless = Rlimit {
             current: None,
@@ -97,5 +105,12 @@ mod tests {
             kept.is_ok() || (room.is_some() && matches!(kept, Err(NotKept::Refused(_)))),
             "{kept:?} with {room:?}"
         );
+        // It holds also for what is asked for later, and only what is used takes room.
+        let before = ["VmLck", "VmRSS"].map(memory);
+        let later = std::hint::black_box(vec![0_u8; LATER]);
+        let [locked, used] = ["VmLck", "VmRSS"].map(memory);
+        assert_eq!(locked >= before[0] + LATER as u64 / 1024, kept.is_ok());
+        assert!(used < before[1] + LATER as u64 / 2048, "{used} kB");
+        drop(later);
     }
 }
