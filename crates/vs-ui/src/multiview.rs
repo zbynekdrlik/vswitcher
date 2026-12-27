@@ -16,9 +16,23 @@ pub struct Field {
     /// `None` when there is nothing to choose.
     pub source: Option<SourceId>,
     pub name: String,
+    /// When it is the picture of the stream: whether the name says that it is live.
+    pub live: Option<Live>,
     pub look: Look,
     /// In percent of the picture: from the left and the top, and how wide and high it is.
     pub place: [f64; 4],
+}
+
+impl Field {
+    /// The class of the name in the style sheet.
+    pub fn class(&self) -> &'static str {
+        match self.live {
+            None => "",
+            Some(Live::Yes) => "is-live",
+            Some(Live::No) => "not-live",
+            Some(Live::Unknown) => "maybe-live",
+        }
+    }
 }
 
 /// The size of the multiview and its fields.
@@ -40,6 +54,10 @@ pub fn multiview(state: &State) -> Option<Multiview> {
         let middle = |start: u32, length: u32| f64::from(start) + f64::from(length) / 2.0;
         let (x, y) = (middle(spot.x, spot.width), middle(spot.y, spot.height));
         let clicked = vs_hand::field_at(layout, x, y).map(|(_, source)| source);
+        let live = match face.caption {
+            Some(Caption::Stream(live, _)) => Some(live),
+            _ => None,
+        };
         Field {
             number,
             source: clicked.filter(|id| vs_hand::picked(id, state).is_some()),
@@ -53,6 +71,7 @@ pub fn multiview(state: &State) -> Option<Multiview> {
                 None if spot.shows_status() => "Stav".into(),
                 None => String::new(),
             },
+            live,
             look: match face.mark {
                 Some(Mark::Program) => Look::Program,
                 Some(Mark::Preview) => Look::Preview,

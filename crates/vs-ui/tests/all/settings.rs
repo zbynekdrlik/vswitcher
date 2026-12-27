@@ -141,6 +141,46 @@ fn the_stream_is_a_source_with_the_address_of_its_status() {
     assert_eq!(write(None, other), gone);
     const SOURCE: &str = "K adrese streamu treba vybrať aj zdroj";
     assert_eq!(write(None, STATUS), Err(SOURCE));
+    assert_eq!(write(None, "  "), Ok((None, None, String::new())));
+}
+
+#[test]
+fn a_new_address_belongs_to_the_stream_that_somebody_else_has_set() {
+    let mut switcher = switcher();
+    let mut set = |source: Option<&str>| {
+        let setting = |source: &str| StreamSetting {
+            source: source.into(),
+            status: "http://stream.example/".into(),
+        };
+        let mut settings = switcher.settings();
+        settings.stream = Some(source.map(setting));
+        switcher.set_settings(settings).unwrap();
+        (Form::of(&switcher.settings()), switcher.state())
+    };
+    let (before, _) = set(Some("sp-program"));
+    let address = Form {
+        stream_status: "http://other.example/".into(),
+        ..before.clone()
+    };
+    let source = Form {
+        stream: Some("cam1".into()),
+        ..before.clone()
+    };
+    let sent = |form: &Form, state: &State| {
+        let stream = form.changes(&before, state)?.stream.unwrap().unwrap();
+        Ok::<_, &str>((stream.source.0, stream.status))
+    };
+    let (_, state) = set(Some("cam7"));
+    let kept = ("cam7".into(), "http://other.example/".into());
+    assert_eq!(sent(&address, &state), Ok(kept));
+    let own = ("cam1".into(), "http://stream.example/".into());
+    assert_eq!(sent(&source, &state), Ok(own.clone()));
+
+    // What somebody took away does not come back with an address, only when it is chosen.
+    let (_, state) = set(None);
+    const GONE: &str = "Stream medzitým niekto zrušil. Zahoďte zmeny a nastavte ho znova.";
+    assert_eq!(sent(&address, &state), Err(GONE));
+    assert_eq!(sent(&source, &state), Ok(own));
 }
 
 #[test]

@@ -98,7 +98,7 @@ impl Form {
                 DELAY,
             )?,
             ndi: self.outputs(before, state)?,
-            stream: self.on_stream(before)?,
+            stream: self.on_stream(before, state)?,
             buttons: None,
         })
     }
@@ -121,24 +121,37 @@ impl Form {
         Some(all)
     }
 
-    /// The stream, when it was changed here. Without a source there is none.
-    fn on_stream(&self, before: &Self) -> Result<Option<Option<StreamSetting>>, &'static str> {
+    /// The stream, when it was changed here. Without a source there is none. When only the address was changed here,
+    /// the source is the one that vswitcher has now. What the address is now the state does not say.
+    fn on_stream(
+        &self,
+        before: &Self,
+        state: &State,
+    ) -> Result<Option<Option<StreamSetting>>, &'static str> {
         const SOURCE: &str = "K adrese streamu treba vybrať aj zdroj";
         const ADDRESS: &str = "Adresa stavu streamu začína http://";
-        let is_same = self.stream == before.stream && self.stream_status == before.stream_status;
-        if is_same {
+        const GONE: &str = "Stream medzitým niekto zrušil. Zahoďte zmeny a nastavte ho znova.";
+        let is_other = self.stream != before.stream;
+        if !is_other && self.stream_status == before.stream_status {
             return Ok(None);
         }
         let status = self.stream_status.trim();
-        match &self.stream {
-            None if before.stream.is_none() && !status.is_empty() => Err(SOURCE),
-            None => Ok(Some(None)),
-            Some(_) if !status.starts_with("http://") => Err(ADDRESS),
-            Some(source) => Ok(Some(Some(StreamSetting {
-                source: source.clone(),
-                status: status.into(),
-            }))),
+        let Some(own) = &self.stream else {
+            return match status {
+                _ if is_other => Ok(Some(None)),
+                "" => Ok(None),
+                _ => Err(SOURCE),
+            };
+        };
+        if !status.starts_with("http://") {
+            return Err(ADDRESS);
         }
+        let there = state.stream.as_ref().map(|stream| &stream.source);
+        let source = if is_other { Some(own) } else { there };
+        Ok(Some(Some(StreamSetting {
+            source: source.ok_or(GONE)?.clone(),
+            status: status.into(),
+        })))
     }
 
     /// The outputs over NDI, when they were changed here. They are sent all together, so they are those that
