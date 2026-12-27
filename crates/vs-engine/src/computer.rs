@@ -5,6 +5,7 @@ use std::time::Duration;
 use std::{fs, io, thread};
 
 use serde::Deserialize;
+use tracing::{info, warn};
 use ureq::Agent;
 use vs_api::Computer;
 
@@ -26,8 +27,12 @@ impl Watch {
             .name("computer".into())
             .spawn(move || {
                 let mut asked = Asked::new(clock);
+                let mut lacked = None;
                 while let Some(newest) = shared.upgrade() {
                     let now = asked.now();
+                    if lacked.replace(now.lacks_memory()) != Some(now.lacks_memory()) {
+                        tell(now);
+                    }
                     *newest.lock().unwrap_or_else(PoisonError::into_inner) = now;
                     drop(newest);
                     thread::sleep(EVERY);
@@ -38,6 +43,16 @@ impl Watch {
 
     pub fn now(&self) -> Computer {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// At the start and at every change.
+fn tell(now: Computer) {
+    let percent = now.memory_percent.unwrap_or_default();
+    if now.lacks_memory() {
+        warn!("{percent} % of the memory of the computer is taken, too little is left");
+    } else {
+        info!("{percent} % of the memory of the computer is taken");
     }
 }
 
@@ -60,8 +75,7 @@ impl Asked {
     }
 
     fn now(&mut self) -> Computer {
-        let cores = fs::read_to_string("/proc/stat").ok();
-        let cores = cores.as_deref().and_then(Cores::read);
+        let cores = read("/proc/stat").as_deref().and_then(Cores::read);
         let before = std::mem::replace(&mut self.cores, cores);
         Computer {
             clock_locked: self.is_locked(),
@@ -69,6 +83,8 @@ impl Asked {
             processor_percent: cores
                 .zip(before)
                 .and_then(|(now, before)| now.since(before)),
+            memory_percent: read("/proc/meminfo").and_then(|text| taken(&text)),
+            memory_locked: read("/proc/self/status").and_then(|text| is_locked(&text)),
         }
     }
 
@@ -82,6 +98,30 @@ impl Asked {
         let clock: Clock = serde_json::from_str(&text).ok()?;
         Some(clock.is_locked)
     }
+}
+
+fn read(file: &str) -> Option<String> {
+    fs::read_to_string(file).ok()
+}
+
+/// The number at a name in one of the lists of the kernel, as `MemTotal:  15126068 kB`.
+fn number(text: &str, name: &str) -> Option<u64> {
+    let mut lines = text.lines().filter_map(|line| line.split_once(':'));
+    let (_, value) = lines.find(|(at, _)| *at == name)?;
+    value.split_whitespace().next()?.parse().ok()
+}
+
+/// How much of the memory is taken, in percent, from `/proc/meminfo`. What the kernel gives back when somebody needs it
+/// is not.
+fn taken(text: &str) -> Option<u32> {
+    let all = number(text, "MemTotal").filter(|all| *all > 0)?;
+    let free = number(text, "MemAvailable")?.min(all);
+    u32::try_from((all - free) * 100 / all).ok()
+}
+
+/// Whether the memory of a program is locked, from its `/proc/self/status`.
+fn is_locked(text: &str) -> Option<bool> {
+    number(text, "VmLck").map(|kept| kept > 0)
 }
 
 /// What the cores have done since the box started, together.
@@ -153,6 +193,34 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_memory_is_taken_when_nobody_else_can_have_it() {
+        let text =
+            |free| format!("MemTotal: 15000 kB\nMemFree: 10 kB\nMemAvailable:   {free} kB\n");
+        assert_eq!(taken(&text("3000")), Some(80));
+        assert_eq!(taken(&text("0")), Some(100));
+        assert_eq!(taken(&text("16000")), Some(0));
+        for wrong in [
+            "",
+            "MemTotal: 0 kB\nMemAvailable: 0 kB",
+            "MemTotal: 5 kB",
+            &text("x"),
+        ] {
+            assert_eq!(taken(wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn the_memory_is_locked_when_any_of_it_is() {
+        let told = |text| is_locked(text);
+        assert_eq!(
+            told("VmPeak: 9 kB\nVmLck:\t     0 kB\nVmPin: 5 kB"),
+            Some(false)
+        );
+        assert_eq!(told("VmLck:\t  1572 kB"), Some(true));
+        assert_eq!(told("Name: vswitcher"), None);
+    }
+
     /// Answers each question with the next of these.
     fn clock(answers: &'static [&'static str]) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -191,7 +259,10 @@ mod tests {
             assert!(Instant::now() < end, "only {:?}", watch.now());
             thread::sleep(Duration::from_millis(20));
         }
-        assert_eq!(watch.now().clock_locked, Some(true));
+        let now = watch.now();
+        assert_eq!(now.clock_locked, Some(true));
+        assert!(matches!(now.memory_percent, Some(1..=100)), "{now:?}");
+        assert!(now.memory_locked.is_some());
         let shared = Arc::downgrade(&watch.0);
         drop(watch);
         while shared.upgrade().is_some() {

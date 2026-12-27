@@ -25,6 +25,7 @@ thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 vs-feed.workspace = true
+vs-memory.workspace = true
 x11-dl.workspace = true
 x11rb.workspace = true
 

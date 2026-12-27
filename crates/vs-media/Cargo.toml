@@ -38,6 +38,7 @@ vs-client.workspace = true
 vs-feed.workspace = true
 vs-gpu.workspace = true
 vs-grid.workspace = true
+vs-memory.workspace = true
 
 [dev-dependencies]
 axum.workspace = true

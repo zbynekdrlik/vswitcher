@@ -125,6 +125,8 @@ fn the_log_says_how_the_cameras_the_guests_and_the_program_do() {
     assert!(tried[0].contains("cam3: "), "{tried:#?}");
     assert_eq!(log.lines_with("bible: nobody is there").len(), 1);
     assert_eq!(log.lines_with("bible: its pictures come again").len(), 1);
+    let memory = log.lines_with(" % of the memory of the computer is taken");
+    assert!(!memory.is_empty(), "nobody looked at it");
     let program = log.lines_with("program: ").pop().unwrap();
     assert!(program.contains(" 0 made by the processor"), "{program}");
 

@@ -5165,6 +5165,7 @@ dependencies = [
  "vs-link",
  "vs-look",
  "vs-media",
+ "vs-memory",
  "vs-pages",
  "vs-server",
 ]
@@ -5284,7 +5285,18 @@ dependencies = [
  "vs-gpu",
  "vs-grid",
  "vs-link",
+ "vs-memory",
  "vs-server",
+]
+
+[[package]]
+name = "vs-memory"
+version = "1.9.0"
+dependencies = [
+ "rustix 1.1.7",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -5306,6 +5318,7 @@ dependencies = [
  "vs-engine",
  "vs-feed",
  "vs-gpu",
+ "vs-memory",
  "x11-dl",
  "x11rb",
 ]

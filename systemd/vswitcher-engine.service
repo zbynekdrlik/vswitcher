@@ -18,6 +18,10 @@ TimeoutStartSec=20
 TimeoutStopSec=5
 Restart=always
 RestartSec=1
+# Its memory stays where it is when another program takes the rest: what is on the disk makes a picture late
+# (vswitcher#80). How much may be locked is said by the box, see docs/INSTALL.md.
+MemorySwapMax=0
+LimitMEMLOCK=infinity
 
 [Install]
 WantedBy=vswitcher.target

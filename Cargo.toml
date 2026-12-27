@@ -22,6 +22,7 @@ vs-hand = { path = "crates/vs-hand" }
 vs-link = { path = "crates/vs-link" }
 vs-look = { path = "crates/vs-look" }
 vs-media = { path = "crates/vs-media" }
+vs-memory = { path = "crates/vs-memory" }
 vs-pages = { path = "crates/vs-pages" }
 vs-server = { path = "crates/vs-server" }
 vs-sim = { path = "crates/vs-sim" }

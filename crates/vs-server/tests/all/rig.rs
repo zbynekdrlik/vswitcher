@@ -150,6 +150,21 @@ async fn the_status_says_who_it_is_and_what_it_is_connected_to() {
 }
 
 #[tokio::test]
+async fn too_little_memory_is_a_problem() {
+    let state = state().await;
+    let told = async |memory_percent| {
+        let mut performance = Performance::default();
+        performance.computer.memory_percent = Some(memory_percent);
+        let link = with_numbers(state.clone(), Vec::new(), performance);
+        let status = Service::with(about(), link).await.get("/api/status").await;
+        (status["health"].clone(), status["problems"].clone())
+    };
+    assert_eq!(told(94).await, (json!("ok"), json!([])));
+    let full = json!(["Pamäť strihu je takmer plná: 97 %"]);
+    assert_eq!(told(97).await, (json!("warn"), full));
+}
+
+#[tokio::test]
 async fn a_camera_without_a_picture_is_a_problem_of_vswitcher_only_when_it_is_seen() {
     let simulator = vs_sim::start(vs_sim::strih("test-box"), None)
         .await

@@ -270,6 +270,8 @@ mod tests {
         let computer = Computer {
             clock_locked: Some(true),
             card_percent: Some(35),
+            memory_percent: Some(48),
+            memory_locked: Some(true),
             processor_percent: None,
         };
         assert_eq!(pace().told(computer).computer, computer);

@@ -110,6 +110,8 @@ fn performance(state: &State) -> Performance {
             clock_locked: Some(true),
             card_percent: Some(35),
             processor_percent: Some(20),
+            memory_percent: Some(48),
+            memory_locked: Some(true),
         },
     }
 }

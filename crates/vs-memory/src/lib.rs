@@ -1,0 +1,87 @@
+//! Keeps the memory of a program in the memory of the computer. Without it the kernel puts parts of it on the disk when
+//! another program takes a lot, and a picture that needs them waits for the disk: on 27.12.2026 up to two seconds.
+
+use rustix::io;
+use rustix::mm::{MlockAllFlags, mlockall};
+use rustix::process::{Resource, Rlimit, getrlimit};
+use thiserror::Error;
+use tracing::{info, warn};
+
+/// Why the memory may be put on the disk.
+#[derive(Debug, Error, PartialEq, Eq)]
+enum NotKept {
+    /// Every later wish for memory over the limit would be refused, and that ends a program.
+    #[error("only {0} bytes may be kept (LimitMEMLOCK of user@.service, see docs/INSTALL.md)")]
+    Limited(u64),
+    #[error("the kernel refused it: {0}")]
+    Refused(#[from] io::Errno),
+}
+
+/// From now on what the program has used once stays in the memory, its code too. When that cannot be, the log says so and
+/// everything goes on without it.
+pub fn keep() {
+    match lock(getrlimit(Resource::Memlock)) {
+        Ok(()) => info!("the memory stays in place"),
+        Err(why) => warn!("the memory can be put on the disk: {why}"),
+    }
+}
+
+fn lock(limit: Rlimit) -> Result<(), NotKept> {
+    if let Some(bytes) = limit.current {
+        return Err(NotKept::Limited(bytes));
+    }
+    // Not filled at once: a stack of a thread and what the driver of the card only reserves would take time and room.
+    let used = MlockAllFlags::CURRENT | MlockAllFlags::FUTURE | MlockAllFlags::ONFAULT;
+    Ok(mlockall(used)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::{self, File};
+    use std::sync::Arc;
+
+    use super::*;
+
+    /// In its own process, as every test of nextest: it holds for all of it.
+    #[test]
+    fn the_log_says_whether_the_memory_stays() {
+        let path = std::env::temp_dir().join(format!("vs-memory-{}", std::process::id()));
+        let file = Arc::new(File::create(&path).unwrap());
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(file)
+            .init();
+        keep();
+        let log = fs::read_to_string(&path).unwrap();
+        fs::remove_file(path).unwrap();
+        let said = match getrlimit(Resource::Memlock).current {
+            Some(bytes) => format!("can be put on the disk: only {bytes} bytes"),
+            None => "the memory stays in place".into(),
+        };
+        assert!(log.contains(&said), "{log}");
+    }
+
+    #[test]
+    fn nothing_is_kept_when_only_a_part_may_be() {
+        let limit = Rlimit {
+            current: Some(8 << 20),
+            maximum: None,
+        };
+        assert_eq!(lock(limit), Err(NotKept::Limited(8 << 20)));
+    }
+
+    /// Under the real limit of this computer the kernel refuses more than it allows, and says so.
+    #[test]
+    fn the_kernel_is_asked_when_everything_may_be_kept() {
+        let room = getrlimit(Resource::Memlock).current;
+        let endless = Rlimit {
+            current: None,
+            maximum: None,
+        };
+        let kept = lock(endless);
+        assert!(
+            kept.is_ok() || (room.is_some() && matches!(kept, Err(NotKept::Refused(_)))),
+            "{kept:?} with {room:?}"
+        );
+    }
+}
