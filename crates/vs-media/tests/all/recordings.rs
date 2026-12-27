@@ -18,10 +18,10 @@ use crate::sound::{hum, sample};
 use crate::vswitcher::{LIMIT, Vswitcher};
 
 /// A program that records, and what is around it.
-struct Studio {
-    vswitcher: Vswitcher,
-    card: Pretend,
-    folder: TempDir,
+pub struct Studio {
+    pub vswitcher: Vswitcher,
+    pub card: Pretend,
+    pub folder: TempDir,
     signal: Arc<Mutex<Signal>>,
     /// How often the sound comes.
     every: Duration,
@@ -49,7 +49,7 @@ impl Ears for Hears {
 }
 
 impl Studio {
-    fn open() -> Self {
+    pub fn open() -> Self {
         Self::with_sound(Duration::from_millis(2))
     }
 
@@ -92,21 +92,23 @@ impl Studio {
             .wait("the recorder", |state| state.recorder.disk);
     }
 
-    fn stop(&mut self) {
+    pub fn stop(&mut self) {
         self.media.take().unwrap().stop();
     }
 
+    /// The recordings, without the lists that lie beside those of the program.
     fn files(&self) -> Vec<String> {
         let files = fs::read_dir(self.folder.path().join("rec")).unwrap();
         let mut files: Vec<_> = files
             .map(|file| file.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.ends_with(".mkv"))
             .collect();
         files.sort();
         files
     }
 
     /// Waits until so many pictures of the source were encoded.
-    fn pictures(&self, source: &str, count: usize) {
+    pub fn pictures(&self, source: &str, count: usize) {
         let end = Instant::now() + LIMIT;
         let source = SourceId::from(source);
         while self.encoded(&source).len() < count {
@@ -116,14 +118,14 @@ impl Studio {
     }
 
     /// The times of the source's pictures, and whether each was new.
-    fn encoded(&self, source: &SourceId) -> Vec<(i64, bool)> {
+    pub fn encoded(&self, source: &SourceId) -> Vec<(i64, bool)> {
         let encoded = self.card.play().encoded;
         let of = encoded.into_iter().filter(|(of, ..)| of == source);
         of.map(|(_, at, fresh)| (at, fresh)).collect()
     }
 
     /// Checks a complete file: its pictures are these, and each sample is the one of its time.
-    fn check(&self, name: &str, pictures: &[(i64, bool)]) {
+    pub fn check(&self, name: &str, pictures: &[(i64, bool)]) {
         let path = self.folder.path().join("rec").join(name);
         let is = probe(&path);
         let packets = is["packets"].as_array().unwrap();

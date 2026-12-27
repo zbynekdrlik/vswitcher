@@ -1,0 +1,204 @@
+use std::fs;
+use std::ops::RangeInclusive;
+use std::path::PathBuf;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+use vs_api::{CgArgs, Command, ProgramArgs, SourceId, Switch, TransitionKind};
+use vs_grid::{Grid, Slot, Ticks};
+
+use crate::files::decode;
+use crate::recordings::Studio;
+use crate::vswitcher::LIMIT;
+
+fn grid() -> Grid {
+    Grid::new(30.try_into().unwrap())
+}
+
+/// The slot of a picture.
+fn slot(ns: i64) -> Slot {
+    grid().slot_of_stamp(ns as u64 / 100)
+}
+
+impl Studio {
+    /// Does something. Gives the slots in one of which that was.
+    fn does(&self, command: Command) -> RangeInclusive<Slot> {
+        let now = || grid().slot_at(Ticks::now());
+        let from = now();
+        self.vswitcher.command(command);
+        from..=now()
+    }
+
+    fn shows(&self, source: &str, kind: TransitionKind) -> RangeInclusive<Slot> {
+        self.does(Command::Program(ProgramArgs {
+            source: source.into(),
+            kind,
+            duration_ms: Some(300),
+        }))
+    }
+
+    fn path(&self, file: &str) -> PathBuf {
+        self.folder.path().join("rec").join(file)
+    }
+
+    /// Lets the recording of the program take some more pictures, so that not everything is in the same one.
+    fn waits(&self) {
+        let count = self.encoded(&SourceId::from("program")).len();
+        self.pictures("program", count + 10);
+    }
+
+    /// Waits until the list beside the file is so.
+    fn list(&self, file: &str, is_so: impl Fn(&Value) -> bool) -> Value {
+        let path = self.path(&file.replace(".mkv", " cuts.json"));
+        let end = Instant::now() + LIMIT;
+        loop {
+            let list = fs::read(&path).ok();
+            let list = list.map(|text| serde_json::from_slice(&text).unwrap());
+            match list {
+                Some(list) if is_so(&list) => return list,
+                list => assert!(Instant::now() < end, "it does not come: {list:#?}"),
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// The pictures in a part of a file, as `ffmpeg` finds them: a sum of each.
+    fn seen(&self, file: &str, part: &str) -> Vec<String> {
+        let how = format!("{part} -map 0:v -fps_mode passthrough -f framemd5");
+        let sums = String::from_utf8(decode(&self.path(file), how.trim())).unwrap();
+        let sums = sums.lines().filter(|line| !line.starts_with('#'));
+        let sum = |line: &str| line.rsplit(' ').next().unwrap().to_owned();
+        sums.map(sum).collect()
+    }
+}
+
+fn scenes(list: &Value) -> Vec<&str> {
+    let on_air = list["onAir"].as_array().unwrap().iter();
+    on_air.map(|it| it["scene"].as_str().unwrap()).collect()
+}
+
+fn number(value: &Value) -> usize {
+    value.as_u64().unwrap() as usize
+}
+
+#[test]
+fn the_times_in_the_list_are_those_of_the_recorded_pictures() {
+    let mut studio = Studio::open();
+    studio.vswitcher.record("program", true);
+    let program = studio.vswitcher.file();
+    let first = studio.list(&program, |_| true);
+    assert_eq!(scenes(&first), ["cam1"]);
+    studio.vswitcher.record("cam5", true);
+    let camera = studio.vswitcher.wait("the file of the camera", |state| {
+        state.camera_recordings.get(&"cam5".into())?.file.clone()
+    });
+    studio.waits();
+    let cut = studio.shows("cam3", TransitionKind::Cut);
+    let cg = |on| {
+        studio.does(Command::Cg(CgArgs {
+            layer: "presenter".into(),
+            on: Switch::Set(on),
+            fade_ms: Some(0),
+        }))
+    };
+    let on = cg(true);
+    studio.waits();
+    let off = cg(false);
+    let fade = studio.shows("cam5", TransitionKind::Fade);
+    // It says so while the recording goes on.
+    studio.list(&program, |list| scenes(list) == ["cam1", "cam3", "cam5"]);
+    studio.waits();
+    studio.vswitcher.record("program", false);
+    studio.vswitcher.wait("the end", |state| {
+        state.recording.file.is_none().then_some(())
+    });
+    studio.stop();
+
+    let source = |source: &str| studio.encoded(&SourceId::from(source));
+    let (pictures, alone) = (source("program"), source("cam5"));
+    studio.check(&program, &pictures);
+    let list = studio.list(&program, |_| true);
+    assert_eq!(number(&list["program"]["pictures"]), pictures.len());
+    let on_air = list["onAir"].as_array().unwrap();
+    assert_eq!(scenes(&list), ["cam1", "cam3", "cam5"]);
+    assert_eq!(
+        (&on_air[2]["by"], &on_air[2]["fadeSeconds"]),
+        (&"fade".into(), &0.3.into())
+    );
+    assert_eq!(number(&on_air[2]["toPicture"]), pictures.len());
+    let layer = &list["cg"][0];
+    for (from, done) in [
+        (&on_air[1]["fromPicture"], cut),
+        (&on_air[2]["fromPicture"], fade),
+        (&layer["fromPicture"], on),
+        (&layer["toPicture"], off),
+    ] {
+        let from = slot(pictures[number(from)].0);
+        assert!(done.contains(&from), "{from:?} is not in {done:?}");
+    }
+
+    // What the seconds say is the same, and in the file of the camera it is the same moment.
+    let recorded = &list["cameras"][0];
+    assert_eq!(recorded["file"], camera);
+    let starts_at = recorded["startsAtPicture"].as_i64().unwrap();
+    assert_eq!(slot(alone[0].0).0, slot(pictures[0].0).0 + starts_at as u64);
+    let whole = studio.seen(&program, "");
+    let whole_alone = studio.seen(&camera, "");
+    for piece in on_air {
+        let [from, to] = ["from", "to"].map(|it| piece[it].as_f64().unwrap());
+        let [first, last] = ["fromPicture", "toPicture"].map(|it| number(&piece[it]));
+        let seen = studio.seen(&program, &format!("-ss {from} -to {to}"));
+        assert_eq!(seen, whole[first..last], "{piece}");
+        let from = from - recorded["startsAt"].as_f64().unwrap();
+        if from >= 0.0 {
+            let seen = studio.seen(&camera, &format!("-ss {from:.3} -frames:v 3"));
+            let first = first - starts_at as usize;
+            assert_eq!(seen, whole_alone[first..first + 3], "{piece}");
+        }
+    }
+    let xml = fs::read_to_string(studio.path(&program.replace(".mkv", " cuts.xml"))).unwrap();
+    assert_eq!(xml.matches("<clipitem ").count(), 3 + 1 + 2);
+}
+
+#[test]
+fn what_was_on_air_while_vswitcher_was_away_is_not_exact() {
+    let mut studio = Studio::open();
+    studio.vswitcher.record("program", true);
+    let file = studio.vswitcher.file();
+    studio.list(&file, |list| list["onAir"][0].get("exact").is_none());
+    studio.vswitcher.restart();
+    assert_eq!(studio.vswitcher.file(), file);
+    studio.list(&file, |list| list["onAir"][0]["exact"] == false);
+    studio.shows("cam3", TransitionKind::Cut);
+    let list = studio.list(&file, |list| scenes(list) == ["cam1", "cam3"]);
+    assert_eq!(list["onAir"][1].get("exact"), None);
+    studio.stop();
+}
+
+#[test]
+fn a_recording_that_goes_on_in_a_new_file_goes_on_in_a_new_list() {
+    let mut studio = Studio::open();
+    studio.vswitcher.record("program", true);
+    let first = studio.vswitcher.file();
+    studio.waits();
+    studio.shows("cam3", TransitionKind::Cut);
+    studio.waits();
+    studio
+        .card
+        .set(|play| play.fails = Some("the card is full"));
+    studio
+        .vswitcher
+        .alert("Program sa nenahráva, grafická karta ho nekóduje");
+    studio.shows("cam4", TransitionKind::Cut);
+    studio.card.set(|play| play.fails = None);
+    let second = studio.vswitcher.wait("another file", |state| {
+        state.recording.file.clone().filter(|file| *file != first)
+    });
+    studio.waits();
+    studio.shows("cam5", TransitionKind::Cut);
+    studio.list(&second, |list| scenes(list) == ["cam4", "cam5"]);
+    studio.stop();
+    let list = studio.list(&first, |_| true);
+    assert_eq!(scenes(&list), ["cam1", "cam3"]);
+}

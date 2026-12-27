@@ -1,6 +1,6 @@
 //! The folder of the recordings: names that nobody has yet, the room, and a thread that writes.
 
-use std::fs::{File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, ErrorKind, Seek, SeekFrom, Write};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
@@ -71,6 +71,17 @@ pub(crate) trait Store: Send + Sync {
     /// Begins a file for the source. When its name is taken, it gets the one of the next second. A file that is
     /// there is never touched.
     fn begin(&self, source: &SourceId, start: &ZonedDateTime) -> io::Result<(Begun, Recorded)>;
+    /// Writes a small file, or another one in its place, see [`replace`].
+    fn replace(&self, name: &str, text: &[u8]) -> io::Result<()>;
+}
+
+/// Puts a file there as a whole: a power cut leaves the old one or the new one.
+pub(crate) fn replace(path: &Path, text: &[u8]) -> io::Result<()> {
+    let new = path.with_extension("new");
+    let mut file = File::create(&new)?;
+    file.write_all(text)?;
+    file.sync_all()?;
+    fs::rename(&new, path)
 }
 
 /// A new file.
@@ -118,6 +129,10 @@ impl Store for Folder {
             ErrorKind::AlreadyExists,
             "all names are taken",
         ))
+    }
+
+    fn replace(&self, name: &str, text: &[u8]) -> io::Result<()> {
+        replace(&self.0.join(name), text)
     }
 }
 
@@ -312,13 +327,17 @@ pub(crate) mod standing {
             let gate = Arc::clone(&self.gate);
             Ok((Box::new(Standing { on, gate }), recorded))
         }
+
+        fn replace(&self, name: &str, text: &[u8]) -> io::Result<()> {
+            self.pass()?;
+            self.on.replace(name, text)
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
-    use std::fs;
 
     use tempfile::tempdir;
 
@@ -373,6 +392,24 @@ mod tests {
         assert_eq!(why.kind(), ErrorKind::NotFound);
         let room = Folder::new(dir.path()).room(Room::Away).unwrap();
         assert!(room.left() > 0, "{room:?}");
+    }
+
+    #[test]
+    fn a_small_file_is_put_there_as_a_whole() {
+        let dir = tempdir().unwrap();
+        let folder = Folder::new(dir.path());
+        for text in ["what is long", "short"] {
+            folder
+                .replace("10-00-00 cuts.json", text.as_bytes())
+                .unwrap();
+            let files = fs::read_dir(dir.path()).unwrap();
+            let files: Vec<_> = files.map(|file| file.unwrap().path()).collect();
+            assert_eq!(files, [dir.path().join("10-00-00 cuts.json")]);
+            assert_eq!(fs::read_to_string(&files[0]).unwrap(), text);
+        }
+        let away = Folder::new(&dir.path().join("disk"));
+        let why = away.replace("10-00-00 cuts.json", b"").unwrap_err();
+        assert_eq!(why.kind(), ErrorKind::NotFound, "the disk may be away");
     }
 
     #[test]

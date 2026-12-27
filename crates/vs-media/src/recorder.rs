@@ -11,6 +11,7 @@ use vs_api::{Disk, Report, Signal, SourceId, State, Trouble, TroubleReason};
 use crate::Said;
 use crate::disk::Room;
 use crate::h265::Colour;
+use crate::lists::Lists;
 use crate::memory::{Entry, Memory, Recorded};
 use crate::recording::{Failure, Order, Place, Quality, Recording};
 
@@ -44,6 +45,8 @@ pub(crate) struct Recorder {
     memory: Option<Memory>,
     /// What was recorded before the start of the whole strih, until vswitcher knows it.
     before: Option<Entry>,
+    /// Writes beside the recordings of the program what was on air.
+    lists: Option<Lists>,
 }
 
 struct Failed {
@@ -98,6 +101,19 @@ impl Recorder {
             program_mbps: 0,
             memory: None,
             before: None,
+            lists: None,
+        }
+    }
+
+    /// Has a list written beside each recording of the program.
+    pub fn list_cuts(&mut self, lists: Lists) {
+        self.lists = Some(lists);
+    }
+
+    /// Hears every state, also from a vswitcher that does not know yet what is recorded.
+    pub fn hear(&self, state: &Arc<State>) {
+        if let Some(lists) = &self.lists {
+            lists.hear(state);
         }
     }
 
@@ -213,6 +229,9 @@ impl Recorder {
             let news = Arc::clone(&self.news);
             match Recording::start(order.clone(), self.place.clone(), move || news()) {
                 Ok(recording) => {
+                    if let Some(lists) = &self.lists {
+                        lists.add(recording.content());
+                    }
                     self.running.insert(source.clone(), recording);
                 }
                 Err(why) => warn!("the recording of {source} does not start: {why}"),
@@ -331,6 +350,9 @@ impl Recorder {
             std::thread::sleep(Duration::from_millis(5));
         }
         self.look_at_the_ends();
+        if let Some(lists) = self.lists.take() {
+            lists.end(until);
+        }
         if let Some(memory) = memory {
             memory.end(until);
         }
@@ -343,19 +365,21 @@ pub(crate) fn is_ahead(moment: Instant) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::io;
     use std::path::Path;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
     use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel, sync_channel};
     use std::thread::sleep;
 
+    use jiff::ZonedDateTime;
     use tempfile::tempdir;
     use vs_core::Switcher;
     use vs_grid::Ticks;
 
     use super::*;
     use crate::disk::standing::Standing;
-    use crate::disk::{Folder, Store};
+    use crate::disk::{Begun, Folder, Store};
     use crate::files::{HEIGHT, WIDTH, probe, unit};
     use crate::recording::{Card, Encoding, Next, Packet, Packets, Reel, Refused};
     use crate::tape::Tape;
@@ -504,6 +528,54 @@ mod tests {
         // Only a complete file knows its length.
         let duration = probe(&dir.path().join(file))["format"]["duration"].clone();
         assert!(duration.is_string(), "{duration}");
+    }
+
+    /// Takes recordings and breaks whoever writes a list.
+    struct NoLists(Folder);
+
+    impl Store for NoLists {
+        fn room(&self, before: Room) -> io::Result<Room> {
+            self.0.room(before)
+        }
+
+        fn begin(
+            &self,
+            source: &SourceId,
+            start: &ZonedDateTime,
+        ) -> io::Result<(Begun, vs_api::Recorded)> {
+            self.0.begin(source, start)
+        }
+
+        fn replace(&self, name: &str, _: &[u8]) -> io::Result<()> {
+            panic!("{name} is not taken")
+        }
+    }
+
+    #[test]
+    fn a_fault_in_the_lists_costs_no_recording() {
+        let dir = tempdir().unwrap();
+        let mut recorder = recorder(dir.path(), &Arc::default());
+        let broken = Arc::new(NoLists(Folder::new(dir.path())));
+        recorder.list_cuts(Lists::start(broken, 30.try_into().unwrap()).unwrap());
+        let mut recorded = state(true);
+        recorded.at_ms = Some(1_000);
+        let is_over = |recorder: &Recorder| recorder.lists.as_ref().unwrap().is_over();
+        for _ in 0..2 {
+            recorder.hear(&Arc::new(recorded.clone()));
+            recorder.follow(&recorded);
+            wait("the file", || {
+                !recorder.report(Signal::Off).recordings.is_empty()
+            });
+            wait("the fault", || is_over(&recorder));
+            let report = recorder.report(Signal::Off);
+            assert_eq!((report.troubles, report.cut), (vec![], vec![]));
+            recorder.follow(&state(false));
+        }
+        recorder.end(Instant::now() + Duration::from_secs(20));
+        let files = std::fs::read_dir(dir.path()).unwrap();
+        let files = files.map(|file| probe(&file.unwrap().path())["format"]["duration"].clone());
+        let files: Vec<_> = files.collect();
+        assert!(files.len() == 2 && files.iter().all(serde_json::Value::is_string));
     }
 
     #[test]

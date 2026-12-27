@@ -9,6 +9,7 @@ use vs_api::{
     CameraRecordingArgs, Command, CountedSound, Level, Outcome, RecordingArgs, Settings, State,
 };
 use vs_desk::Desk;
+use vs_grid::{Grid, Ticks};
 use vs_link::Link;
 use vs_server::About;
 
@@ -43,17 +44,26 @@ impl Vswitcher {
         let level = Arc::<Mutex<_>>::default();
         let newest = Arc::clone(&level);
         runtime.spawn(async move {
-            let start = Instant::now();
+            // It makes no pictures, but it says as the engine does in which one something is so.
+            let grid = Grid::new(30.try_into().unwrap());
+            let frame = |desk: &mut Desk| {
+                let slot = grid.slot_at(Ticks::now());
+                desk.set_time(grid.start_ns(slot));
+                slot.0
+            };
             let mut frames = tokio::time::interval(Duration::from_millis(33));
             loop {
-                let frame = start.elapsed().as_millis() as u64 * 30 / 1000;
                 tokio::select! {
                     _ = frames.tick() => {
+                        let frame = frame(&mut desk);
                         desk.step(frame);
                         *newest.lock().unwrap() = desk.switcher().level().cloned();
                     }
                     request = requests.recv() => match request {
-                        Some(request) => desk.serve(request, frame, |_| None),
+                        Some(request) => {
+                            let frame = frame(&mut desk);
+                            desk.serve(request, frame, |_| None);
+                        }
                         None => return,
                     },
                 }

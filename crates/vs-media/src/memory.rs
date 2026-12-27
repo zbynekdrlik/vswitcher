@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
@@ -13,6 +13,7 @@ use tracing::{info, warn};
 use vs_api::SourceId;
 
 use crate::Said;
+use crate::disk::replace;
 
 /// For how many seconds it is remembered (the owner, 23.12.2026): a strih that was switched off after the service
 /// does not record at the next start.
@@ -148,16 +149,11 @@ fn load(path: &Path) -> io::Result<Option<Entry>> {
     }
 }
 
-/// A power cut leaves the old one or the new one.
 fn store(path: &Path, entry: &Entry) -> io::Result<()> {
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
     }
-    let new = path.with_extension("new");
-    let mut file = fs::File::create(&new)?;
-    file.write_all(&serde_json::to_vec(entry)?)?;
-    file.sync_all()?;
-    fs::rename(&new, path)
+    replace(path, &serde_json::to_vec(entry)?)
 }
 
 fn now() -> u64 {
