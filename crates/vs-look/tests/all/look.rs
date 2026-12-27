@@ -521,6 +521,9 @@ fn the_name_in_a_low_field_leaves_the_frame_whole() {
     for y in 137..140 {
         assert!((100..180).all(|x| painted.at(x, y) == RED), "{y}");
     }
+    // And it is not higher than that.
+    let [.., bottom] = painted.bounds(|p| p == [0, 0, 0, 0x99]).unwrap();
+    assert_eq!(bottom, 136);
 }
 
 /// In a field of 384x216 in the multiview of 2560x1440, as it lies over the program.
