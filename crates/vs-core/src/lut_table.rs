@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
 use serde::{Deserialize, Serialize};
 
 /// The tables of the own LUTs, by their ids.
@@ -9,8 +11,11 @@ pub type LutTables = BTreeMap<String, LutTable>;
 
 /// The colours of an own LUT as the graphics card takes them: for [`SIDE`](Self::SIDE) points of red, green and blue
 /// each, where red changes the fastest. A copy shares them.
+///
+/// In JSON it is one text, the base64 of 4 bytes for each colour, the lowest first: as so many numbers it would have
+/// three megabytes and take the longest part of the second that the server waits for an answer.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "Vec<u32>", into = "Vec<u32>")]
+#[serde(try_from = "String", into = "String")]
 pub struct LutTable(Arc<[u32]>);
 
 impl LutTable {
@@ -37,26 +42,32 @@ impl LutTable {
     }
 }
 
-impl TryFrom<Vec<u32>> for LutTable {
+impl TryFrom<String> for LutTable {
     type Error = &'static str;
 
-    fn try_from(colours: Vec<u32>) -> Result<Self, Self::Error> {
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        const WRONG: &str = "it is not the table of a LUT";
+        let bytes = BASE64_STANDARD.decode(text).map_err(|_| WRONG)?;
+        let (colours, rest) = bytes.as_chunks();
+        let colours: Vec<_> = colours.iter().map(|one| u32::from_le_bytes(*one)).collect();
         // More than white would run over into the next colour on the card.
         let is_colour = |one: &u32| {
             [one & 1023, one >> 10 & 1023, one >> 20]
                 .iter()
                 .all(|c| *c <= Self::WHITE)
         };
-        if colours.len() != Self::SIDE.pow(3) || !colours.iter().all(is_colour) {
-            return Err("it is not the table of a LUT");
+        let is_whole = rest.is_empty() && colours.len() == Self::SIDE.pow(3);
+        if !is_whole || !colours.iter().all(is_colour) {
+            return Err(WRONG);
         }
         Ok(Self(colours.into()))
     }
 }
 
-impl From<LutTable> for Vec<u32> {
+impl From<LutTable> for String {
     fn from(table: LutTable) -> Self {
-        table.0.to_vec()
+        let bytes: Vec<_> = table.0.iter().flat_map(|one| one.to_le_bytes()).collect();
+        BASE64_STANDARD.encode(bytes)
     }
 }
 

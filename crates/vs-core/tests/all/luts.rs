@@ -4,6 +4,8 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
 use serde_json::{Value, json};
 use vs_api::*;
 use vs_core::*;
@@ -65,10 +67,14 @@ fn a_table_has_every_colour_in_ten_bits() {
 
 #[test]
 fn only_what_the_card_can_take_is_read_as_a_table() {
+    let text = |colours: &[u32]| {
+        let bytes: Vec<u8> = colours.iter().flat_map(|one| one.to_le_bytes()).collect();
+        BASE64_STANDARD.encode(bytes)
+    };
     let read = |change: fn(&mut Vec<u32>)| {
         let mut colours = vec![1020 | 1020 << 10 | 1020 << 20; COLOURS];
         change(&mut colours);
-        serde_json::from_value::<LutTable>(json!(colours))
+        serde_json::from_value::<LutTable>(json!(text(&colours)))
     };
     let white = read(|_| {}).unwrap();
     assert_eq!(white, table([1.0; 3]));
@@ -86,6 +92,27 @@ fn only_what_the_card_can_take_is_read_as_a_table() {
         let error = read(change).unwrap_err().to_string();
         assert!(error.contains("not the table of a LUT"), "{n}: {error}");
     }
+    let whole = text(table([1.0; 3]).colours());
+    // Another letter, and one byte too much.
+    let more = BASE64_STANDARD.encode(vec![0; 4 * COLOURS + 1]);
+    for wrong in [whole.replacen('/', "!", 1), more, String::new()] {
+        let error = serde_json::from_value::<LutTable>(json!(wrong)).unwrap_err();
+        assert!(
+            error.to_string().contains("not the table of a LUT"),
+            "{error}"
+        );
+    }
+}
+
+/// It goes to the engine while somebody waits, and there is room for four megabytes.
+#[test]
+fn a_table_is_short_and_the_same_everywhere() {
+    let table = LutTable::of(|of| of);
+    let json = serde_json::to_string(&table).unwrap();
+    assert_eq!(json.len(), (4 * COLOURS).div_ceil(3) * 4 + 2);
+    // Black, and then the first two steps of red.
+    assert!(json.starts_with("\"AAAAABAAAAAg"), "{}", &json[..20]);
+    assert_eq!(serde_json::from_str::<LutTable>(&json).unwrap(), table);
 }
 
 #[test]

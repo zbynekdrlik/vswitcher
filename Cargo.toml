@@ -33,6 +33,7 @@ ash = "0.38"
 av-capture = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.3.0" }
 av-ndi = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.3.0" }
 axum = { version = "0.8.9", features = ["ws"] }
+base64 = "0.23.1"
 burn-geom = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.3.0", features = ["code"] }
 card-encode = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.3.0", features = ["vulkan"] }
 card-share = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.3.0", features = ["vulkan"] }
