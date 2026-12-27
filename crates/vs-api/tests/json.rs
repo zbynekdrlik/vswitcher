@@ -378,6 +378,9 @@ fn a_type_of_false_colour_is_one_word() {
     assert_eq!(schema["type"], "string");
     assert_eq!(schema["anyOf"][0]["enum"], json!(words[..4]));
     assert_eq!(schema["anyOf"][1]["pattern"], "^lut:[a-z0-9-]+$");
+    // Others make types of their own from it, with this name.
+    let field = to_value(schema_for!(Field)).unwrap();
+    assert_eq!(field["$defs"]["FalseColor"]["anyOf"], schema["anyOf"]);
 }
 
 #[test]

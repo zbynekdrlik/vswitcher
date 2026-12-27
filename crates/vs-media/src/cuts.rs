@@ -47,9 +47,10 @@ struct Shot {
     scene: SourceId,
     /// The one that is seen in it.
     camera: Option<SourceId>,
-    by: TransitionKind,
-    /// In so many slots the one before is seen, too.
+    /// In so many slots the one before is seen, too. After a cut in none.
     fade: u64,
+    /// How it came when that is some.
+    by: TransitionKind,
 }
 
 /// A layer of CG that was switched on, from the first slot of its fade to the first without it.
@@ -193,16 +194,12 @@ impl Cuts {
                 fade = shot.fade.saturating_sub(since);
             }
         }
-        let by = match fade {
-            0 => TransitionKind::Cut,
-            _ => transition.kind,
-        };
         self.past.shots.push(Shot {
             from,
             scene: scene.clone(),
             camera,
-            by,
             fade,
+            by: transition.kind,
         });
     }
 

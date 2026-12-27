@@ -27,10 +27,10 @@ impl Watch {
             .name("computer".into())
             .spawn(move || {
                 let mut asked = Asked::new(clock);
-                let mut lacked = None;
+                let mut told = None;
                 while let Some(newest) = shared.upgrade() {
                     let now = asked.now();
-                    if lacked.replace(now.lacks_memory()) != Some(now.lacks_memory()) {
+                    if is_new(&mut told, now.lacks_memory()) {
                         tell(now);
                     }
                     *newest.lock().unwrap_or_else(PoisonError::into_inner) = now;
@@ -47,6 +47,10 @@ impl Watch {
 }
 
 /// At the start and at every change.
+fn is_new(told: &mut Option<bool>, now: bool) -> bool {
+    told.replace(now) != Some(now)
+}
+
 fn tell(now: Computer) {
     let percent = now.memory_percent.unwrap_or_default();
     if now.lacks_memory() {
@@ -203,6 +207,13 @@ mod tests {
         ] {
             assert_eq!(taken(wrong), None, "{wrong}");
         }
+    }
+
+    #[test]
+    fn that_too_little_memory_is_left_is_told_once() {
+        let mut told = None;
+        let is_new = [false, false, true, true, false].map(|now| is_new(&mut told, now));
+        assert_eq!(is_new, [true, false, true, false, true]);
     }
 
     /// Answers each question with the next of these.

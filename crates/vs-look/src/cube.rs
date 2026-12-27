@@ -106,7 +106,7 @@ impl Cube {
         let step = [1, self.points, self.points.pow(2)];
         let mut axes = [0, 1, 2];
         axes.sort_by(|a, b| part[*b].total_cmp(&part[*a]));
-        let mut corner = cell[0] * step[0] + cell[1] * step[1] + cell[2] * step[2];
+        let mut corner = cell[0] + cell[1] * step[1] + cell[2] * step[2];
         let mut colour = self.colours[corner];
         for axis in axes {
             let [low, high] = [corner, corner + step[axis]].map(|at| self.colours[at]);

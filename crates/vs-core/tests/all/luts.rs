@@ -308,6 +308,40 @@ fn luts_come_back_after_a_start() {
     assert_eq!(stored.get("luts"), None);
 }
 
+/// The others are written, and so is everything else.
+#[test]
+fn only_the_lut_that_cannot_be_written_is_left_out_of_the_settings() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("vswitcher.json");
+    let mut m = switcher();
+    for (n, id) in ["cold", "warm"].into_iter().enumerate() {
+        add(&mut m, id);
+        paint(&mut m, (2, n), &format!("lut:{id}"));
+        paint(&mut m, (3, 7 + n), &format!("lut:{id}"));
+    }
+    let divide = |n: u32| json!({ "view": "shading", "area": 3, "cols": n, "rows": n });
+    send(&mut m, 1, "divide", divide(2));
+    // A folder is in the place where its new file would be.
+    let place = path.with_extension("luts").join("cold.new");
+    fs::create_dir_all(&place).unwrap();
+    let mut files = LutFiles::beside(&path);
+    let stored = m.stored();
+    assert!(files.write(&stored.lut_tables).is_err());
+    assert_eq!(["cold", "warm"].map(|id| files.has(id)), [false, true]);
+    stored.with_luts_of(&files).save(&path).unwrap();
+
+    let (mut again, _, left_out) = start(&path);
+    assert_eq!(left_out, [const { Vec::<String>::new() }; 2]);
+    assert_eq!(again.state().luts, [lut("warm", "Look")]);
+    send(&mut again, 1, "divide", divide(3));
+    let now = [(2, 0), (2, 1), (3, 7), (3, 8)].map(|at| colour(&again, at));
+    assert_eq!(now, ["off", "lut:warm", "off", "lut:warm"]);
+
+    fs::remove_dir(&place).unwrap();
+    files.write(m.lut_tables()).unwrap();
+    assert!(files.has("cold"));
+}
+
 #[test]
 fn a_file_that_cannot_be_deleted_is_tried_again() {
     let folder = tempfile::tempdir().unwrap();
