@@ -1,10 +1,11 @@
-"""Runs the tests of vswitcher that need real hardware on strih-snv, from CI or by hand (vswitcher#39).
+"""Runs the tests of vswitcher that need real hardware on a strih, from CI or by hand (vswitcher#39).
 
     rig_test.py card ARCHIVE       the tests that need a real card, from `pack-tests.sh`; what cuts goes on cutting
     rig_test.py release ARCHIVE    a release from `pack.sh` in the place of OBS (rig_release.py)
 
 It takes the lease of the rig in vswitcher's own name, and ends before the lease does. The terms are dcontroller's and
 camera-box's: https://github.com/zbynekdrlik/vswitcher/issues/39#issuecomment-8025888179 and -8025933468
+With `--at pp` it is strih-pp: https://github.com/zbynekdrlik/dcontroller/issues/347#issuecomment-8126483335
 RIG_LEASE_TOKEN is the key of the lease; no program that is started here gets it.
 Ends with 0 when the tests passed, 1 when something failed, 3 when the strih was not to be had.
 """
@@ -23,19 +24,16 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 LEASE = os.environ.get("RIG_LEASE_AT", "http://127.0.0.1:8890")
-RESTREAMER = os.environ.get("RIG_RESTREAMER_AT", "http://stream-snv.lan:8910")
+# dcontroller's plan of the events. The house that is asked answers for itself.
+PLAN = os.environ.get("RIG_PLAN_AT", "https://dcontroller.newlevel.media/api/events")
+ZONE = ZoneInfo("Europe/Bratislava")
 THERE = "/dev/shm/vsw-rig"
 CALL = ("remoteos-call", "--project", "vswitcher", "--timeout")
-STRIH = "linux-strih-snv"
-# When a service is prepared or held, `event_live` comes too late. From and to, in hours since Monday 0:00.
-SERVICES = ((3 * 24 + 12, 3 * 24 + 22), (5 * 24 + 20, 6 * 24 + 14))
-# Days on which there is none after all, and days with one of their own.
-FREE = ("2026-12-24",)
-EVENTS: tuple[str, ...] = ()
 WAIT_S = 3600
 ASK_S = 30
 HOLD_S = 900
@@ -59,8 +57,34 @@ IN_USE = 5
 ENDS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 E2E = Path(__file__).resolve().parent.parent / "e2e"
 CRATES = E2E.parent / "crates"
-PAGE = "http://strih.lan:8780"
 LOOK = f"python3 -I {THERE}/rig_release.py look"
+
+
+@dataclass(frozen=True)
+class Venue:
+    """What is true of one strih only."""
+
+    strih: str
+    # The computer that receives its program.
+    stream: str
+    # Says there whether an event is live.
+    restreamer: str
+    # The page of vswitcher, for the browsers here.
+    page: str
+    # Those that a test may use. The intercom has others for itself.
+    cores: str
+    # How curl gets to the dcontroller of that house, when its name leads to the other one here.
+    to_plan: tuple[str, ...] = ()
+    # What rig_box.py has to know there, when it is not as on strih-snv.
+    box: str = ""
+
+
+VENUES = {
+    "snv": Venue("strih-snv", "stream-snv", "http://stream-snv.lan:8910", "http://strih.lan:8780", "4-15"),
+    # The two halves of a core are 0 and 8 there. Its stream computer has no spare picture from the strih.
+    "pp": Venue("strih-pp", "stream-pp", "http://10.76.8.204:8910", "http://10.76.8.202:8780", "2-7,10-15",
+                ("--resolve", "dcontroller.newlevel.media:443:10.76.8.205"), "VSW_RIG_CORES=2-7,10-15 VSW_RIG_STREAM= "),
+}
 
 
 class NotToBeHad(Exception):
@@ -88,23 +112,41 @@ def answer(url: str, body: dict | None = None, key: str = "") -> tuple[int, dict
         raise OSError(f"the answer broke off: {error!r}") from error
 
 
-def service(at: datetime.datetime) -> str:
-    """Which service the strih is kept for then, or nothing."""
-    day, hour = at.date().isoformat(), at.weekday() * 24 + at.hour
-    if day in EVENTS:
-        return f"{day} is the day of an event"
-    if day not in FREE and any(begin <= hour < end for begin, end in SERVICES):
-        return f"{at:%A %H:%M} belongs to a service"
+def service(at: datetime.datetime, plan: list[dict]) -> str:
+    """Which event the strih is kept for then, or nothing. While it is prepared, `event_live` comes too late."""
+    for day in plan:
+        for event in day["events"]:
+            start, end = (datetime.datetime.fromtimestamp(event[key], ZONE) for key in ("start", "end"))
+            since = start.replace(hour=0 if day["own"] else 12, minute=0)
+            if start.hour < 16:
+                since = (start - datetime.timedelta(days=1)).replace(hour=20, minute=0)
+            if since <= at < end + datetime.timedelta(hours=1):
+                return f"{at:%A %H:%M} belongs to an event: {event['name']}, {start:%d.%m. %H:%M} to {end:%H:%M}"
     return ""
 
 
-def quiet(now: datetime.datetime) -> None:
-    """Fails when a service comes before the lease would end, while an event is live, and when that cannot be read."""
+def events(venue: Venue) -> list[dict]:
+    """The days with an event from today on. Fails while one runs, and when the plan cannot be read."""
+    try:
+        done = subprocess.run(["curl", "--silent", "--show-error", "--fail", "--max-time", "10", *venue.to_plan, PLAN], check=True,
+                              capture_output=True, text=True, timeout=15)
+        got = json.loads(done.stdout)
+        plan, stops = got["upcoming"], got["stop"]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError) as error:
+        raise NotToBeHad(f"the plan of the events was not read: {error!r}") from error
+    if stops is not False:
+        raise NotToBeHad("an event runs by the plan of dcontroller")
+    return plan
+
+
+def quiet(venue: Venue, now: datetime.datetime) -> None:
+    """Fails when an event comes before the lease would end, while one is live, and when that cannot be read."""
+    plan = events(venue)
     for at in (now, now + datetime.timedelta(seconds=HOLD_S)):
-        if why := service(at):
+        if why := service(at, plan):
             raise NotToBeHad(why)
     try:
-        live = answer(f"{RESTREAMER}/api/status")[1].get("event_live")
+        live = answer(f"{os.environ.get('RIG_RESTREAMER_AT', venue.restreamer)}/api/status")[1].get("event_live")
     except (OSError, ValueError) as error:
         raise NotToBeHad(f"whether an event is live was not read: {error}") from error
     if live is not False:
@@ -112,20 +154,21 @@ def quiet(now: datetime.datetime) -> None:
 
 
 def now() -> datetime.datetime:
-    return datetime.datetime.now(ZoneInfo("Europe/Bratislava"))
+    return datetime.datetime.now(ZONE)
 
 
 class Strih:
     """The box, through the gateway of the fleet, which refuses it while another project holds the lease."""
 
-    def __init__(self) -> None:
+    def __init__(self, venue: Venue) -> None:
+        self.venue, self.name = venue, f"linux-{venue.strih}"
         # Only a flag, because a signal sets it too, at any moment. What drives the strih looks at it; the way back does not.
         self.stopped = False
 
     def run(self, command: str, timeout: float = 100) -> int:
         try:
             # In a session of its own, a Ctrl-C does not reach it.
-            done = subprocess.run([*CALL, str(int(timeout)), STRIH, "Shell", command], check=False, text=True, errors="replace",
+            done = subprocess.run([*CALL, str(int(timeout)), self.name, "Shell", command], check=False, text=True, errors="replace",
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout + GRACE_S,
                                   start_new_session=True)
         except subprocess.TimeoutExpired:
@@ -139,11 +182,11 @@ class Strih:
 
     def box(self, what: str, timeout: float = 100) -> int:
         """A step of rig_box.py."""
-        return self.run(f"python3 -I {THERE}/rig_box.py {what}", timeout)
+        return self.run(f"{self.venue.box}python3 -I {THERE}/rig_box.py {what}", timeout)
 
     def put(self, file: Path) -> None:
         try:
-            subprocess.run([*CALL, "200", STRIH, "put", str(file), f"{THERE}/{file.name}"], check=True,
+            subprocess.run([*CALL, "200", self.name, "put", str(file), f"{THERE}/{file.name}"], check=True,
                            stdout=subprocess.DEVNULL, timeout=200 + GRACE_S, start_new_session=True)
         except (OSError, subprocess.SubprocessError) as error:
             raise RuntimeError(f"{file.name} did not get to the strih: {error}") from error
@@ -156,11 +199,10 @@ class Strih:
 
     def test(self, command: str, timeout: float, before: str = "") -> int:
         """A program there that lasts, in a unit of its own: when nobody here waits for it any more it goes on, and rig_box.py
-        ends it by that unit before it puts anything back. The gateway gives up a little before this does. The intercom may
-        run only on the cores 0 and 1, so nothing of a test runs there."""
-        unit = (f"systemd-run --user --quiet --collect --wait --pipe --unit=vsw-rig-test --property=CPUAffinity=4-15 "
+        ends it by that unit before it puts anything back. The gateway gives up a little before this does."""
+        unit = (f"systemd-run --user --quiet --collect --wait --pipe --unit=vsw-rig-test --property=CPUAffinity={self.venue.cores} "
                 f"--working-directory={THERE} {command}")
-        return self.follow([*CALL, str(max(1, int(timeout - GRACE_S))), STRIH, "Shell",
+        return self.follow([*CALL, str(max(1, int(timeout - GRACE_S))), self.name, "Shell",
                             f"export XDG_RUNTIME_DIR=${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}; {before}{unit}"], timeout)
 
     def follow(self, program: list[str], timeout: float, **how) -> int:
@@ -293,7 +335,7 @@ def release(strih: Strih, archive: Path, left: float) -> int:
         strih.put(file)
     if left - (time.monotonic() - began) < OVER_S + LOOK_S + PRESS_S:
         raise NotToBeHad("the way to the strih took so long that no time is left for the test")
-    quiet(now())
+    quiet(strih.venue, now())
     if strih.test(f"python3 -I {THERE}/rig_release.py over {THERE}/{archive.name}", OVER_S):
         say("the release did not begin to cut")
         return 1
@@ -302,7 +344,7 @@ def release(strih: Strih, archive: Path, left: float) -> int:
         return looked
     # The browsers are here, as a phone is somewhere in the network of the strih.
     return strih.follow(["npx", "playwright", "test", "--config", "rig.config.ts"], left - (time.monotonic() - began), cwd=E2E,
-                        env=os.environ | {"VSWITCHER_AT": PAGE})
+                        env=os.environ | {"VSWITCHER_AT": strih.venue.page})
 
 
 def back(lease: Lease, strih: Strih, until: float) -> int:
@@ -324,7 +366,7 @@ def hold(lease: Lease, strih: Strih, test) -> int:
     began, ended = time.monotonic(), 0
     try:
         threading.Thread(target=lease.keep, args=(strih,), daemon=True).start()
-        quiet(now())
+        quiet(strih.venue, now())
         strih.ready()
         # From here on the strih is not as it was until `back` or the strih itself says so.
         lease.wound, begun, ended = lease.good, None, 1
@@ -358,11 +400,13 @@ def main() -> int:
     ask.add_argument("archive", type=Path)
     ask.add_argument("--run", default=f"vswitcher-{os.getpid()}-{int(time.time())}", help="the name of this run")
     ask.add_argument("--url", default="https://github.com/zbynekdrlik/vswitcher/issues/39", help="where it is read about")
+    ask.add_argument("--at", choices=VENUES, default="snv", help="the house")
     given = ask.parse_args()
-    # Without OBS the program of stream-snv stops and changes, so its holder has to know.
-    test, needs = {"card": (card, "strih-snv"), "release": (release, "strih-snv,stream-snv")}[given.what]
+    venue = VENUES[given.at]
+    # Without OBS the program of the stream computer stops and changes, so its holder has to know.
+    test, needs = {"card": (card, venue.strih), "release": (release, f"{venue.strih},{venue.stream}")}[given.what]
     lease = Lease(os.environ.pop("RIG_LEASE_TOKEN").strip(), given.run, given.url, needs)
-    strih = Strih()
+    strih = Strih(venue)
 
     def ended(number: int, _frame) -> None:
         """Somebody ends this run, or closes its terminal. The test ends, and everything after it goes its way."""
@@ -374,7 +418,7 @@ def main() -> int:
     for one in ENDS:
         signal.signal(one, ended)
     try:
-        quiet(now())
+        quiet(venue, now())
         return hold(lease, strih, lambda left: test(strih, given.archive, left))
     except NotToBeHad as why:
         say(f"Not run: {why}")
