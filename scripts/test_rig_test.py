@@ -26,7 +26,7 @@ HERE = Path(__file__).parent
 
 GATEWAY = """#!/usr/bin/env python3
 import os, pathlib, shutil, subprocess, sys, time
-args = sys.argv[sys.argv.index("linux-strih-snv") + 1:]
+args = sys.argv[sys.argv.index(f"linux-strih-{os.environ['VENUE']}") + 1:]
 here = lambda text: text.replace("/dev/shm/vsw-rig", os.environ["RIG"] + "/shm")
 if args[0] == "put":
     time.sleep(float(os.environ.get("SLOW", "0")))
@@ -46,8 +46,8 @@ sys.exit(code)
 # A unit is a file with the number of its program, and an empty file when it does not run.
 SYSTEMD_RUN = """#!/usr/bin/env bash
 unit=; wait=; tied=
-while [[ $1 == -* ]]; do case $1 in --unit=*) unit=${1#--unit=};; --wait) wait=1;; --property=CPUAffinity=4-15) tied=1;; -E) shift;; esac; shift; done
-# The intercom of the strih may run only on the cores 0 and 1.
+while [[ $1 == -* ]]; do case $1 in --unit=*) unit=${1#--unit=};; --wait) wait=1;; --property=CPUAffinity="$CORES") tied=1;; -E) shift;; esac; shift; done
+# The intercom of the strih has cores of its own.
 [ -n "$tied" ] || { echo "$unit may run on every core"; exit 98; }
 unit=$RIG/${unit%.service}.service
 if [ -n "$wait" ]; then "$@" & echo $! > "$unit"; wait $!; code=$?; : > "$unit"; exit $code; fi
@@ -154,6 +154,7 @@ class Rig(unittest.TestCase):
         self.log.write_text("10:00:00.000: OBS 32.0.0\n")
         self.program(42, "obs", "/srv/other", self.log)
         self.live, self.camera, self.beat, self.calls = False, False, 200, []
+        self.plan = {"stop": False, "upcoming": []}
         self.acquire, self.gives_back, self.thinks_s = [200], [200], 0
         rig = self
 
@@ -166,7 +167,7 @@ class Rig(unittest.TestCase):
                     (rig.rig / "mute").unlink()
                     self.wfile.write(b"HTTP/1.0 200 OK\r\nContent-Length: 99\r\n\r\n{")
                 else:
-                    self.say(200, {"event_live": rig.live} if name == "restreamer" else
+                    self.say(200, {"event_live": rig.live} if name == "restreamer" else rig.plan if name == "plan" else
                              {"state": "on" if rig.cuts() in (name, "both") else "off"})
 
             def do_PUT(self):
@@ -216,8 +217,9 @@ class Rig(unittest.TestCase):
         for handle, file in enumerate(files):
             (folder / f"fd/{handle}").symlink_to(file)
 
-    def run_it(self, change="", what="card", archive="archive.tar.zst", interrupt=None, by_hand=False, **env):
+    def run_it(self, change="", what="card", archive="archive.tar.zst", interrupt=None, by_hand=False, at="snv", **env):
         env = os.environ | {
+            "VENUE": at, "CORES": "4-15", "RIG_PLAN_AT": f"{self.at}/plan",
             "RIG": str(self.rig), "PATH": f"{self.rig}/bin:{os.environ['PATH']}", "RIG_LEASE_TOKEN": "secret\n",
             "RIG_LEASE_AT": self.at, "RIG_RESTREAMER_AT": f"{self.at}/restreamer", "VSW_RIG": f"{self.rig}/shm",
             "VSW_RIG_PROC": f"{self.rig}/proc", "VSW_RIG_VSWITCHER": f"{self.at}/vswitcher",
@@ -225,10 +227,10 @@ class Rig(unittest.TestCase):
             "VSW_RIG_OURS_S": "60",
             "HOME": f"{self.rig}/home", "XDG_RUNTIME_DIR": f"{self.rig}/run"} | env
         begin = (f"import os, pathlib, sys; sys.path.insert(0, {str(HERE)!r}); import rig_test as r\n"
-                 "r.ASK_S = 0.1; r.BEAT_S = 0.3; r.GRACE_S = 1; r.GIVE_BACK_S = 1; r.service = lambda at: ''\n")
+                 "r.ASK_S = 0.1; r.BEAT_S = 0.3; r.GRACE_S = 1; r.GIVE_BACK_S = 1\n")
         run = f"{begin}{change}\nsys.exit(r.main())"
         program = [str(HERE / "rig.sh")] if by_hand else [sys.executable, "-c", run]
-        with subprocess.Popen([*program, what, str(self.rig / archive), "--run", "run-1"], start_new_session=True,
+        with subprocess.Popen([*program, what, str(self.rig / archive), "--run", "run-1", *(["--at", at] if at != "snv" else [])], start_new_session=True,
                               env=env | {"RIG_RUN": run}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as ran:
             if interrupt:
                 interrupt(ran)
@@ -711,13 +713,36 @@ class Rig(unittest.TestCase):
             self.assertEqual((code, self.calls), (3, []), said)
             self.assertIn(why, said)
 
-    def test_the_hours_of_a_service_are_left_alone(self):
-        code, said = self.run_it("r.service = lambda at: 'a service'")
+    def test_the_hours_of_an_event_are_left_alone(self):
+        now = time.time()
+        # Its time is over the hour before, and it is kept for an hour more.
+        self.plan["upcoming"] = [event("Sunday service", now - 7200, now - 1800)]
+        code, said = self.run_it()
         self.assertEqual((code, self.calls), (3, []), said)
+        self.assertIn("Sunday service", said)
 
     def test_a_service_that_comes_before_the_lease_ends_is_enough(self):
-        code, said = self.run_it("r.service = lambda at: 'soon' if at > r.now() + r.datetime.timedelta(seconds=800) else ''")
+        code, said = self.run_it("r.service = lambda at, plan: 'soon' if at > r.now() + r.datetime.timedelta(seconds=800) else ''")
         self.assertEqual((code, self.calls), (3, []), said)
+
+    def test_a_plan_that_says_stop_or_nothing_leaves_the_strih_alone(self):
+        for self.plan in ({"stop": True, "upcoming": []}, {"stop": False}, {"upcoming": []}):
+            code, said = self.run_it()
+            self.assertEqual((code, self.calls), (3, []), said)
+        code, said = self.run_it(RIG_PLAN_AT="http://127.0.0.1:1/plan")
+        self.assertEqual((code, self.calls), (3, []), said)
+        self.assertIn("the plan of the events was not read", said)
+
+    def test_the_strih_in_poprad_is_tried_in_the_same_way(self):
+        # Nothing there takes the program over NDI as a spare picture, and the intercom has the two halves of core 0.
+        there = {"CORES": "2-7,10-15", "SPARE_PEER": "10.0.0.9"}
+        code, said = self.run_it("r.LOOK = 'true'", "release", self.release(), at="pp", **there)
+        self.assertEqual((code, self.cuts()), (0, "obs"), said)
+        self.assertIn("the page at http://10.76.8.202:8780", said)
+        self.assertEqual(self.calls[0][1]["resources"], "strih-pp,stream-pp")
+        code, said = self.run_it(at="pp", **there)
+        self.assertEqual((code, self.calls[-1][0]), (0, "release"), said)
+        self.assertIn("strih-pp", [call[1].get("resources") for call in self.calls])
 
     def test_a_recording_is_left_alone(self):
         (self.rig / "cuts").write_text("vswitcher")
@@ -925,18 +950,36 @@ class Looks(unittest.TestCase):
 
 
 class Services(unittest.TestCase):
-    def test_the_strih_is_kept_for_them(self):
-        for at, kept in (("2027-01-07 11:59", False), ("2027-01-07 12:00", True), ("2027-01-07 21:59", True),
-                         ("2027-01-07 22:00", False), ("2027-01-09 19:59", False), ("2027-01-09 20:00", True),
-                         ("2027-01-10 13:59", True), ("2027-01-10 14:00", False), ("2027-01-11 13:00", False),
-                         # No service on that Thursday.
-                         ("2026-12-24 18:00", False)):
-            self.assertEqual(bool(rig_test.service(datetime.datetime.fromisoformat(at))), kept, at)
+    def kept(self, plan: list[dict], times: dict[str, bool]) -> None:
+        for at, kept in times.items():
+            self.assertEqual(bool(rig_test.service(when(at), plan)), kept, at)
 
-    def test_the_day_of_an_event_is_kept_as_a_whole(self):
-        with mock.patch.object(rig_test, "EVENTS", ("2027-01-11",)):
-            for at, kept in (("2027-01-11 00:00", True), ("2027-01-11 23:59", True), ("2027-01-12 00:00", False)):
-                self.assertEqual(bool(rig_test.service(datetime.datetime.fromisoformat(at))), kept, at)
+    def test_the_strih_is_kept_for_an_event(self):
+        # One in the afternoon has it from noon on, one in the morning from the evening before.
+        thursday = event("Thursday service", when("2027-01-07 17:00").timestamp(), when("2027-01-07 21:00").timestamp())
+        sunday = event("Sunday service", when("2027-01-10 08:00").timestamp(), when("2027-01-10 13:00").timestamp())
+        self.kept([thursday, sunday], {
+            "2027-01-07 11:59": False, "2027-01-07 12:00": True, "2027-01-07 21:59": True, "2027-01-07 22:00": False,
+            "2027-01-09 19:59": False, "2027-01-09 20:00": True, "2027-01-10 13:59": True, "2027-01-10 14:00": False,
+            "2027-01-14 18:00": False})
+
+    def test_a_day_with_an_event_of_its_own_is_kept_from_its_beginning(self):
+        # It ends with the day, and the next one is another year.
+        times = when("2026-12-31 17:00").timestamp(), when("2027-01-01 00:00").timestamp()
+        self.kept([event("New Year service", *times, own=True)], {
+            "2026-12-30 23:59": False, "2026-12-31 00:00": True, "2026-12-31 23:59": True, "2027-01-01 00:59": True,
+            "2027-01-01 01:00": False})
+        times = when("2027-01-06 09:00").timestamp(), when("2027-01-06 11:00").timestamp()
+        self.kept([event("Epiphany", *times, own=True)], {"2027-01-05 19:59": False, "2027-01-05 20:00": True})
+
+
+def when(text: str) -> datetime.datetime:
+    return datetime.datetime.fromisoformat(text).replace(tzinfo=rig_test.ZONE)
+
+
+def event(name: str, start: float, end: float, own: bool = False) -> dict:
+    """A day of dcontroller's plan."""
+    return {"own": own, "events": [{"name": name, "start": int(start), "end": int(end)}]}
 
 
 if __name__ == "__main__":
