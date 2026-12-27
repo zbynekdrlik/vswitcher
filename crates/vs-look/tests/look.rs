@@ -1,8 +1,8 @@
 //! What the operator sees in and around the fields.
 
 use vs_api::{
-    Area, CgPhase, ChannelLevel, FalseColor, Field, Layout, Level, SceneItem, Signal, SourceId,
-    State, ViewId,
+    Area, CgPhase, ChannelLevel, FalseColor, Field, Layout, Level, Live, OnStream, SceneItem,
+    Signal, SourceId, State, ViewId,
 };
 use vs_core::Switcher;
 use vs_look::{
@@ -13,6 +13,9 @@ use vs_look::{
 const RED: [u8; 4] = [0xff, 0x3b, 0x30, 255];
 const GREEN: [u8; 4] = [0x36, 0xd6, 0x7a, 255];
 const ORANGE: [u8; 4] = [0xf5, 0xa6, 0x23, 255];
+const GREY: [u8; 4] = [0x5a, 0x5a, 0x6e, 255];
+const WHITE: [u8; 4] = [255; 4];
+const DARK: [u8; 4] = [7, 7, 12, 255];
 const BLACK: [u8; 4] = [0, 0, 0, 255];
 const NOTHING: [u8; 4] = [0; 4];
 /// The size of the pictures in the tests of the painter: a hundredth of the width is 10 pixels.
@@ -340,6 +343,78 @@ fn a_layer_of_cg_says_so_unless_it_has_a_scene_of_its_own() {
     assert_eq!(name("presenter", &state), "CG Presenter · bez signálu");
 }
 
+const LIVES: [Live; 3] = [Live::Yes, Live::No, Live::Unknown];
+
+/// The same strih, on which `source` is the stream.
+fn with_stream(source: &str, live: Live) -> State {
+    let source = source.into();
+    State {
+        stream: Some(OnStream { source, live }),
+        ..state()
+    }
+}
+
+#[test]
+fn the_field_of_the_stream_says_whether_it_is_live() {
+    let words = LIVES.map(|live| {
+        // Without the stream it would be `CG SP-program`.
+        let state = with_stream("sp-program", live);
+        assert_eq!(
+            face_of("cam1", &state).caption,
+            Some(Caption::Name("Cam 1".into()))
+        );
+        match face_of("sp-program", &state).caption {
+            Some(Caption::Stream(said, text)) if said == live => text,
+            other => panic!("{live:?}: {other:?}"),
+        }
+    });
+    assert_eq!(words, ["LIVE", "NIE SME LIVE", "LIVE?"]);
+}
+
+#[test]
+fn the_field_of_the_stream_says_also_what_every_other_says() {
+    let mut state = with_stream("sp-program", Live::Yes);
+    let in_false_colour = Spot {
+        false_color: FalseColor::Arri,
+        ..spot(0, 0, 10, 10, Some("sp-program"))
+    };
+    let caption = |state: &State| {
+        let faces = faces(std::slice::from_ref(&in_false_colour), state, |_| {
+            Fill::Picture
+        });
+        faces[0].caption.clone().unwrap()
+    };
+    let live = |text: &str| Caption::Stream(Live::Yes, text.into());
+    assert_eq!(caption(&state), live("LIVE · FC"));
+    // Its picture stands still, but the people may see another one.
+    let source = state
+        .sources
+        .iter_mut()
+        .find(|s| s.id.as_str() == "sp-program");
+    source.unwrap().signal = Signal::Lost;
+    assert_eq!(caption(&state), live("LIVE · FC · bez signálu"));
+}
+
+/// The big fields of the preview and the program say what is in them. A page alone in its area says itself what it is,
+/// but not whether it is live.
+#[test]
+fn the_stream_is_told_in_a_big_field_too() {
+    let mut state = with_stream("bible", Live::No);
+    state.preview = "bible".into();
+    let alone = ["preview", "bible", "ableset"].map(|source| Spot {
+        is_alone: true,
+        ..spot(0, 0, 10, 10, Some(source))
+    });
+    let captions = faces(&alone, &state, |_| Fill::Picture).into_iter();
+    let captions: Vec<_> = captions.map(|face| face.caption).collect();
+    let wanted = [
+        Some(Caption::Tag("NÁHĽAD · Bible".into())),
+        Some(Caption::Stream(Live::No, "NIE SME LIVE".into())),
+        None,
+    ];
+    assert_eq!(captions, wanted);
+}
+
 #[test]
 fn a_source_nobody_knows_is_called_by_its_id() {
     let face = face_of("cam12", &state());
@@ -432,6 +507,52 @@ fn a_name_stands_in_the_middle_of_the_lower_edge() {
     let lost = painted(Fill::Picture, None, Some(Caption::Lost("Cam 1".into())));
     assert!(lost.bounds(|p| p == ORANGE).is_some());
     assert!(short.bounds(|p| p == ORANGE).is_none());
+}
+
+/// In a field of 384x216 in the multiview of 2560x1440, as it lies over the program.
+#[test]
+fn the_word_about_the_stream_is_read_with_one_look() {
+    let field = spot(2076, 496, 384, 216, Some("sp-program"));
+    let picture = |caption: Caption| {
+        let face = Face {
+            spot: field.clone(),
+            fill: Fill::Picture,
+            mark: None,
+            caption: Some(caption),
+        };
+        paint(ViewId::Multiview, 2560, 1440, &[face])
+    };
+    /// Where the pixels are that `is` holds for: left, top, right, bottom.
+    fn bounds(picture: &[u8], is: impl Fn([u8; 4]) -> bool) -> [usize; 4] {
+        let pixels = picture.as_chunks::<4>().0.iter();
+        let places = pixels.enumerate().filter(|(_, pixel)| is(**pixel));
+        let places = places.map(|(at, _)| (at % 2560, at / 2560));
+        places.fold([usize::MAX, usize::MAX, 0, 0], |[l, t, r, b], (x, y)| {
+            [l.min(x), t.min(y), r.max(x), b.max(y)]
+        })
+    }
+    let name = picture(Caption::Name("LIVE".into()));
+    let [_, name_top, _, name_bottom] = bounds(&name, |p| p == [0, 0, 0, 0x99]);
+    for (live, text, ground, letters) in [
+        (Live::Yes, "LIVE", RED, WHITE),
+        (Live::No, "NIE SME LIVE", GREY, WHITE),
+        (Live::Unknown, "LIVE?", ORANGE, DARK),
+    ] {
+        let picture = picture(Caption::Stream(live, text.into()));
+        let [left, top, right, bottom] = bounds(&picture, |p| p == ground);
+        // In the place of the name, and larger.
+        assert_eq!(bottom, name_bottom, "{text}");
+        assert!(name_top - top > 10, "{text}: {top} and {name_top}");
+        assert!((left + right + 1).abs_diff(2 * 2076 + 384) <= 1, "{text}");
+        assert!(left > 2076 + 60 && right < 2460 - 60, "{left} to {right}");
+        let [in_left, in_top, in_right, in_bottom] = bounds(&picture, |p| p == letters);
+        assert!(in_bottom - in_top >= 24, "{text}: {in_top} to {in_bottom}");
+        assert!(left < in_left && in_right < right, "{text}");
+        assert!(top < in_top && in_bottom < bottom, "{text}");
+        // Nothing is behind it, whatever the picture is.
+        let line = &picture[(top + 1) * 2560 * 4..][left * 4..=right * 4 + 3];
+        assert!(line.as_chunks().0.iter().all(|p| *p == ground), "{text}");
+    }
 }
 
 #[test]

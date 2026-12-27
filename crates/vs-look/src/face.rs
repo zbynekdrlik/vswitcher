@@ -1,4 +1,4 @@
-use vs_api::{CgPhase, FalseColor, SceneItem, Signal, SourceId, SourceKind, State};
+use vs_api::{CgPhase, FalseColor, Live, SceneItem, Signal, SourceId, SourceKind, State};
 
 use crate::Spot;
 use crate::false_colour;
@@ -41,6 +41,8 @@ pub enum Caption {
     Name(String),
     /// The same for a source whose picture stands still because nothing comes any more.
     Lost(String),
+    /// Under the picture that goes out to the people, in the place of its name: whether they see it.
+    Stream(Live, String),
 }
 
 /// What every field shows now. `fill` knows it for the ids that a layout can have.
@@ -62,8 +64,9 @@ pub fn faces(spots: &[Spot], state: &State, fill: impl Fn(&SourceId) -> Fill) ->
         };
         let fill = fill(source);
         let caption = caption(spot, source, state);
-        // A page that stands still has a picture too, the last one, and its caption says so.
-        let is_well = fill == Fill::Picture && !matches!(caption, Caption::Lost(_));
+        // A page that stands still has a picture too, the last one, and its caption says so. So it is with one that
+        // is the stream.
+        let is_well = fill == Fill::Picture && matches!(caption, Caption::Name(_));
         let says_itself = spot.is_alone && is_well && is_page(source, state);
         Face {
             spot: spot.clone(),
@@ -97,18 +100,27 @@ fn caption(spot: &Spot, source: &SourceId, state: &State) -> Caption {
 }
 
 fn name_of(source: &SourceId, false_color: FalseColor, state: &State) -> Caption {
-    let mut name = name(source, state);
-    if is_layer(source, state) {
-        name.insert_str(0, "CG ");
-    }
+    let stream = state.stream.as_ref().filter(|it| it.source == *source);
+    let live = stream.map(|stream| stream.live);
+    let mut name = match live {
+        Some(Live::Yes) => "LIVE".into(),
+        Some(Live::No) => "NIE SME LIVE".into(),
+        Some(Live::Unknown) => "LIVE?".into(),
+        None if is_layer(source, state) => format!("CG {}", name(source, state)),
+        None => name(source, state),
+    };
     if false_color != FalseColor::Off {
         name += " · FC";
     }
     let lost = |s: &&vs_api::Source| s.id == *source && s.signal == Signal::Lost;
-    if state.sources.iter().any(|s| lost(&s)) {
-        Caption::Lost(format!("{name} · bez signálu"))
-    } else {
-        Caption::Name(name)
+    let is_lost = state.sources.iter().any(|s| lost(&s));
+    if is_lost {
+        name += " · bez signálu";
+    }
+    match live {
+        Some(live) => Caption::Stream(live, name),
+        None if is_lost => Caption::Lost(name),
+        None => Caption::Name(name),
     }
 }
 

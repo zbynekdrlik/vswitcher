@@ -12,7 +12,8 @@ use crate::control::Look;
 pub struct Field {
     /// As `vs_hand` counts them.
     pub number: usize,
-    /// What a click is about. `None` when there is nothing to choose.
+    /// What a click is about, as in the window of the strih: of fields that lie over each other the first one gets it.
+    /// `None` when there is nothing to choose.
     pub source: Option<SourceId>,
     pub name: String,
     pub look: Look,
@@ -36,12 +37,19 @@ pub fn multiview(state: &State) -> Option<Multiview> {
     let fields = faces.into_iter().enumerate().map(|(number, face)| {
         let part = |length: u32, whole: u32| f64::from(length) * 100.0 / f64::from(whole.max(1));
         let spot = &face.spot;
-        let picks = |id: &&SourceId| vs_hand::picked(id, state).is_some();
+        let middle = |start: u32, length: u32| f64::from(start) + f64::from(length) / 2.0;
+        let (x, y) = (middle(spot.x, spot.width), middle(spot.y, spot.height));
+        let clicked = vs_hand::field_at(layout, x, y).map(|(_, source)| source);
         Field {
             number,
-            source: spot.source.as_ref().filter(picks).cloned(),
+            source: clicked.filter(|id| vs_hand::picked(id, state).is_some()),
             name: match face.caption {
-                Some(Caption::Tag(name) | Caption::Name(name) | Caption::Lost(name)) => name,
+                Some(
+                    Caption::Tag(name)
+                    | Caption::Name(name)
+                    | Caption::Lost(name)
+                    | Caption::Stream(_, name),
+                ) => name,
                 None if spot.shows_status() => "Stav".into(),
                 None => String::new(),
             },

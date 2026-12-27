@@ -88,6 +88,12 @@ fn the_field_with_the_state_has_a_name_and_an_empty_one_has_none() {
 fn only_what_can_be_chosen_is_a_button() {
     let state = state();
     let fields = multiview(&state).unwrap().fields;
+    let spots = vs_look::spots(&state.views[&ViewId::Multiview]);
+    for (field, spot) in fields.iter().zip(spots) {
+        let own = spot.source;
+        let own = own.filter(|id| vs_hand::picked(id, &state).is_some());
+        assert_eq!(field.source, own, "a click is about what is seen there");
+    }
     let chosen = fields.iter().filter_map(|field| field.source.as_ref());
     for id in chosen {
         assert!(vs_hand::picked(id, &state).is_some(), "{id}");
@@ -96,6 +102,47 @@ fn only_what_can_be_chosen_is_a_button() {
         assert_eq!(field_with(&fields, never), Vec::<&Field>::new());
     }
     assert!(fields.iter().any(|field| field.source.is_none()));
+}
+
+/// It lies over the program, and the program is no source that could be chosen.
+#[test]
+fn the_small_stream_over_the_program_says_whether_it_is_live_and_is_no_button() {
+    let mut state = state();
+    let before = multiview(&state).unwrap().fields;
+    let small = |x: u32, y: u32| Area {
+        x,
+        y,
+        width: 384,
+        height: 216,
+        cols: 1,
+        rows: 1,
+        fields: vec![vs_api::Field::of("sp-program")],
+    };
+    let layout = state.views.get_mut(&ViewId::Multiview).unwrap();
+    // The second one is over camera 1, which gets the click, as in the window.
+    layout.areas.extend([small(2076, 496), small(20, 740)]);
+    for (live, words) in [
+        (Live::Yes, "LIVE"),
+        (Live::No, "NIE SME LIVE"),
+        (Live::Unknown, "LIVE?"),
+    ] {
+        state.stream = Some(OnStream {
+            source: "sp-program".into(),
+            live,
+        });
+        let fields = multiview(&state).unwrap().fields;
+        let [others @ .., over_program, over_camera] = &fields[..] else {
+            panic!("there are no fields");
+        };
+        assert_eq!(over_program.name, words);
+        assert_eq!(over_program.source, None);
+        assert_eq!(over_camera.source, Some("cam1".into()));
+        // What is under it is clicked as before.
+        let sources = |fields: &[Field]| -> Vec<_> {
+            fields.iter().map(|field| field.source.clone()).collect()
+        };
+        assert_eq!(sources(others), sources(&before));
+    }
 }
 
 #[test]
