@@ -48,15 +48,15 @@ fn colour(m: &Switcher, (area, field): (usize, usize)) -> String {
 #[test]
 fn a_table_has_every_colour_in_ten_bits() {
     let table = LutTable::of(|[r, g, b]| [r, 1.0 - g, b * b]);
-    assert_eq!(table.colours().len(), 33 * 33 * 33);
+    assert_eq!(table.colours().len(), 65 * 65 * 65);
     let at = |r: usize, g: usize, b: usize| {
-        let packed = table.colours()[r + 33 * (g + 33 * b)];
+        let packed = table.colours()[r + 65 * (g + 65 * b)];
         [0, 10, 20].map(|by| packed >> by & 1023)
     };
     assert_eq!(at(0, 0, 0), [0, 1020, 0]);
-    assert_eq!(at(16, 0, 0), [510, 1020, 0]);
-    assert_eq!(at(1, 8, 16), [32, 765, 255]);
-    assert_eq!(at(32, 32, 32), [1020, 0, 1020]);
+    assert_eq!(at(32, 0, 0), [510, 1020, 0]);
+    assert_eq!(at(1, 16, 32), [16, 765, 255]);
+    assert_eq!(at(64, 64, 64), [1020, 0, 1020]);
     // A LUT can make more than white and less than black.
     let wild = LutTable::of(|_| [-3.0, 7.0, f32::NAN]);
     assert_eq!(wild.colours()[5], 1020 << 10);

@@ -14,8 +14,9 @@ pub type LutTables = BTreeMap<String, LutTable>;
 pub struct LutTable(Arc<[u32]>);
 
 impl LutTable {
-    /// How many points a side every table has, whatever the file had.
-    pub const SIDE: usize = 33;
+    /// How many points a side every table has, whatever the file had. The usual ones have 17, 33 or 65, and all of their
+    /// points are among these.
+    pub const SIDE: usize = 65;
     /// White, in quarters of a step of 8 bits. Red, green and blue have 10 bits each, red the lowest.
     const WHITE: u32 = 4 * 255;
 

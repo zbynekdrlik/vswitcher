@@ -48,7 +48,7 @@ var<immediate> settings: Settings;
 // quarters of a step.
 @group(0) @binding(4) var<storage, read> luts: array<u32>;
 
-const SIDE = 33u;
+const SIDE = 65u;
 
 fn byte(at: u32) -> u32 {
     return (pictures[at / 4u] >> (8u * (at % 4u))) & 255u;

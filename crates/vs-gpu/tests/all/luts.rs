@@ -192,9 +192,14 @@ fn every_field_has_its_own_lut() {
     let drawn = views.finish(1, PATIENCE).unwrap();
     assert_eq!(reds(drawn.view(1).unwrap())[..2], [204, 51]);
     let third = fields(vec![light_tint, Tint::Lut(flat(0.4))]);
-    views.draw(2, &[None, Some(third)], vec![]).unwrap();
-    let drawn = views.finish(2, PATIENCE).unwrap();
-    assert_eq!(reds(drawn.view(1).unwrap())[..2], [204, 102]);
+    // Twice, the second time with the LUTs that are on the card.
+    for slot in [2, 3] {
+        views
+            .draw(slot, &[None, Some(third.clone())], vec![])
+            .unwrap();
+        let drawn = views.finish(slot, PATIENCE).unwrap();
+        assert_eq!(reds(drawn.view(1).unwrap())[..2], [204, 102]);
+    }
 }
 
 #[test]

@@ -317,32 +317,38 @@ fn far(one: [f32; 3], other: [f32; 3]) -> f32 {
     far(0).max(far(1)).max(far(2))
 }
 
-/// The LUT of a false colour has them. A file with the points that vswitcher keeps loses nothing.
+/// The LUT of a false colour has them. All points of these files are among those that vswitcher keeps, so nothing is lost.
 #[test]
-fn hard_edges_stay_in_a_file_that_is_not_finer_than_what_is_kept() {
-    let text = cube(33, bands);
-    let (lut, kept) = (read(&text), kept(&text));
-    for level in 0..=255u8 {
-        let grey = [f32::from(level) / 255.0; 3];
-        assert!(far(kept.colour(grey), lut.colour(grey)) < 0.5, "{level}");
+fn hard_edges_stay_as_they_are_in_the_usual_cubes() {
+    for points in [17, 33, 65] {
+        let text = cube(points, bands);
+        let (lut, kept) = (read(&text), kept(&text));
+        for level in 0..=1000 {
+            let light = level as f32 / 1000.0;
+            // Also beside the greys, where the cells are divided in other ways.
+            for of in [[light; 3], [light, 1.0 - light, 0.4]] {
+                let far = far(kept.colour(of), lut.colour(of));
+                assert!(far < 0.5, "{points}: {of:?} is {far} away");
+            }
+        }
     }
 }
 
-/// Every second point of a finer file is kept, so an edge gets softer: beside it a colour can be far from that of the
-/// file, by half of the whole range. Nothing changes farther from it than the next point that is kept.
+/// A curve can have far more points than are kept, so an edge gets softer: beside it a colour can be far from that of the
+/// file. Nothing changes farther from it than the next point that is kept.
 #[test]
-fn a_finer_file_loses_only_what_is_beside_a_hard_edge() {
-    let text = cube(65, bands);
+fn a_fine_curve_loses_only_what_is_beside_a_hard_edge() {
+    let text = curves(1024, bands);
     let (lut, kept) = (read(&text), kept(&text));
     let mut beside = 0;
     for level in 0..=1000 {
         let light = level as f32 / 1000.0;
         let far = far(kept.colour([light; 3]), lut.colour([light; 3]));
-        let is_beside = |edge: &f32| (light - edge).abs() <= 1.0 / 32.0;
+        let is_beside = |edge: &f32| (light - edge).abs() <= 1.0 / 64.0;
         if [0.1, 0.38, 0.42, 0.9].iter().any(is_beside) {
             beside += usize::from(far > 2.0);
         } else {
-            assert!(far < 0.5, "{light}: {far}");
+            assert!(far < 0.6, "{light}: {far}");
         }
     }
     assert!(beside > 0, "nothing is lost, so docs/API.md is not true");

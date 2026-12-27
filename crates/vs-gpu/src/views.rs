@@ -353,9 +353,9 @@ impl Views {
             if !self.scales.is_empty() {
                 device.cmd_update_buffer(commands, place.scales, 0, &self.scales);
             }
-            place.luts.lay(&recipe.luts);
-            if let Some(whole) = place.luts.whole(recipe.luts.len()) {
-                device.cmd_copy_buffer(commands, place.luts.system, place.luts.card, &[whole]);
+            let copies = place.luts.lay(&recipe.luts);
+            if !copies.is_empty() {
+                device.cmd_copy_buffer(commands, place.luts.system, place.luts.card, &copies);
             }
             for (canvas, scene) in place.shown(scenes) {
                 canvas.lay(&scene.over);
@@ -425,6 +425,7 @@ impl Views {
             let layers = finished(card, recipe.layers);
             card.submit(Work::Views, commands, &[layers], &signals)?
         };
+        place.luts.there.keep(recipe.luts);
         for (canvas, scene) in place.shown(scenes) {
             canvas.over = Some(Arc::clone(&scene.over));
         }
