@@ -943,7 +943,7 @@ mod tests {
         wait("the files", || {
             recorder.report(Signal::Off).recordings.len() == 2
         });
-        let mut then = |bytes| {
+        let then = |recorder: &mut Recorder, bytes| {
             left.store(bytes, Relaxed);
             recorder.tend();
             let report = recorder.report(Signal::Off);
@@ -956,20 +956,50 @@ mod tests {
         let [cam2, on_air] = ["cam2", "program"].map(str::to_owned);
         let all = vec![cam2, on_air.clone()];
         // 126 Mb/s for both are 945 MB in a minute, 23 for the program 172.5.
-        assert_eq!(then(40_000_000_000), (all.clone(), vec![], 7));
-        assert_eq!(then(FOR_PROGRAM), (all.clone(), vec![], 0));
+        let [much, just] = [40_000_000_000, FOR_PROGRAM].map(|bytes| then(&mut recorder, bytes));
+        assert_eq!(much, (all.clone(), vec![], 7));
+        assert_eq!(just, (all.clone(), vec![], 0));
         let alone = |minutes| (vec![on_air.clone()], vec![full("cam2")], minutes);
-        assert_eq!(then(FOR_PROGRAM - 1), alone(179));
-        assert_eq!(then(FOR_PROGRAM + 999_999_999), alone(185));
-        assert_eq!(then(FOR_PROGRAM + 1_000_000_000), (all, vec![], 1));
+        assert_eq!(then(&mut recorder, FOR_PROGRAM - 1), alone(179));
+        assert_eq!(then(&mut recorder, FOR_PROGRAM + 999_999_999), alone(185));
+        let again = then(&mut recorder, FOR_PROGRAM + 1_000_000_000);
+        assert_eq!(again, (all, vec![], 1));
+        wait("another file", || {
+            recorder.report(Signal::Off).recordings.len() == 2
+        });
         let nothing = (vec![], vec![full("cam2"), full("program")], 0);
-        assert_eq!(then(1_999_999_999), nothing);
+        assert_eq!(then(&mut recorder, 1_999_999_999), nothing);
         recorder.end(Instant::now() + Duration::from_secs(20));
-        // It went on in its file whatever the camera did.
+        // The program went on in its file whatever the camera did.
         let names = std::fs::read_dir(dir.path()).unwrap();
         let names = names.map(|file| file.unwrap().file_name().into_string().unwrap());
-        let programs = names.filter(|name| !name.contains("cam2")).count();
-        assert_eq!(programs, 1);
+        let (cameras, programs): (Vec<_>, Vec<_>) = names.partition(|name| name.contains("cam2"));
+        assert_eq!((cameras.len(), programs.len()), (2, 1));
+    }
+
+    /// Its file keeps the rate that it began with. Another one is for the next file.
+    #[test]
+    fn another_rate_for_the_program_ends_no_camera() {
+        let dir = tempdir().unwrap();
+        let left = Arc::new(AtomicU64::new(40_000_000_000));
+        let small = Small(Folder::new(dir.path()), left);
+        let mut recorder = recorder_to(small, &Arc::default());
+        recorder.leave_for_the_program(3);
+        let mut both = state(true);
+        let camera = vs_api::Recording {
+            active: true,
+            ..Default::default()
+        };
+        both.camera_recordings.insert("cam2".into(), camera);
+        recorder.follow(&both);
+        wait("the files", || {
+            recorder.report(Signal::Off).recordings.len() == 2
+        });
+        // Three hours with 63 Mb/s are 85 GB.
+        both.recorder.program_mbps = 60;
+        recorder.follow(&both);
+        assert_eq!((recorder.running.len(), reasons(&recorder)), (2, vec![]));
+        recorder.end(Instant::now() + Duration::from_secs(20));
     }
 
     #[test]

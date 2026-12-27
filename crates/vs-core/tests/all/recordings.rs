@@ -310,6 +310,14 @@ fn the_reason_of_the_recorder_is_told_at_once() {
         let is_known = reason != "tea_break";
         assert_eq!(told.get("reason"), is_known.then(|| json!(reason)).as_ref());
     }
+    // The program takes all there is, a camera leaves the rest to it.
+    record(&mut m, 3, "cam2", false);
+    record(&mut m, 3, "program", true);
+    let mut report = report(&[]);
+    report["troubles"] = json!([{"source": "program", "reason": "disk_full"}]);
+    send(&mut m, 4, "recorder", report);
+    let text = "Program sa nenahráva, disk je plný";
+    assert_eq!(alerts(&m), [not_recording(None, text)]);
 }
 
 /// The operator would believe that it is whole.
@@ -497,6 +505,11 @@ fn little_room_is_told_only_while_something_is_recorded() {
     let low = (AlertCode::DiskLow, None, text.into());
     assert_eq!(say(&["program"], 59), [low]);
     assert_eq!(say(&[], 59), []);
+    // The first to end is a camera, and then the program still has hours.
+    let text = "Kamery sa nahrajú ešte 59 min, potom je miesto už len pre program";
+    let low = |text: &str| (AlertCode::DiskLow, None, text.to_string());
+    assert_eq!(say(&["program", "cam2"], 59), [low(text)]);
+    assert_eq!(say(&["cam2"], 59), [low(text)]);
 }
 
 #[test]

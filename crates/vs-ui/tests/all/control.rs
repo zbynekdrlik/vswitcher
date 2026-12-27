@@ -174,5 +174,8 @@ fn only_cameras_can_be_chosen_for_moderatori_shading_and_a_recording() {
     ];
     state.camera_recordings = recordings.into();
     assert_eq!(names(&recorded(&state)), ["Cam 2"]);
+    assert_eq!(recorded_too(&state), "", "it has no file yet");
+    let cam2 = state.camera_recordings.get_mut(&"cam2".into()).unwrap();
+    cam2.file = Some("2026-12-24 10-05-07 cam2.mkv".into());
     assert_eq!(recorded_too(&state), " + Cam 2");
 }
