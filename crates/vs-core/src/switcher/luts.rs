@@ -53,9 +53,10 @@ impl Switcher {
 
     /// The fields that have it show their pictures as they are.
     pub(super) fn delete_lut(&mut self, id: &str) -> Result<(), CommandError> {
-        if Arc::make_mut(&mut self.lut_tables).remove(id).is_none() {
+        if !self.lut_tables.contains_key(id) {
             return Err(CommandError::NotFound("LUT"));
         }
+        Arc::make_mut(&mut self.lut_tables).remove(id);
         self.luts.retain(|lut| lut.id != id);
         for layout in self.views.values_mut() {
             without_lost(&self.luts, fields(layout));

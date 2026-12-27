@@ -291,6 +291,63 @@ fn by_ffmpeg(filter: &str, text: &str, pixels: &[u8]) -> Vec<u8> {
     made.stdout
 }
 
+/// Bands of a colour for each brightness, with an edge between two of them that nothing makes softer.
+fn bands([r, g, b]: [f32; 3]) -> [f32; 3] {
+    match 0.2126 * r + 0.7152 * g + 0.0722 * b {
+        ..0.1 => [0.5, 0.0, 0.5],
+        0.38..0.42 => [0.0, 1.0, 0.0],
+        0.9.. => [1.0, 0.0, 0.0],
+        light => [light; 3],
+    }
+}
+
+/// The colours that vswitcher keeps of a file.
+fn kept(text: &str) -> Cube {
+    let lut = read(text);
+    let kept = LutTable::of(|of| lut.colour(of));
+    let level = |packed: &u32, by: u32| (packed >> by & 1023) as f32 / 1020.0;
+    let row = |of| format!("{} {} {}\n", level(of, 0), level(of, 10), level(of, 20));
+    let rows: String = kept.colours().iter().map(row).collect();
+    read(&format!("LUT_3D_SIZE {}\n{rows}", LutTable::SIDE))
+}
+
+/// The most steps of 8 bits between two colours.
+fn far(one: [f32; 3], other: [f32; 3]) -> f32 {
+    let far = |n: usize| (one[n] - other[n]).abs() * 255.0;
+    far(0).max(far(1)).max(far(2))
+}
+
+/// The LUT of a false colour has them. A file with the points that vswitcher keeps loses nothing.
+#[test]
+fn hard_edges_stay_in_a_file_that_is_not_finer_than_what_is_kept() {
+    let text = cube(33, bands);
+    let (lut, kept) = (read(&text), kept(&text));
+    for level in 0..=255u8 {
+        let grey = [f32::from(level) / 255.0; 3];
+        assert!(far(kept.colour(grey), lut.colour(grey)) < 0.5, "{level}");
+    }
+}
+
+/// Every second point of a finer file is kept, so an edge gets softer: beside it a colour can be far from that of the
+/// file, by half of the whole range. Nothing changes farther from it than the next point that is kept.
+#[test]
+fn a_finer_file_loses_only_what_is_beside_a_hard_edge() {
+    let text = cube(65, bands);
+    let (lut, kept) = (read(&text), kept(&text));
+    let mut beside = 0;
+    for level in 0..=1000 {
+        let light = level as f32 / 1000.0;
+        let far = far(kept.colour([light; 3]), lut.colour([light; 3]));
+        let is_beside = |edge: &f32| (light - edge).abs() <= 1.0 / 32.0;
+        if [0.1, 0.38, 0.42, 0.9].iter().any(is_beside) {
+            beside += usize::from(far > 2.0);
+        } else {
+            assert!(far < 0.5, "{light}: {far}");
+        }
+    }
+    assert!(beside > 0, "nothing is lost, so docs/API.md is not true");
+}
+
 #[test]
 fn a_look_is_the_same_as_in_another_program() {
     // Colours from all over the cube.
@@ -301,13 +358,7 @@ fn a_look_is_the_same_as_in_another_program() {
     let curve = ("lut1d=look.cube", curves(1024, look));
     for (filter, text) in [cube_of(17), cube_of(33), cube_of(65), curve] {
         let wanted = by_ffmpeg(filter, &text, &pixels);
-        // As vswitcher keeps it: the same points for every file, in quarters of a step.
-        let lut = read(&text);
-        let kept = LutTable::of(|of| lut.colour(of));
-        let level = |packed: &u32, by: u32| (packed >> by & 1023) as f32 / 1020.0;
-        let row = |of| format!("{} {} {}\n", level(of, 0), level(of, 10), level(of, 20));
-        let rows: String = kept.colours().iter().map(row).collect();
-        let kept = read(&format!("LUT_3D_SIZE {}\n{rows}", LutTable::SIDE));
+        let kept = kept(&text);
         assert_eq!(wanted.len(), pixels.len());
         for (of, wanted) in pixels.chunks(3).zip(wanted.chunks(3)) {
             let found = kept.colour([0, 1, 2].map(|n| f32::from(of[n]) / 255.0));

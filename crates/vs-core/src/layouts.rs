@@ -214,7 +214,10 @@ pub(crate) fn check(
             ));
         }
         for field in &a.fields {
-            check_field(field, luts, &known)?;
+            check_field(field, luts, &known).map_err(|e| match e {
+                LayoutError::Wrong(text) => LayoutError::Wrong(format!("area {n}: {text}")),
+                other => other,
+            })?;
         }
     }
     Ok(())

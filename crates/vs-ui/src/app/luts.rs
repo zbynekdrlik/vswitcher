@@ -1,6 +1,6 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use vs_api::{Command, DeleteLutArgs, Lut};
+use vs_api::{Command, DeleteLutArgs, ErrorCode, Lut};
 use web_sys::{File, HtmlInputElement};
 
 use super::parts::Delete;
@@ -40,8 +40,8 @@ pub fn Luts() -> impl IntoView {
         <details class="luts">
             <summary>"Vlastné LUT"</summary>
             <p class="hint">
-                "LUT zo súboru .cube sa v rozložení obrazov dá zvoliť pre každé pole, tam kde false color. "
-                "Program, nahrávky a NDI ostávajú, ako sú. Pole so zmazanou LUT ukáže obraz bez nej."
+                "LUT zo súboru .cube sa v rozložení obrazov dá zvoliť pre každé pole, tam, kde je false color. "
+                "Program a nahrávky ostávajú, ako sú. Pole so zmazanou LUT ukáže obraz bez nej."
             </p>
             <ul class="scene">
                 <For
@@ -80,14 +80,14 @@ fn One(lut: Lut) -> impl IntoView {
     }
 }
 
-/// An error is for the operator. What vswitcher does not want is told as with a command.
+/// An error is for the operator. What vswitcher does not want is told as with a command, and so is that it is away.
 async fn give(remote: Remote, file: File) -> Result<(), String> {
     luts::check_length(file.size())?;
     let text = file.text().await.ok().and_then(|text| text.as_string());
     let text = text.ok_or("Súbor sa nepodarilo prečítať.")?;
-    if let Some(state) = remote.state.get_untracked() {
-        let (id, lut) = luts::new(&state, &file.name(), text)?;
-        remote.give_lut(&id, &lut).await;
-    }
+    let state = remote.state.get_untracked();
+    let state = state.ok_or_else(|| vs_words::refused(ErrorCode::Unavailable))?;
+    let (id, lut) = luts::new(&state, &file.name(), text)?;
+    remote.give_lut(&id, &lut).await;
     Ok(())
 }

@@ -59,6 +59,7 @@ impl Desk {
                 }
                 stored.lut_tables = Arc::new(tables);
                 let left_out = self.switcher.restore(stored);
+                luts.leave_others(self.switcher.lut_tables());
                 for e in &left_out {
                     warn!("left out of the stored settings: {e}");
                 }

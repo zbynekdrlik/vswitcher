@@ -85,7 +85,21 @@ async fn a_broken_lut_is_refused_and_the_answer_says_why() {
         let message = error["message"].as_str().unwrap();
         assert!(message.contains(why), "{message}");
     }
+    // Longer than anything that goes to vswitcher at once.
+    let name = "a".repeat(5_000_000);
+    for (name, why) in [
+        (name.as_str(), "up to 64 letters"),
+        (&name[..65], "up to 64 letters"),
+        ("", "no name"),
+    ] {
+        let body = json!({"name": name, "text": NEGATIVE});
+        let (status, answer) = s.send("PUT", id, Some(body)).await;
+        let message = answer["error"]["message"].as_str().unwrap();
+        assert!(status == 400 && message.contains(why), "{message}");
+    }
     assert_eq!(s.get("/state").await.1["luts"], json!([]));
+    let longest = json!({"name": "ž".repeat(64), "text": NEGATIVE});
+    assert_eq!(s.send("PUT", id, Some(longest)).await.0, 200);
 }
 
 #[tokio::test]
@@ -109,7 +123,11 @@ async fn only_a_lut_can_be_so_long() {
     ];
     for (method, path, body) in refused {
         let (status, answer) = ask(s.address, method, path, body).await;
-        assert_eq!((status, &answer["ok"]), (400, &json!(false)), "{path}");
+        let message = answer["error"]["message"].as_str().unwrap();
+        assert!(
+            status == 400 && message.contains("length limit"),
+            "{path}: {message}"
+        );
     }
 }
 

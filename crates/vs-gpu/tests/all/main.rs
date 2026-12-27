@@ -2,5 +2,6 @@
 
 mod enlarge;
 mod layers;
+mod luts;
 mod render;
 mod views;

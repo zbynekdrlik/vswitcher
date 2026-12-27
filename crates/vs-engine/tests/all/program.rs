@@ -9,9 +9,10 @@ use burn_geom::code_read::decode_qr_luma_all_reads;
 use futures_util::FutureExt;
 use image::GrayImage;
 use vs_api::{
-    AlertCode, ChannelLevel, Command, Level, MeasurementCodeArgs, Outcome, ProgramArgs, Signal,
-    TransitionKind,
+    AlertCode, ChannelLevel, Command, Level, Lut, MeasurementCodeArgs, Outcome, ProgramArgs,
+    Signal, TransitionKind,
 };
+use vs_core::LutTable;
 use vs_desk::Desk;
 use vs_engine::{Came, Due, Mixing, Program, RUN, Shown};
 use vs_gpu::{Choice, Form, Kept, Layer, Setup, Size};
@@ -332,6 +333,23 @@ async fn the_views_get_what_the_program_was_made_of() {
     assert!(told.as_mut().now_or_never().is_none());
     program.make(due(0), &shown, |_| ()).unwrap();
     assert_eq!(program.moment(shown).unwrap().level, Some(level));
+}
+
+#[tokio::test]
+async fn the_views_get_the_colours_of_an_own_lut() {
+    let (mut program, link) = program(Choice::Software);
+    let table = LutTable::of(|_| [0.5; 3]);
+    let lut = Lut {
+        id: "warm".into(),
+        name: "Warm".into(),
+        points: 2,
+    };
+    let mut asked = pin!(link.set_lut(lut, table.clone(), true));
+    assert!(asked.as_mut().now_or_never().is_none());
+    program.make(due(0), &Shown::default(), |_| ()).unwrap();
+    let moment = program.moment(Shown::default()).unwrap();
+    assert_eq!(moment.state.luts[0].id, "warm");
+    assert_eq!(moment.lut_tables.get("warm"), Some(&table));
 }
 
 #[test]

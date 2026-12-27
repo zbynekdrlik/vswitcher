@@ -11,6 +11,7 @@ use crate::job::{DOWNLOADING, DRAWING, DRAWN, Job, READING, STAMPS, Stamps, UPLO
 use crate::kept::Home;
 use crate::kit::Kit;
 use crate::layer::{Over, finished};
+use crate::lut::{self, Lut, Luts};
 use crate::pass::Pass;
 use crate::renderer::place;
 use crate::{CardTimes, Error, Inputs, Kept, Offer, Plan, Size};
@@ -22,10 +23,6 @@ const OVER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/over.spv"));
 const GROUP: u32 = 8;
 /// The bytes of a scale on the card.
 const SCALE: usize = size_of::<Scale>() / 3 * 4;
-/// How many points of red, of green and of blue a LUT has, as written in the shader.
-pub const LUT_SIDE: usize = 33;
-/// The bytes of a LUT on the card.
-const LUT: usize = LUT_SIDE.pow(3) * 4;
 /// The most that commands can carry in themselves, by the rules of Vulkan.
 const MOST_INLINE: usize = 65536;
 /// Black that covers everything, as the card stores it.
@@ -58,10 +55,6 @@ pub struct ViewsSetup {
 /// painted with them in the place of its own colours.
 pub type Scale = [[u8; 3]; 256];
 
-/// A colour for each of [`LUT_SIDE`]³ colours, where red changes the fastest. Red, green and blue have 10 bits each, red
-/// the lowest, in quarters of a step of 8 bits, so 1020 is the most. The colours between them are mixed.
-pub type Lut = Arc<[u32]>;
-
 /// What a field makes of the colours of its picture.
 #[derive(Debug, Clone, Default)]
 pub enum Tint {
@@ -70,7 +63,7 @@ pub enum Tint {
     Own,
     /// The number of a scale among those of the [`ViewsSetup`].
     Scale(usize),
-    /// It goes to the card once and stays there for as long as the scenes have the same one.
+    /// It is written for the card once and stays there for as long as the scenes have the same one.
     Lut(Lut),
 }
 
@@ -163,16 +156,6 @@ struct Place {
     scales: vk::Buffer,
     luts: Luts,
     canvases: Vec<Canvas>,
-}
-
-/// The room for the LUTs of a slot.
-struct Luts {
-    /// Those that are in the memory of the computer, each at its place.
-    there: Vec<Option<Lut>>,
-    bytes: Mapped,
-    system: vk::Buffer,
-    /// From here the card reads them, thousands of times for each field.
-    card: vk::Buffer,
 }
 
 /// One view of one slot.
@@ -498,7 +481,7 @@ impl Views {
                 let is_there = match &f.tint {
                     Tint::Own => true,
                     Tint::Scale(scale) => *scale < scales,
-                    Tint::Lut(lut) => size_of_val(&**lut) == LUT,
+                    Tint::Lut(lut) => size_of_val(&**lut) == lut::BYTES,
                 };
                 is_there && f.is_inside(*size)
             };
@@ -702,46 +685,6 @@ impl Place {
     ) -> impl Iterator<Item = (&'a mut Canvas, &'a Scene)> {
         let all = self.canvases.iter_mut().zip(scenes);
         all.filter_map(|(canvas, scene)| Some((canvas, scene.as_ref()?)))
-    }
-}
-
-impl Luts {
-    fn new(kit: &mut Kit, count: usize) -> Result<Self, Error> {
-        use vk::BufferUsageFlags as Usage;
-        // As with the scales.
-        let bytes = count.max(1) * LUT;
-        let (system, mapped) = kit.system_buffer(bytes, Usage::TRANSFER_SRC)?;
-        Ok(Self {
-            there: vec![None; count],
-            bytes: mapped,
-            system,
-            card: kit.card_buffer(bytes, Usage::STORAGE_BUFFER | Usage::TRANSFER_DST)?,
-        })
-    }
-
-    /// Writes the LUTs of a slot for the card, unless they are there already. All of them have a place.
-    ///
-    /// # Safety
-    ///
-    /// The card is open and does not use this place.
-    unsafe fn lay(&mut self, luts: &[Lut]) {
-        // SAFETY: the caller answers for it.
-        let bytes = unsafe { self.bytes.bytes_mut() };
-        let places = self.there.iter_mut().zip(bytes.as_chunks_mut::<LUT>().0);
-        for (lut, (there, bytes)) in luts.iter().zip(places) {
-            if there.as_ref().is_some_and(|own| Arc::ptr_eq(own, lut)) {
-                continue;
-            }
-            for (bytes, colour) in bytes.as_chunks_mut().0.iter_mut().zip(&**lut) {
-                *bytes = colour.to_ne_bytes();
-            }
-            *there = Some(Arc::clone(lut));
-        }
-    }
-
-    /// The first of them, so many. Nothing to copy when there are none.
-    fn whole(&self, count: usize) -> Option<vk::BufferCopy> {
-        (count > 0).then(|| vk::BufferCopy::default().size((count * LUT) as u64))
     }
 }
 

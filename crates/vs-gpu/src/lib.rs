@@ -36,6 +36,7 @@ mod job;
 mod kept;
 mod kit;
 mod layer;
+mod lut;
 mod mix;
 mod offer;
 mod pack;
@@ -56,15 +57,14 @@ pub use enlarge::Enlarger;
 pub use error::Error;
 pub use kept::{Inputs, Kept};
 pub use layer::{Form, Layer, Layers};
+pub use lut::{LUT_SIDE, Lut};
 pub use offer::{Colours, Offer};
 pub use pack::Packer;
 pub use picture::{Decoded, Picture, PictureMut, Size};
 pub use plan::{Plan, Share, Side};
 pub use renderer::{CardTimes, Program, Renderer};
 pub use takes::Takes;
-pub use views::{
-    Drawn, Field, LUT_SIDE, Lut, Offering, Overlay, Patch, Scale, Scene, Tint, Views, ViewsSetup,
-};
+pub use views::{Drawn, Field, Offering, Overlay, Patch, Scale, Scene, Tint, Views, ViewsSetup};
 
 /// What to open.
 #[derive(Debug, Clone)]

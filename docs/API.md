@@ -245,14 +245,14 @@ What can be cut is a source, and what is seen then is its scene: a list of sourc
 
 ## Own LUTs
 
-A LUT from another program or from the maker of a camera can be given to vswitcher, and a field of a view is then seen through it, as with a false colour. The program, the recordings and NDI stay as they are. It came in 1.9.0.
+A LUT from another program or from the maker of a camera can be given to vswitcher, and a field of a view is then seen through it, as with a false colour. The program and the recordings stay as they are. An output that shows the view has it as the view does. It came in 1.9.0.
 
 | Request | Body | Does |
 |---|---|---|
 | `PUT /luts/warm` | `{"name":"Look 709","text":"LUT_1D_SIZE 2\n0 0 0\n1 0.9 0.7\n"}` | adds a LUT, or puts another file in its place |
 | `DELETE /luts/warm` | | deletes a LUT |
 
-- `text` is all that is in a `.cube` file, in 1D or 3D, as DaVinci Resolve and Premiere write it. A cube can have up to 65 points a side and a curve up to 65536; vswitcher keeps each as a cube with 33 a side. What cannot be read is refused with `bad_request`, and the message says why and in which line. The body can have up to 16 MB.
+- `text` is all that is in a `.cube` file, in 1D or 3D, as DaVinci Resolve and Premiere write it. A cube can have up to 65 points a side and a curve up to 65536; vswitcher keeps each as a cube with 33 a side, so narrow bands and hard edges of a finer one get softer. What cannot be read is refused with `bad_request`, and the message says why and in which line. The body can have up to 16 MB.
 - The picture goes into the LUT as it is, in BT.709 with full RGB, so a LUT for a logarithmic picture is right only for a camera that sends one.
 - A field has the LUT with the `falseColor` `lut:warm`. One that is not there is refused.
 - `PUT` needs the `name`, which is shown to people. The fields with the LUT stay with it when its file is another one. With `"new":true` it only adds, as with a source, and the same goes for the letters of an id.

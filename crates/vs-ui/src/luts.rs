@@ -3,13 +3,14 @@
 use vs_api::*;
 use vs_look::{Cube, CubeError};
 
-/// The longest file, in bytes. The biggest LUT that can be read has less, and vswitcher takes a little more.
+/// The longest file, in bytes. vswitcher takes a little more. The biggest LUT has 8 million, unless its numbers are
+/// longer than anybody needs.
 const LONGEST_FILE: f64 = 12e6;
 
 /// Before the file is read, because it can be anything.
 pub fn check_length(bytes: f64) -> Result<(), String> {
     if bytes > LONGEST_FILE {
-        return Err("Toto nie je LUT: súbor má viac ako 12 MB.".into());
+        return Err("Súbor má viac ako 12 MB, taký veľký sa prečítať nedá.".into());
     }
     Ok(())
 }
@@ -41,7 +42,9 @@ fn why(e: CubeError) -> String {
             format!("Riadok {line}: namiesto troch čísel je tam niečo iné.")
         }
         CubeError::Rows { expected, found } => {
-            format!("Súbor nie je v poriadku: má mať {expected} farieb a má ich {found}.")
+            format!(
+                "Súbor nie je v poriadku: počet farieb má byť {expected}, je ich v ňom {found}."
+            )
         }
         CubeError::Domain => "DOMAIN_MAX musí byť viac ako DOMAIN_MIN.".into(),
     }

@@ -552,6 +552,11 @@ async fn set_lut(
     Place(LutPlace { id }): Place<LutPlace>,
     Body(LutBody { name, text, new }): Body<LutBody, 30>,
 ) -> Answer {
+    // Before it gets into the log, and into a question that would be too long for vswitcher.
+    if name.chars().count() > LONGEST_NAME {
+        let text = format!("the name of a LUT has up to {LONGEST_NAME} letters");
+        return Failed::new(ErrorCode::BadRequest, text).into();
+    }
     let said = format!("LUT {id:?} {name:?}");
     let asked = async move {
         let read = spawn_blocking(move || {

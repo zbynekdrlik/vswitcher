@@ -587,6 +587,8 @@ pub(crate) fn groups_for(bytes: usize) -> u32 {
 
 /// The bytes of settings that the shaders need.
 pub(crate) const SETTINGS: u32 = 160;
+/// The most buffers that one of them has: that of a field of a view.
+const BUFFERS: u32 = 5;
 
 fn usable(size: Size, limits: &vk::PhysicalDeviceLimits) -> bool {
     let bytes = size.bytes() as u64;
@@ -594,8 +596,9 @@ fn usable(size: Size, limits: &vk::PhysicalDeviceLimits) -> bool {
         && size.width.is_multiple_of(2)
         && bytes <= u64::from(limits.max_storage_buffer_range)
         // The settings of a field of a view, with what lies over it, are the longest. The least that Vulkan promises
-        // is less; every card of a strih has 256.
+        // is less; every card of a strih has 256. So it is with the buffers, of which it promises 4.
         && limits.max_push_constants_size >= SETTINGS
+        && limits.max_per_stage_descriptor_storage_buffers >= BUFFERS
         && groups(size) <= limits.max_compute_work_group_count[0]
 }
 
@@ -732,6 +735,7 @@ mod tests {
         let limits = vk::PhysicalDeviceLimits {
             max_storage_buffer_range: 1 << 20,
             max_push_constants_size: SETTINGS,
+            max_per_stage_descriptor_storage_buffers: BUFFERS,
             max_compute_work_group_count: [100, 1, 1],
             ..Default::default()
         };
@@ -753,6 +757,18 @@ mod tests {
         let usable = |width, height| super::usable(Size { width, height }, &limits);
         assert!(usable(100, 1));
         assert!(!usable(102, 1));
+
+        let limits = vk::PhysicalDeviceLimits {
+            max_per_stage_descriptor_storage_buffers: BUFFERS - 1,
+            ..limits
+        };
+        assert!(!super::usable(
+            Size {
+                width: 100,
+                height: 1
+            },
+            &limits
+        ));
     }
 
     #[test]

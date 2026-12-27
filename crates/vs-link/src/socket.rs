@@ -50,7 +50,8 @@ enum Ask {
     Level(Level),
 }
 
-/// The longest question, in bytes. It is more than the server takes from a client.
+/// The longest question, in bytes. It is more than the server takes from a client, except for a LUT, of which only
+/// the table goes here.
 const LONGEST: u64 = 4 << 20;
 
 /// How many changes wait for a client that is slow.

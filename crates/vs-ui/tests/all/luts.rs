@@ -76,7 +76,10 @@ fn the_operator_hears_why_a_file_cannot_be_taken() {
             "LUT_1D_SIZE 2\n0 0 0\n1 x 1\n",
             "Riadok 3: namiesto troch čísel",
         ),
-        ("LUT_1D_SIZE 2\n0 0 0\n", "má mať 2 farieb a má ich 1"),
+        (
+            "LUT_1D_SIZE 2\n0 0 0\n",
+            "počet farieb má byť 2, je ich v ňom 1",
+        ),
         (
             "DOMAIN_MAX 0 0 0\nLUT_1D_SIZE 2\n0 0 0\n1 1 1\n",
             "DOMAIN_MAX",

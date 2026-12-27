@@ -179,7 +179,7 @@ fn a_field_has_only_a_lut_that_is_there() {
     let mut layout = m.state().views[&ViewId::Crew].clone();
     layout.areas[0].fields[0].false_color = FalseColor::Lut("cold".into());
     let (_, text) = refused(m.set_view(ViewId::Crew, layout.clone()));
-    assert_eq!(text, "there is no LUT 'cold'");
+    assert_eq!(text, "area 0: there is no LUT 'cold'");
     layout.areas[0].fields[0].false_color = FalseColor::Lut("warm".into());
     m.set_view(ViewId::Crew, layout.clone()).unwrap();
     assert_eq!(m.state().views[&ViewId::Crew], layout);
@@ -230,6 +230,7 @@ fn start(path: &Path) -> (Switcher, LutFiles, [Vec<String>; 2]) {
     stored.lut_tables = Arc::new(tables);
     let mut m = switcher();
     let wrong = m.restore(stored);
+    files.leave_others(m.lut_tables());
     let left_out = left_out.iter().map(ToString::to_string).collect();
     let wrong = wrong.iter().map(ToString::to_string).collect();
     (m, files, [left_out, wrong])
@@ -308,12 +309,16 @@ fn a_lut_whose_file_is_damaged_is_left_out() {
         add(&mut m, id);
         paint(&mut m, (3, n), &format!("lut:{id}"));
     }
+    // One more has no place now, and comes back.
+    paint(&mut m, (3, 8), "lut:lost");
+    let divide = |rows: u32| json!({ "view": "shading", "area": 3, "cols": 3, "rows": rows });
+    send(&mut m, 1, "divide", divide(1));
     store(&m, &mut LutFiles::beside(&path), &path);
     let file = |name: &str| path.with_extension("luts").join(name);
     fs::write(file("warm.json"), "[1, 2").unwrap();
     fs::remove_file(file("lost.json")).unwrap();
 
-    let (again, _, [files, settings]) = start(&path);
+    let (mut again, _, [files, settings]) = start(&path);
     assert_eq!(files.len(), 2, "{files:?}");
     assert!(
         files[0].contains("warm.json is damaged and was put aside"),
@@ -341,6 +346,37 @@ fn a_lut_whose_file_is_damaged_is_left_out() {
     let alerts = again.state().alerts;
     assert_eq!(alerts[0].code, AlertCode::SettingsIncomplete);
     assert!(again.stored().would_lose(&path));
+    let source = |m: &Switcher| {
+        let layout = &m.state().views[&ViewId::Shading];
+        layout.areas[3].fields[8].source.clone()
+    };
+    for m in [&mut m, &mut again] {
+        send(m, 1, "divide", divide(3));
+    }
+    assert!(source(&m).is_some());
+    assert_eq!(source(&again), source(&m));
+    assert_eq!(colour(&again, (3, 8)), "off");
+}
+
+/// The settings of a newer vswitcher can have more of them. They are kept, and so is what they speak of.
+#[test]
+fn the_file_of_a_lut_that_is_not_taken_stays() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("vswitcher.json");
+    let mut stored = switcher().stored();
+    let ids: Vec<_> = (0..=MAX_LUTS).map(|n| format!("lut-{n:02}")).collect();
+    stored.luts = ids.iter().map(|id| lut(id, "Look")).collect();
+    let tables = ids.iter().map(|id| (id.clone(), table([0.5; 3])));
+    stored.lut_tables = Arc::new(tables.collect());
+    LutFiles::beside(&path).write(&stored.lut_tables).unwrap();
+    stored.save(&path).unwrap();
+
+    let (again, mut files, [unread, left_out]) = start(&path);
+    assert_eq!((unread.len(), left_out.len()), (0, 1), "{left_out:?}");
+    assert_eq!(again.state().luts.len(), MAX_LUTS);
+    store(&again, &mut files, &path);
+    let file = |id: &String| path.with_extension("luts").join(format!("{id}.json"));
+    assert!(ids.iter().map(file).all(|file| file.exists()));
 }
 
 #[test]

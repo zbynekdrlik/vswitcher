@@ -37,6 +37,12 @@ impl LutFiles {
         (self.there.clone(), left_out)
     }
 
+    /// Of those that were read only these are in use. The files of the others stay, because the settings from before,
+    /// which are kept, speak of them.
+    pub fn leave_others(&mut self, tables: &LutTables) {
+        self.there.retain(|id, _| tables.contains_key(id));
+    }
+
     fn read_one(&self, id: &str) -> Result<LutTable, StoreError> {
         let path = self.file(id);
         let missing = |kind: ErrorKind| StoreError::Io {
@@ -50,7 +56,8 @@ impl LutFiles {
         read_json(&path)?.ok_or_else(|| missing(ErrorKind::NotFound))
     }
 
-    /// Writes those that are not there yet. It has to be done before the settings that speak of them are written.
+    /// Writes those that are not there yet. It has to be done before the settings that speak of them are written. When
+    /// the power goes between the two, a LUT that got another file has its new colours and its old name.
     pub fn write(&mut self, tables: &LutTables) -> Result<(), StoreError> {
         for (id, table) in tables {
             if self.there.get(id) != Some(table) {
@@ -62,7 +69,8 @@ impl LutFiles {
         Ok(())
     }
 
-    /// Deletes those of the LUTs that are gone, once the settings do not speak of them any more.
+    /// Deletes those of the LUTs that are gone, once the settings do not speak of them any more. When the power goes
+    /// between the two, a file stays that nobody needs.
     pub fn clean(&mut self, tables: &LutTables) -> Result<(), StoreError> {
         let is_gone = |id: &&String| !tables.contains_key(*id);
         for id in self
