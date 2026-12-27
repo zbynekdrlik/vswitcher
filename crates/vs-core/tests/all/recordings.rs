@@ -505,11 +505,33 @@ fn little_room_is_told_only_while_something_is_recorded() {
     let low = (AlertCode::DiskLow, None, text.into());
     assert_eq!(say(&["program"], 59), [low]);
     assert_eq!(say(&[], 59), []);
-    // The first to end is a camera, and then the program still has hours.
-    let text = "Kamery sa nahrajú ešte 59 min, potom je miesto už len pre program";
-    let low = |text: &str| (AlertCode::DiskLow, None, text.to_string());
-    assert_eq!(say(&["program", "cam2"], 59), [low(text)]);
-    assert_eq!(say(&["cam2"], 59), [low(text)]);
+}
+
+#[test]
+fn little_room_for_the_cameras_is_not_told_of_the_program() {
+    let mut m = switcher();
+    let mut say = |wanted: &[&str], files: &[&str], troubles: Value| {
+        let mut report = report(files);
+        report["wanted"] = json!(wanted);
+        report["disk"]["minutesLeft"] = 7.into();
+        report["troubles"] = troubles;
+        send(&mut m, 1, "recorder", report);
+        let mut texts = alerts(&m).into_iter();
+        texts.find(|(code, ..)| *code == AlertCode::DiskLow)
+    };
+    let low = |whom: &str| {
+        let text = format!("Na disku je miesto už len na 7 min nahrávania{whom}");
+        Some((AlertCode::DiskLow, None, text))
+    };
+    // How long the program still goes on is not known here, so nothing is promised of it.
+    let both = &["program", "cam2"];
+    assert_eq!(say(both, both, json!([])), low(" kamier"));
+    assert_eq!(say(&["cam2"], &["cam2"], json!([])), low(" kamier"));
+    // The minutes count a camera without a file too, as long as there would be room for it.
+    let trouble = |reason: &str| json!([{"source": "cam2", "reason": reason}]);
+    let without = &["program"];
+    assert_eq!(say(both, without, trouble("no_picture")), low(" kamier"));
+    assert_eq!(say(both, without, trouble("disk_full")), low(""));
 }
 
 #[test]
