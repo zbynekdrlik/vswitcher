@@ -84,7 +84,7 @@ impl Asked {
                 .zip(before)
                 .and_then(|(now, before)| now.since(before)),
             memory_percent: read("/proc/meminfo").and_then(|text| taken(&text)),
-            memory_locked: read("/proc/self/status").and_then(|text| is_locked(&text)),
+            memory_locked: Some(vs_memory::is_kept()),
         }
     }
 
@@ -117,11 +117,6 @@ fn taken(text: &str) -> Option<u32> {
     let all = number(text, "MemTotal").filter(|all| *all > 0)?;
     let free = number(text, "MemAvailable")?.min(all);
     u32::try_from((all - free) * 100 / all).ok()
-}
-
-/// Whether the memory of a program is locked, from its `/proc/self/status`.
-fn is_locked(text: &str) -> Option<bool> {
-    number(text, "VmLck").map(|kept| kept > 0)
 }
 
 /// What the cores have done since the box started, together.
@@ -210,17 +205,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_memory_is_locked_when_any_of_it_is() {
-        let told = |text| is_locked(text);
-        assert_eq!(
-            told("VmPeak: 9 kB\nVmLck:\t     0 kB\nVmPin: 5 kB"),
-            Some(false)
-        );
-        assert_eq!(told("VmLck:\t  1572 kB"), Some(true));
-        assert_eq!(told("Name: vswitcher"), None);
-    }
-
     /// Answers each question with the next of these.
     fn clock(answers: &'static [&'static str]) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -262,7 +246,11 @@ mod tests {
         let now = watch.now();
         assert_eq!(now.clock_locked, Some(true));
         assert!(matches!(now.memory_percent, Some(1..=100)), "{now:?}");
-        assert!(now.memory_locked.is_some());
+        assert_eq!(
+            now.memory_locked,
+            Some(false),
+            "nobody has asked for it here"
+        );
         let shared = Arc::downgrade(&watch.0);
         drop(watch);
         while shared.upgrade().is_some() {

@@ -66,12 +66,12 @@ impl Switcher {
     }
 }
 
-pub(super) fn fields(layout: &mut Layout) -> impl Iterator<Item = &mut Field> {
+pub(crate) fn fields(layout: &mut Layout) -> impl Iterator<Item = &mut Field> {
     layout.areas.iter_mut().flat_map(|area| &mut area.fields)
 }
 
 /// Takes the LUTs that are not there from the fields. Whether there was one.
-pub(super) fn without_lost<'a>(luts: &[Lut], fields: impl Iterator<Item = &'a mut Field>) -> bool {
+pub(crate) fn without_lost<'a>(luts: &[Lut], fields: impl Iterator<Item = &'a mut Field>) -> bool {
     let is_lost = |field: &&mut Field| layouts::is_lost(&field.false_color, luts);
     let mut was_there = false;
     for field in fields.filter(is_lost) {

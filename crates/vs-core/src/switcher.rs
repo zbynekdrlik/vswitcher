@@ -21,6 +21,7 @@ mod settings;
 mod sources;
 mod state;
 
+pub(crate) use luts::{fields, without_lost};
 use sources::Entry;
 
 #[derive(Clone, Debug)]

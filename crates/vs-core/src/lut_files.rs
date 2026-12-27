@@ -56,17 +56,24 @@ impl LutFiles {
         read_json(&path)?.ok_or_else(|| missing(ErrorKind::NotFound))
     }
 
-    /// Writes those that are not there yet. It has to be done before the settings that speak of them are written. When
-    /// the power goes between the two, a LUT that got another file has its new colours and its old name.
+    /// Writes those that are not there yet, as many as it can. It has to be done before the settings that speak of them
+    /// are written. When the power goes between the two, a LUT that got another file has its new colours and its old name.
     pub fn write(&mut self, tables: &LutTables) -> Result<(), StoreError> {
+        let mut written = Ok(());
         for (id, table) in tables {
             if self.there.get(id) != Some(table) {
-                let path = self.file(id);
-                write_json(&path, table, || Ok(()))?;
-                self.there.insert(id.clone(), table.clone());
+                match write_json(&self.file(id), table, || Ok(())) {
+                    Ok(()) => drop(self.there.insert(id.clone(), table.clone())),
+                    Err(why) => written = Err(why),
+                }
             }
         }
-        Ok(())
+        written
+    }
+
+    /// Whether the LUT has a file, also one with the colours from before.
+    pub fn has(&self, id: &str) -> bool {
+        self.there.contains_key(id)
     }
 
     /// Deletes those of the LUTs that are gone, once the settings do not speak of them any more. When the power goes

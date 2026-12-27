@@ -519,8 +519,13 @@ fn a_lut_that_cannot_be_written_holds_nothing_else() {
         done(answer);
     }
     rename(&mut desk, "Afterwards");
+    // The first try can have been before it.
+    let end = Instant::now() + Duration::from_secs(10);
+    while !folder.store().exists() || stored_name(&folder) != "Afterwards" {
+        assert!(Instant::now() < end, "the other settings wait");
+        thread::sleep(Duration::from_millis(10));
+    }
     wait_for_alert(&mut desk, true);
-    assert_eq!(stored_name(&folder), "Afterwards");
     let stored = Stored::load(&folder.store()).unwrap().unwrap();
     let on_air = desk.switcher().state().program;
     assert_eq!(stored.chosen.unwrap().program, on_air);

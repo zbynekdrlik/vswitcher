@@ -6,7 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use tracing::{error, info, warn};
-use vs_core::{LutFiles, StoreError, Stored};
+use vs_core::{LutFiles, Stored};
 
 /// How long a disk may take before it is told. One that is busy with recordings can need seconds.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -118,8 +118,11 @@ fn run(
     disk: &OnDisk,
 ) {
     let mut store = |stored: &Stored| {
-        // First, so that the settings never speak of a LUT that is not there.
-        luts.write(&stored.lut_tables)?;
+        // First, so that the settings never speak of a LUT that is not there. One that cannot be written holds nothing
+        // else: after a crash what is on air has to be right.
+        let written = luts.write(&stored.lut_tables);
+        let of_these = written.is_err().then(|| stored.clone().with_luts_of(luts));
+        let stored = of_these.as_ref().unwrap_or(stored);
         if !is_unread {
             stored.save(path)?;
         } else if let Some(kept) = stored.save_beside(path)? {
@@ -131,7 +134,7 @@ fn run(
         if let Err(e) = luts.clean(&stored.lut_tables) {
             warn!("the file of a deleted LUT stays: {e}");
         }
-        Ok::<_, StoreError>(())
+        written
     };
     while let Ok(mut save) = jobs.recv() {
         let mut is_end = false;

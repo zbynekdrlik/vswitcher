@@ -112,10 +112,12 @@ impl Cuts {
         Some(self.grid.slot_of_stamp(state.at_ms? * 10_000))
     }
 
-    /// Whether the clock was set back before this state, by so much that the recordings begin new files.
+    /// Whether the clock was set back before this state, by so much that the recordings begin new files. They do it after
+    /// a second, but can be a second behind the states themselves. For what lies between, the new file says it.
     pub fn goes_back(&self, state: &State) -> bool {
         let last = self.last.map(|(_, slot)| slot);
-        let is_before = |slot: Slot| last.is_some_and(|last| slot.later(self.grid.rate()) < last);
+        let is_before =
+            |slot: Slot| last.is_some_and(|last| slot.later(2 * self.grid.rate()) < last);
         self.slot(state).is_some_and(is_before)
     }
 
@@ -171,21 +173,29 @@ impl Cuts {
     fn hear_program(&mut self, state: &State, slot: Slot, from: Slot) {
         let (scene, transition) = (&state.program, &state.transition);
         let camera = Look::of(scene, state).and_then(|look| look.camera);
-        let mut is_other_scene = false;
+        // Of several commands in one picture only the last is seen.
+        self.past.shots.pop_if(|shot| shot.from == slot);
+        let mut fade = match transition.active {
+            true => self.slots(transition.duration_ms),
+            false => 0,
+        };
         if let Some(shot) = self.past.shots.last_mut() {
+            let since = slot.0 - shot.from.0;
             if !transition.active {
                 // A cut ends a fade at once.
-                shot.fade = shot.fade.min(slot.0 - shot.from.0);
+                shot.fade = shot.fade.min(since);
             }
-            if shot.scene == *scene && shot.camera == camera {
-                return;
+            if shot.scene == *scene {
+                if shot.camera == camera {
+                    return;
+                }
+                // Another camera in the same scene is there at once, and a fade to the scene goes on.
+                fade = shot.fade.saturating_sub(since);
             }
-            is_other_scene = shot.scene != *scene;
         }
-        // Another camera in the same scene is there at once.
-        let (by, fade) = match transition.active && is_other_scene {
-            true => (transition.kind, self.slots(transition.duration_ms)),
-            false => (TransitionKind::Cut, 0),
+        let by = match fade {
+            0 => TransitionKind::Cut,
+            _ => transition.kind,
         };
         self.past.shots.push(Shot {
             from,

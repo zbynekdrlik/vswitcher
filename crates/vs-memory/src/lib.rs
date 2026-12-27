@@ -1,11 +1,15 @@
 //! Keeps the memory of a program in the memory of the computer. Without it the kernel puts parts of it on the disk when
 //! another program takes a lot, and a picture that needs them waits for the disk: on 27.12.2026 up to two seconds.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use rustix::io;
 use rustix::mm::{MlockAllFlags, mlockall};
 use rustix::process::{Resource, Rlimit, getrlimit};
 use thiserror::Error;
 use tracing::{info, warn};
+
+static KEPT: AtomicBool = AtomicBool::new(false);
 
 /// Why the memory may be put on the disk.
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -21,9 +25,17 @@ enum NotKept {
 /// everything goes on without it.
 pub fn keep() {
     match lock(getrlimit(Resource::Memlock)) {
-        Ok(()) => info!("the memory stays in place"),
+        Ok(()) => {
+            KEPT.store(true, Ordering::Relaxed);
+            info!("the memory stays in place");
+        }
         Err(why) => warn!("the memory can be put on the disk: {why}"),
     }
+}
+
+/// Whether [`keep`] was asked and could do it.
+pub fn is_kept() -> bool {
+    KEPT.load(Ordering::Relaxed)
 }
 
 fn lock(limit: Rlimit) -> Result<(), NotKept> {
@@ -51,7 +63,9 @@ mod tests {
             .with_ansi(false)
             .with_writer(file)
             .init();
+        assert!(!is_kept());
         keep();
+        assert_eq!(is_kept(), getrlimit(Resource::Memlock).current.is_none());
         let log = fs::read_to_string(&path).unwrap();
         fs::remove_file(path).unwrap();
         let said = match getrlimit(Resource::Memlock).current {

@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use vs_api::{Layout, Lut, SceneItem, Settings, Show, SourceId, SourceKind, ViewId};
 
-use crate::{LutTables, PutAside};
+use crate::switcher::{fields, without_lost};
+use crate::{LutFiles, LutTables, PutAside};
 
 /// What vswitcher keeps on disk between two starts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +90,16 @@ impl Stored {
             Ok::<_, io::Error>(!holds(&serde_json::to_value(self)?, &file))
         };
         read().unwrap_or(true)
+    }
+
+    /// The same without the LUTs that have no file. Their fields show the pictures as they are.
+    pub fn with_luts_of(mut self, files: &LutFiles) -> Self {
+        self.luts.retain(|lut| files.has(&lut.id));
+        for layout in self.views.values_mut() {
+            without_lost(&self.luts, fields(layout));
+        }
+        without_lost(&self.luts, self.aside.iter_mut().map(|one| &mut one.field));
+        self
     }
 
     /// Writes a new file and puts it in place of the old one, so a power cut leaves one of the two
