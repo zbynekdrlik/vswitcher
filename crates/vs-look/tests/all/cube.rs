@@ -145,7 +145,14 @@ fn what_is_only_for_people_is_passed_over() {
 
 #[test]
 fn a_file_that_is_not_a_lut_is_told() {
-    for text in ["", "\n\n", "# LUT_3D_SIZE 2\n", "Dear friends,\n", "0 0 0\n1 1 1\n", "PNG\u{fffd}\0"] {
+    for text in [
+        "",
+        "\n\n",
+        "# LUT_3D_SIZE 2\n",
+        "Dear friends,\n",
+        "0 0 0\n1 1 1\n",
+        "PNG\u{fffd}\0",
+    ] {
         assert_eq!(error(text), CubeError::NotALut, "{text:?}");
     }
 }
@@ -185,8 +192,22 @@ fn a_line_that_cannot_be_read_is_named() {
 fn a_table_has_a_size_that_can_be_worked_with() {
     let size = |line: &str| Cube::read(&format!("\n{line}\n"));
     let wrong = |most| Err(CubeError::Size { line: 2, most });
-    for size_3d in ["", "0", "1", "66", "-3", "3.0", "two", "3 3", "99999999999999999999"] {
-        assert_eq!(size(&format!("LUT_3D_SIZE {size_3d}")), wrong(65), "{size_3d}");
+    for size_3d in [
+        "",
+        "0",
+        "1",
+        "66",
+        "-3",
+        "3.0",
+        "two",
+        "3 3",
+        "99999999999999999999",
+    ] {
+        assert_eq!(
+            size(&format!("LUT_3D_SIZE {size_3d}")),
+            wrong(65),
+            "{size_3d}"
+        );
     }
     assert_eq!(size("LUT_1D_SIZE 1"), wrong(65536));
     assert_eq!(size("LUT_1D_SIZE 65537"), wrong(65536));
@@ -255,7 +276,12 @@ fn look(of: [f32; 3]) -> [f32; 3] {
     let [r, g, b] = of.map(contrast);
     let light = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     let full = [r, g, b].map(|x| light + 1.4 * (x - light));
-    [full[0] + 0.05 * light, full[1], full[2] + 0.04 * (1.0 - light)].map(|x| x.clamp(0.0, 1.0))
+    [
+        full[0] + 0.05 * light,
+        full[1],
+        full[2] + 0.04 * (1.0 - light),
+    ]
+    .map(|x| x.clamp(0.0, 1.0))
 }
 
 /// What ffmpeg makes of these colours.
@@ -265,7 +291,9 @@ fn by_ffmpeg(filter: &str, text: &str, pixels: &[u8]) -> Vec<u8> {
     let size = format!("{}x1", pixels.len() / 3);
     let mut ffmpeg = Command::new("ffmpeg")
         .current_dir(&folder)
-        .args(["-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", &size, "-i", "-"])
+        .args([
+            "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", &size, "-i", "-",
+        ])
         .args(["-vf", filter, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
