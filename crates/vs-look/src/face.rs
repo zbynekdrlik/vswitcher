@@ -1,4 +1,4 @@
-use vs_api::{FalseColor, Signal, SourceId, SourceKind, State};
+use vs_api::{CgPhase, FalseColor, SceneItem, Signal, SourceId, SourceKind, State};
 
 use crate::Spot;
 use crate::false_colour;
@@ -98,6 +98,9 @@ fn caption(spot: &Spot, source: &SourceId, state: &State) -> Caption {
 
 fn name_of(source: &SourceId, false_color: FalseColor, state: &State) -> Caption {
     let mut name = name(source, state);
+    if is_layer(source, state) {
+        name.insert_str(0, "CG ");
+    }
     if false_color != FalseColor::Off {
         name += " · FC";
     }
@@ -127,11 +130,45 @@ fn is_page(source: &SourceId, state: &State) -> bool {
     state.sources.iter().any(is)
 }
 
+/// Whether the source is there only to lie over others: it is in CG and has no scene of its own.
+pub fn is_layer(source: &SourceId, state: &State) -> bool {
+    let cg = state.scenes.get(&SourceId::new(SourceId::CG));
+    let is_in_cg = cg.is_some_and(|items| items.iter().any(|item| item.source == *source));
+    is_in_cg && !state.scenes.contains_key(source)
+}
+
+/// Whether something of this source of CG is seen in the program.
+fn is_layer_on_air(source: &SourceId, state: &State) -> bool {
+    let layer = state.cg.get(source).map(|layer| layer.state);
+    let is_seen = matches!(
+        layer,
+        Some(CgPhase::FadingIn | CgPhase::On | CgPhase::FadingOut)
+    );
+    let on_air = [Some(&state.program), state.transition.from.as_ref()];
+    is_seen && on_air.into_iter().flatten().any(|id| shows_cg(id, state))
+}
+
+/// Whether CG is seen in the scene of a source: it is on there and no camera lies over it.
+fn shows_cg(id: &SourceId, state: &State) -> bool {
+    let Some(items) = state.scenes.get(id) else {
+        // Without a scene the source is alone, with CG over it.
+        return true;
+    };
+    let is_camera = |item: &&SceneItem| {
+        let source = state.sources.iter().find(|s| s.id == item.source);
+        source.is_some_and(|source| source.kind == SourceKind::Camera)
+    };
+    let from_above = items.iter().rev().filter(|item| item.on);
+    let mut over_the_camera = from_above.take_while(|item| !is_camera(item));
+    over_the_camera.any(|item| item.source.as_str() == SourceId::CG)
+}
+
 /// Whether the source is on air, also inside a composition or while it fades out, or in preview.
 fn mark(source: &SourceId, state: &State) -> Option<Mark> {
     let on_air = *source == state.program
         || state.transition.from.as_ref() == Some(source)
-        || state.tally.program.contains(source);
+        || state.tally.program.contains(source)
+        || is_layer_on_air(source, state);
     if on_air {
         Some(Mark::Program)
     } else if *source == state.preview || state.tally.preview.contains(source) {

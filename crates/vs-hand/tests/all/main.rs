@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use vs_api::{Area, CgPhase, Command, Field, Layout, SourceId, State, TransitionKind};
+use vs_api::{Area, CgPhase, Command, Field, Layout, SceneItem, SourceId, State, TransitionKind};
 use vs_core::Switcher;
 use vs_hand::{Action, DOUBLE_CLICK, Hand, Key, field_at};
 
@@ -55,6 +55,23 @@ fn a_click_is_preview_and_a_double_click_is_program() {
         assert_eq!(click(field, source, 5000), Value::Null, "{source}");
     }
     assert_eq!(DOUBLE_CLICK, Duration::from_millis(300));
+}
+
+/// A page with titles has nothing under it. Nobody cuts from a camera to it by a click on its field.
+#[test]
+fn a_layer_of_cg_is_nothing_to_choose() {
+    let (mut state, now) = (state(), Duration::from_secs(9));
+    let mut hand = Hand::default();
+    let mut click =
+        |source: &str, state: &State| json(hand.field(13, &source.into(), state, now, now));
+    for layer in ["presenter", "sp-program"] {
+        assert_eq!(click(layer, &state), Value::Null, "{layer}");
+        assert_eq!(click(layer, &state), Value::Null, "{layer}");
+    }
+    // With a scene of its own it is something to cut to.
+    let items = vec![SceneItem::on("presenter"), SceneItem::on("cg")];
+    state.scenes.insert("presenter".into(), items);
+    assert_eq!(click("presenter", &state), preview("presenter"));
 }
 
 /// Shading looks at the program now and then.
