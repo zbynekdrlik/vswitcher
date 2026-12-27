@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::timeout;
 use vs_api::*;
+use vs_core::LutTable;
 
 use crate::socket;
 
@@ -23,6 +24,15 @@ pub enum Request {
     SetView {
         view: ViewId,
         layout: Layout,
+        reply: oneshot::Sender<Outcome>,
+    },
+    /// Adds an own LUT or changes it. `table` was made of its file before, so that nobody who makes pictures has to
+    /// read it.
+    SetLut {
+        lut: Lut,
+        table: LutTable,
+        /// Only when there is none with this id yet.
+        new: bool,
         reply: oneshot::Sender<Outcome>,
     },
     Settings {
@@ -68,7 +78,9 @@ impl Request {
     /// request must not be done: the operator has pressed the button again meanwhile.
     pub fn is_abandoned(&self) -> bool {
         match self {
-            Self::Command { reply, .. } | Self::SetView { reply, .. } => reply.is_closed(),
+            Self::Command { reply, .. }
+            | Self::SetView { reply, .. }
+            | Self::SetLut { reply, .. } => reply.is_closed(),
             Self::Settings { reply } => reply.is_closed(),
             Self::Replace { reply, .. } => reply.is_closed(),
             Self::Cameras { reply } => reply.is_closed(),
@@ -127,6 +139,16 @@ impl Link {
         self.change(|reply| Request::SetView {
             view,
             layout,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn set_lut(&self, lut: Lut, table: LutTable, new: bool) -> Outcome {
+        self.change(|reply| Request::SetLut {
+            lut,
+            table,
+            new,
             reply,
         })
         .await

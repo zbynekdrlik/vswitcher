@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use vs_api::{Level, Performance, Signal, SourceId, State};
-use vs_core::Look;
+use vs_core::{Look, LutTables};
 use vs_gpu::{Error, Inputs, Kept, Plan};
 
 use crate::program::{Came, Shown};
@@ -18,6 +18,8 @@ pub struct Moment {
     /// How loud the program is, when somebody has just said it.
     pub level: Option<Level>,
     pub performance: Arc<Performance>,
+    /// The colours of the own LUTs that the state has.
+    pub lut_tables: Arc<LutTables>,
     pub program: Plan,
     /// What is shown where there is nothing.
     pub black: Kept,

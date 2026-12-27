@@ -4,6 +4,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use vs_api::{Command, NdiSetting, SourceId};
 
+use super::luts::Luts;
 use super::parts::{Select, Turn};
 use crate::control;
 use crate::remote::{AGAIN, Remote};
@@ -40,6 +41,7 @@ pub fn Settings() -> impl IntoView {
     view! {
         <a class="row" href="#sceny"><span>"Scény a zdroje"</span> <b>"upraviť"</b></a>
         <a class="row" href="#rozlozenie"><span>"Rozloženie obrazov"</span> <b>"upraviť"</b></a>
+        <Luts/>
         {move || match form.get() {
             Some(own) => view! { <Fields own form load/> }.into_any(),
             None => view! { <p class="wait">"Čakám na nastavenia…"</p> }.into_any(),

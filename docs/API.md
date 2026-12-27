@@ -64,6 +64,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
       ]
     }
   },
+  "luts": [ { "id": "warm", "name": "Look 709", "points": 65 } ],
   "previews": {
     "width": 3840, "height": 540,
     "areas": [
@@ -92,7 +93,8 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - `moderatori` is a short form of the scene `moderatori`: `camera` is the highest camera in it that is there, and `over` the highest page or NDI source that is on.
 - `kind` is `camera`, `composition` (Moderatori, and the scenes that people added), `page` or `ndi`. The `signal` of a composition is that of the highest camera seen in it, and without a camera that of the highest of the others. A page and an NDI source have an `address`; one without it is not used.
 - `signal` is `ok`, `late`, `lost`, or `off` for a source of which nothing has come yet: since the start, and of a page or an NDI source also since it has another address or the graphics card was opened again. A page or an NDI source that has an address and is `off` raises the alert `source_lost` too; a camera does not, because it may be left at home.
-- `views` are the layouts of the pictures put together from fields: `multiview`, `crew` (for the cameramen) and `shading`. A field shows a source, or `program`, `preview`, `grading`, `cg` (all layers of CG together; the source of a layer shows that one alone, also while it is off), or with `status` whether vswitcher keeps up: the numbers of `GET /performance` in words and colours, one panel in each view, across the neighbouring fields of a row that have it. It needs 60 percent of the width of the view, and it is in the first place that has room for it. The width and the height are even. `falseColor` paints the brightness of a field in colours: `red-video`, `arri` or `spectrum`; `off` leaves it as it is. The multiview itself is live in the page, over a WebSocket at `/api/v1/views/multiview/live`, whose messages are the page's own and change with it: a program takes the picture over NDI.
+- `views` are the layouts of the pictures put together from fields: `multiview`, `crew` (for the cameramen) and `shading`. A field shows a source, or `program`, `preview`, `grading`, `cg` (all layers of CG together; the source of a layer shows that one alone, also while it is off), or with `status` whether vswitcher keeps up: the numbers of `GET /performance` in words and colours, one panel in each view, across the neighbouring fields of a row that have it. It needs 60 percent of the width of the view, and it is in the first place that has room for it. The width and the height are even. `falseColor` paints the brightness of a field in colours: `red-video`, `arri` or `spectrum`; `off` leaves it as it is. `lut:<id>` shows the field through an own LUT, one of the `luts`. The multiview itself is live in the page, over a WebSocket at `/api/v1/views/multiview/live`, whose messages are the page's own and change with it: a program takes the picture over NDI.
+- `luts` are the LUTs that people gave to vswitcher, as under [Own LUTs](#own-luts), in the order in which they came. `points` is how many a side the file had. An older vswitcher does not have them.
 - `previews` says where each camera is in one more picture, with all of them small, for programs that measure or need many small pictures. Nobody changes it. Each camera is in it as it comes: without a name, a frame, false colour and `zoom`. A field is black while the `signal` of its camera is `lost` or `off`, and one without `source` always. When more than five cameras come over JPEG XS, those that are seen only small are decoded in half of their size, as under [Cameras](#cameras). The levels of such a field stay: the mean within a quarter of a step of 256, the percentiles up to 99.9 within two. A single point can differ by twenty and more, so do not measure with the brightest one. An older vswitcher does not have it.
 - `crew.cam4` shows camera 4 in the place of `ableset` in the view `crew`. The layout stays as it is.
 - `recording` is the program with everything over it, as it goes on air. `cameraRecordings` has the cameras that are recorded alone, without CG; one that is not there is not recorded. `active` means that it was asked for, and `file` and `since` are there only while it is really being written. `repeated` says how many pictures of the file are the one before once more, because the right one did not come in time; without it there are none. When the file is missing for three seconds, the alert `not_recording` comes, with the camera in `source` and in `reason` why, when that is known: `disk_full`, `cannot_write`, `cannot_encode` or `no_picture`. `recording_cut` has it too. A camera `withProgram` ends with the recording of the program, as the settings say. When a recording was stopped and its last pictures are still not in the file after three seconds, `recording_cut` comes until they are; when they are lost, for a minute. The program and one camera are recorded without a loss; each further camera may cost those that run some pictures as it begins.
@@ -176,7 +178,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 | `POST /moderatori` | `{"camera":"cam1"}` | the camera in Moderatori |
 | `POST /grading` | `{"source":"cam3"}` or `{"source":"program"}` | the picture for shading |
 | `POST /crew` | `{"cam4":true}` | camera 4 over Ableset in the cameramen's picture |
-| `POST /views/shading/false-color` | `{"area":1,"field":0,"falseColor":"arri"}` or `{"area":1,"field":0,"falseColor":"next"}` | false colour of one field of a view; `area` and `field` count from 0, as in the layout, and `next` is the type after the present one, with `off` among them |
+| `POST /views/shading/false-color` | `{"area":1,"field":0,"falseColor":"arri"}` or `{"area":1,"field":0,"falseColor":"next"}` | false colour of one field of a view; `area` and `field` count from 0, as in the layout, and `next` is the type after the present one, with `off` and the own LUTs among them |
 | `POST /views/shading/field` | `{"area":2,"field":1,"source":"cam6"}` or `{"area":2,"field":1,"source":null}` | what one field of a view shows, `null` for nothing; its false colour stays |
 | `POST /views/shading/divide` | `{"area":2,"cols":3,"rows":2}` | divides an area of a view into 1 to 8 columns and rows; a field stays in its column and row, so its number can be another one afterwards; one that has no place in a smaller grid is there again in a larger one |
 | `POST /recording` | `{"active":true}` | starts or stops the recording of the program |
@@ -243,7 +245,23 @@ What can be cut is a source, and what is seen then is its scene: a list of sourc
 
 `buttons` are the sources that have a button on the control screen in a browser, in their order, the same in the settings and in the state. An empty list means the cameras and the compositions; left out, the buttons stay.
 
-The answer is one of:
+## Own LUTs
+
+A LUT from another program or from the maker of a camera can be given to vswitcher, and a field of a view is then seen through it, as with a false colour. The program and the recordings stay as they are. An output that shows the view has it as the view does. It came in 1.9.0.
+
+| Request | Body | Does |
+|---|---|---|
+| `PUT /luts/warm` | `{"name":"Look 709","text":"LUT_1D_SIZE 2\n0 0 0\n1 0.9 0.7\n"}` | adds a LUT, or puts another file in its place |
+| `DELETE /luts/warm` | | deletes a LUT |
+
+- `text` is all that is in a `.cube` file, in 1D or 3D, as DaVinci Resolve and Premiere write it. A cube can have up to 65 points a side and a curve up to 65536; vswitcher keeps each as a cube with 33 a side, so narrow bands and hard edges of a finer one get softer. What cannot be read is refused with `bad_request`, and the message says why and in which line. The body can have up to 16 MB.
+- The picture goes into the LUT as it is, in BT.709 with full RGB, so a LUT for a logarithmic picture is right only for a camera that sends one.
+- A field has the LUT with the `falseColor` `lut:warm`. One that is not there is refused.
+- `PUT` needs the `name`, which is shown to people. The fields with the LUT stay with it when its file is another one. With `"new":true` it only adds, as with a source, and the same goes for the letters of an id.
+- The fields with a deleted LUT are shown as they are.
+- There is room for 16 LUTs. More is refused with `full`.
+
+The answer to a command or a change is one of:
 
 ```json answers
 { "ok": true, "rev": 1843 }
@@ -262,7 +280,7 @@ The answer is one of:
 
 ## WebSocket
 
-The commands have the same names as the addresses, with the body in `args`. `cg` takes the source there too, as `layer`, `output` the connector, `reload` the source, and `false-color`, `field` and `divide` the view. `settings` has the body of `PUT /settings`; only a whole layout is changed over HTTP alone. The recording of a camera is `camera-recording` with the camera in `source`.
+The commands have the same names as the addresses, with the body in `args`. `cg` takes the source there too, as `layer`, `output` the connector, `reload` the source, and `false-color`, `field` and `divide` the view. `settings` has the body of `PUT /settings`; only a whole layout and an own LUT are changed over HTTP alone. `delete-lut` has the LUT in `lut`. The recording of a camera is `camera-recording` with the camera in `source`.
 
 ```json messages
 client: { "type": "hello", "client": "companion-snv" }
@@ -286,6 +304,7 @@ client: { "type": "command", "id": "33", "name": "delete-scene-item", "args": { 
 client: { "type": "command", "id": "29", "name": "delete-scene", "args": { "scene": "guests" } }
 client: { "type": "command", "id": "30", "name": "source", "args": { "source": "clock", "kind": "page", "name": "Hodiny" } }
 client: { "type": "command", "id": "31", "name": "delete-source", "args": { "source": "clock" } }
+client: { "type": "command", "id": "34", "name": "delete-lut", "args": { "lut": "warm" } }
 client: { "type": "state" }
 server: { "type": "alive", "rev": 1844 }
 ```

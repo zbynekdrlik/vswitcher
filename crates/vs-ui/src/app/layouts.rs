@@ -8,14 +8,6 @@ use super::parts::{Options, Select};
 use crate::layouts::{Picked, place};
 use crate::remote::Remote;
 
-/// The colours of false colour that can be chosen.
-const TYPES: [FalseColor; 4] = [
-    FalseColor::Off,
-    FalseColor::RedVideo,
-    FalseColor::Arri,
-    FalseColor::Spectrum,
-];
-
 /// The layouts of the views. A change is seen on the screens at once.
 #[component]
 pub fn Layouts() -> impl IntoView {
@@ -144,24 +136,35 @@ fn Edit(field: Memo<Option<Now>>) -> impl IntoView {
             })
         })
     };
-    let types = TYPES.map(|one| {
-        let is_it = move || shown().is_some_and(|field| field.false_color == one);
+    let luts = remote.show(|state| state.luts.clone());
+    let one_type = move |one: FalseColor| {
+        let words =
+            vs_words::false_color(&one, luts.read_untracked().as_deref().unwrap_or_default());
+        let one = StoredValue::new(one);
+        let is_it =
+            move || shown().is_some_and(|field| one.with_value(|it| field.false_color == *it));
         let press = move |_| {
             send(&|now| {
                 Command::FalseColor(FalseColorArgs {
                     view: now.view,
                     area: now.area_number,
                     field: now.number,
-                    false_color: FalseColorWish::Set(one),
+                    false_color: FalseColorWish::Set(one.get_value()),
                 })
             })
         };
         view! {
             <button aria-pressed=move || is_it().to_string() on:click=press>
-                {vs_words::false_color(one)}
+                {words}
             </button>
         }
-    });
+    };
+    // Made anew when somebody adds or deletes a LUT.
+    let types = move || {
+        let luts = luts.read();
+        let all = FalseColor::all(luts.as_deref().unwrap_or_default());
+        all.map(one_type).collect_view()
+    };
     let sides = move |label: &'static str, side: fn(&mut Area) -> &mut u32| {
         let get = move || Some(*side(&mut field.get()?.area));
         let step = move |by: i32, does: &str, sign: &'static str| {
@@ -213,7 +216,7 @@ fn Edit(field: Memo<Option<Now>>) -> impl IntoView {
                     choose
                 />
             </label>
-            <div class="tabs" role="group" aria-label="False color">{types.collect_view()}</div>
+            <div class="tabs" role="group" aria-label="False color">{types}</div>
             <ul class="lines">
                 {sides("Stĺpce v tejto časti", |area| &mut area.cols)}
                 {sides("Riadky v tejto časti", |area| &mut area.rows)}

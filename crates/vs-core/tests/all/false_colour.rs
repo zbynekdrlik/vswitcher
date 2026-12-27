@@ -8,7 +8,9 @@ use crate::switcher::{send, switcher, try_send};
 
 /// The type of a field of the shading view.
 fn colour(m: &Switcher, area: usize, field: usize) -> FalseColor {
-    m.state().views[&ViewId::Shading].areas[area].fields[field].false_color
+    m.state().views[&ViewId::Shading].areas[area].fields[field]
+        .false_color
+        .clone()
 }
 
 fn args(area: usize, field: usize, wish: &str) -> serde_json::Value {

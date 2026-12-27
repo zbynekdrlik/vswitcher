@@ -19,7 +19,7 @@ impl Switcher {
             new,
         } = wanted;
         if new && self.items(&scene).is_ok() {
-            return Err(CommandError::Exists(scene));
+            return Err(CommandError::Exists(scene.0));
         }
         let is_new = scene.as_str() != SourceId::CG && self.find(&scene).is_err();
         if is_new {
@@ -128,7 +128,7 @@ impl Switcher {
         let SourceArgs { source: id, change } = wanted;
         let old = self.find(&id).ok().map(|entry| entry.def.clone());
         if change.new && old.is_some() {
-            return Err(CommandError::Exists(id));
+            return Err(CommandError::Exists(id.0));
         }
         let mut def = match old {
             Some(def) if change.kind.is_some_and(|kind| kind != def.kind) => {

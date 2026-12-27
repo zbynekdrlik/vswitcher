@@ -8,6 +8,8 @@ mod aside;
 mod cg;
 mod layouts;
 mod looks;
+mod lut_files;
+mod lut_table;
 mod ndi;
 mod outcome;
 mod recordings;
@@ -18,6 +20,8 @@ mod switcher;
 
 pub use aside::PutAside;
 pub use looks::{Look, Over};
+pub use lut_files::LutFiles;
+pub use lut_table::{LutTable, LutTables};
 pub use outcome::{Applied, CommandError, Effect, Fading, OnAir};
 pub use setup::{Setup, SourceDef};
 pub use store::{Chosen, StoreError, Stored, StoredSource};

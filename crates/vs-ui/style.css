@@ -146,7 +146,7 @@ details[open] { padding-bottom: 16px; }
 .save [type="submit"]:enabled { background: var(--accent); color: var(--bg); }
 
 .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
-.tabs button { min-height: 44px; padding: 0 12px; }
+.tabs button { min-height: 44px; padding: 0 12px; overflow-wrap: anywhere; }
 .tabs [aria-pressed="true"] { background: var(--accent); color: var(--bg); }
 .sketch { position: relative; width: 100%; background: var(--bg); border: 1px solid var(--line); }
 .area { position: absolute; display: grid; }
@@ -157,6 +157,14 @@ details[open] { padding-bottom: 16px; }
 .area .false-color { background: linear-gradient(135deg, #2a3f8f, #2c7a4b 45%, #8a6d1d 70%, #8f2a2a); }
 .area [aria-pressed="true"] { outline: 3px solid var(--accent); outline-offset: -3px; }
 .hint { color: var(--muted); padding: 16px 0; }
+.luts > .hint { padding: 8px 0; }
+.luts .bad { text-align: left; padding-top: 8px; }
+.luts .bad:empty { padding: 0; }
+.file { position: relative; display: grid; place-content: center; min-height: 48px; margin-top: 6px; border-radius: 8px; background: var(--hi); }
+.file:has(:disabled) { opacity: 0.4; }
+.file:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* The whole button is the field for the file. */
+.file input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 
 .two { display: grid; gap: 16px; }
 @media (min-width: 720px) { .two { grid-template-columns: 200px minmax(0, 1fr); } }

@@ -1,8 +1,10 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde_json::{Map, Value};
 use vs_api::*;
 
+use crate::LutTables;
 use crate::aside::PutAside;
 use crate::cg::Layer;
 use crate::layouts;
@@ -12,6 +14,7 @@ use crate::recordings::{PROGRAM, Recordings};
 use crate::scenes::{Scenes, usual};
 use crate::setup::Setup;
 
+mod luts;
 mod scenes;
 mod settings;
 mod sources;
@@ -62,6 +65,9 @@ pub struct Switcher {
     /// The sources with a button in a browser.
     buttons: Vec<SourceId>,
     views: BTreeMap<ViewId, Layout>,
+    /// The own LUTs, in the order in which they were given, and the colours of each.
+    luts: Vec<Lut>,
+    lut_tables: Arc<LutTables>,
     /// The fields for which their grids have no place now.
     aside: Vec<PutAside>,
     outputs: BTreeMap<String, Show>,
@@ -111,6 +117,8 @@ impl Switcher {
             sound_delay_ms: 64,
             buttons: Vec::new(),
             views: layouts::defaults(),
+            luts: Vec::new(),
+            lut_tables: Arc::default(),
             aside: Vec::new(),
             outputs: setup.outputs,
             ndi: Outputs::default(),
@@ -316,13 +324,14 @@ impl Switcher {
                 let layout = self.views.get_mut(&a.view);
                 let layout = layout.ok_or(CommandError::NotFound("layout"))?;
                 let field = layouts::field(layout, a.area, a.field)?;
-                let wanted = a.false_color.resolve(field.false_color);
-                if wanted == FalseColor::Unknown {
-                    let text = "an unknown type of false colour";
-                    return Err(CommandError::BadValue(text.into()));
-                }
+                let wanted = a.false_color.resolve(&field.false_color, &self.luts);
+                layouts::check_false_color(&wanted, &self.luts)?;
                 field.false_color = wanted;
                 effects.push(Effect::Store);
+            }
+            Command::DeleteLut(a) => {
+                self.delete_lut(&a.lut)?;
+                effects.push(self.repaired());
             }
             Command::Field(a) => effects.push(self.set_field(a)?),
             Command::Divide(a) => effects.push(self.divide(a)?),

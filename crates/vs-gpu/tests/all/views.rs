@@ -6,18 +6,18 @@ use std::time::Duration;
 
 use vs_gpu::{
     Choice, Colours, Error, Field, Inputs, Kept, Overlay, Patch, Plan, Renderer, Scale, Scene,
-    Setup, Share, ShareName, Size, Views, ViewsSetup,
+    Setup, Share, ShareName, Size, Tint, Views, ViewsSetup,
 };
 
-const PICTURE: Size = size(64, 36);
+pub(crate) const PICTURE: Size = size(64, 36);
 /// Long enough for a busy computer; a test that needs it all fails.
-const PATIENCE: Duration = Duration::from_secs(20);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(20);
 
-const fn size(width: u32, height: u32) -> Size {
+pub(crate) const fn size(width: u32, height: u32) -> Size {
     Size { width, height }
 }
 
-fn open(picture: Size, pictures: usize) -> (Inputs, Renderer) {
+pub(crate) fn open(picture: Size, pictures: usize) -> (Inputs, Renderer) {
     vs_gpu::open(&Setup {
         choice: Choice::Software,
         size: picture,
@@ -34,17 +34,18 @@ fn views(inputs: &Inputs, views: &[Size], pictures: usize, slots: usize) -> View
         pictures,
         slots,
         scales: vec![],
+        luts: 0,
     };
     inputs.views(&setup).unwrap()
 }
 
-fn field(x: u32, y: u32, size: Size, plan: Plan) -> Field {
+pub(crate) fn field(x: u32, y: u32, size: Size, plan: Plan) -> Field {
     Field {
         x,
         y,
         size,
         plan,
-        scale: None,
+        tint: Tint::Own,
     }
 }
 
@@ -53,7 +54,7 @@ fn nothing_over(view: Size) -> Arc<Overlay> {
     Arc::new(Overlay::new(view, pixels).unwrap())
 }
 
-fn scene(view: Size, fields: Vec<Field>) -> Scene {
+pub(crate) fn scene(view: Size, fields: Vec<Field>) -> Scene {
     Scene {
         fields,
         over: nothing_over(view),
@@ -69,7 +70,7 @@ fn plain(size: Size, [y, u, v]: [u8; 3]) -> Vec<u8> {
 }
 
 /// A picture without a pattern, another one for every number.
-fn noise(size: Size, number: u64) -> Vec<u8> {
+pub(crate) fn noise(size: Size, number: u64) -> Vec<u8> {
     let mut state = number.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
     (0..size.bytes())
         .map(|_| {
@@ -81,22 +82,22 @@ fn noise(size: Size, number: u64) -> Vec<u8> {
         .collect()
 }
 
-fn keep(inputs: &Inputs, size: Size, bytes: &[u8]) -> Kept {
+pub(crate) fn keep(inputs: &Inputs, size: Size, bytes: &[u8]) -> Kept {
     inputs.keep(&size.split(bytes).unwrap()).unwrap()
 }
 
-fn cut(inputs: &Inputs, colour: [u8; 3]) -> Plan {
+pub(crate) fn cut(inputs: &Inputs, colour: [u8; 3]) -> Plan {
     Plan::cut(keep(inputs, PICTURE, &plain(PICTURE, colour)))
 }
 
 /// Draws one slot with one view.
-fn draw(views: &mut Views, slot: u64, scene: Scene) -> Vec<u8> {
+pub(crate) fn draw(views: &mut Views, slot: u64, scene: Scene) -> Vec<u8> {
     views.draw(slot, &[Some(scene)], vec![]).unwrap();
     let drawn = views.finish(slot, PATIENCE).unwrap();
     drawn.view(0).unwrap().to_vec()
 }
 
-fn pixel(view: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
+pub(crate) fn pixel(view: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
     let at = ((y * width + x) * 4) as usize;
     view[at..at + 4].try_into().unwrap()
 }
@@ -120,7 +121,7 @@ fn average(plane: &[u8], width: u32, (x, y): (f64, f64), (w, h): (f64, f64)) -> 
 }
 
 /// BT.709 in the limited range, as the standard writes it.
-fn rgb(y: f64, u: f64, v: f64) -> [f64; 3] {
+pub(crate) fn rgb(y: f64, u: f64, v: f64) -> [f64; 3] {
     let y = (y - 16.0) / 219.0;
     let (u, v) = ((u - 128.0) / 224.0, (v - 128.0) / 224.0);
     let (red, blue) = (0.2126, 0.0722);
@@ -581,6 +582,7 @@ fn views_that_make_no_sense_are_not_opened() {
             pictures,
             slots,
             scales: vec![],
+            luts: 0,
         })
     };
     let good = size(40, 20);
@@ -593,6 +595,7 @@ fn views_that_make_no_sense_are_not_opened() {
         pictures: 1,
         slots: 1,
         scales: vec![],
+        luts: 0,
     };
     let without_card = Inputs::without_card(PICTURE, 1).unwrap();
     assert!(matches!(
@@ -686,7 +689,7 @@ fn the_card_says_how_long_a_view_took() {
 }
 
 /// A scale without a pattern: no two levels have the same colour, and none is grey.
-fn odd_scale(number: u8) -> Scale {
+pub(crate) fn odd_scale(number: u8) -> Scale {
     std::array::from_fn(|level| [level as u8, number, 255 - level as u8])
 }
 
@@ -696,6 +699,7 @@ fn with_scales(inputs: &Inputs, view: Size, scales: Vec<Scale>) -> Views {
         pictures: 2,
         slots: 1,
         scales,
+        luts: 0,
     };
     inputs.views(&setup).unwrap()
 }
@@ -712,9 +716,10 @@ fn a_scale_gives_every_brightness_its_colour() {
     let plan = Plan::cut(keep(&inputs, ramp, &bytes));
     let view = size(64, 12);
     let mut views = with_scales(&inputs, view, vec![odd_scale(7), odd_scale(200)]);
-    let fields = [Some(1), None, Some(0)].into_iter().zip([0, 4, 8]);
-    let fields = fields.map(|(scale, y)| Field {
-        scale,
+    let tints = [Tint::Scale(1), Tint::Own, Tint::Scale(0)];
+    let fields = tints.into_iter().zip([0, 4, 8]);
+    let fields = fields.map(|(tint, y)| Field {
+        tint,
         ..field(0, y, ramp, plan.clone())
     });
     let drawn = draw(&mut views, 0, scene(view, fields.collect()));
@@ -736,7 +741,7 @@ fn a_scale_is_for_what_is_seen_at_the_end() {
     let fade = Plan::fade(dark.first, light.first, half);
     let mut views = with_scales(&inputs, PICTURE, vec![odd_scale(9)]);
     let whole = Field {
-        scale: Some(0),
+        tint: Tint::Scale(0),
         ..field(0, 0, PICTURE, fade)
     };
     let drawn = draw(&mut views, 0, scene(PICTURE, vec![whole]));
@@ -749,7 +754,7 @@ fn a_field_has_only_a_scale_that_is_there() {
     let plan = cut(&inputs, [90; 3]);
     let scaled = |scale| {
         let field = Field {
-            scale: Some(scale),
+            tint: Tint::Scale(scale),
             ..field(0, 0, PICTURE, plan.clone())
         };
         [Some(scene(PICTURE, vec![field]))]
@@ -769,6 +774,7 @@ fn a_field_has_only_a_scale_that_is_there() {
         pictures: 1,
         slots: 1,
         scales: vec![odd_scale(1); scales],
+        luts: 0,
     };
     assert!(inputs.views(&setup(64)).is_ok());
     assert!(matches!(inputs.views(&setup(65)), Err(Error::Full)));

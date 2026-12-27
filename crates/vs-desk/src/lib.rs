@@ -15,7 +15,7 @@ use tracing::{error, info, warn};
 use vs_api::{
     Change, Done, Failed, Health, Outcome, Performance, Reception, Signal, SourceId, State,
 };
-use vs_core::{Applied, CommandError, Effect, Setup, StoreError, Stored, Switcher};
+use vs_core::{Applied, CommandError, Effect, LutFiles, Setup, StoreError, Stored, Switcher};
 use vs_link::{Kept, Request, Watch};
 
 use saves::Saves;
@@ -49,18 +49,25 @@ impl Desk {
             since_ms: None,
         };
         if let Some(path) = store {
-            let is_unread = desk.restore(&path);
-            desk.saves = Some(Saves::start(path, is_unread)?);
+            let mut luts = LutFiles::beside(&path);
+            let is_unread = desk.restore(&path, &mut luts);
+            desk.saves = Some(Saves::start(path, luts, is_unread)?);
         }
         Ok(desk)
     }
 
     /// Says whether there is something that could not be read or used.
-    fn restore(&mut self, path: &Path) -> bool {
+    fn restore(&mut self, path: &Path, luts: &mut LutFiles) -> bool {
         match Stored::load(path) {
             Ok(None) => info!("no stored settings yet"),
-            Ok(Some(stored)) => {
+            Ok(Some(mut stored)) => {
+                let (tables, unread) = luts.read(&stored.luts);
+                for e in &unread {
+                    warn!("the colours of a LUT: {e}");
+                }
+                stored.lut_tables = Arc::new(tables);
                 let left_out = self.switcher.restore(stored);
+                luts.leave_others(self.switcher.lut_tables());
                 for e in &left_out {
                     warn!("left out of the stored settings: {e}");
                 }
@@ -166,6 +173,15 @@ impl Desk {
                 reply,
             } => {
                 let applied = self.switcher.set_view(view, layout);
+                self.finish(applied, |outcome| reply.send(outcome).is_ok(), act);
+            }
+            Request::SetLut {
+                lut,
+                table,
+                new,
+                reply,
+            } => {
+                let applied = self.switcher.set_lut(lut, table, new);
                 self.finish(applied, |outcome| reply.send(outcome).is_ok(), act);
             }
             Request::Settings { reply } => {

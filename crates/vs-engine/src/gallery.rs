@@ -10,9 +10,11 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use tracing::{info, warn};
-use vs_api::{Layout, Show, SourceId, State, ViewId};
+use vs_api::{FalseColor, Layout, MAX_LUTS, Show, SourceId, State, ViewId};
+use vs_core::{LutTable, LutTables};
 use vs_gpu::{
-    Colours, Error, Field, Inputs, Offering, Overlay, Patch, Plan, Scene, Size, Views, ViewsSetup,
+    Colours, Error, Field, Inputs, LUT_SIDE, Offering, Overlay, Patch, Plan, Scene, Size, Tint,
+    Views, ViewsSetup,
 };
 use vs_look::{
     FALSE_COLOURS, Face, Fill, Meter, Panel, Plate, Spot, faces, paint, scale, spots, spots_now,
@@ -441,7 +443,8 @@ impl Open {
             // A camera that is made larger can be there as it came too.
             pictures: moment.shown.cameras.len() * 2 + SPARE,
             slots: 1,
-            scales: FALSE_COLOURS.into_iter().filter_map(scale).collect(),
+            scales: FALSE_COLOURS.iter().filter_map(scale).collect(),
+            luts: MAX_LUTS,
         })?;
         Ok(Self { views, canvases })
     }
@@ -472,9 +475,9 @@ impl Canvas {
             .iter()
             .filter(|face| face.fill == Fill::Picture)
             .filter_map(|Face { spot, .. }| {
-                let scale = (FALSE_COLOURS.iter()).position(|of| *of == spot.false_color);
+                let tint = tint(&spot.false_color, &moment.lut_tables);
                 let plan = moment.picture(spot.source.as_ref()?)?;
-                Some(field(spot, plan, scale))
+                Some(field(spot, plan, tint))
             })
             .collect();
         let over = match self.over.take() {
@@ -526,7 +529,7 @@ impl Canvas {
             y: 0,
             size: self.size,
             plan: moment.program.clone(),
-            scale: None,
+            tint: Tint::Own,
         };
         self.clean(wanted, vec![field])
     }
@@ -534,7 +537,7 @@ impl Canvas {
     fn previews(&mut self, wanted: &Wanted, moment: &Moment) -> Scene {
         let spots = moment.state.previews.as_ref().map(spots);
         let fields = (spots.iter().flatten())
-            .filter_map(|spot| Some(field(spot, moment.uncut(spot.source.as_ref()?)?, None)))
+            .filter_map(|spot| Some(field(spot, moment.uncut(spot.source.as_ref()?)?, Tint::Own)))
             .collect();
         self.clean(wanted, fields)
     }
@@ -555,7 +558,19 @@ impl Canvas {
     }
 }
 
-fn field(spot: &Spot, plan: Plan, scale: Option<usize>) -> Field {
+/// The tables are those that the card takes.
+const _: () = assert!(LutTable::SIDE == LUT_SIDE);
+
+fn tint(of: &FalseColor, luts: &LutTables) -> Tint {
+    if let FalseColor::Lut(id) = of {
+        let table = luts.get(id).map(|table| Arc::clone(table.colours()));
+        return table.map_or(Tint::Own, Tint::Lut);
+    }
+    let scale = FALSE_COLOURS.iter().position(|one| one == of);
+    scale.map_or(Tint::Own, Tint::Scale)
+}
+
+fn field(spot: &Spot, plan: Plan, tint: Tint) -> Field {
     Field {
         x: spot.x,
         y: spot.y,
@@ -564,7 +579,7 @@ fn field(spot: &Spot, plan: Plan, scale: Option<usize>) -> Field {
             height: spot.height,
         },
         plan,
-        scale,
+        tint,
     }
 }
 
@@ -689,6 +704,7 @@ mod tests {
             state: Arc::new(state.clone()),
             level: None,
             performance: Arc::default(),
+            lut_tables: Arc::default(),
             program: Plan::cut(picture.clone()),
             black: picture.clone(),
             shown: Shown {

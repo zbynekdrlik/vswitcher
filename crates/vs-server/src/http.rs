@@ -1,14 +1,17 @@
 use aide::axum::ApiRouter;
 use aide::axum::routing::{get_with, post_with, put_with};
 use aide::transform::TransformOperation;
-use axum::extract::State as Shared;
+use axum::extract::{DefaultBodyLimit, State as Shared};
 use axum::http::StatusCode;
 use axum::middleware::from_fn;
 use axum::{Json, Router};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use tokio::task::{JoinError, spawn_blocking};
 use tracing::{info, warn};
 use vs_api::*;
+use vs_core::LutTable;
+use vs_look::{Cube, CubeError};
 
 use crate::page;
 use crate::reply::{Answer, Body, OneLine, Place, Read, Who};
@@ -53,6 +56,11 @@ struct OutputPlace {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct LutPlace {
+    id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct ViewPlace {
     view: ViewId,
 }
@@ -61,6 +69,9 @@ struct ViewPlace {
 struct OnBody {
     on: Switch,
 }
+
+/// The longest body with a LUT, in bytes. The file of the biggest one has eight million or so.
+const LONGEST_LUT: usize = 16 << 20;
 
 type Op<'a> = TransformOperation<'a>;
 
@@ -217,6 +228,15 @@ pub(crate) fn routes(app: App) -> Router {
             post_with(reload, about("Commands", "Loads a web page again")),
         )
         .api_route(
+            "/luts/{id}",
+            put_with(
+                set_lut,
+                about("Settings", "Changes an own LUT, or adds one from a file"),
+            )
+            .layer(DefaultBodyLimit::max(LONGEST_LUT))
+            .delete_with(delete_lut, about("Settings", "Deletes an own LUT")),
+        )
+        .api_route(
             "/views/{view}",
             get_with(view, about("Settings", "How a view is put together"))
                 .put_with(set_view, about("Settings", "Changes a view")),
@@ -319,8 +339,12 @@ async fn to_the_end(
         note(&who, &said, &outcome);
         outcome
     });
-    let broken = |e| Outcome::Failed(Failed::new(ErrorCode::Unavailable, format!("{e}")));
     work.await.unwrap_or_else(broken)
+}
+
+/// The work did not get to its end.
+fn broken(e: JoinError) -> Outcome {
+    Outcome::Failed(Failed::new(ErrorCode::Unavailable, e.to_string()))
 }
 
 fn note(who: &Who, what: &str, outcome: &Outcome) {
@@ -518,6 +542,48 @@ async fn set_view(
     let said = format!("layout of {view:?}");
     let asked = async move { app.link.set_view(view, layout).await };
     Answer(to_the_end(&who, said, asked).await)
+}
+
+/// The file is read here, so that whoever makes the pictures gets only the finished table. It can come over a slow
+/// Wi-Fi.
+async fn set_lut(
+    Shared(app): Shared<App>,
+    who: Who,
+    Place(LutPlace { id }): Place<LutPlace>,
+    Body(LutBody { name, text, new }): Body<LutBody, 30>,
+) -> Answer {
+    // Before it gets into the log, and into a question that would be too long for vswitcher.
+    if name.chars().count() > LONGEST_NAME {
+        let text = format!("the name of a LUT has up to {LONGEST_NAME} letters");
+        return Failed::new(ErrorCode::BadRequest, text).into();
+    }
+    let said = format!("LUT {id:?} {name:?}");
+    let asked = async move {
+        let read = spawn_blocking(move || {
+            let cube = Cube::read(&text)?;
+            Ok::<_, CubeError>((cube.points(), LutTable::of(|colour| cube.colour(colour))))
+        });
+        let (points, table) = match read.await {
+            Ok(Ok(read)) => read,
+            Ok(Err(e)) => {
+                return Outcome::Failed(Failed::new(ErrorCode::BadRequest, e.to_string()));
+            }
+            Err(e) => return broken(e),
+        };
+        let points = points as u32;
+        let lut = Lut { id, name, points };
+        app.link.set_lut(lut, table, new).await
+    };
+    Answer(to_the_end(&who, said, asked).await)
+}
+
+async fn delete_lut(
+    Shared(app): Shared<App>,
+    who: Who,
+    Place(LutPlace { id }): Place<LutPlace>,
+) -> Answer {
+    let command = Command::DeleteLut(DeleteLutArgs { lut: id });
+    Answer(run(&app, &who, command).await)
 }
 
 async fn false_color(

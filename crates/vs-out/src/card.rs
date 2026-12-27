@@ -68,6 +68,7 @@ impl Engine {
         self.frame += 1;
         self.gallery.show(Moment {
             performance: Arc::default(),
+            lut_tables: Arc::default(),
             level: None,
             frame: self.frame,
             grid_ns: self.frame as i64,

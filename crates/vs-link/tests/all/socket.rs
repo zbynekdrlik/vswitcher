@@ -11,7 +11,7 @@ use tokio::sync::mpsc::Receiver;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 use vs_api::*;
-use vs_core::Switcher;
+use vs_core::{LutTable, Switcher};
 use vs_desk::{Desk, strih};
 use vs_link::{Kept, Link, Request, bind, serve};
 
@@ -165,6 +165,20 @@ async fn everything_that_is_asked_gets_there_and_back() {
     assert_eq!(again, None, "they are others now");
     assert_eq!(link.settings().await.unwrap(), new);
     let done = link.set_view(ViewId::Crew, layout).await;
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+
+    let lut = Lut {
+        id: "warm".into(),
+        name: "Look".into(),
+        points: 65,
+    };
+    let table = LutTable::of(|of| of);
+    let give = |new| link.set_lut(lut.clone(), table.clone(), new);
+    let done = give(true).await;
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    assert_eq!(link.watch().await.unwrap().state.luts[0], lut);
+    assert_eq!(code(give(true).await), ErrorCode::Exists);
+    let done = give(false).await;
     assert!(matches!(done, Outcome::Done(_)), "{done:?}");
 }
 

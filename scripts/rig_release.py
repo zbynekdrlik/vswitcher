@@ -14,6 +14,7 @@ import json
 import math
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -303,6 +304,9 @@ def over(archive: Path) -> None:
     # The people may have chosen their own buttons for the page. The test presses the usual ones.
     stored["settings"]["buttons"] = []
     (HOME / "state/vswitcher.json").write_text(json.dumps(stored))
+    # The colours of the own LUTs are beside the settings. A LUT without them raises an alert.
+    if (luts := box.with_suffix(".luts")).is_dir():
+        shutil.copytree(luts, HOME / "state/vswitcher.luts", dirs_exist_ok=True)
     # Read again right before the switch: somebody may have begun to record since `begin`, or have switched.
     if busy := use():
         raise RuntimeError("; ".join(busy))

@@ -46,8 +46,8 @@ pub fn change(views: &mut BTreeMap<ViewId, Layout>, command: &Command) {
             Some(())
         }),
         Command::FalseColor(it) => change(it.view, &|layout| {
-            if let FalseColorWish::Set(one) = it.false_color {
-                layout.field_mut(it.area, it.field)?.false_color = one;
+            if let FalseColorWish::Set(one) = &it.false_color {
+                layout.field_mut(it.area, it.field)?.false_color = one.clone();
             }
             Some(())
         }),

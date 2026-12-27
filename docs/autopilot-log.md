@@ -53,3 +53,4 @@ One line for each ticket: when it was live, the ticket, the pull request, the ve
 - 27.12.2026 #73 the scenes and the added sources are in the settings that dcontroller keeps: 1.7.0, cuts strih-snv since 00:29 CET
 - 27.12.2026 #55 the live multiview in the page, for cutting from another computer: 1.7.0, cuts strih-snv since 00:29 CET; left: a real tablet, and the card with no free encoder
 - 27.12.2026 #77 beside every recording of the program lie two lists of what was on air in it, for an AI and for DaVinci Resolve and Premiere Pro, and the API says from which picture on a state holds (`atMs`): 1.9.0; left: opening the timeline in the two programs themselves
+- 27.12.2026 #78 an own LUT from a `.cube` file for any field of a view, given in the page or over the API: 1.9.0; the reader with `tests/all/cube.rs` of `vs-look` 3e217cb (red) → 2af52a7 (green); left: the time on the card of a strih

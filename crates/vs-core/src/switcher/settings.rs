@@ -1,7 +1,10 @@
 //! What stays the same between two starts.
 
+use std::sync::Arc;
+
 use vs_api::*;
 
+use super::luts::{fields, without_lost};
 use super::{Switcher, check_delay, check_fade, check_mbps};
 use crate::cg::Layer;
 use crate::layouts;
@@ -135,7 +138,19 @@ impl Switcher {
                 Err(e) => left_out.push(e),
             }
         }
-        for (view, layout) in stored.views {
+        for lut in stored.luts {
+            let lost = || format!("the LUT '{}' has lost its colours", lut.id);
+            let table = stored.lut_tables.get(&lut.id).cloned();
+            let table = table.ok_or_else(|| CommandError::BadValue(lost()));
+            if let Err(e) = table.and_then(|table| self.put_lut(lut, table)) {
+                left_out.push(e);
+            }
+        }
+        for (view, mut layout) in stored.views {
+            if without_lost(&self.luts, fields(&mut layout)) {
+                let text = format!("'{}' has a LUT that is not there", view.as_str());
+                left_out.push(CommandError::BadValue(text));
+            }
             match self.check_view(view, &layout) {
                 Ok(()) => drop(self.views.insert(view, layout)),
                 Err(e) => left_out.push(e),
@@ -147,9 +162,12 @@ impl Switcher {
             let area = layout.and_then(|layout| layout.areas.get(one.area));
             let is_known = |id: &SourceId| self.find(id).is_ok();
             area.is_some_and(|area| one.fits(area))
-                && layouts::check_field(one.area, &one.field, is_known).is_ok()
+                && layouts::check_field(&one.field, &self.luts, is_known).is_ok()
         };
-        self.aside = stored.aside.into_iter().filter(fits).collect();
+        let mut aside = stored.aside;
+        without_lost(&self.luts, aside.iter_mut().map(|one| &mut one.field));
+        aside.retain(fits);
+        self.aside = aside;
         for (name, show) in stored.outputs {
             // Nobody misses an output that this start does not have.
             if let Some(shown) = self.outputs.get_mut(&name)
@@ -236,6 +254,8 @@ impl Switcher {
             sources: Some(self.stored_sources()),
             scenes: Some(self.all_scenes()),
             views: self.views.clone(),
+            luts: self.luts.clone(),
+            lut_tables: Arc::clone(&self.lut_tables),
             aside: self.aside.clone(),
             outputs: self.outputs.clone(),
             chosen: Some(self.chosen()),
@@ -409,7 +429,9 @@ impl Switcher {
     }
 
     pub(super) fn check_layout(&self, layout: &Layout) -> Result<(), CommandError> {
-        Ok(layouts::check(layout, |id| self.find(id).is_ok())?)
+        Ok(layouts::check(layout, &self.luts, |id| {
+            self.find(id).is_ok()
+        })?)
     }
 
     fn check_view(&self, view: ViewId, layout: &Layout) -> Result<(), CommandError> {
