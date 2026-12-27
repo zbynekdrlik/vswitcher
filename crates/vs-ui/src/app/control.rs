@@ -325,6 +325,8 @@ fn Record() -> impl IntoView {
     let remote = expect_context::<Remote>();
     let recording = remote.show(|state| state.recording.clone());
     let cameras = remote.show(control::recorded_too);
+    let program = remote.show(control::recording);
+    let program = move || program.get().unwrap_or(("Nahrávať program", "nie"));
     let stop = Twice::new();
     let now = RwSignal::new(js_sys::Date::now());
     let ticking = set_interval_with_handle(
@@ -341,10 +343,9 @@ fn Record() -> impl IntoView {
             active: !is_active(),
         }));
     };
-    let words = move || match (is_active(), stop.asks()) {
-        (false, _) => "Nahrávať program",
-        (true, false) => "Program sa nahráva",
-        (true, true) => "Naozaj zastaviť nahrávanie?",
+    let words = move || match is_active() && stop.asks() {
+        true => "Naozaj zastaviť nahrávanie?",
+        false => program().0,
     };
     let clock = move || {
         let since = recording.get()?.since?;
@@ -361,7 +362,7 @@ fn Record() -> impl IntoView {
         >
             <span>{words}</span>
             <b>
-                {move || clock().unwrap_or_else(|| if is_active() { "začína" } else { "nie" }.into())}
+                {move || clock().unwrap_or_else(|| program().1.into())}
                 {move || cameras.get().filter(|_| is_active())}
             </b>
         </button>

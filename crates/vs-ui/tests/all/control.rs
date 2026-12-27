@@ -174,5 +174,26 @@ fn only_cameras_can_be_chosen_for_moderatori_shading_and_a_recording() {
     ];
     state.camera_recordings = recordings.into();
     assert_eq!(names(&recorded(&state)), ["Cam 2"]);
+    assert_eq!(recorded_too(&state), "", "it has no file yet");
+    let cam2 = state.camera_recordings.get_mut(&"cam2".into()).unwrap();
+    cam2.file = Some("2026-12-24 10-05-07 cam2.mkv".into());
     assert_eq!(recorded_too(&state), " + Cam 2");
+}
+
+#[test]
+fn the_button_of_the_recording_says_when_the_program_is_not_recorded() {
+    let mut state = state();
+    assert_eq!(recording(&state), ("Nahrávať program", "nie"));
+    state.recording.active = true;
+    assert_eq!(recording(&state), ("Program sa nahráva", "začína"));
+    let alert = |source: Option<&str>| Alert {
+        code: AlertCode::NotRecording,
+        source: source.map(Into::into),
+        text: "sa nenahráva".into(),
+        reason: None,
+    };
+    state.alerts = vec![alert(Some("cam2"))];
+    assert_eq!(recording(&state), ("Program sa nahráva", "začína"));
+    state.alerts.push(alert(None));
+    assert_eq!(recording(&state), ("Program sa nenahráva", "chyba"));
 }

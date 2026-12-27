@@ -148,19 +148,37 @@ fn it_says_how_long_it_records() {
     // The clocks of two boxes differ a little.
     let later = "2026-12-22T10:42:12+01:00";
     assert_eq!(recording(Some(later)), "Nahráva sa 00:00:00");
+
+    // It does not begin at all.
+    state.recording.since = None;
+    state.alerts = vec![Alert {
+        code: AlertCode::NotRecording,
+        source: None,
+        text: "Program sa nenahráva, disk je plný".into(),
+        reason: None,
+    }];
+    assert_eq!(words(&bar(&state))[8], "Program sa nenahráva");
 }
 
 #[test]
 fn it_names_the_cameras_that_are_recorded_alone() {
     let mut state = state();
+    let recording = |file: Option<&str>| Recording {
+        active: true,
+        file: file.map(Into::into),
+        ..Recording::default()
+    };
     let mut line = |cameras: &[&str], program| {
         state.recording.active = program;
-        let cameras = cameras
-            .iter()
-            .map(|id| ((*id).into(), Recording::default()));
-        state.camera_recordings = cameras.collect();
+        let files = cameras.iter().map(|id| ((*id).into(), recording(Some(id))));
+        state.camera_recordings = files.collect();
+        // This one is wanted and has no file, for example because the disk has no room for it.
+        state
+            .camera_recordings
+            .insert("cam5".into(), recording(None));
         words(&bar(&state))[8].to_string()
     };
+    assert_eq!(line(&[], false), "Nenahráva sa");
     assert_eq!(line(&["cam2"], false), "Nahráva sa iba Cam 2");
     assert_eq!(
         line(&["cam3", "cam2"], false),

@@ -165,6 +165,7 @@ impl Rig {
         let setup = Setup {
             vswitcher: address.to_string(),
             folder: folder.path().into(),
+            program_hours: 0,
             rate: 30.try_into().unwrap(),
             memory: None,
         };

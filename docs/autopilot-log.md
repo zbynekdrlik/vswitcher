@@ -57,3 +57,4 @@ One line for each ticket: when it was live, the ticket, the pull request, the ve
 - 27.12.2026 #79 the two layers of CG have fields of their own in the multiview, named CG Presenter and CG SP-program, with the frame of what is on air, and a click there does nothing: 1.9.0
 - 27.12.2026 #80 the memory of the programs that make the picture stays in the memory of the box, and the status says when that is almost full: 1.9.0; needs the file of zbynekdrlik/camera-box#1706 on the box
 - 27.12.2026 #81 the small picture of the stream over the program says whether we are live: 1.9.0
+- 27.12.2026 #83 a camera recorded beside the program ends while there is room on the disk for three hours of the program, and the time that is left counts the cameras that begin with it: 1.9.1; `a_camera_ends_while_there_is_room_for_the_program` of `vs-media` 20dbc3d (red) → 0946d79 (green)

@@ -303,7 +303,8 @@ pub struct Recorder {
 pub struct Disk {
     /// In whole GB (10^9 bytes).
     pub free_gb: u32,
-    /// For how long there is room: for what is recorded now, or for the program when nothing is.
+    /// For how long there is room, until the first of the files ends: of what is recorded now, or when nothing is, of
+    /// what the next recording of the program begins with.
     pub minutes_left: u32,
 }
 
@@ -313,15 +314,27 @@ impl Disk {
     /// The rate of the sound in a recording, which is not compressed, a little rounded up.
     pub const SOUND_MBPS: u32 = 3;
 
-    /// Of a disk with so many bytes free, for what is recorded with `mbps` together.
-    pub fn of(free: u64, mbps: u32) -> Self {
+    /// So many hours of the program the cameras leave room for, when nobody says otherwise.
+    pub const PROGRAM_HOURS: u32 = 3;
+
+    /// Of a disk with so many bytes free, for files that have `mbps` together and leave `kept` bytes free.
+    pub fn of(free: u64, mbps: u32, kept: u64) -> Self {
         let whole = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
         Self {
             free_gb: whole(free / 1_000_000_000),
-            minutes_left: whole(
-                free.saturating_sub(Self::KEPT) / (u64::from(mbps.max(1)) * 125_000 * 60),
-            ),
+            minutes_left: whole(free.saturating_sub(kept) / Self::in_a_minute(mbps)),
         }
+    }
+
+    /// So many bytes the recordings of cameras leave free: for the box, and for so many hours of the program, which has
+    /// `mbps` without its sound.
+    pub fn kept_by_cameras(hours: u32, mbps: u32) -> u64 {
+        Self::KEPT + u64::from(hours) * 60 * Self::in_a_minute(mbps + Self::SOUND_MBPS)
+    }
+
+    /// In bytes.
+    fn in_a_minute(mbps: u32) -> u64 {
+        u64::from(mbps.max(1)) * 125_000 * 60
     }
 }
 

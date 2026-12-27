@@ -119,6 +119,22 @@ fn it_says_since_when_something_is_recorded() {
     state.camera_recordings = recordings.map(|(id, it)| (id.into(), it)).into();
     let both = is("Cam 2 od 10:05, Cam 4 sa začína", Mood::Good);
     assert_eq!(cameras(&state), both);
+
+    // It does not begin at all.
+    let alert = |source: Option<&str>| Alert {
+        code: AlertCode::NotRecording,
+        source: source.map(Into::into),
+        text: "sa nenahráva".into(),
+        reason: None,
+    };
+    state.alerts = vec![alert(Some("cam4"))];
+    let not_all = is("Cam 2 od 10:05, Cam 4 sa nenahráva", Mood::Bad);
+    assert_eq!(cameras(&state), not_all);
+    assert_eq!(program(&state), is("od 09:58", Mood::Good));
+    state.alerts = vec![alert(None)];
+    assert_eq!(cameras(&state), both);
+    state.recording.since = None;
+    assert_eq!(program(&state), is("nenahráva sa", Mood::Bad));
 }
 
 #[test]

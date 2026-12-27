@@ -46,7 +46,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
   "cameraRecordings": {
     "cam2": { "active": true, "since": "2026-12-22T10:00:00+01:00", "file": "2026-12-22 10-00-00 cam2.mkv", "withProgram": true }
   },
-  "recorder": { "programMbps": 20, "cameraMbps": 100, "withProgram": ["cam5"], "disk": { "freeGb": 347, "minutesLeft": 365 } },
+  "recorder": { "programMbps": 20, "cameraMbps": 100, "withProgram": ["cam5"], "disk": { "freeGb": 347, "minutesLeft": 332 } },
   "sound": { "signal": "ok", "delayMs": 64 },
   "sources": [
     { "id": "cam5", "name": "Cam 5", "kind": "camera", "signal": "ok", "zoom": 100 },
@@ -99,7 +99,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - `previews` says where each camera is in one more picture, with all of them small, for programs that measure or need many small pictures. Nobody changes it. Each camera is in it as it comes: without a name, a frame, false colour and `zoom`. A field is black while the `signal` of its camera is `lost` or `off`, and one without `source` always. When more than five cameras come over JPEG XS, those that are seen only small are decoded in half of their size, as under [Cameras](#cameras). The levels of such a field stay: the mean within a quarter of a step of 256, the percentiles up to 99.9 within two. A single point can differ by twenty and more, so do not measure with the brightest one. An older vswitcher does not have it.
 - `crew.cam4` shows camera 4 in the place of `ableset` in the view `crew`. The layout stays as it is.
 - `recording` is the program with everything over it, as it goes on air. `cameraRecordings` has the cameras that are recorded alone, without CG; one that is not there is not recorded. `active` means that it was asked for, and `file` and `since` are there only while it is really being written. `repeated` says how many pictures of the file are the one before once more, because the right one did not come in time; without it there are none. When the file is missing for three seconds, the alert `not_recording` comes, with the camera in `source` and in `reason` why, when that is known: `disk_full`, `cannot_write`, `cannot_encode` or `no_picture`. `recording_cut` has it too. A camera `withProgram` ends with the recording of the program, as the settings say. When a recording was stopped and its last pictures are still not in the file after three seconds, `recording_cut` comes until they are; when they are lost, for a minute. The program and one camera are recorded without a loss; each further camera may cost those that run some pictures as it begins.
-- `recorder` says with how many Mb/s it is recorded and how much room there is on the `disk`: `minutesLeft` for what is to be recorded now, or for the program when nothing is. Its `withProgram` are the cameras that begin with the next recording of the program (`recordWithProgram` of the settings). The last 2 GB stay free. Without `disk` the part of vswitcher that records does not run. When something is recorded and less than an hour is left, the alert `disk_low` comes.
+- `recorder` says with how many Mb/s it is recorded and how much room there is on the `disk`: `minutesLeft` says when the first file ends for want of room: of what is to be recorded now, or when nothing is, of what the next recording of the program begins with. Its `withProgram` are the cameras that begin with it (`recordWithProgram` of the settings). The last 2 GB stay free, and cameras leave room for three hours of the program besides: then a camera ends with `not_recording` and the reason `disk_full`, the program goes on, and `minutesLeft` is for the program alone. The camera begins again in a new file when there is 1 GB more. Before 1.9.1 the cameras took the room from the program, and `minutesLeft` did not count those that were still to begin. Without `disk` the part of vswitcher that records does not run. When something is recorded and less than an hour is left, the alert `disk_low` comes.
 - `sound` is the sound of the program, in the recordings and over NDI. Its `signal` is `off` when this vswitcher takes none; `lost` raises the alert `sound_lost`.
 - `outputs` are the screens connected to the strih outside of its desktop, by the names of their connectors. Each shows `program` or `multiview`.
 - `ndi` are the pictures that go out over NDI, by their ids. `name` is the name in the network after the one of the computer, and `show` is `program`, `preview`, `grading`, `cg`, one of the `views` or a source. The program has its sound with it. `receivers` says how many take it. One that is `on` and does not go out is `lost`, and the alert `ndi_lost` comes; a camera that is off goes out black, and that is `ok`.
@@ -333,7 +333,7 @@ These addresses follow the contract of the services on the rig, version 2 (`docs
 
 ```json status
 {
-  "app": "vswitcher", "version": "1.9.0", "run_id": "18f3d078c0198ed0",
+  "app": "vswitcher", "version": "1.9.1", "run_id": "18f3d078c0198ed0",
   "health": "warn", "problems": ["Cam 1 nemá obraz"],
   "contract": 2,
   "machine": { "name": "strih-snv", "addresses": ["10.0.0.22"] },

@@ -236,8 +236,11 @@ impl Recordings {
             if trouble.is_none() && frame < well + self.patience {
                 return None;
             }
+            let is_full = trouble.is_some_and(|t| t.reason == TroubleReason::DiskFull);
             let why = match report {
                 None => ", nahrávač nebeží",
+                // It leaves the rest to the program.
+                Some(_) if is_full && source.as_str() != PROGRAM => ", na disku je málo miesta",
                 Some(_) => trouble.map_or("", |trouble| because(trouble.reason)),
             };
             let (source, what) = named(source);
@@ -261,14 +264,25 @@ impl Recordings {
         });
         let little = report
             .filter(|report| !report.recordings.is_empty() && report.disk.minutes_left < LITTLE);
-        let little = little.map(|report| Alert {
-            code: AlertCode::DiskLow,
-            source: None,
-            text: format!(
-                "Na disku je miesto už len na {} min nahrávania",
-                report.disk.minutes_left
-            ),
-            reason: None,
+        let little = little.map(|report| {
+            let minutes = report.disk.minutes_left;
+            // The minutes are those of the cameras, which end first. One without a file counts too, as long as there would
+            // be room for it.
+            let has_room = |source: &SourceId| {
+                let mut troubles = report.troubles.iter();
+                !troubles.any(|t| t.source == *source && t.reason == TroubleReason::DiskFull)
+            };
+            let mut cameras = report.wanted.iter().filter(|it| it.as_str() != PROGRAM);
+            let whom = match cameras.any(has_room) {
+                true => " kamier",
+                false => "",
+            };
+            Alert {
+                code: AlertCode::DiskLow,
+                source: None,
+                text: format!("Na disku je miesto už len na {minutes} min nahrávania{whom}"),
+                reason: None,
+            }
         });
         let silent = (self.sound(frame) == Signal::Lost).then(|| Alert {
             code: AlertCode::SoundLost,

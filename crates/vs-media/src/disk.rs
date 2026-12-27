@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use jiff::{SignedDuration, ZonedDateTime};
 use rustix::fs::statvfs;
 use tracing::warn;
-use vs_api::{Disk, Recorded, SourceId};
+use vs_api::{Recorded, SourceId};
 
 use crate::held;
 
@@ -27,12 +27,10 @@ const SURE: Duration = Duration::from_secs(1);
 /// A disk that takes longer for that is worth a line in the log.
 const SLOW: Duration = Duration::from_millis(500);
 
-/// A disk with less room gets nothing more.
-const FULL: u64 = Disk::KEPT;
-/// After it was full there has to be this much before a recording begins.
-const ROOM: u64 = 3_000_000_000;
+/// After it was full for a recording, there has to be so much more before one begins.
+const MORE: u64 = 1_000_000_000;
 
-/// The bytes that are left on the disk, and what they are good for.
+/// The bytes that are left on the disk, and whether that is enough for a recording.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Room {
     /// The folder is not there.
@@ -43,11 +41,11 @@ pub(crate) enum Room {
 }
 
 impl Room {
-    /// What it is now, with so many bytes left.
-    fn then(self, left: u64) -> Self {
+    /// What it is now, with so many bytes left, for a recording that leaves `kept` of them free.
+    pub fn then(self, left: u64, kept: u64) -> Self {
         let least = match self {
-            Self::Full(_) => ROOM,
-            _ => FULL,
+            Self::Full(_) => kept + MORE,
+            _ => kept,
         };
         if left < least {
             Self::Full(left)
@@ -66,8 +64,8 @@ impl Room {
 
 /// Where the files go.
 pub(crate) trait Store: Send + Sync {
-    /// What is left after it was as `before`.
-    fn room(&self, before: Room) -> io::Result<Room>;
+    /// The bytes that are left.
+    fn left(&self) -> io::Result<u64>;
     /// Begins a file for the source. When its name is taken, it gets the one of the next second. A file that is
     /// there is never touched.
     fn begin(&self, source: &SourceId, start: &ZonedDateTime) -> io::Result<(Begun, Recorded)>;
@@ -96,9 +94,9 @@ impl Folder {
 }
 
 impl Store for Folder {
-    fn room(&self, before: Room) -> io::Result<Room> {
+    fn left(&self) -> io::Result<u64> {
         let disk = statvfs(&self.0)?;
-        Ok(before.then(disk.f_bavail * disk.f_frsize))
+        Ok(disk.f_bavail * disk.f_frsize)
     }
 
     fn begin(&self, source: &SourceId, start: &ZonedDateTime) -> io::Result<(Begun, Recorded)> {
@@ -317,8 +315,8 @@ pub(crate) mod standing {
     }
 
     impl Store for Standing<Folder> {
-        fn room(&self, before: Room) -> io::Result<Room> {
-            self.on.room(before)
+        fn left(&self) -> io::Result<u64> {
+            self.on.left()
         }
 
         fn begin(&self, source: &SourceId, start: &ZonedDateTime) -> io::Result<(Begun, Recorded)> {
@@ -388,10 +386,9 @@ mod tests {
         let start = at("2026-12-20T10:00:00+01:00[Europe/Bratislava]");
         let why = folder.begin(&"program".into(), &start).err().unwrap();
         assert_eq!(why.kind(), ErrorKind::NotFound, "the disk may be away");
-        let why = folder.room(Room::Away).unwrap_err();
+        let why = folder.left().unwrap_err();
         assert_eq!(why.kind(), ErrorKind::NotFound);
-        let room = Folder::new(dir.path()).room(Room::Away).unwrap();
-        assert!(room.left() > 0, "{room:?}");
+        assert!(Folder::new(dir.path()).left().unwrap() > 0);
     }
 
     #[test]
@@ -414,17 +411,18 @@ mod tests {
 
     #[test]
     fn a_full_disk_needs_more_room_to_begin_again() {
+        const KEPT: u64 = 7_000_000_000;
         let mut room = Room::Away;
         assert_eq!(room.left(), 0);
         for (left, is_full) in [
-            (FULL, false),
-            (FULL - 1, true),
-            (FULL, true),
-            (ROOM - 1, true),
-            (ROOM, false),
-            (FULL, false),
+            (KEPT, false),
+            (KEPT - 1, true),
+            (KEPT, true),
+            (KEPT + 999_999_999, true),
+            (KEPT + 1_000_000_000, false),
+            (KEPT, false),
         ] {
-            room = room.then(left);
+            room = room.then(left, KEPT);
             assert_eq!(room.left(), left);
             assert_eq!(room == Room::Full(left), is_full, "{room:?}");
             assert_eq!(room == Room::Free(left), !is_full, "{room:?}");

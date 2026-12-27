@@ -68,6 +68,8 @@ pub struct Setup {
     pub folder: PathBuf,
     /// The file that says after a start of the whole strih what was recorded before it. Without it nothing goes on.
     pub memory: Option<PathBuf>,
+    /// The cameras end while there is still room for so many hours of the program.
+    pub program_hours: u32,
     /// Pictures a second, as the engine makes them.
     pub rate: NonZeroU32,
 }
@@ -152,6 +154,7 @@ impl Media {
         let changed = move || drop(changed.send(Wake::Changed));
         let mut recorder = Recorder::new(place, setup.rate, changed);
         recorder.list_cuts(lists);
+        recorder.leave_for_the_program(setup.program_hours);
         if let Some(path) = setup.memory {
             let (memory, before) = Memory::open(path)?;
             recorder.remember(memory, before);

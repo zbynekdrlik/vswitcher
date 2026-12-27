@@ -37,16 +37,51 @@ pub(crate) struct Recorder {
     cut: BTreeMap<SourceId, Cut>,
     /// Those that failed and did not write anything since.
     failed: BTreeMap<SourceId, Failed>,
-    room: Room,
+    rooms: Rooms,
+    /// So many hours of the program the cameras leave room for.
+    program_hours: u32,
     /// What is wrong with the disk.
     trouble: Said,
-    /// The rate that a recording of the program would have.
-    program_mbps: u32,
+    /// What the next recording of the program begins with.
+    next: Next,
     memory: Option<Memory>,
     /// What was recorded before the start of the whole strih, until vswitcher knows it.
     before: Option<Entry>,
     /// Writes beside the recordings of the program what was on air.
     lists: Option<Lists>,
+}
+
+/// What is on the disk for each. There is nothing any more for a camera while there is still some for the program.
+#[derive(Clone, Copy, Default)]
+struct Rooms {
+    program: Room,
+    camera: Room,
+}
+
+impl Rooms {
+    fn of(self, source: &SourceId) -> Room {
+        match is_camera(source) {
+            true => self.camera,
+            false => self.program,
+        }
+    }
+
+    /// For the log.
+    fn trouble(self) -> String {
+        match (self.program, self.camera) {
+            (Room::Full(left), _) => format!("only {} GB are left", left / 1_000_000_000),
+            (_, Room::Full(_)) => "what is left is for the program, not for cameras".into(),
+            _ => String::new(),
+        }
+    }
+}
+
+/// The rates in Mb/s, without the sound.
+#[derive(Default)]
+struct Next {
+    program: u32,
+    /// Of each camera that begins with it.
+    cameras: Vec<u32>,
 }
 
 struct Failed {
@@ -96,9 +131,10 @@ impl Recorder {
             ending: Vec::new(),
             cut: BTreeMap::new(),
             failed: BTreeMap::new(),
-            room: Room::default(),
+            rooms: Rooms::default(),
+            program_hours: 0,
             trouble: Said::default(),
-            program_mbps: 0,
+            next: Next::default(),
             memory: None,
             before: None,
             lists: None,
@@ -108,6 +144,11 @@ impl Recorder {
     /// Has a list written beside each recording of the program.
     pub fn list_cuts(&mut self, lists: Lists) {
         self.lists = Some(lists);
+    }
+
+    /// The cameras end while there is still room for so many hours of the program.
+    pub fn leave_for_the_program(&mut self, hours: u32) {
+        self.program_hours = hours;
     }
 
     /// Hears every state, also from a vswitcher that does not know yet what is recorded.
@@ -153,7 +194,11 @@ impl Recorder {
                 self.ending.push(Ending::of(source, running));
             }
         }
-        self.program_mbps = state.recorder.program_mbps;
+        let rates = &state.recorder;
+        self.next = Next {
+            program: rates.program_mbps,
+            cameras: vec![rates.camera_mbps; rates.with_program.len()],
+        };
         self.tend();
     }
 
@@ -216,9 +261,10 @@ impl Recorder {
             let why = said;
             self.failed.insert(source, Failed { until, reason, why });
         }
-        let (wanted, room) = (&self.wanted, self.room);
-        let is_full = matches!(room, Room::Full(_));
-        let is_wanted = |source: &SourceId| wanted.contains_key(source) && !is_full;
+        let (wanted, rooms) = (&self.wanted, self.rooms);
+        let is_wanted = |source: &SourceId| {
+            wanted.contains_key(source) && !matches!(rooms.of(source), Room::Full(_))
+        };
         for (source, recording) in self.running.extract_if(.., |source, _| !is_wanted(source)) {
             self.ending.push(Ending::of(source, recording));
         }
@@ -227,10 +273,10 @@ impl Recorder {
             |source: &SourceId| (running.get(source)).is_some_and(|r| r.told().file.is_some());
         self.failed
             .retain(|source, _| is_wanted(source) && !writes(source));
-        let Room::Free(_) = room else { return };
         for (source, order) in &self.wanted {
+            let has_room = matches!(rooms.of(source), Room::Free(_));
             let rests = (self.failed.get(source)).is_some_and(|failed| is_ahead(failed.until));
-            if rests || self.running.contains_key(source) {
+            if !has_room || rests || self.running.contains_key(source) {
                 continue;
             }
             let news = Arc::clone(&self.news);
@@ -268,16 +314,25 @@ impl Recorder {
     }
 
     fn look_at_the_disk(&mut self) {
-        let room = self.place.folder.room(self.room);
-        let trouble = match &room {
-            Ok(Room::Full(left)) => format!("only {} GB are left", left / 1_000_000_000),
-            Ok(_) => String::new(),
-            Err(why) => why.to_string(),
+        let left = self.place.folder.left();
+        let then = |before: Room, kept| match left {
+            Ok(left) => before.then(left, kept),
+            Err(_) => Room::Away,
         };
+        let program = then(self.rooms.program, Disk::KEPT);
+        let camera = then(self.rooms.camera, self.kept_by_cameras());
+        self.rooms = Rooms { program, camera };
+        let trouble = left.map_or_else(|why| why.to_string(), |_| self.rooms.trouble());
         if self.trouble.is_new(&trouble) {
             warn!("the disk of the recordings: {trouble}");
         }
-        self.room = room.unwrap_or_default();
+    }
+
+    fn kept_by_cameras(&self) -> u64 {
+        // The file that is written keeps its rate until its end.
+        let now = self.wanted.get(&SourceId::from(SourceId::PROGRAM));
+        let mbps = now.map_or(self.next.program, |order| order.quality.mbps);
+        Disk::kept_by_cameras(self.program_hours, mbps)
     }
 
     pub fn report(&self, sound: Signal) -> Report {
@@ -286,7 +341,7 @@ impl Recorder {
             let now = told.get(source).and_then(|told| told.trouble);
             // A new attempt has proved nothing yet.
             let before = self.failed.get(source).map(|failed| failed.reason);
-            match self.room {
+            match self.rooms.of(source) {
                 Room::Away => Some(TroubleReason::CannotWrite),
                 Room::Full(_) => Some(TroubleReason::DiskFull),
                 Room::Free(_) => now.or(before),
@@ -327,19 +382,30 @@ impl Recorder {
             cut: cut.collect(),
             ndi: BTreeMap::new(),
             recordings: files.collect(),
-            disk: Disk::of(self.room.left(), self.mbps()),
+            disk: self.disk(),
             sound,
             sound_counts: None,
         }
     }
 
-    /// The rate of all that is to be recorded, or of the program alone when nothing is.
-    fn mbps(&self) -> u32 {
-        let rates = self.wanted.values().map(|order| order.quality.mbps);
-        match rates.map(|mbps| mbps + Disk::SOUND_MBPS).sum() {
-            0 => self.program_mbps + Disk::SOUND_MBPS,
-            mbps => mbps,
+    /// For what is to be recorded and has room, or when nothing is, for what the next recording of the program begins
+    /// with.
+    fn disk(&self) -> Disk {
+        let runs = self.wanted.iter();
+        let runs = runs.filter(|(source, _)| matches!(self.rooms.of(source), Room::Free(_)));
+        let mut files: Vec<_> = runs
+            .map(|(source, order)| (is_camera(source), order.quality.mbps))
+            .collect();
+        if files.is_empty() {
+            files.push((false, self.next.program));
+            files.extend(self.next.cameras.iter().map(|mbps| (true, *mbps)));
         }
+        let mbps = files.iter().map(|(_, mbps)| mbps + Disk::SOUND_MBPS).sum();
+        let kept = match files.iter().any(|(is_camera, _)| *is_camera) {
+            true => self.kept_by_cameras(),
+            false => Disk::KEPT,
+        };
+        Disk::of(self.rooms.program.left(), mbps, kept)
     }
 
     /// Ends everything and waits for the files, at most `until` then.
@@ -366,6 +432,10 @@ impl Recorder {
     }
 }
 
+fn is_camera(source: &SourceId) -> bool {
+    source.as_str() != SourceId::PROGRAM
+}
+
 pub(crate) fn is_ahead(moment: Instant) -> bool {
     Instant::now().checked_duration_since(moment).is_none()
 }
@@ -375,7 +445,7 @@ mod tests {
     use std::io;
     use std::path::Path;
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
     use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel, sync_channel};
     use std::thread::sleep;
 
@@ -507,7 +577,7 @@ mod tests {
         let mut state = Switcher::new(vs_desk::strih("test", "0")).unwrap().state();
         state.recording.active = is_recording;
         // It knows the recorder already.
-        state.recorder.disk = Some(Disk::of(1, 1));
+        state.recorder.disk = Some(Disk::default());
         state
     }
 
@@ -569,8 +639,8 @@ mod tests {
     struct NoLists(Folder);
 
     impl Store for NoLists {
-        fn room(&self, before: Room) -> io::Result<Room> {
-            self.0.room(before)
+        fn left(&self) -> io::Result<u64> {
+            self.0.left()
         }
 
         fn begin(
@@ -621,13 +691,13 @@ mod tests {
         recorder.follow(&state(true));
         wait("the reel", || card.reels.load(Relaxed) == 1);
         assert_eq!((recorder.running.len(), reasons(&recorder).len()), (1, 0));
-        recorder.room = Room::Full(7);
+        recorder.rooms.program = Room::Full(7);
         recorder.arrange();
         assert_eq!((recorder.running.len(), recorder.ending.len()), (0, 1));
         assert_eq!(reasons(&recorder), [TroubleReason::DiskFull]);
         let disk = recorder.report(Signal::Off).disk;
         assert_eq!((disk.free_gb, disk.minutes_left), (0, 0));
-        recorder.room = Room::Away;
+        recorder.rooms.program = Room::Away;
         recorder.arrange();
         assert_eq!(reasons(&recorder), [TroubleReason::CannotWrite]);
         assert_eq!(card.reels.load(Relaxed), 1, "nothing began");
@@ -830,9 +900,138 @@ mod tests {
         let dir = tempdir().unwrap();
         let mut recorder = recorder(dir.path(), &Arc::default());
         recorder.follow(&state(false));
-        recorder.room = Room::Free(400_000_000_000);
+        recorder.rooms.program = Room::Free(400_000_000_000);
         let disk = recorder.report(Signal::Off).disk;
-        assert_eq!(disk, Disk::of(400_000_000_000, 20 + 3));
+        assert_eq!(disk, Disk::of(400_000_000_000, 20 + 3, Disk::KEPT));
+    }
+
+    /// A disk that has as much room as the test says.
+    struct Small(Folder, Arc<AtomicU64>);
+
+    impl Store for Small {
+        fn left(&self) -> io::Result<u64> {
+            Ok(self.1.load(Relaxed))
+        }
+
+        fn begin(
+            &self,
+            source: &SourceId,
+            start: &ZonedDateTime,
+        ) -> io::Result<(Begun, vs_api::Recorded)> {
+            self.0.begin(source, start)
+        }
+
+        fn replace(&self, name: &str, text: &[u8]) -> io::Result<()> {
+            self.0.replace(name, text)
+        }
+    }
+
+    /// The program is worth more than a camera beside it.
+    #[test]
+    fn a_camera_ends_while_there_is_room_for_the_program() {
+        // Three hours of the program with its sound, and what always stays free.
+        const FOR_PROGRAM: u64 = 33_050_000_000;
+        let dir = tempdir().unwrap();
+        let left = Arc::new(AtomicU64::new(40_000_000_000));
+        let small = Small(Folder::new(dir.path()), Arc::clone(&left));
+        let mut recorder = recorder_to(small, &Arc::default());
+        recorder.leave_for_the_program(3);
+        let mut both = state(true);
+        let camera = vs_api::Recording {
+            active: true,
+            ..Default::default()
+        };
+        both.camera_recordings.insert("cam2".into(), camera);
+        recorder.follow(&both);
+        wait("the files", || {
+            recorder.report(Signal::Off).recordings.len() == 2
+        });
+        let then = |recorder: &mut Recorder, bytes| {
+            left.store(bytes, Relaxed);
+            recorder.tend();
+            let report = recorder.report(Signal::Off);
+            let troubles = report.troubles.into_iter();
+            let troubles: Vec<_> = troubles.map(|t| (t.source.0, t.reason)).collect();
+            let running: Vec<_> = recorder.running.keys().map(|s| s.0.clone()).collect();
+            (running, troubles, report.disk.minutes_left)
+        };
+        let full = |source: &str| (source.to_owned(), TroubleReason::DiskFull);
+        let [cam2, on_air] = ["cam2", "program"].map(str::to_owned);
+        let all = vec![cam2, on_air.clone()];
+        // 126 Mb/s for both are 945 MB in a minute, 23 for the program 172.5.
+        let [much, just] = [40_000_000_000, FOR_PROGRAM].map(|bytes| then(&mut recorder, bytes));
+        assert_eq!(much, (all.clone(), vec![], 7));
+        assert_eq!(just, (all.clone(), vec![], 0));
+        let alone = |minutes| (vec![on_air.clone()], vec![full("cam2")], minutes);
+        assert_eq!(then(&mut recorder, FOR_PROGRAM - 1), alone(179));
+        assert_eq!(then(&mut recorder, FOR_PROGRAM + 999_999_999), alone(185));
+        let again = then(&mut recorder, FOR_PROGRAM + 1_000_000_000);
+        assert_eq!(again, (all, vec![], 1));
+        wait("another file", || {
+            recorder.report(Signal::Off).recordings.len() == 2
+        });
+        let nothing = (vec![], vec![full("cam2"), full("program")], 0);
+        assert_eq!(then(&mut recorder, 1_999_999_999), nothing);
+        recorder.end(Instant::now() + Duration::from_secs(20));
+        // The program went on in its file whatever the camera did.
+        let names = std::fs::read_dir(dir.path()).unwrap();
+        let names = names.map(|file| file.unwrap().file_name().into_string().unwrap());
+        let (cameras, programs): (Vec<_>, Vec<_>) = names.partition(|name| name.contains("cam2"));
+        assert_eq!((cameras.len(), programs.len()), (2, 1));
+    }
+
+    /// Its file keeps the rate that it began with. Another one is for the next file.
+    #[test]
+    fn another_rate_for_the_program_ends_no_camera() {
+        let dir = tempdir().unwrap();
+        let left = Arc::new(AtomicU64::new(40_000_000_000));
+        let small = Small(Folder::new(dir.path()), left);
+        let mut recorder = recorder_to(small, &Arc::default());
+        recorder.leave_for_the_program(3);
+        let mut both = state(true);
+        let camera = vs_api::Recording {
+            active: true,
+            ..Default::default()
+        };
+        both.camera_recordings.insert("cam2".into(), camera);
+        recorder.follow(&both);
+        wait("the files", || {
+            recorder.report(Signal::Off).recordings.len() == 2
+        });
+        // Three hours with 63 Mb/s are 85 GB.
+        both.recorder.program_mbps = 60;
+        recorder.follow(&both);
+        assert_eq!((recorder.running.len(), reasons(&recorder)), (2, vec![]));
+        recorder.end(Instant::now() + Duration::from_secs(20));
+    }
+
+    #[test]
+    fn the_log_says_what_is_wrong_with_the_disk() {
+        let (free, full) = (Room::Free(9_000_000_000), Room::Full(1_900_000_000));
+        let trouble = |program, camera| Rooms { program, camera }.trouble();
+        assert_eq!(trouble(free, free), "");
+        assert_eq!(trouble(full, full), "only 1 GB are left");
+        let alone = "what is left is for the program, not for cameras";
+        assert_eq!(trouble(free, full), alone);
+    }
+
+    /// Whoever looks before the production sees what it will need.
+    #[test]
+    fn without_a_recording_the_time_left_counts_the_cameras_that_begin_with_the_program() {
+        let dir = tempdir().unwrap();
+        let mut recorder = recorder(dir.path(), &Arc::default());
+        let mut state = state(false);
+        state.recorder.with_program = vec!["cam2".into(), "cam3".into()];
+        recorder.follow(&state);
+        recorder.rooms.program = Room::Free(400_000_000_000);
+        // 23 Mb/s and two times 103 are 28.625 MB in a second.
+        let minutes = |recorder: &Recorder| recorder.report(Signal::Off).disk.minutes_left;
+        assert_eq!(minutes(&recorder), 231);
+        // Two hours are for the program: 20.7 GB. When there is less, the cameras will not begin.
+        recorder.leave_for_the_program(2);
+        assert_eq!(minutes(&recorder), 219);
+        recorder.rooms.program = Room::Free(22_000_000_000);
+        assert_eq!(minutes(&recorder), 0);
     }
 
     #[test]
