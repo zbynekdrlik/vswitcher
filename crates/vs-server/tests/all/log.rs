@@ -182,7 +182,12 @@ async fn only_what_is_new_of_the_stream_is_there() {
     let wrong = json!({"event_live": forged}).to_string();
     computer.says(Answer::Text(200, wrong));
     come(2).await;
-    assert_eq!(server.get("/state").await.1["stream"]["live"], "unknown");
+    // The state counts the same time in pictures, which can be a little behind.
+    let end = Instant::now() + Duration::from_secs(5);
+    while server.get("/state").await.1["stream"]["live"] != "unknown" {
+        assert!(Instant::now() < end, "the state says something else");
+        sleep(Duration::from_millis(20)).await;
+    }
     computer.is_asked(2).await;
     let said = lines();
     assert_eq!(said.len(), 2, "{said:?}");
