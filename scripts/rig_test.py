@@ -81,13 +81,15 @@ class Venue:
     box: str = ""
 
 
-SUNDAY = [{"from": "08:00", "to": "13:00", "name": "Sunday service"}]
+# Only what the plan does not have is said with it.
+KNOWN = " (every week, by rig_test.py)"
+SUNDAY = [{"from": "08:00", "to": "13:00", "name": f"Sunday service{KNOWN}"}]
 VENUES = {
     "snv": Venue("strih-snv", "stream-snv", "http://stream-snv.lan:8910", "http://strih.lan:8780", "4-15",
-                 {"thursday": [{"from": "17:00", "to": "21:00", "name": "Thursday service"}], "sunday": SUNDAY}),
+                 {"thursday": [{"from": "17:00", "to": "21:00", "name": f"Thursday service{KNOWN}"}], "sunday": SUNDAY}),
     # The two halves of a core are 0 and 8 there. Its stream computer has no spare picture from the strih.
     "pp": Venue("strih-pp", "stream-pp", "http://10.76.8.204:8910", "http://10.76.8.202:8780", "2-7,10-15",
-                {"wednesday": [{"from": "17:00", "to": "21:00", "name": "Wednesday service"}], "sunday": SUNDAY},
+                {"wednesday": [{"from": "17:00", "to": "21:00", "name": f"Wednesday service{KNOWN}"}], "sunday": SUNDAY},
                 ("--resolve", "dcontroller.newlevel.media:443:10.76.8.205"), "VSW_RIG_CORES=2-7,10-15 VSW_RIG_STREAM= "),
 }
 
@@ -148,7 +150,7 @@ def of_day(day: datetime.date, events: list[dict], own: bool) -> Kept:
 
 def kept(got: dict, venue: Venue) -> list[Kept]:
     """By an answer of dcontroller, for its yesterday, which can have ended after midnight, its today and its tomorrow."""
-    plan = venue.weekly | {slot["slot"]: slot["events"] for slot in got["plan"]}
+    plan = venue.weekly | {slot["slot"]: list(slot["events"]) for slot in got["plan"]}
     today = datetime.datetime.fromtimestamp(got["now"], ZONE).date()
     days = []
     for day in (today + datetime.timedelta(days=more) for more in (-1, 0, 1)):
@@ -159,7 +161,7 @@ def kept(got: dict, venue: Venue) -> list[Kept]:
     return days
 
 
-def planned(venue: Venue) -> list[Kept]:
+def planned(venue: Venue, now: datetime.datetime) -> list[Kept]:
     """Fails while an event runs, and when the plan cannot be read. There are services every week, so an empty one is broken."""
     try:
         done = subprocess.run(["curl", "--silent", "--show-error", "--fail", "--max-time", "10", *venue.to_plan, PLAN], check=True,
@@ -168,6 +170,9 @@ def planned(venue: Venue) -> list[Kept]:
         days, stops = kept(got, venue), got["stop"]
         if not got["plan"]:
             raise ValueError("nothing is in it")
+        # Its days and its `stop` go by the clock there. A smaller fault changes nothing, because the days beside today count too.
+        if abs(got["now"] - now.timestamp()) > 3600:
+            raise ValueError("the clock there is wrong")
     except (OSError, subprocess.SubprocessError, ArithmeticError, ValueError, KeyError, TypeError, AttributeError) as error:
         raise NotToBeHad(f"the plan of the events was not read: {error!r}") from error
     if stops is not False:
@@ -177,7 +182,7 @@ def planned(venue: Venue) -> list[Kept]:
 
 def quiet(venue: Venue, now: datetime.datetime) -> None:
     """Fails when an event comes before the lease would end, while one is live, and when that cannot be read."""
-    days = planned(venue)
+    days = planned(venue, now)
     for at in (now, now + datetime.timedelta(seconds=HOLD_S)):
         if why := service(at, days):
             raise NotToBeHad(why)
