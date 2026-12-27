@@ -13,6 +13,7 @@ use signal_hook::consts::{SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 use signal_hook::low_level;
 use tracing_subscriber::EnvFilter;
+use vs_api::Disk;
 use vs_media::{
     Air, CardFeeds, Dante, Deaf, Ears, GraphicsCard, Media, Ndi, Setup, SoundSetup, Tape,
 };
@@ -48,6 +49,9 @@ struct Args {
     /// A part of the graphics card's name, the same as for the engine. Without it the fastest that encodes.
     #[arg(long)]
     card: Option<String>,
+    /// The cameras end while there is still room for so many hours of the program.
+    #[arg(long, env = "VSWITCHER_PROGRAM_HOURS", default_value_t = Disk::PROGRAM_HOURS)]
+    program_hours: u32,
     /// Pictures a second, as the engine makes them.
     #[arg(long, default_value = "30")]
     rate: NonZeroU32,
@@ -141,6 +145,7 @@ fn start(args: Args, ndi: Ndi) -> anyhow::Result<Media> {
         vswitcher: args.vswitcher,
         folder: args.folder,
         memory: args.memory,
+        program_hours: args.program_hours,
         rate: args.rate,
     };
     let air = Air {

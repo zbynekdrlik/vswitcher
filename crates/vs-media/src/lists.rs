@@ -364,7 +364,7 @@ mod tests {
 
     use super::*;
     use crate::disk::standing::Standing;
-    use crate::disk::{Begun, Folder, Room};
+    use crate::disk::{Begun, Folder};
     use crate::rehearsal::{Rehearsal, cg, cut, fade};
 
     const PROGRAM: &str = "2026-12-27 10-00-00";
@@ -795,8 +795,8 @@ mod tests {
     struct Counting(Folder, Arc<AtomicU32>);
 
     impl Store for Counting {
-        fn room(&self, before: Room) -> io::Result<Room> {
-            self.0.room(before)
+        fn left(&self) -> io::Result<u64> {
+            self.0.left()
         }
 
         fn begin(&self, source: &SourceId, start: &ZonedDateTime) -> io::Result<(Begun, Recorded)> {

@@ -236,8 +236,11 @@ impl Recordings {
             if trouble.is_none() && frame < well + self.patience {
                 return None;
             }
+            let is_full = trouble.is_some_and(|t| t.reason == TroubleReason::DiskFull);
             let why = match report {
                 None => ", nahrávač nebeží",
+                // It leaves the rest to the program.
+                Some(_) if is_full && source.as_str() != PROGRAM => ", na disku je málo miesta",
                 Some(_) => trouble.map_or("", |trouble| because(trouble.reason)),
             };
             let (source, what) = named(source);

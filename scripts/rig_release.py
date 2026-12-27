@@ -49,7 +49,8 @@ def moved(unit: str) -> str:
     """A unit of the release with the folders of this test in the place of the installed ones."""
     for installed, here in FOLDERS.items():
         unit = unit.replace(installed, here)
-    return unit
+    # The memory of the box has no room for three hours of the program, and cameras are recorded there only beside them.
+    return unit.replace("[Service]\n", "[Service]\nEnvironment=VSWITCHER_PROGRAM_HOURS=0\n")
 
 
 def said(state: dict, cameras: list[dict]) -> list[str]:

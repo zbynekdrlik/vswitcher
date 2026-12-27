@@ -57,6 +57,7 @@ impl Studio {
             memory: None,
             vswitcher: vswitcher.address.to_string(),
             folder: folder.path().into(),
+            program_hours: 0,
             rate: 30.try_into().unwrap(),
         };
         let card = pretend::Pretend::default();

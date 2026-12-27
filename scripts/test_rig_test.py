@@ -917,6 +917,8 @@ class Looks(unittest.TestCase):
                 moved = rig_release.moved(unit.read_text())
                 self.assertNotIn("%h/.local", moved, unit.name)
                 self.assertNotIn("${FOLDER}", moved, unit.name)
+                # Without it no camera is recorded into the memory of the box, which is small.
+                self.assertIn("[Service]\nEnvironment=VSWITCHER_PROGRAM_HOURS=0\n", moved, unit.name)
 
 
 class Services(unittest.TestCase):

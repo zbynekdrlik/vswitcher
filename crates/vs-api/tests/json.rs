@@ -234,7 +234,7 @@ fn a_new_client_reads_the_state_of_an_older_vswitcher() {
 fn a_disk_has_room_for_so_many_minutes() {
     // 120 Mb/s are 900 MB in a minute.
     let disk = |free, mbps| {
-        let disk = Disk::of(free, mbps);
+        let disk = Disk::of(free, mbps, Disk::KEPT);
         (disk.free_gb, disk.minutes_left)
     };
     assert_eq!(disk(347_999_999_999, 120), (347, 384));
@@ -243,6 +243,11 @@ fn a_disk_has_room_for_so_many_minutes() {
     assert_eq!(disk(2_900_000_000, 120), (2, 1));
     assert_eq!(disk(2_007_500_000, 0), (2, 1));
     assert_eq!(disk(1_999_999_999, 1), (1, 0));
+    // The cameras leave room for the program: 23 Mb/s with its sound are 10.35 GB in an hour.
+    assert_eq!(Disk::kept_by_cameras(0, 20), 2_000_000_000);
+    assert_eq!(Disk::kept_by_cameras(3, 20), 33_050_000_000);
+    let camera = Disk::of(33_822_500_000, 103, Disk::kept_by_cameras(3, 20));
+    assert_eq!((camera.free_gb, camera.minutes_left), (33, 1));
 }
 
 /// The settings on disk and those from an older client know no addresses.

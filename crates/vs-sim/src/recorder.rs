@@ -42,16 +42,23 @@ impl Recorder {
             SourceId::PROGRAM => rates.program_mbps,
             _ => rates.camera_mbps,
         };
-        let mbps = match self.files.is_empty() {
-            true => rates.program_mbps + Disk::SOUND_MBPS,
-            false => self.files.keys().map(|s| rate(s) + Disk::SOUND_MBPS).sum(),
+        let program = SourceId::from(SourceId::PROGRAM);
+        let next = [&program].into_iter().chain(&rates.with_program);
+        let files: Vec<_> = match self.files.is_empty() {
+            true => next.collect(),
+            false => self.files.keys().collect(),
+        };
+        let mbps = files.iter().map(|s| rate(s) + Disk::SOUND_MBPS).sum();
+        let kept = match files.iter().any(|s| **s != program) {
+            true => Disk::kept_by_cameras(Disk::PROGRAM_HOURS, rates.program_mbps),
+            false => Disk::KEPT,
         };
         Report {
             wanted: self.files.keys().cloned().collect(),
             // It ends with the vswitcher that knows it.
             with_program: Vec::new(),
             recordings: self.files.values().cloned().collect(),
-            disk: Disk::of(FREE, mbps),
+            disk: Disk::of(FREE, mbps, kept),
             sound: Signal::Ok,
             sound_counts: Some(vs_api::SoundCounts::default()),
             troubles: Vec::new(),

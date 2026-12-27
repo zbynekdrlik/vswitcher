@@ -75,6 +75,8 @@ impl Studio {
             vswitcher: self.vswitcher.address.to_string(),
             folder: self.folder.path().join("rec"),
             memory: Some(self.folder.path().join("recorded.json")),
+            // Whoever tries it may have a small disk.
+            program_hours: 0,
             rate: 30.try_into().unwrap(),
         };
         let ears = Hears(Arc::clone(&self.signal));
