@@ -287,7 +287,7 @@ fn the_reason_of_the_recorder_is_told_at_once() {
     let mut m = switcher();
     record(&mut m, 1, "cam2", true);
     for (reason, text) in [
-        ("disk_full", "Cam 2 sa nenahráva, disk je plný"),
+        ("disk_full", "Cam 2 sa nenahráva, na disku je málo miesta"),
         (
             "cannot_write",
             "Cam 2 sa nenahráva, na disk sa nedá zapisovať",

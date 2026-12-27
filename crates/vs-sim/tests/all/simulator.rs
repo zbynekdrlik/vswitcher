@@ -127,14 +127,15 @@ async fn it_records_what_it_is_asked_for() {
     tokio::time::sleep(Duration::from_secs(5)).await;
     let both = record(camera(true)).await;
     assert_eq!(both.recording.since.as_ref(), Some(&start), "it goes on");
-    assert_eq!(both.recorder.disk.unwrap().minutes_left, 526);
+    // The camera ends when there is room for three hours of the program and no more.
+    assert_eq!(both.recorder.disk.unwrap().minutes_left, 494);
     let second = &both.camera_recordings[&"cam2".into()];
     let start = written(second.since.as_ref().unwrap());
     assert_eq!(second.file, Some(format!("{start} cam2.mkv")));
 
     let camera_only = record(program(false)).await;
     assert_eq!(camera_only.recording, Recording::default());
-    assert_eq!(camera_only.recorder.disk.unwrap().minutes_left, 644);
+    assert_eq!(camera_only.recorder.disk.unwrap().minutes_left, 604);
     let nothing = record(camera(false)).await;
     assert_eq!(nothing.camera_recordings, Default::default());
     assert_eq!(nothing.alerts, []);

@@ -835,6 +835,19 @@ mod tests {
         assert_eq!(disk, Disk::of(400_000_000_000, 20 + 3));
     }
 
+    /// Whoever looks before the production sees what it will need.
+    #[test]
+    fn without_a_recording_the_time_left_counts_the_cameras_that_begin_with_the_program() {
+        let dir = tempdir().unwrap();
+        let mut recorder = recorder(dir.path(), &Arc::default());
+        let mut state = state(false);
+        state.recorder.with_program = vec!["cam2".into(), "cam3".into()];
+        recorder.follow(&state);
+        recorder.room = Room::Free(400_000_000_000);
+        // 23 Mb/s and two times 103 are 28.625 MB in a second.
+        assert_eq!(recorder.report(Signal::Off).disk.minutes_left, 231);
+    }
+
     #[test]
     fn a_failure_rests_for_a_while() {
         let now = Instant::now();
