@@ -24,6 +24,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
   "version": "0.1.0",
   "box": "strih-snv",
   "rev": 1842,
+  "atMs": 1797932512033,
   "program": "cam5",
   "preview": "cam2",
   "transition": { "active": true, "kind": "fade", "durationMs": 500, "from": "cam2" },
@@ -63,6 +64,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
       ]
     }
   },
+  "luts": [ { "id": "warm", "name": "Look 709", "points": 65 } ],
   "previews": {
     "width": 3840, "height": 540,
     "areas": [
@@ -75,6 +77,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
   "ndi": {
     "program": { "name": "2ME PGM", "show": "program", "on": true, "signal": "ok", "receivers": 2 }
   },
+  "stream": { "source": "stream", "live": "yes" },
   "health": { "missed": 0 },
   "buttons": ["cam5", "cam6", "moderatori", "bible"],
   "measurementCode": false,
@@ -82,6 +85,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 }
 ```
 
+- `atMs` is the time of the picture of the program from which on all of this holds, in whole ms since 1970, rounded down. A cut is seen first in the picture of that time, and a fade begins with it. The pictures are on the grid that all boxes of the rig share, 30 in a second, and those in a recording have the same times. So whoever has the pictures finds the change in them. For a recording of the program that is done already: the lists that lie beside it say what was on air in it (`docs/INSTALL.md`). An older vswitcher does not have `atMs`.
 - `program` is the target from the first frame of a fade; `transition.from` is the source that is fading away, only while `active` is true.
 - `fades` says how long a fade takes when the command does not say it: between two sources, and of a CG layer. `durationMs` and `fadeMs` are the length of the running fade or the last one.
 - `tally` lists the **cameras** really seen. With `moderatori` on air and camera 3 in it, `tally.program` is `["cam3"]`. During a fade both cameras are in it. A lamp needs nothing else.
@@ -90,7 +94,8 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - `moderatori` is a short form of the scene `moderatori`: `camera` is the highest camera in it that is there, and `over` the highest page or NDI source that is on.
 - `kind` is `camera`, `composition` (Moderatori, and the scenes that people added), `page` or `ndi`. The `signal` of a composition is that of the highest camera seen in it, and without a camera that of the highest of the others. A page and an NDI source have an `address`; one without it is not used.
 - `signal` is `ok`, `late`, `lost`, or `off` for a source of which nothing has come yet: since the start, and of a page or an NDI source also since it has another address or the graphics card was opened again. A page or an NDI source that has an address and is `off` raises the alert `source_lost` too; a camera does not, because it may be left at home.
-- `views` are the layouts of the pictures put together from fields: `multiview`, `crew` (for the cameramen) and `shading`. A field shows a source, or `program`, `preview`, `grading`, `cg`, or with `status` whether vswitcher keeps up: the numbers of `GET /performance` in words and colours, one panel in each view, across the neighbouring fields of a row that have it. It needs 60 percent of the width of the view, and it is in the first place that has room for it. The width and the height are even. `falseColor` paints the brightness of a field in colours: `red-video`, `arri` or `spectrum`; `off` leaves it as it is. The multiview itself is live in the page, over a WebSocket at `/api/v1/views/multiview/live`, whose messages are the page's own and change with it: a program takes the picture over NDI.
+- `views` are the layouts of the pictures put together from fields: `multiview`, `crew` (for the cameramen) and `shading`. A field shows a source, or `program`, `preview`, `grading`, `cg` (all layers of CG together; the source of a layer shows that one alone, also while it is off), or with `status` whether vswitcher keeps up: the numbers of `GET /performance` in words and colours, one panel in each view, across the neighbouring fields of a row that have it. It needs 60 percent of the width of the view, and it is in the first place that has room for it. The width and the height are even. `falseColor` paints the brightness of a field in colours: `red-video`, `arri` or `spectrum`; `off` leaves it as it is. `lut:<id>` shows the field through an own LUT, one of the `luts`. The multiview itself is live in the page, over a WebSocket at `/api/v1/views/multiview/live`, whose messages are the page's own and change with it: a program takes the picture over NDI.
+- `luts` are the LUTs that people gave to vswitcher, as under [Own LUTs](#own-luts), in the order in which they came. `points` is how many a side the file had. An older vswitcher does not have them.
 - `previews` says where each camera is in one more picture, with all of them small, for programs that measure or need many small pictures. Nobody changes it. Each camera is in it as it comes: without a name, a frame, false colour and `zoom`. A field is black while the `signal` of its camera is `lost` or `off`, and one without `source` always. When more than five cameras come over JPEG XS, those that are seen only small are decoded in half of their size, as under [Cameras](#cameras). The levels of such a field stay: the mean within a quarter of a step of 256, the percentiles up to 99.9 within two. A single point can differ by twenty and more, so do not measure with the brightest one. An older vswitcher does not have it.
 - `crew.cam4` shows camera 4 in the place of `ableset` in the view `crew`. The layout stays as it is.
 - `recording` is the program with everything over it, as it goes on air. `cameraRecordings` has the cameras that are recorded alone, without CG; one that is not there is not recorded. `active` means that it was asked for, and `file` and `since` are there only while it is really being written. `repeated` says how many pictures of the file are the one before once more, because the right one did not come in time; without it there are none. When the file is missing for three seconds, the alert `not_recording` comes, with the camera in `source` and in `reason` why, when that is known: `disk_full`, `cannot_write`, `cannot_encode` or `no_picture`. `recording_cut` has it too. A camera `withProgram` ends with the recording of the program, as the settings say. When a recording was stopped and its last pictures are still not in the file after three seconds, `recording_cut` comes until they are; when they are lost, for a minute. The program and one camera are recorded without a loss; each further camera may cost those that run some pictures as it begins.
@@ -98,6 +103,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - `sound` is the sound of the program, in the recordings and over NDI. Its `signal` is `off` when this vswitcher takes none; `lost` raises the alert `sound_lost`.
 - `outputs` are the screens connected to the strih outside of its desktop, by the names of their connectors. Each shows `program` or `multiview`.
 - `ndi` are the pictures that go out over NDI, by their ids. `name` is the name in the network after the one of the computer, and `show` is `program`, `preview`, `grading`, `cg`, one of the `views` or a source. The program has its sound with it. `receivers` says how many take it. One that is `on` and does not go out is `lost`, and the alert `ndi_lost` comes; a camera that is off goes out black, and that is `ok`.
+- `stream` is there only when the settings have it. Its `source` is the one with the picture that the stream computer sends to the people, and `live` says whether they see it: `yes`, `no`, or `unknown` when nobody has said it for five seconds. In the views, the field that shows this source says so in the place of its name. It came in 1.9.0.
 - `measurementCode` says that a code for measuring lies over the program: in the lower left corner, in the recording of the program, in what goes to the stream and in the program over NDI, but not in the views and not on the screens. The release test of the strih reads it: a number for each picture and the time of its slot. It is off after every start, and while it is on, the alert `measurement_code` says so.
 - `health.missed` counts the pictures of the program since the start of vswitcher that were not made in their time; the one before stayed for them. It stands still when all is well.
 
@@ -150,7 +156,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
     { "camera": "cam6", "reserveMs": 21, "lostInHour": 0 }
   ],
   "stream": { "address": "stream-snv.lan:7100", "quality": { "bitsPerPixel": 8, "lowestInHour": 8 } },
-  "computer": { "clockLocked": true, "cardPercent": 35, "processorPercent": 20 }
+  "computer": { "clockLocked": true, "cardPercent": 35, "processorPercent": 20, "memoryPercent": 48, "memoryLocked": true }
 }
 ```
 
@@ -160,7 +166,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - `stream` is the program on its way out of the strih over JPEG XS, and `address` is where it goes.
 - `quality` is that of a stream over JPEG XS, and only what comes or goes that way has it. Its sender takes 4 to 8 bits a pixel: it goes down as soon as a picture is lost or late or its computer does not keep up, and up again by one after ten good seconds or more. `bitsPerPixel` is what it takes now. For a camera it is measured from what came, so a change is seen after three seconds; for the program it is told every five. `quality` is left out when no picture comes from the camera, and while nobody takes the program.
 - `lowestInHour` is the lowest of the last hour. A sender begins at 4, so its way up in the first minute after it came does not count; a fall in that minute does, and so does the way up of a camera that was away for less than ten seconds.
-- `clockLocked` says whether the clock of the strih goes with the one that all cameras go by, as dsync says it. `cardPercent` is how busy the graphics card is, and `processorPercent` all cores together. What cannot be read is left out.
+- `clockLocked` says whether the clock of the strih goes with the one that all cameras go by, as dsync says it. `cardPercent` is how busy the graphics card is, and `processorPercent` all cores together. `memoryPercent` is how much of the memory of the strih all programs take; from 95 on the panel in the views and the Map of dcontroller warn of it. And `memoryLocked` says whether the one of the engine stays in place when others want it: without it a picture can wait for the disk. What cannot be read is left out.
 
 ## Commands
 
@@ -174,7 +180,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 | `POST /moderatori` | `{"camera":"cam1"}` | the camera in Moderatori |
 | `POST /grading` | `{"source":"cam3"}` or `{"source":"program"}` | the picture for shading |
 | `POST /crew` | `{"cam4":true}` | camera 4 over Ableset in the cameramen's picture |
-| `POST /views/shading/false-color` | `{"area":1,"field":0,"falseColor":"arri"}` or `{"area":1,"field":0,"falseColor":"next"}` | false colour of one field of a view; `area` and `field` count from 0, as in the layout, and `next` is the type after the present one, with `off` among them |
+| `POST /views/shading/false-color` | `{"area":1,"field":0,"falseColor":"arri"}` or `{"area":1,"field":0,"falseColor":"next"}` | false colour of one field of a view; `area` and `field` count from 0, as in the layout, and `next` is the type after the present one, with `off` and the own LUTs among them |
 | `POST /views/shading/field` | `{"area":2,"field":1,"source":"cam6"}` or `{"area":2,"field":1,"source":null}` | what one field of a view shows, `null` for nothing; its false colour stays |
 | `POST /views/shading/divide` | `{"area":2,"cols":3,"rows":2}` | divides an area of a view into 1 to 8 columns and rows; a field stays in its column and row, so its number can be another one afterwards; one that has no place in a smaller grid is there again in a larger one |
 | `POST /recording` | `{"active":true}` | starts or stops the recording of the program |
@@ -223,6 +229,7 @@ What can be cut is a source, and what is seen then is its scene: a list of sourc
   "moderatoriOver": "moderatori-page",
   "programMbps": 20, "cameraMbps": 100, "recordWithProgram": ["cam2"], "soundDelayMs": 64,
   "ndi": [ { "id": "program", "name": "2ME PGM", "show": "program", "on": true } ],
+  "stream": { "source": "stream", "status": "http://stream-snv.lan:8910/api/status" },
   "buttons": ["cam5", "cam6", "moderatori", "bible"]
 }
 ```
@@ -239,9 +246,29 @@ What can be cut is a source, and what is seen then is its scene: a list of sourc
 
 `ndi` is the whole list of the outputs over NDI, up to 32: one that is not in it is gone, and left out, all of them stay. An `id` has small letters, digits and `-`, and every `name` is there once.
 
+`stream` names the source with the picture that the stream computer sends to the people, and the address that says whether it is live. The server of vswitcher asks there every second. The answer is JSON, as restreamer gives it: the stream is live when `event_live` and `obs_streaming` are both `true`. It is not when `event_live` is `false`, whatever OBS does, or when `obs_streaming` is. An answer with `event_live` `true` and without `obs_streaming` says nothing, because OBS there does not answer. Nor does one that has no `event_live`, takes longer than a second, is longer than 256 kB or leads to another address. The address starts with `http://`, because vswitcher asks without encryption, and has no password in it. `null` takes the setting away, and so does deleting the source; left out, it stays. It came in 1.9.0.
+
 `buttons` are the sources that have a button on the control screen in a browser, in their order, the same in the settings and in the state. An empty list means the cameras and the compositions; left out, the buttons stay.
 
-The answer is one of:
+## Own LUTs
+
+A LUT from another program or from the maker of a camera can be given to vswitcher, and a field of a view is then seen through it, as with a false colour. The program and the recordings stay as they are. An output that shows the view has it as the view does. It came in 1.9.0.
+
+| Request | Body | Does |
+|---|---|---|
+| `PUT /luts/warm` | `{"name":"Look 709","text":"LUT_1D_SIZE 2\n0 0 0\n1 0.9 0.7\n"}` | adds a LUT, or puts another file in its place |
+| `DELETE /luts/warm` | | deletes a LUT |
+
+- `text` is all that is in a `.cube` file, in 1D or 3D, as DaVinci Resolve and Premiere write it. A cube can have up to 65 points a side and a curve up to 65536; vswitcher keeps each as a cube with 65 a side, so nothing of a cube with 17, 33 or 65 is lost, and in another one or in a curve narrow bands and hard edges get a little softer. What cannot be read is refused with `bad_request`, and the message says why and in which line. The body can have up to 16 MB.
+- The picture goes into the LUT as it is, in BT.709 with full RGB, so a LUT for a logarithmic picture is right only for a camera that sends one.
+- A field has the LUT with the `falseColor` `lut:warm`. One that is not there is refused.
+- `PUT` needs the `name`, which is shown to people. The fields with the LUT stay with it when its file is another one. With `"new":true` it only adds, as with a source, and the same goes for the letters of an id.
+- The fields with a deleted LUT are shown as they are.
+- There is room for 16 LUTs. More is refused with `full`.
+
+## Answers
+
+The answer to a command or a change is one of:
 
 ```json answers
 { "ok": true, "rev": 1843 }
@@ -260,11 +287,11 @@ The answer is one of:
 
 ## WebSocket
 
-The commands have the same names as the addresses, with the body in `args`. `cg` takes the source there too, as `layer`, `output` the connector, `reload` the source, and `false-color`, `field` and `divide` the view. `settings` has the body of `PUT /settings`; only a whole layout is changed over HTTP alone. The recording of a camera is `camera-recording` with the camera in `source`.
+The commands have the same names as the addresses, with the body in `args`. `cg` takes the source there too, as `layer`, `output` the connector, `reload` the source, and `false-color`, `field` and `divide` the view. `settings` has the body of `PUT /settings`; only a whole layout and an own LUT are changed over HTTP alone. `delete-lut` has the LUT in `lut`. The recording of a camera is `camera-recording` with the camera in `source`.
 
 ```json messages
 client: { "type": "hello", "client": "companion-snv" }
-server: { "type": "change", "rev": 1843, "set": { "program": "cam2", "preview": "cam5" } }
+server: { "type": "change", "rev": 1843, "atMs": 1797932512966, "set": { "program": "cam2", "preview": "cam5" } }
 client: { "type": "command", "id": "17", "name": "take", "args": { "kind": "fade" } }
 server: { "type": "result", "id": "17", "ok": true, "rev": 1844 }
 client: { "type": "command", "id": "18", "name": "cg", "args": { "layer": "presenter", "on": "toggle" } }
@@ -284,17 +311,20 @@ client: { "type": "command", "id": "33", "name": "delete-scene-item", "args": { 
 client: { "type": "command", "id": "29", "name": "delete-scene", "args": { "scene": "guests" } }
 client: { "type": "command", "id": "30", "name": "source", "args": { "source": "clock", "kind": "page", "name": "Hodiny" } }
 client: { "type": "command", "id": "31", "name": "delete-source", "args": { "source": "clock" } }
+client: { "type": "command", "id": "34", "name": "delete-lut", "args": { "lut": "warm" } }
+client: { "type": "command", "id": "35", "name": "stream", "args": { "status": "http://stream-snv.lan:8910/api/status", "live": true } }
 client: { "type": "state" }
 server: { "type": "alive", "rev": 1844 }
 ```
 
 - The first message is `{"type":"state","state":{...}}` with the whole state.
-- `change` carries every changed top-level part whole; the client replaces that part. `rev` grows by one with each change. After a gap the client asks for `state` again; a client that is too slow gets it without asking.
+- `change` carries every changed top-level part whole; the client replaces that part. One that is not there any more is `null`; until now that is only `stream`. `rev` grows by one with each change, and `atMs` is the one of the new state. After a gap the client asks for `state` again; a client that is too slow gets it without asking.
 - The change a command made comes before its `result`.
 - `alive` comes every second. Nothing for 3 seconds means the connection is dead: connect again and take the new whole state.
 - The server sends a WebSocket ping with it, which the libraries answer by themselves. A client that has not been heard for 3 seconds is disconnected: what it sent into a network that stands still must not be done later, when nobody expects it any more.
 - After `unavailable`, vswitcher does not answer and the server ends the connection: the commands behind that one would only wait. Connect again.
 - The command `recorder` and the message `level` are only for the part of vswitcher that writes the recordings and sends over NDI. `recorder` says every second what it does. `level` says about thirty times a second how loud the program is, for the meter in the multiview: `peakDb` is the bar of a channel and `heldDb` its highest peak of the last moments, both in dBTP, and `lufs` the loudness of the last three seconds, which silence does not have. It has no answer, and the state does not have it.
+- The command `stream` is only for the server of vswitcher. It says what the stream computer has answered, and which address was asked: when the settings have another one meanwhile, or none, it is refused with `not_found`.
 - All clients see the same changes, whoever caused them: the Stream Deck, the mouse on the multiview, the phone.
 
 ## For the Map of dcontroller
@@ -303,7 +333,7 @@ These addresses follow the contract of the services on the rig, version 2 (`docs
 
 ```json status
 {
-  "app": "vswitcher", "version": "1.8.0", "run_id": "18f3d078c0198ed0",
+  "app": "vswitcher", "version": "1.9.0", "run_id": "18f3d078c0198ed0",
   "health": "warn", "problems": ["Cam 1 nemá obraz"],
   "contract": 2,
   "machine": { "name": "strih-snv", "addresses": ["10.0.0.22"] },
@@ -331,10 +361,11 @@ These addresses follow the contract of the services on the rig, version 2 (`docs
 - An NDI source that is set has a link too, `source/<name>`. Its `to` is the name of the stream without its machine, `SP-program` of `RESOLUME-SNV (SP-program)`. Set the whole name as the address, as NDI programs list it: a part of it is enough for the picture, but the stream in it can only be guessed. It is `warn` while no picture comes, and among the `problems` only while it is seen.
 - The web pages have a link for each host, `web/<host>`, with the names of its pages in `detail`. Its `to` is the host as the address names it, in small letters, and with the port when that is not the usual one of http or https: `songs-snv.lan` and `songs-snv.lan:8940` are two links. It is `warn` while one of its pages has no picture or comes late, and its own `problems` say which one; that is among the `problems` of vswitcher only while the page is seen. Only pages that somebody wants are judged: one that is on in a scene, one of CG, and one that is seen in program, in preview, in a field of a view or in an NDI output that is on. A host with no such page has `"state": "off"`, which no other link has.
 - The link `program` goes to the machine that takes the program. It is `warn` while nobody takes it.
+- A memory of the strih that is almost full, from 95 % on, is among the `problems` and makes the `health` `warn`: pictures can come late then.
 - What comes or goes over JPEG XS has its `quality` in `detail`, in bits a pixel, now and the lowest of the last hour, as `GET /api/v1/performance` says it. A lower one alone is no `warn`.
 - `version` is the one of the server, and so of the page. The engine makes the pictures in a process of its own and can have another one: that is `version` in the state.
 - `PUT /api/state` with `{"state":"off"}` switches everything but the server off, and it stays off after a restart of the strih; `{"state":"on"}` switches it on. The answer, 202 with the status, comes when it is done. While it is off, API v1 answers 503.
-- `GET` and `PUT /api/config` are the settings above, with maps in the place of the lists, `GET /api/schema` describes them, and `GET /api/sources` has what can be chosen. `PUT` needs `If-Match` with the `ETag` of the settings that were changed, and answers 412 when somebody else has changed them meanwhile. What is in the scenes is there too, but not what the operator chooses with a button: the scene `cg` does not say what is on, and in `moderatori` the camera is called `moderatori`, whichever it is. All of it is put back in one step or nothing: a source in `pages` or `ndiSources` and a scene that vswitcher does not have are made again, and those that only vswitcher has stay. What was kept before 1.7.0 has neither, and nothing is made from it. What is said of a source that is not there, or is of another kind now, is left out, and an output over NDI that showed it goes on with what it shows now.
+- `GET` and `PUT /api/config` are the settings above, with maps in the place of the lists, `GET /api/schema` describes them, and `GET /api/sources` has what can be chosen. `PUT` needs `If-Match` with the `ETag` of the settings that were changed, and answers 412 when somebody else has changed them meanwhile. What is in the scenes is there too, but not what the operator chooses with a button: the scene `cg` does not say what is on, and in `moderatori` the camera is called `moderatori`, whichever it is. All of it is put back in one step or nothing: a source in `pages` or `ndiSources` and a scene that vswitcher does not have are made again, and those that only vswitcher has stay. What was kept before 1.7.0 has neither, and nothing is made from it. `stream` has the source as the name of its only part, and none when there is no stream; what was kept before 1.9.0 does not have it and leaves it as it is. What is said of a source that is not there, or is of another kind now, is left out, and an output over NDI that showed it goes on with what it shows now.
 
 ## What a Companion module can make of it
 

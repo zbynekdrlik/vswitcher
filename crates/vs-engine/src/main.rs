@@ -257,7 +257,9 @@ async fn main() {
         .with_env_filter(filter)
         .with_ansi(std::io::stdout().is_terminal())
         .init();
-    let ended = run(Args::parse()).await;
+    let args = Args::parse();
+    vs_memory::keep();
+    let ended = run(args).await;
     if let Err(why) = &ended {
         let _ = writeln!(std::io::stderr(), "Error: {why:?}");
     }

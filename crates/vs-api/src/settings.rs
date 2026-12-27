@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::SourceId;
+use crate::{SourceId, StreamSetting, stream::said};
 
 /// The rates a recording can have, in Mb/s. The highest is `HIGHEST_RATE` of vstack's encoder.
 pub const RECORDING_MBPS: RangeInclusive<u32> = 1..=120;
@@ -58,6 +58,14 @@ pub struct Settings {
     /// All outputs over NDI: one that is not in the list is gone. Left out, they stay as they are.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub ndi: Option<Vec<NdiSetting>>,
+    /// The picture of the stream and who says whether it is live. Left out, it stays; `null` takes it away. It came
+    /// in 1.9.0.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "said"
+    )]
+    pub stream: Option<Option<StreamSetting>>,
     /// The sources that have a button on the control screen in a browser, in their order. Empty, the cameras and
     /// the compositions have one. Left out, it stays.
     #[serde(skip_serializing_if = "Option::is_none", default)]

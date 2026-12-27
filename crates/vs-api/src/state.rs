@@ -4,7 +4,7 @@ use std::fmt;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Layout, SceneItem, TroubleReason, ViewId};
+use crate::{Layout, Lut, OnStream, SceneItem, TroubleReason, ViewId};
 
 /// The fixed id of a source, for example `cam1` or `moderatori`. It never changes; the name shown
 /// to people can.
@@ -58,6 +58,10 @@ pub struct State {
     pub box_name: String,
     /// Grows by one with every change.
     pub rev: u64,
+    /// The time of the picture of the program from which on all of this holds, in whole ms since 1970, rounded down.
+    /// It came in 1.9.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
     /// The source in program. During a fade it is already the new one.
     pub program: SourceId,
     /// The source in preview.
@@ -88,6 +92,10 @@ pub struct State {
     pub scenes: BTreeMap<SourceId, Vec<SceneItem>>,
     /// The pictures put together from fields.
     pub views: BTreeMap<ViewId, Layout>,
+    /// The own LUTs that a field can have as its false colour, in the order in which they were given. They came in
+    /// 1.9.0.
+    #[serde(default)]
+    pub luts: Vec<Lut>,
     /// Where each camera is in the picture with all cameras small, each as it comes: without a name, a frame,
     /// false colour and zoom. Nobody changes it. `None` without cameras. It came in 0.13.0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -98,6 +106,9 @@ pub struct State {
     /// The pictures that go out over NDI, by their ids. A part of the settings. They came in 0.7.0.
     #[serde(default)]
     pub ndi: BTreeMap<String, NdiOutput>,
+    /// Which source is the stream, and whether it is live. Only when the settings say it. It came in 1.9.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream: Option<OnStream>,
     /// It came in 0.8.0.
     #[serde(default)]
     pub health: Health,

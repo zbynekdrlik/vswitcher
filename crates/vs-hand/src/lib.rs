@@ -10,7 +10,7 @@ use vs_api::{
     CgArgs, Command, Layout, ModeratoriArgs, PreviewArgs, ProgramArgs, Source, SourceId,
     SourceKind, State, Switch, TakeArgs, TransitionKind,
 };
-use vs_look::spots;
+use vs_look::{is_layer, spots};
 
 /// The longest time between the two presses of a double click.
 pub const DOUBLE_CLICK: Duration = Duration::from_millis(300);
@@ -148,7 +148,8 @@ pub fn picked<'a>(shown: &SourceId, state: &'a State) -> Option<&'a Source> {
         "grading" => &state.grading.source,
         _ => shown,
     };
-    state.sources.iter().find(|source| source.id == *id)
+    let source = state.sources.iter().find(|source| source.id == *id)?;
+    (!is_layer(id, state)).then_some(source)
 }
 
 /// The number of the field at a place in the view, and what it shows. The place is in pixels of the view.

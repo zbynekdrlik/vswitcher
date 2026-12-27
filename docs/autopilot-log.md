@@ -52,3 +52,8 @@ One line for each ticket: when it was live, the ticket, the pull request, the ve
 - 26.12.2026 #72 nstack 0.6.5 on strih-snv: the multiview over NDI costs 16 points of a core in place of 36, no picture missing in half an hour
 - 27.12.2026 #73 the scenes and the added sources are in the settings that dcontroller keeps: 1.7.0, cuts strih-snv since 00:29 CET
 - 27.12.2026 #55 the live multiview in the page, for cutting from another computer: 1.7.0, cuts strih-snv since 00:29 CET; left: a real tablet, and the card with no free encoder
+- 27.12.2026 #77 beside every recording of the program lie two lists of what was on air in it, for an AI and for DaVinci Resolve and Premiere Pro, and the API says from which picture on a state holds (`atMs`): 1.9.0; left: opening the timeline in the two programs themselves
+- 27.12.2026 #78 an own LUT from a `.cube` file for any field of a view, given in the page or over the API: 1.9.0; the reader with `tests/all/cube.rs` of `vs-look` 3e217cb (red) → 2af52a7 (green); left: the time on the card of a strih
+- 27.12.2026 #79 the two layers of CG have fields of their own in the multiview, named CG Presenter and CG SP-program, with the frame of what is on air, and a click there does nothing: 1.9.0
+- 27.12.2026 #80 the memory of the programs that make the picture stays in the memory of the box, and the status says when that is almost full: 1.9.0; needs the file of zbynekdrlik/camera-box#1706 on the box
+- 27.12.2026 #81 the small picture of the stream over the program says whether we are live: 1.9.0

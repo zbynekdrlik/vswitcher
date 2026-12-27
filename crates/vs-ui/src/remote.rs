@@ -7,7 +7,7 @@ use std::time::Duration;
 use futures_channel::{mpsc, oneshot};
 use futures_util::future::{Either, select};
 use futures_util::{SinkExt, StreamExt, pin_mut};
-use gloo_net::http::{Request, Response};
+use gloo_net::http::{Request, RequestBuilder, Response};
 use gloo_net::websocket::futures::WebSocket;
 use gloo_net::websocket::{Message, State as SocketState};
 use gloo_timers::future::sleep;
@@ -26,6 +26,8 @@ const SILENCE: Duration = Duration::from_secs(3);
 pub const AGAIN: Duration = Duration::from_millis(500);
 /// The same while vswitcher is switched off. The page may stay open for days then.
 const LATER: Duration = Duration::from_secs(2);
+/// A LUT can have eight megabytes, and a phone sends them slowly.
+const UPLOAD: Duration = Duration::from_secs(40);
 /// How long the operator reads what went wrong.
 const NOTICE: Duration = Duration::from_secs(6);
 
@@ -282,6 +284,20 @@ impl Remote {
         self.server.set(Some(server));
     }
 
+    /// Gives an own LUT to vswitcher, and tells the operator when it was not taken. The state shows it. It has a
+    /// connection of its own, so it does not matter that nothing was heard while the page read a big file.
+    pub async fn give_lut(self, id: &str, lut: &LutBody) {
+        let outcome = async {
+            let request = asking(Request::put(&format!("/api/v1/luts/{id}")), UPLOAD);
+            let answer = answer(request.json(lut).ok()?.send().await)?;
+            answer.json().await.ok()
+        };
+        match outcome.await {
+            Some(outcome) => self.answered(&outcome),
+            None => self.tell(vs_words::refused(ErrorCode::Unavailable)),
+        }
+    }
+
     pub async fn settings(self) -> Option<Settings> {
         get("/api/v1/settings").await?.json().await.ok()
     }
@@ -362,14 +378,21 @@ fn now() -> f64 {
     js_sys::Date::now()
 }
 
-/// It is given up as soon as a connection is. Somebody between the page and vswitcher, such as Cloudflare Access,
-/// may want the operator to sign in again: then the page is loaded anew, and the new one is where that is done.
-/// An installed page has no button for it.
+/// It is given up as soon as a connection is.
 async fn get(address: &str) -> Option<Response> {
-    let limit = AbortSignal::timeout_with_u32(SILENCE.as_millis() as u32);
-    let request = Request::get(address).abort_signal(Some(&limit));
-    let request = request.redirect(RequestRedirect::Manual);
-    let answer = request.send().await.ok()?;
+    answer(asking(Request::get(address), SILENCE).send().await)
+}
+
+fn asking(request: RequestBuilder, limit: Duration) -> RequestBuilder {
+    let limit = AbortSignal::timeout_with_u32(limit.as_millis() as u32);
+    let request = request.abort_signal(Some(&limit));
+    request.redirect(RequestRedirect::Manual)
+}
+
+/// Somebody between the page and vswitcher, such as Cloudflare Access, may want the operator to sign in again: then the
+/// page is loaded anew, and the new one is where that is done. An installed page has no button for it.
+fn answer(answer: Result<Response, gloo_net::Error>) -> Option<Response> {
+    let answer = answer.ok()?;
     if answer.type_() == ResponseType::Opaqueredirect {
         let _ = window().location().reload();
         return None;

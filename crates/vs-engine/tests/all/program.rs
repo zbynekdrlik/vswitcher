@@ -9,9 +9,10 @@ use burn_geom::code_read::decode_qr_luma_all_reads;
 use futures_util::FutureExt;
 use image::GrayImage;
 use vs_api::{
-    AlertCode, ChannelLevel, Command, Level, MeasurementCodeArgs, Outcome, ProgramArgs, Signal,
-    TransitionKind,
+    AlertCode, ChannelLevel, Command, Level, Lut, MeasurementCodeArgs, Outcome, ProgramArgs,
+    Signal, TransitionKind,
 };
+use vs_core::LutTable;
 use vs_desk::Desk;
 use vs_engine::{Came, Due, Mixing, Program, RUN, Shown};
 use vs_gpu::{Choice, Form, Kept, Layer, Setup, Size};
@@ -149,6 +150,56 @@ async fn the_same_show_gives_the_same_program() {
     let (light, colour) = first[29].split_at(SIZE.bytes() / 2);
     assert!(light.iter().all(|byte| *byte == 16));
     assert!(colour.iter().all(|byte| *byte == 128));
+}
+
+/// Whoever has the pictures finds the cut in them by this time.
+#[tokio::test]
+async fn a_change_says_the_time_of_the_first_picture_that_shows_it() {
+    let (mut program, link) = program(Choice::Software);
+    let mut changes = None;
+    let mut shown_from = None;
+    let at = |slot: i64| 1_798_362_000_000_000_000 + slot * 1_000_000_000 / 30;
+    for slot in 0..8 {
+        let cameras = (1..=2).map(|n| {
+            let bytes = captured(n, slot);
+            let picture = program.mixing().shelf().keep(&SIZE.split(&bytes).unwrap());
+            camera(&format!("cam{n}"), Some(picture.unwrap()), Signal::Ok)
+        });
+        let shown = Shown {
+            cameras: cameras.collect(),
+            ..Shown::default()
+        };
+        let mut asked = pin!(async {
+            match slot {
+                0 => changes = Some(link.watch().await.unwrap().changes),
+                5 => drop(link.command(command(3).unwrap()).await),
+                _ => {}
+            }
+        });
+        let early = asked.as_mut().now_or_never();
+        let due = Due {
+            missed: 0,
+            slot: slot as u64,
+            grid_ns: at(slot as i64),
+        };
+        let look = |p: &vs_gpu::Picture| {
+            if [p.y, p.u, p.v].concat() == captured(2, slot) {
+                shown_from.get_or_insert(slot as i64);
+            }
+        };
+        program.make(due, &shown, look).unwrap();
+        if early.is_none() {
+            asked.await;
+        }
+    }
+    let mut changes = changes.unwrap();
+    let mut told = std::iter::from_fn(|| changes.try_recv().ok());
+    let cut = told.find(|it| it.set.contains_key("program")).unwrap();
+    assert_eq!(cut.set["program"], "cam2");
+    assert_eq!(shown_from, Some(5));
+    assert_eq!(cut.at_ms, Some(at(5) as u64 / 1_000_000));
+    // The views hear of it, too.
+    assert_eq!(program.state().at_ms, cut.at_ms);
 }
 
 #[tokio::test]
@@ -332,6 +383,23 @@ async fn the_views_get_what_the_program_was_made_of() {
     assert!(told.as_mut().now_or_never().is_none());
     program.make(due(0), &shown, |_| ()).unwrap();
     assert_eq!(program.moment(shown).unwrap().level, Some(level));
+}
+
+#[tokio::test]
+async fn the_views_get_the_colours_of_an_own_lut() {
+    let (mut program, link) = program(Choice::Software);
+    let table = LutTable::of(|_| [0.5; 3]);
+    let lut = Lut {
+        id: "warm".into(),
+        name: "Warm".into(),
+        points: 2,
+    };
+    let mut asked = pin!(link.set_lut(lut, table.clone(), true));
+    assert!(asked.as_mut().now_or_never().is_none());
+    program.make(due(0), &Shown::default(), |_| ()).unwrap();
+    let moment = program.moment(Shown::default()).unwrap();
+    assert_eq!(moment.state.luts[0].id, "warm");
+    assert_eq!(moment.lut_tables.get("warm"), Some(&table));
 }
 
 #[test]

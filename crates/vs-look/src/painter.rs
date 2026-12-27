@@ -1,7 +1,7 @@
-use vs_api::{SourceId, ViewId};
+use vs_api::{Live, SourceId, ViewId};
 
 use crate::colour::{
-    DARK, EDGE, FREE, LIGHT, PREVIEW, PROGRAM, SHADE, STRIPES, VEIL, WARNING, WHITE,
+    DARK, EDGE, FREE, LIGHT, OFF, PREVIEW, PROGRAM, SHADE, STRIPES, VEIL, WARNING, WHITE,
 };
 use crate::false_colour::legend;
 use crate::{Canvas, Caption, Colour, Face, Fill, Mark, Pen, Rect, meter};
@@ -11,6 +11,8 @@ pub const THIN: f32 = 0.18;
 pub const THICK: f32 = 0.3;
 const TAG: f32 = 1.15;
 const NAME: f32 = 1.05;
+/// Whether the stream is live. It is read with one look, also in a small field.
+const STREAM: f32 = 1.5;
 /// The letters for the cameramen, who look at a small monitor, are so many times bigger.
 const FOR_CREW: f32 = 2.1;
 const STRIPE: f32 = 0.7;
@@ -82,11 +84,26 @@ fn face(canvas: &mut Canvas, unit: Units, face: &Face, room: u32) {
                     width: spot.width.saturating_sub(room),
                     ..spot
                 };
-                colours(canvas, unit, left, &legend(face.spot.false_color));
+                colours(canvas, unit, left, &legend(&face.spot.false_color));
             }
         }
         Some(Caption::Name(text)) => name(canvas, unit, spot, text, LIGHT),
         Some(Caption::Lost(text)) => name(canvas, unit, spot, text, WARNING),
+        Some(Caption::Stream(live, text)) => {
+            let (ground, letters) = match live {
+                Live::Yes => (PROGRAM, WHITE),
+                Live::No => (OFF, WHITE),
+                Live::Unknown => (WARNING, DARK),
+            };
+            let size = STREAM * unit.letter;
+            let word = Word {
+                pen: Pen::tag(size),
+                size,
+                ground,
+                letters,
+            };
+            below(canvas, unit, spot, text, word);
+        }
     }
     let tagged = matches!(face.caption, Some(Caption::Tag(_)));
     let (thickness, colour) = match face.mark {
@@ -137,10 +154,34 @@ fn colours(canvas: &mut Canvas, unit: Units, spot: Rect, legend: &[[u8; 3]]) {
     }
 }
 
-/// In the middle of the lower edge.
 fn name(canvas: &mut Canvas, unit: Units, spot: Rect, text: &str, colour: Colour) {
     let size = NAME * unit.letter;
-    let pen = Pen::text(size);
+    let word = Word {
+        pen: Pen::text(size),
+        size,
+        ground: SHADE,
+        letters: colour,
+    };
+    below(canvas, unit, spot, text, word);
+}
+
+/// How the text under a picture looks.
+struct Word {
+    pen: Pen,
+    /// Of its letters.
+    size: f32,
+    ground: Colour,
+    letters: Colour,
+}
+
+/// In the middle of the lower edge.
+fn below(canvas: &mut Canvas, unit: Units, spot: Rect, text: &str, word: Word) {
+    let Word {
+        pen,
+        size,
+        ground,
+        letters,
+    } = word;
     let padding = 0.5 * size;
     // The frame stays free.
     let text = pen.fit(text, between(spot.width, padding + THICK * unit.line));
@@ -156,8 +197,8 @@ fn name(canvas: &mut Canvas, unit: Units, spot: Rect, text: &str, colour: Colour
         width,
         height,
     };
-    canvas.fill(under, SHADE);
-    canvas.write(&pen, under.x as f32 + padding, under, &text, colour);
+    canvas.fill(under, ground);
+    canvas.write(&pen, under.x as f32 + padding, under, &text, letters);
 }
 
 fn colour(mark: Mark) -> Colour {

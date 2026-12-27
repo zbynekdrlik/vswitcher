@@ -349,6 +349,12 @@ async fn look(app: &App) -> Status {
     let mut sources = BTreeMap::new();
     if is_on {
         let performance = performance.unwrap_or_default();
+        let computer = performance.computer;
+        if computer.lacks_memory() {
+            let percent = computer.memory_percent.unwrap_or_default();
+            health = Health::Warn;
+            problems.push(format!("Pamäť strihu je takmer plná: {percent} %"));
+        }
         links.extend(cameras.unwrap_or_default().iter().map(|camera| {
             let mut told = performance.cameras.iter();
             let told = told.find(|told| told.camera == camera.camera);

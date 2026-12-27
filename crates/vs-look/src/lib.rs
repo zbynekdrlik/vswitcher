@@ -4,7 +4,8 @@
 //! for them, and all of a field that has no picture. The pictures themselves are put under it elsewhere, so
 //! it has to be painted again only when a face changes.
 //!
-//! [`scale`] gives the colours that false colour puts in the place of the picture's own.
+//! [`scale`] gives the colours that false colour puts in the place of the picture's own. [`Cube`] is a LUT that somebody
+//! has made in another program.
 //!
 //! [`Meter`] is the one of the sound, which changes in every slot, so it is a small picture of its own. So is
 //! [`Panel`], which says once a second whether vswitcher keeps up.
@@ -13,6 +14,7 @@
 
 mod canvas;
 pub mod colour;
+mod cube;
 mod face;
 mod false_colour;
 mod meter;
@@ -21,7 +23,8 @@ mod panel;
 mod spot;
 
 pub use canvas::{Canvas, Colour, Pen, Rect};
-pub use face::{Caption, Face, Fill, Mark, faces};
+pub use cube::{Cube, CubeError};
+pub use face::{Caption, Face, Fill, Mark, faces, is_layer};
 pub use false_colour::{FALSE_COLOURS, Scale, scale};
 pub use meter::{Meter, Plate};
 pub use painter::paint;

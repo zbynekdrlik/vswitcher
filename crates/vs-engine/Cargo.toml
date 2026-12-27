@@ -44,6 +44,7 @@ vs-gpu.workspace = true
 vs-grid.workspace = true
 vs-link.workspace = true
 vs-look.workspace = true
+vs-memory.workspace = true
 
 [dev-dependencies]
 axum.workspace = true

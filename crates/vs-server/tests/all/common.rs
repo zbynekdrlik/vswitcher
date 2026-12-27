@@ -72,6 +72,29 @@ impl Server {
     pub async fn connect(&self) -> Client {
         Client::connect(self.address).await
     }
+
+    /// Adds the source with the picture that the stream computer sends.
+    pub async fn add_stream(&self) {
+        let source = json!({"kind": "ndi", "name": "Stream", "address": "STREAM (OBS)"});
+        let (code, answer) = self.send("PUT", "/sources/stream", Some(source)).await;
+        assert_eq!(code, 200, "{answer}");
+    }
+
+    /// The same, with the address that says whether it is live.
+    pub async fn set_stream(&self, status: &str) {
+        self.add_stream().await;
+        let stream = json!({"source": "stream", "status": status});
+        self.set_settings(json!({"stream": stream})).await;
+    }
+
+    /// Changes only these of the settings.
+    pub async fn set_settings(&self, only: Value) {
+        let (_, mut settings) = self.get("/settings").await;
+        let parts = only.as_object().unwrap().clone();
+        settings.as_object_mut().unwrap().extend(parts);
+        let (code, answer) = self.send("PUT", "/settings", Some(settings)).await;
+        assert_eq!(code, 200, "{answer}");
+    }
 }
 
 /// `path` is under `/api/v1`.

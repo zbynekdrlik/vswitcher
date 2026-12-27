@@ -156,6 +156,8 @@ fn a_library_that_ends_the_engine_is_left_alone_until_the_other_was_chosen() {
     let mut ours = start(there, camera, "nstack");
     let said = ours.said_until_ready();
     assert!(said.contains("NDI comes through nstack"), "{said}");
+    // Whether it stays in place depends on the computer.
+    assert!(said.contains("vs_memory: the memory "), "{said}");
     sees_the_camera(&ours);
     assert!(ours.stopped().success());
     assert!(!mark.exists(), "a stop is not its fault");

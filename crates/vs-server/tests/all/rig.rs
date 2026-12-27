@@ -150,6 +150,21 @@ async fn the_status_says_who_it_is_and_what_it_is_connected_to() {
 }
 
 #[tokio::test]
+async fn too_little_memory_is_a_problem() {
+    let state = state().await;
+    let told = async |memory_percent| {
+        let mut performance = Performance::default();
+        performance.computer.memory_percent = Some(memory_percent);
+        let link = with_numbers(state.clone(), Vec::new(), performance);
+        let status = Service::with(about(), link).await.get("/api/status").await;
+        (status["health"].clone(), status["problems"].clone())
+    };
+    assert_eq!(told(94).await, (json!("ok"), json!([])));
+    let full = json!(["Pamäť strihu je takmer plná: 97 %"]);
+    assert_eq!(told(97).await, (json!("warn"), full));
+}
+
+#[tokio::test]
 async fn a_camera_without_a_picture_is_a_problem_of_vswitcher_only_when_it_is_seen() {
     let simulator = vs_sim::start(vs_sim::strih("test-box"), None)
         .await
@@ -394,7 +409,7 @@ async fn the_status_has_one_link_for_every_server_of_the_pages() {
     assert_eq!(told(&state).await.0[1], ill);
     let areas = state.views.values_mut().flat_map(|view| &mut view.areas);
     for field in areas.flat_map(|area| &mut area.fields) {
-        field.source.take_if(|source| source.as_str() == "bible");
+        (field.source).take_if(|source| ["bible", "presenter"].contains(&source.as_str()));
     }
     assert_eq!(told(&state).await.0[1], presenter);
     state.preview = "bible".into();
@@ -1070,6 +1085,51 @@ async fn what_is_said_of_a_deleted_source_is_left_out() {
     assert_eq!(wanted["ndi"]["program"]["show"], "program");
     wanted["ndi"]["program"]["name"] = json!("PGM 2");
     assert_eq!(now, wanted);
+}
+
+/// A map has a part for each of its names, so the source is the name of the only one.
+#[tokio::test]
+async fn the_stream_is_kept_with_the_other_settings() {
+    let service = Service::new().await;
+    let (without, _) = service.config().await;
+    assert_eq!(without["stream"], json!({}));
+    let status = json!({"status": "http://stream.example:8910/api/status"});
+    let mut with = without.clone();
+    with["stream"] = json!({"sp-program": status});
+    assert_eq!(service.put_back(&with).await, with);
+    let settings = service.get("/api/v1/settings").await;
+    let wanted = json!({"source": "sp-program", "status": status["status"]});
+    assert_eq!(settings["stream"], wanted);
+    let schema = service.get("/api/schema").await;
+    let sources = service.get("/api/sources").await;
+    fits(&with, &schema, &sources, "");
+
+    // A copy from before it does not say it, and one with a source that is gone cannot be put back.
+    let mut old = without.clone();
+    old.as_object_mut().unwrap().remove("stream");
+    assert_eq!(service.put_back(&old).await, with);
+    let mut gone = without.clone();
+    gone["stream"] = json!({"old": status});
+    assert_eq!(service.put_back(&gone).await, with);
+    // One that says that there was none takes it away.
+    assert_eq!(service.put_back(&without).await, without);
+
+    let (_, tag) = service.config().await;
+    for (wrong, why) in [
+        (json!({"cam1": status, "cam2": status}), "only one source"),
+        (
+            json!({"cam1": {"status": "stream"}}),
+            "is not a web address",
+        ),
+        (json!({"cam1": {}}), "stream.cam1: missing field `status`"),
+    ] {
+        let mut config = without.clone();
+        config["stream"] = wrong;
+        let (code, answer) = service.set_config(&config, &tag).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{why}");
+        assert!(answer["error"].as_str().unwrap().contains(why), "{answer}");
+    }
+    assert_eq!(service.config().await.0, without);
 }
 
 impl Service {

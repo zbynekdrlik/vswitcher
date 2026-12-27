@@ -12,8 +12,10 @@ use std::sync::Arc;
 use anyhow::Context;
 use tokio::sync::broadcast;
 use tracing::{error, info, warn};
-use vs_api::{Change, Done, Failed, Health, Outcome, Performance, Reception, Signal, SourceId};
-use vs_core::{Applied, CommandError, Effect, Setup, StoreError, Stored, Switcher};
+use vs_api::{
+    Change, Done, Failed, Health, Outcome, Performance, Reception, Signal, SourceId, State,
+};
+use vs_core::{Applied, CommandError, Effect, LutFiles, Setup, StoreError, Stored, Switcher};
 use vs_link::{Kept, Request, Watch};
 
 use saves::Saves;
@@ -27,6 +29,10 @@ pub struct Desk {
     saves: Option<Saves>,
     cameras: Vec<Reception>,
     performance: Arc<Performance>,
+    /// The time of the picture that is made now, in ms since 1970.
+    now_ms: Option<u64>,
+    /// The one from which on the state is as it is.
+    since_ms: Option<u64>,
 }
 
 impl Desk {
@@ -39,20 +45,29 @@ impl Desk {
             saves: None,
             cameras: Vec::new(),
             performance: Arc::default(),
+            now_ms: None,
+            since_ms: None,
         };
         if let Some(path) = store {
-            let is_unread = desk.restore(&path);
-            desk.saves = Some(Saves::start(path, is_unread)?);
+            let mut luts = LutFiles::beside(&path);
+            let is_unread = desk.restore(&path, &mut luts);
+            desk.saves = Some(Saves::start(path, luts, is_unread)?);
         }
         Ok(desk)
     }
 
     /// Says whether there is something that could not be read or used.
-    fn restore(&mut self, path: &Path) -> bool {
+    fn restore(&mut self, path: &Path, luts: &mut LutFiles) -> bool {
         match Stored::load(path) {
             Ok(None) => info!("no stored settings yet"),
-            Ok(Some(stored)) => {
+            Ok(Some(mut stored)) => {
+                let (tables, unread) = luts.read(&stored.luts);
+                for e in &unread {
+                    warn!("the colours of a LUT: {e}");
+                }
+                stored.lut_tables = Arc::new(tables);
                 let left_out = self.switcher.restore(stored);
+                luts.leave_others(self.switcher.lut_tables());
                 for e in &left_out {
                     warn!("left out of the stored settings: {e}");
                 }
@@ -69,6 +84,22 @@ impl Desk {
 
     pub fn switcher(&self) -> &Switcher {
         &self.switcher
+    }
+
+    /// The state with the time from which on it holds.
+    pub fn state(&self) -> State {
+        State {
+            at_ms: self.since_ms,
+            ..self.switcher.state()
+        }
+    }
+
+    /// Says which picture of the program is made now, by its time in ns since 1970. What changes from here on holds
+    /// from this one on.
+    pub fn set_time(&mut self, grid_ns: i64) {
+        self.now_ms = u64::try_from(grid_ns / 1_000_000).ok();
+        // Before the first picture there is nothing that it could hold for.
+        self.since_ms = self.since_ms.or(self.now_ms);
     }
 
     /// Moves to a frame of the program.
@@ -144,6 +175,15 @@ impl Desk {
                 let applied = self.switcher.set_view(view, layout);
                 self.finish(applied, |outcome| reply.send(outcome).is_ok(), act);
             }
+            Request::SetLut {
+                lut,
+                table,
+                new,
+                reply,
+            } => {
+                let applied = self.switcher.set_lut(lut, table, new);
+                self.finish(applied, |outcome| reply.send(outcome).is_ok(), act);
+            }
             Request::Settings { reply } => {
                 let _ = reply.send(self.switcher.settings());
             }
@@ -176,7 +216,7 @@ impl Desk {
             }
             Request::Watch { reply } => {
                 let _ = reply.send(Watch {
-                    state: self.switcher.state(),
+                    state: self.state(),
                     changes: self.changes.subscribe(),
                 });
             }
@@ -226,8 +266,10 @@ impl Desk {
         reply(Outcome::Done(done));
     }
 
-    fn tell(&self, change: Option<Change>) {
-        if let Some(change) = change {
+    fn tell(&mut self, change: Option<Change>) {
+        if let Some(mut change) = change {
+            change.at_ms = self.now_ms;
+            self.since_ms = self.now_ms;
             // An error only means that nobody listens now.
             let _ = self.changes.send(change);
         }

@@ -64,7 +64,7 @@ fn fields(area: &Area) -> impl Iterator<Item = Spot> {
             width,
             height,
             source: field.source.clone(),
-            false_color: field.false_color,
+            false_color: field.false_color.clone(),
             is_alone: area.fields.len() == 1,
         }
     })

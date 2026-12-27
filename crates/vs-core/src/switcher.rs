@@ -1,8 +1,10 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde_json::{Map, Value};
 use vs_api::*;
 
+use crate::LutTables;
 use crate::aside::PutAside;
 use crate::cg::Layer;
 use crate::layouts;
@@ -11,12 +13,15 @@ use crate::outcome::{Applied, CommandError, Effect};
 use crate::recordings::{PROGRAM, Recordings};
 use crate::scenes::{Scenes, usual};
 use crate::setup::Setup;
+use crate::stream::Stream;
 
+mod luts;
 mod scenes;
 mod settings;
 mod sources;
 mod state;
 
+pub(crate) use luts::{fields, without_lost};
 use sources::Entry;
 
 #[derive(Clone, Debug)]
@@ -62,10 +67,14 @@ pub struct Switcher {
     /// The sources with a button in a browser.
     buttons: Vec<SourceId>,
     views: BTreeMap<ViewId, Layout>,
+    /// The own LUTs, in the order in which they were given, and the colours of each.
+    luts: Vec<Lut>,
+    lut_tables: Arc<LutTables>,
     /// The fields for which their grids have no place now.
     aside: Vec<PutAside>,
     outputs: BTreeMap<String, Show>,
     ndi: Outputs,
+    stream: Stream,
     /// A part of the stored settings could not be used and nobody has set them again yet.
     settings_incomplete: bool,
     /// What was changed does not get to the disk.
@@ -111,9 +120,12 @@ impl Switcher {
             sound_delay_ms: 64,
             buttons: Vec::new(),
             views: layouts::defaults(),
+            luts: Vec::new(),
+            lut_tables: Arc::default(),
             aside: Vec::new(),
             outputs: setup.outputs,
             ndi: Outputs::default(),
+            stream: Stream::new(setup.rate),
             settings_incomplete: false,
             card_failed: false,
             not_stored: false,
@@ -161,13 +173,14 @@ impl Switcher {
 
     /// Moves to a frame of the grid. A fade that has reached its end stops here.
     pub fn step(&mut self, frame: u64) -> Option<Change> {
-        // Between two commands only a fade and a recorder that is silent change the state, so an idle
-        // vswitcher costs nothing.
+        // Between two commands only a fade, a recorder that is silent and a stream of which nobody hears change
+        // the state, so an idle vswitcher costs nothing.
         let moves =
             |l: &Layer| matches!(l.phase(self.frame), CgPhase::FadingIn | CgPhase::FadingOut);
         let moving = self.fade.is_some()
             || self.cg.iter().any(|(_, layer)| moves(layer))
-            || self.recordings.changes(self.frame, frame);
+            || self.recordings.changes(self.frame, frame)
+            || self.stream.changes(self.frame, frame);
         self.move_to(frame);
         if moving { self.commit() } else { None }
     }
@@ -316,13 +329,14 @@ impl Switcher {
                 let layout = self.views.get_mut(&a.view);
                 let layout = layout.ok_or(CommandError::NotFound("layout"))?;
                 let field = layouts::field(layout, a.area, a.field)?;
-                let wanted = a.false_color.resolve(field.false_color);
-                if wanted == FalseColor::Unknown {
-                    let text = "an unknown type of false colour";
-                    return Err(CommandError::BadValue(text.into()));
-                }
+                let wanted = a.false_color.resolve(&field.false_color, &self.luts);
+                layouts::check_false_color(&wanted, &self.luts)?;
                 field.false_color = wanted;
                 effects.push(Effect::Store);
+            }
+            Command::DeleteLut(a) => {
+                self.delete_lut(&a.lut)?;
+                effects.push(self.repaired());
             }
             Command::Field(a) => effects.push(self.set_field(a)?),
             Command::Divide(a) => effects.push(self.divide(a)?),
@@ -342,6 +356,7 @@ impl Switcher {
                 };
                 self.recordings.tell(report, self.frame, known);
             }
+            Command::Stream(a) => self.stream.tell(&a, self.frame)?,
             Command::Ndi(a) => {
                 let output = self.ndi.get(&a.output);
                 let output = output.ok_or(CommandError::NotFound("output over NDI"))?;
@@ -495,17 +510,24 @@ impl Switcher {
     /// Compares the state with the one the clients know and numbers the difference.
     fn commit(&mut self) -> Option<Change> {
         let new = parts(&self.state());
-        let set: Map<String, Value> = new
+        let changed = new
             .iter()
             .filter(|(key, value)| self.known.get(*key) != Some(*value))
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect();
+            .map(|(key, value)| (key.clone(), value.clone()));
+        // A part that is there only sometimes. Without a word its last value would stay with the clients.
+        let gone = self.known.keys().filter(|key| !new.contains_key(*key));
+        let gone = gone.map(|key| (key.clone(), Value::Null));
+        let set: Map<String, Value> = changed.chain(gone).collect();
         if set.is_empty() {
             return None;
         }
         self.known = new;
         self.rev += 1;
-        Some(Change { rev: self.rev, set })
+        Some(Change {
+            rev: self.rev,
+            at_ms: None,
+            set,
+        })
     }
 }
 

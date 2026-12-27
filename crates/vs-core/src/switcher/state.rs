@@ -37,6 +37,8 @@ impl Switcher {
             version: self.version.clone(),
             box_name: self.box_name.clone(),
             rev: self.rev,
+            // It knows no clock.
+            at_ms: None,
             program: self.program.clone(),
             preview: self.preview.clone(),
             transition: Transition {
@@ -91,6 +93,7 @@ impl Switcher {
                 .collect(),
             scenes: self.all_scenes(),
             views: self.views.clone(),
+            luts: self.luts.clone(),
             previews: self.previews(),
             outputs: self
                 .outputs
@@ -98,6 +101,7 @@ impl Switcher {
                 .map(|(name, show)| (name.clone(), Output { show: *show }))
                 .collect(),
             ndi: self.ndi.state(self.recordings.ndi(self.frame)),
+            stream: self.stream.state(self.frame),
             health: self.health,
             buttons: self.buttons.clone(),
             measurement_code: self.measurement_code,

@@ -89,17 +89,16 @@ fn failures(ctx: &mut GenContext, operation: &mut Operation) -> Option<(Option<u
     Json::<Failed>::operation_response(ctx, operation).map(|r| (None, r))
 }
 
-/// The longest wait for the rest of a request. The bodies are small and the clients are near.
-const PATIENCE: Duration = Duration::from_secs(3);
+/// A JSON body. What cannot be read is answered in the same shape as every other failure. The rest of the request has
+/// so many seconds to come: most bodies are small and the clients are near.
+pub(crate) struct Body<T, const SECONDS: u64 = 3>(pub T);
 
-/// A JSON body. What cannot be read is answered in the same shape as every other failure.
-pub(crate) struct Body<T>(pub T);
-
-impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
+impl<T: DeserializeOwned, S: Send + Sync, const SECONDS: u64> FromRequest<S> for Body<T, SECONDS> {
     type Rejection = Answer;
 
     async fn from_request(request: Request, state: &S) -> Result<Self, Answer> {
-        let read = timeout(PATIENCE, Json::from_request(request, state)).await;
+        let patience = Duration::from_secs(SECONDS);
+        let read = timeout(patience, Json::from_request(request, state)).await;
         let text = match read {
             Ok(Ok(Json(body))) => return Ok(Self(body)),
             Ok(Err(e)) => JsonRejection::body_text(&e),
@@ -109,7 +108,7 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
     }
 }
 
-impl<T: JsonSchema> OperationInput for Body<T> {
+impl<T: JsonSchema, const SECONDS: u64> OperationInput for Body<T, SECONDS> {
     fn operation_input(ctx: &mut GenContext, operation: &mut Operation) {
         Json::<T>::operation_input(ctx, operation);
     }

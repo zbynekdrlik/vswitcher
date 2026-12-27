@@ -129,6 +129,7 @@ fn Pane(
         format!("left:{x}%;top:{y}%;width:{width}%;height:{height}%")
     };
     let name = move || field.get().map(|field| field.name);
+    let class = move || field.get().map(|field| field.class()).unwrap_or_default();
     let look = move || field.get().map(|field| field.look).unwrap_or_default();
     let is_picked = Memo::new(move |_| field.get().is_some_and(|field| field.source.is_some()));
     move || {
@@ -141,12 +142,15 @@ fn Pane(
                     aria-description=move || look().words()
                     on:click=press
                 >
-                    {name}
+                    <span class=class>{name}</span>
                 </button>
             }
             .into_any()
         } else {
-            view! { <p class=move || look().class() style=style>{name}</p> }.into_any()
+            view! {
+                <p class=move || look().class() style=style><span class=class>{name}</span></p>
+            }
+            .into_any()
         }
     }
 }

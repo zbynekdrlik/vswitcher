@@ -97,11 +97,37 @@ pub struct Computer {
     /// How busy all cores of the processor are together.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub processor_percent: Option<u32>,
+    /// How much of its memory is taken, by all programs together.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub memory_percent: Option<u32>,
+    /// Whether the memory of the engine stays where it is, whatever others take.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub memory_locked: Option<bool>,
+}
+
+impl Computer {
+    /// Whether so little of its memory is left that programs begin to wait for the disk.
+    pub fn lacks_memory(self) -> bool {
+        self.memory_percent.is_some_and(|percent| percent >= 95)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_twentieth_of_the_memory_is_too_little() {
+        let lacks = |memory_percent| {
+            let computer = Computer {
+                memory_percent,
+                ..Computer::default()
+            };
+            computer.lacks_memory()
+        };
+        let all = [None, Some(94), Some(95), Some(100)];
+        assert_eq!(all.map(lacks), [false, false, true, true]);
+    }
 
     #[test]
     fn only_the_highest_quality_is_not_a_lower_one() {

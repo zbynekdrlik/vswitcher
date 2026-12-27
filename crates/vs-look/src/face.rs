@@ -1,4 +1,4 @@
-use vs_api::{FalseColor, Signal, SourceId, SourceKind, State};
+use vs_api::{CgPhase, FalseColor, Live, SceneItem, Signal, SourceId, SourceKind, State};
 
 use crate::Spot;
 use crate::false_colour;
@@ -41,6 +41,8 @@ pub enum Caption {
     Name(String),
     /// The same for a source whose picture stands still because nothing comes any more.
     Lost(String),
+    /// Under the picture that goes out to the people, in the place of its name: whether they see it.
+    Stream(Live, String),
 }
 
 /// What every field shows now. `fill` knows it for the ids that a layout can have.
@@ -62,8 +64,9 @@ pub fn faces(spots: &[Spot], state: &State, fill: impl Fn(&SourceId) -> Fill) ->
         };
         let fill = fill(source);
         let caption = caption(spot, source, state);
-        // A page that stands still has a picture too, the last one, and its caption says so.
-        let is_well = fill == Fill::Picture && !matches!(caption, Caption::Lost(_));
+        // A page that stands still has a picture too, the last one, and its caption says so. So it is with one that
+        // is the stream.
+        let is_well = fill == Fill::Picture && matches!(caption, Caption::Name(_));
         let says_itself = spot.is_alone && is_well && is_page(source, state);
         Face {
             spot: spot.clone(),
@@ -84,28 +87,40 @@ fn caption(spot: &Spot, source: &SourceId, state: &State) -> Caption {
     };
     match tag.filter(|_| spot.is_alone) {
         Some((what, source)) => {
-            let false_colour = false_colour::name(spot.false_color);
-            let false_colour = false_colour.map(|name| format!(" · FC {name}"));
+            let false_colour = false_colour::name(&spot.false_color, &state.luts);
+            let false_colour = false_colour.map(|name| format!(" · {name}"));
             let name = name(source, state);
             Caption::Tag(format!(
                 "{what} · {name}{}",
                 false_colour.unwrap_or_default()
             ))
         }
-        None => name_of(source, spot.false_color, state),
+        None => name_of(source, &spot.false_color, state),
     }
 }
 
-fn name_of(source: &SourceId, false_color: FalseColor, state: &State) -> Caption {
-    let mut name = name(source, state);
-    if false_color != FalseColor::Off {
-        name += " · FC";
+fn name_of(source: &SourceId, false_color: &FalseColor, state: &State) -> Caption {
+    let stream = state.stream.as_ref().filter(|it| it.source == *source);
+    let live = stream.map(|stream| stream.live);
+    let mut name = match live {
+        Some(Live::Yes) => "LIVE".into(),
+        Some(Live::No) => "NIE SME LIVE".into(),
+        Some(Live::Unknown) => "LIVE?".into(),
+        None if is_layer(source, state) => format!("CG {}", name(source, state)),
+        None => name(source, state),
+    };
+    if let Some(mark) = false_colour::mark(false_color) {
+        name = format!("{name} · {mark}");
     }
     let lost = |s: &&vs_api::Source| s.id == *source && s.signal == Signal::Lost;
-    if state.sources.iter().any(|s| lost(&s)) {
-        Caption::Lost(format!("{name} · bez signálu"))
-    } else {
-        Caption::Name(name)
+    let is_lost = state.sources.iter().any(|s| lost(&s));
+    if is_lost {
+        name += " · bez signálu";
+    }
+    match live {
+        Some(live) => Caption::Stream(live, name),
+        None if is_lost => Caption::Lost(name),
+        None => Caption::Name(name),
     }
 }
 
@@ -127,11 +142,45 @@ fn is_page(source: &SourceId, state: &State) -> bool {
     state.sources.iter().any(is)
 }
 
+/// Whether the source is there only to lie over others: it is in CG and has no scene of its own.
+pub fn is_layer(source: &SourceId, state: &State) -> bool {
+    let cg = state.scenes.get(&SourceId::new(SourceId::CG));
+    let is_in_cg = cg.is_some_and(|items| items.iter().any(|item| item.source == *source));
+    is_in_cg && !state.scenes.contains_key(source)
+}
+
+/// Whether something of this source of CG is seen in the program.
+fn is_layer_on_air(source: &SourceId, state: &State) -> bool {
+    let layer = state.cg.get(source).map(|layer| layer.state);
+    let is_seen = matches!(
+        layer,
+        Some(CgPhase::FadingIn | CgPhase::On | CgPhase::FadingOut)
+    );
+    let on_air = [Some(&state.program), state.transition.from.as_ref()];
+    is_seen && on_air.into_iter().flatten().any(|id| shows_cg(id, state))
+}
+
+/// Whether CG is seen in the scene of a source: it is on there and no camera lies over it.
+fn shows_cg(id: &SourceId, state: &State) -> bool {
+    let Some(items) = state.scenes.get(id) else {
+        // Without a scene the source is alone, with CG over it.
+        return true;
+    };
+    let is_camera = |item: &&SceneItem| {
+        let source = state.sources.iter().find(|s| s.id == item.source);
+        source.is_some_and(|source| source.kind == SourceKind::Camera)
+    };
+    let from_above = items.iter().rev().filter(|item| item.on);
+    let mut over_the_camera = from_above.take_while(|item| !is_camera(item));
+    over_the_camera.any(|item| item.source.as_str() == SourceId::CG)
+}
+
 /// Whether the source is on air, also inside a composition or while it fades out, or in preview.
 fn mark(source: &SourceId, state: &State) -> Option<Mark> {
     let on_air = *source == state.program
         || state.transition.from.as_ref() == Some(source)
-        || state.tally.program.contains(source);
+        || state.tally.program.contains(source)
+        || is_layer_on_air(source, state);
     if on_air {
         Some(Mark::Program)
     } else if *source == state.preview || state.tally.preview.contains(source) {

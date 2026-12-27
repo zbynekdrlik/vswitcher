@@ -28,8 +28,10 @@ struct Settings {
     view: u32,
     over_first: Over,
     over_second: Over,
-    // The number of the scale that gives the colours, from 1. 0 are the colours of the picture.
+    // The number of the scale that gives the colours, or of the LUT that they go through, both from 1. With 0 in both
+    // they are the colours of the picture.
     scale: u32,
+    lut: u32,
 }
 
 const WHOLE = 65536u;
@@ -42,6 +44,11 @@ var<immediate> settings: Settings;
 @group(0) @binding(2) var<storage, read_write> view: array<u32>;
 // 256 pixels each, one for every level of the brightness.
 @group(0) @binding(3) var<storage, read> scales: array<u32>;
+// SIDE points of red, green and blue each, where red changes the fastest. Every colour has 10 bits, red the lowest, in
+// quarters of a step.
+@group(0) @binding(4) var<storage, read> luts: array<u32>;
+
+const SIDE = 65u;
 
 fn byte(at: u32) -> u32 {
     return (pictures[at / 4u] >> (8u * (at % 4u))) & 255u;
@@ -104,13 +111,53 @@ fn average(start: u32, width: u32, pixel: vec2<u32>) -> i32 {
     return i32((sum + whole / 2u) / whole);
 }
 
-// BT.709 in the limited range, in parts of WHOLE.
+// BT.709 in the limited range, in parts of WHOLE, not rounded.
 fn rgb(y: i32, u: i32, v: i32) -> vec3<u32> {
-    let grey = 76309 * (y - 16) + 32768;
+    let grey = 76309 * (y - 16);
     let red = grey + 117489 * (v - 128);
     let green = grey - 13975 * (u - 128) - 34925 * (v - 128);
     let blue = grey + 138438 * (u - 128);
-    return vec3<u32>(clamp(vec3<i32>(red, green, blue) >> vec3<u32>(16u), vec3<i32>(0), vec3<i32>(255)));
+    return vec3<u32>(clamp(vec3<i32>(red, green, blue), vec3<i32>(0), vec3<i32>(i32(ALL))));
+}
+
+fn point(at: u32) -> vec3<u32> {
+    let packed = luts[at];
+    return vec3<u32>(packed & 1023u, (packed >> 10u) & 1023u, packed >> 20u);
+}
+
+// A colour in parts of WHOLE through a LUT. It lies in a cell between 8 points, and there in one of 6 tetrahedra: on
+// the way from the lowest corner to the highest one that goes first along the axis on which it is the farthest. Their
+// 4 corners are mixed. So a grey stays a grey, and there are 4 points to read and not 8.
+fn through(lut: u32, colour: vec3<u32>) -> vec3<u32> {
+    let place = colour * (SIDE - 1u) / 255u;
+    // The last point is the end of the last cell.
+    let cell = min(place >> vec3<u32>(16u), vec3<u32>(SIDE - 2u));
+    let part = place - (cell << vec3<u32>(16u));
+    // How far it is along each axis, and how far the next point on it is.
+    var a = vec2<u32>(part.x, 1u);
+    var b = vec2<u32>(part.y, SIDE);
+    var c = vec2<u32>(part.z, SIDE * SIDE);
+    if a.x < b.x {
+        let other = a;
+        a = b;
+        b = other;
+    }
+    if b.x < c.x {
+        let other = b;
+        b = c;
+        c = other;
+    }
+    if a.x < b.x {
+        let other = a;
+        a = b;
+        b = other;
+    }
+    let lowest = ((lut * SIDE + cell.z) * SIDE + cell.y) * SIDE + cell.x;
+    let sum = (WHOLE - a.x) * point(lowest)
+        + (a.x - b.x) * point(lowest + a.y)
+        + (b.x - c.x) * point(lowest + a.y + b.y)
+        + c.x * point(lowest + a.y + b.y + c.y);
+    return (sum + 2u * WHOLE) / (4u * WHOLE);
 }
 
 @compute @workgroup_size(8, 8)
@@ -129,5 +176,10 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let u = average(luma, half, pixel);
     let v = average(luma + half * settings.height, half, pixel);
-    view[at] = pack4xU8(vec4<u32>(rgb(y, u, v), 255u));
+    let own = rgb(y, u, v);
+    if settings.lut > 0u {
+        view[at] = pack4xU8(vec4<u32>(through(settings.lut - 1u, own), 255u));
+        return;
+    }
+    view[at] = pack4xU8(vec4<u32>((own + WHOLE / 2u) / WHOLE, 255u));
 }

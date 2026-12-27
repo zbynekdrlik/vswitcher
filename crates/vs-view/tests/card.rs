@@ -66,6 +66,7 @@ impl Engine {
             grid_ns: self.frame as i64,
             state: Arc::clone(state),
             performance: Arc::new(performance(self.frame)),
+            lut_tables: Arc::default(),
             level: None,
             program: Plan::cut(self.grey(235)),
             black: self.grey(16),
@@ -325,6 +326,7 @@ fn an_offer_fits_its_view_or_nothing_is_drawn() {
             pictures: 1,
             slots: 1,
             scales: vec![],
+            luts: 0,
         })
         .unwrap();
     let nothing = vec![0; PICTURE.width as usize * PICTURE.height as usize * 4];

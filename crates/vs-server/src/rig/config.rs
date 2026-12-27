@@ -49,6 +49,10 @@ struct Config {
     record_with_program: Vec<SourceId>,
     sound_delay_ms: Option<i32>,
     ndi: BTreeMap<String, Output>,
+    /// The source with the picture of the stream, or nothing. What dcontroller has kept from an older vswitcher does
+    /// not have it, and then it stays.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    stream: Option<BTreeMap<SourceId, Stream>>,
     buttons: Vec<SourceId>,
     /// What is in each scene, from below. What dcontroller has kept from an older vswitcher does not have it.
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -91,6 +95,13 @@ struct Output {
     on: bool,
 }
 
+/// Who says whether the stream is live.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stream {
+    status: String,
+}
+
 impl From<Kept> for Config {
     fn from(Kept { settings, scenes }: Kept) -> Self {
         let address = |it: SourceAddress| {
@@ -106,6 +117,7 @@ impl From<Kept> for Config {
             let NdiSetting { id, name, show, on } = it;
             (id, Output { name, show, on })
         };
+        let stream = |StreamSetting { source, status }| (source, Stream { status });
         let cameras: BTreeSet<_> = settings.cameras.iter().map(|it| it.id.clone()).collect();
         let scene = |(scene, items): (SourceId, Vec<SceneItem>)| {
             let is_cg = scene.as_str() == SourceId::CG;
@@ -148,6 +160,7 @@ impl From<Kept> for Config {
             record_with_program: settings.record_with_program.unwrap_or_default(),
             sound_delay_ms: settings.sound_delay_ms,
             ndi: settings.ndi.into_iter().flatten().map(output).collect(),
+            stream: Some(settings.stream.flatten().into_iter().map(stream).collect()),
             buttons: settings.buttons.unwrap_or_default(),
             scenes: Some(scenes.into_iter().map(scene).collect()),
         }
@@ -170,6 +183,7 @@ impl From<Config> for Settings {
         };
         let camera = |(id, Camera { zoom })| CameraSetting { id, zoom };
         let output = |(id, Output { name, show, on })| NdiSetting { id, name, show, on };
+        let stream = |(source, Stream { status })| StreamSetting { source, status };
         Self {
             names: config.names.into_iter().map(name).collect(),
             addresses: config.addresses.into_iter().map(address).collect(),
@@ -182,6 +196,7 @@ impl From<Config> for Settings {
             record_with_program: Some(config.record_with_program),
             sound_delay_ms: config.sound_delay_ms,
             ndi: Some(config.ndi.into_iter().map(output).collect()),
+            stream: config.stream.map(|it| it.into_iter().next().map(stream)),
             buttons: Some(config.buttons),
         }
     }
@@ -324,6 +339,11 @@ impl Config {
             .take_if(|id| !is_there(id, sources.contains(id)));
         self.record_with_program
             .retain(|id| is_there(id, sources.contains(id)));
+        // What is set now stays, too, when the source that was the stream then is gone.
+        self.stream.take_if(|stream| {
+            let is_gone = |id| !is_there(id, sources.contains(id));
+            stream.keys().any(is_gone)
+        });
         self.buttons.retain(|id| is_there(id, sources.contains(id)));
         if let Some(scenes) = &mut self.scenes {
             scenes.retain(|id, _| is_there(id, *id == cg || in_scenes.contains(id)));
@@ -483,6 +503,9 @@ async fn change(app: &App, headers: &HeaderMap, body: &Bytes) -> Result<(Tagged,
         let text = format!("version {} is not {SHAPE}", config.version);
         return Err(Refused::wrong(text));
     }
+    if config.stream.iter().any(|stream| stream.len() > 1) {
+        return Err(Refused::wrong("stream: only one source can be the stream"));
+    }
     let Some(known) = headers.get(IF_MATCH) else {
         return Err(Refused::wrong("If-Match with the ETag is missing"));
     };
@@ -638,6 +661,17 @@ pub(crate) async fn schema(Shared(app): Shared<App>) -> Result<Json<Value>, Refu
                         "on": {"type": "boolean", "title": "Zapnutý", "default": false},
                     },
                     "required": ["name", "show", "on"],
+                },
+            },
+            "stream": {
+                "type": "object",
+                "title": "Stream",
+                "maxProperties": 1,
+                "additionalProperties": {
+                    "type": "object",
+                    "title": "Zdroj streamu",
+                    "properties": {"status": text("Adresa, ktorá povie, či sme live")},
+                    "required": ["status"],
                 },
             },
             "pages": ids("Ktoré z nich sú stránky"),

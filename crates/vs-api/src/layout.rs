@@ -1,9 +1,10 @@
+use std::borrow::Cow;
 use std::ops::RangeInclusive;
 
-use schemars::JsonSchema;
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 
-use crate::SourceId;
+use crate::{Lut, SourceId};
 
 /// The pictures vswitcher puts together from fields.
 #[derive(
@@ -107,8 +108,9 @@ impl Field {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
+/// What a field makes of the colours of its picture. In the JSON it is one word, or `lut:<id>`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
 pub enum FalseColor {
     #[default]
     Off,
@@ -118,8 +120,70 @@ pub enum FalseColor {
     Arri,
     /// A continuous scale from purple (black) to red (white).
     Spectrum,
+    /// An own LUT, by its id. They came in 1.9.0.
+    Lut(String),
     /// Something a newer vswitcher knows and this version of the types does not.
-    #[serde(other)]
-    #[schemars(skip)]
     Unknown,
+}
+
+impl FalseColor {
+    /// Those that are always there, `off` first.
+    pub const TYPES: [Self; 4] = [Self::Off, Self::RedVideo, Self::Arri, Self::Spectrum];
+    /// What stands before the id of an own LUT.
+    const LUT: &str = "lut:";
+
+    /// Everything that a field can have, in the order for people.
+    pub fn all(luts: &[Lut]) -> impl Iterator<Item = Self> {
+        let luts = luts.iter().map(|lut| Self::Lut(lut.id.clone()));
+        Self::TYPES.into_iter().chain(luts)
+    }
+
+    fn word(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::Off => "off",
+            Self::RedVideo => "red-video",
+            Self::Arri => "arri",
+            Self::Spectrum => "spectrum",
+            Self::Lut(_) | Self::Unknown => return None,
+        })
+    }
+}
+
+impl From<String> for FalseColor {
+    fn from(text: String) -> Self {
+        if let Some(id) = text.strip_prefix(Self::LUT) {
+            return Self::Lut(id.into());
+        }
+        let mut types = Self::TYPES.into_iter();
+        let found = types.find(|one| one.word() == Some(&text));
+        found.unwrap_or(Self::Unknown)
+    }
+}
+
+impl From<FalseColor> for String {
+    fn from(one: FalseColor) -> Self {
+        match one {
+            FalseColor::Lut(id) => format!("{}{id}", FalseColor::LUT),
+            other => other.word().unwrap_or("unknown").into(),
+        }
+    }
+}
+
+impl JsonSchema for FalseColor {
+    fn schema_name() -> Cow<'static, str> {
+        "FalseColor".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "description": "What a field makes of the colours of its picture: `red-video` is RED's Video mode, `arri` \
+                has the classic ARRI bands, `spectrum` goes from purple (black) to red (white), and `lut:<id>` is an \
+                own LUT.",
+            "type": "string",
+            "anyOf": [
+                { "enum": Self::TYPES.map(String::from) },
+                { "pattern": "^lut:[a-z0-9-]+$" },
+            ],
+        })
+    }
 }

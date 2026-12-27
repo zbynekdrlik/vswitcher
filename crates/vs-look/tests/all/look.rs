@@ -1,17 +1,21 @@
 //! What the operator sees in and around the fields.
 
 use vs_api::{
-    Area, ChannelLevel, FalseColor, Field, Layout, Level, Signal, SourceId, State, ViewId,
+    Area, CgPhase, ChannelLevel, FalseColor, Field, Layout, Level, Live, Lut, OnStream, SceneItem,
+    Signal, SourceId, State, ViewId,
 };
 use vs_core::Switcher;
 use vs_look::{
-    Caption, FALSE_COLOURS, Face, Fill, Mark, Meter, Plate, Spot, faces, paint, scale, spots,
-    spots_now,
+    Caption, FALSE_COLOURS, Face, Fill, Mark, Meter, Plate, Spot, faces, is_layer, paint, scale,
+    spots, spots_now,
 };
 
 const RED: [u8; 4] = [0xff, 0x3b, 0x30, 255];
 const GREEN: [u8; 4] = [0x36, 0xd6, 0x7a, 255];
 const ORANGE: [u8; 4] = [0xf5, 0xa6, 0x23, 255];
+const GREY: [u8; 4] = [0x5a, 0x5a, 0x6e, 255];
+const WHITE: [u8; 4] = [255; 4];
+const DARK: [u8; 4] = [7, 7, 12, 255];
 const BLACK: [u8; 4] = [0, 0, 0, 255];
 const NOTHING: [u8; 4] = [0; 4];
 /// The size of the pictures in the tests of the painter: a hundredth of the width is 10 pixels.
@@ -167,8 +171,8 @@ fn the_multiview_says_what_is_where() {
     assert_eq!(shown[4], (Fill::Picture, None, name("Cam 3")));
     assert_eq!(shown[5], (Fill::Missing, None, name("Cam 4")));
     assert_eq!(shown[6], (Fill::Missing, None, name("Camera info")));
-    assert_eq!(shown[13], (Fill::Missing, None, name("CG")));
-    assert_eq!(shown[14], (Fill::Missing, None, name("Grading")));
+    assert_eq!(shown[13], (Fill::Missing, None, name("CG Presenter")));
+    assert_eq!(shown[14], (Fill::Missing, None, name("CG SP-program")));
     // How vswitcher keeps up is one panel in the five that are left of the last row. It is laid over them.
     assert_eq!(shown[15], (Fill::Free, None, None));
     let panel = &faces[15].spot;
@@ -248,6 +252,167 @@ fn a_picture_that_stands_still_is_told() {
     for other in [Signal::Ok, Signal::Late, Signal::Off] {
         assert_eq!(signal(&mut state, other), Caption::Name("Cam 4".into()));
     }
+}
+
+fn put(state: &mut State, scene: &str, items: &[&str]) {
+    let items = items.iter().map(|id| SceneItem::on(*id)).collect();
+    state.scenes.insert(scene.into(), items);
+}
+
+fn turn(state: &mut State, layer: &str, phase: CgPhase) {
+    state.cg.get_mut(&layer.into()).unwrap().state = phase;
+}
+
+#[test]
+fn a_layer_of_cg_is_marked_as_long_as_it_is_seen_in_the_program() {
+    let mut state = state();
+    state.preview = "presenter".into();
+    for (phase, mark) in [
+        (CgPhase::Off, Some(Mark::Preview)),
+        (CgPhase::FadingIn, Some(Mark::Program)),
+        (CgPhase::On, Some(Mark::Program)),
+        (CgPhase::FadingOut, Some(Mark::Program)),
+        (CgPhase::Unknown, Some(Mark::Preview)),
+    ] {
+        turn(&mut state, "presenter", phase);
+        assert_eq!(mark_of("presenter", &state), mark, "{phase:?}");
+        assert_eq!(mark_of("sp-program", &state), None, "{phase:?}");
+    }
+}
+
+/// CG can be on, and the scene of the program shows none of it.
+#[test]
+fn a_layer_of_cg_that_the_program_does_not_show_is_not_marked() {
+    let mut state = state();
+    turn(&mut state, "presenter", CgPhase::On);
+    let seen = |state: &State| mark_of("presenter", state) == Some(Mark::Program);
+    assert!(seen(&state));
+    state.program = "moderatori".into();
+    put(&mut state, "moderatori", &["cam3", "moderatori-page"]);
+    assert!(!seen(&state), "it is not in the scene");
+    put(&mut state, "moderatori", &["cg", "cam3"]);
+    assert!(!seen(&state), "it is under the camera");
+    put(&mut state, "moderatori", &["cam3", "cg", "moderatori-page"]);
+    assert!(seen(&state));
+    let off = |id: &str| SceneItem {
+        on: false,
+        ..SceneItem::on(id)
+    };
+    let mut only = |items| {
+        state.scenes.insert("moderatori".into(), items);
+        seen(&state)
+    };
+    let (camera, cg) = (SceneItem::on("cam3"), SceneItem::on("cg"));
+    let is_seen = only(vec![camera.clone(), off("cg")]);
+    assert!(!is_seen, "it is switched off in the scene");
+    let is_seen = only(vec![camera, cg, off("cam4")]);
+    assert!(is_seen, "the camera over it is switched off");
+    // Something of the scene before is still seen.
+    put(&mut state, "moderatori", &["cam3"]);
+    state.transition.from = Some("cam2".into());
+    assert!(seen(&state));
+    // A source without a scene of its own is seen with CG over it.
+    state.transition.from = None;
+    state.program = "sp-program".into();
+    assert!(seen(&state));
+}
+
+#[test]
+fn a_layer_of_cg_says_so_unless_it_has_a_scene_of_its_own() {
+    let mut state = state();
+    let name = |id: &str, state: &State| match face_of(id, state).caption {
+        Some(Caption::Name(name) | Caption::Lost(name)) => name,
+        other => panic!("{other:?}"),
+    };
+    assert!(is_layer(&"presenter".into(), &state));
+    assert_eq!(name("presenter", &state), "CG Presenter");
+    assert_eq!(name("bible", &state), "Bible");
+    // One that people cut to lies in CG as well.
+    put(&mut state, "cg", &["sp-program", "presenter", "bible"]);
+    assert!(!is_layer(&"bible".into(), &state));
+    assert_eq!(name("bible", &state), "Bible");
+    // And one that was taken out of CG is a source like any other.
+    put(&mut state, "cg", &["presenter"]);
+    assert!(!is_layer(&"sp-program".into(), &state));
+    assert_eq!(name("sp-program", &state), "SP-program");
+    let source = state
+        .sources
+        .iter_mut()
+        .find(|s| s.id == "presenter".into());
+    source.unwrap().signal = Signal::Lost;
+    assert_eq!(name("presenter", &state), "CG Presenter · bez signálu");
+}
+
+const LIVES: [Live; 3] = [Live::Yes, Live::No, Live::Unknown];
+
+/// The same strih, on which `source` is the stream.
+fn with_stream(source: &str, live: Live) -> State {
+    let source = source.into();
+    State {
+        stream: Some(OnStream { source, live }),
+        ..state()
+    }
+}
+
+#[test]
+fn the_field_of_the_stream_says_whether_it_is_live() {
+    let words = LIVES.map(|live| {
+        // Without the stream it would be `CG SP-program`.
+        let state = with_stream("sp-program", live);
+        assert_eq!(
+            face_of("cam1", &state).caption,
+            Some(Caption::Name("Cam 1".into()))
+        );
+        match face_of("sp-program", &state).caption {
+            Some(Caption::Stream(said, text)) if said == live => text,
+            other => panic!("{live:?}: {other:?}"),
+        }
+    });
+    assert_eq!(words, ["LIVE", "NIE SME LIVE", "LIVE?"]);
+}
+
+#[test]
+fn the_field_of_the_stream_says_also_what_every_other_says() {
+    let mut state = with_stream("sp-program", Live::Yes);
+    let in_false_colour = Spot {
+        false_color: FalseColor::Arri,
+        ..spot(0, 0, 10, 10, Some("sp-program"))
+    };
+    let caption = |state: &State| {
+        let faces = faces(std::slice::from_ref(&in_false_colour), state, |_| {
+            Fill::Picture
+        });
+        faces[0].caption.clone().unwrap()
+    };
+    let live = |text: &str| Caption::Stream(Live::Yes, text.into());
+    assert_eq!(caption(&state), live("LIVE · FC"));
+    // Its picture stands still, but the people may see another one.
+    let source = state
+        .sources
+        .iter_mut()
+        .find(|s| s.id.as_str() == "sp-program");
+    source.unwrap().signal = Signal::Lost;
+    assert_eq!(caption(&state), live("LIVE · FC · bez signálu"));
+}
+
+/// The big fields of the preview and the program say what is in them. A page alone in its area says itself what it is,
+/// but not whether it is live.
+#[test]
+fn the_stream_is_told_in_a_big_field_too() {
+    let mut state = with_stream("bible", Live::No);
+    state.preview = "bible".into();
+    let alone = ["preview", "bible", "ableset"].map(|source| Spot {
+        is_alone: true,
+        ..spot(0, 0, 10, 10, Some(source))
+    });
+    let captions = faces(&alone, &state, |_| Fill::Picture).into_iter();
+    let captions: Vec<_> = captions.map(|face| face.caption).collect();
+    let wanted = [
+        Some(Caption::Tag("NÁHĽAD · Bible".into())),
+        Some(Caption::Stream(Live::No, "NIE SME LIVE".into())),
+        None,
+    ];
+    assert_eq!(captions, wanted);
 }
 
 #[test]
@@ -342,6 +507,52 @@ fn a_name_stands_in_the_middle_of_the_lower_edge() {
     let lost = painted(Fill::Picture, None, Some(Caption::Lost("Cam 1".into())));
     assert!(lost.bounds(|p| p == ORANGE).is_some());
     assert!(short.bounds(|p| p == ORANGE).is_none());
+}
+
+/// In a field of 384x216 in the multiview of 2560x1440, as it lies over the program.
+#[test]
+fn the_word_about_the_stream_is_read_with_one_look() {
+    let field = spot(2076, 496, 384, 216, Some("sp-program"));
+    let picture = |caption: Caption| {
+        let face = Face {
+            spot: field.clone(),
+            fill: Fill::Picture,
+            mark: None,
+            caption: Some(caption),
+        };
+        paint(ViewId::Multiview, 2560, 1440, &[face])
+    };
+    /// Where the pixels are that `is` holds for: left, top, right, bottom.
+    fn bounds(picture: &[u8], is: impl Fn([u8; 4]) -> bool) -> [usize; 4] {
+        let pixels = picture.as_chunks::<4>().0.iter();
+        let places = pixels.enumerate().filter(|(_, pixel)| is(**pixel));
+        let places = places.map(|(at, _)| (at % 2560, at / 2560));
+        places.fold([usize::MAX, usize::MAX, 0, 0], |[l, t, r, b], (x, y)| {
+            [l.min(x), t.min(y), r.max(x), b.max(y)]
+        })
+    }
+    let name = picture(Caption::Name("LIVE".into()));
+    let [_, name_top, _, name_bottom] = bounds(&name, |p| p == [0, 0, 0, 0x99]);
+    for (live, text, ground, letters) in [
+        (Live::Yes, "LIVE", RED, WHITE),
+        (Live::No, "NIE SME LIVE", GREY, WHITE),
+        (Live::Unknown, "LIVE?", ORANGE, DARK),
+    ] {
+        let picture = picture(Caption::Stream(live, text.into()));
+        let [left, top, right, bottom] = bounds(&picture, |p| p == ground);
+        // In the place of the name, and larger.
+        assert_eq!(bottom, name_bottom, "{text}");
+        assert!(name_top - top > 10, "{text}: {top} and {name_top}");
+        assert!((left + right + 1).abs_diff(2 * 2076 + 384) <= 1, "{text}");
+        assert!(left > 2076 + 60 && right < 2460 - 60, "{left} to {right}");
+        let [in_left, in_top, in_right, in_bottom] = bounds(&picture, |p| p == letters);
+        assert!(in_bottom - in_top >= 24, "{text}: {in_top} to {in_bottom}");
+        assert!(left < in_left && in_right < right, "{text}");
+        assert!(top < in_top && in_bottom < bottom, "{text}");
+        // Nothing is behind it, whatever the picture is.
+        let line = &picture[(top + 1) * 2560 * 4..][left * 4..=right * 4 + 3];
+        assert!(line.as_chunks().0.iter().all(|p| *p == ground), "{text}");
+    }
 }
 
 #[test]
@@ -478,7 +689,7 @@ fn percent(level: usize) -> f64 {
 
 /// The colours of the mockup with their bounds: from the first number to below the second one.
 fn every_level(of: FalseColor, bands: &[(f64, f64, [u8; 3])]) {
-    let scale = scale(of).unwrap();
+    let scale = scale(&of).unwrap();
     for (level, colour) in scale.into_iter().enumerate() {
         let percent = percent(level);
         let band = (bands.iter()).find(|(from, to, _)| (*from..*to).contains(&percent));
@@ -523,13 +734,14 @@ fn the_bands_of_false_colour_are_where_they_were_agreed() {
         (99.0, 101.0, RED),
     ];
     every_level(FalseColor::Arri, &arri);
-    assert_eq!(scale(FalseColor::Off), None);
-    assert_eq!(scale(FalseColor::Unknown), None);
+    assert_eq!(scale(&FalseColor::Off), None);
+    assert_eq!(scale(&FalseColor::Unknown), None);
+    assert_eq!(scale(&FalseColor::Lut("night".into())), None);
 }
 
 #[test]
 fn the_spectrum_goes_from_purple_to_red() {
-    let scale = scale(FalseColor::Spectrum).unwrap();
+    let scale = scale(&FalseColor::Spectrum).unwrap();
     // From the table in the mockup: the step of half a percent, and red, green and blue there.
     for (step, wanted) in [
         (0, [0.250, 0.036, 0.356]),
@@ -585,6 +797,22 @@ fn the_shading_view_says_what_is_in_false_colour() {
     assert_eq!(shown[0], tag("GRADING · PGM · FC Spektrum"));
     assert_eq!(shown[1], tag("GRADING · PGM · FC ARRI"));
     assert_eq!(shown[2], name(preview, "PVW"));
+
+    state.luts = ["day", "night"]
+        .map(|id| Lut {
+            id: id.into(),
+            name: format!("The {id}"),
+            points: 33,
+        })
+        .into();
+    let layout = state.views.get_mut(&ViewId::Shading).unwrap();
+    layout.areas[0].fields[0].false_color = FalseColor::Lut("night".into());
+    layout.areas[1].fields[0].false_color = FalseColor::Lut("gone".into());
+    layout.areas[2].fields[0].false_color = FalseColor::Lut("day".into());
+    let shown = captions(&state);
+    assert_eq!(shown[0], tag("GRADING · PGM · LUT The night"));
+    assert_eq!(shown[1], tag("GRADING · PGM · LUT gone"));
+    assert_eq!(shown[2], name(preview, "PVW · LUT"));
 }
 
 #[test]
@@ -622,12 +850,13 @@ fn a_big_field_in_false_colour_has_a_legend() {
 
     for (of, fill, width, height) in [
         (FalseColor::Off, Fill::Picture, 400, 200),
+        (FalseColor::Lut("night".into()), Fill::Picture, 400, 200),
         (FalseColor::Arri, Fill::Missing, 400, 200),
         // 6 colours and the room beside them.
         (FalseColor::Arri, Fill::Picture, 109, 200),
         (FalseColor::Arri, Fill::Picture, 400, 28),
     ] {
-        let painted = painted(of, fill, width, height);
+        let painted = painted(of.clone(), fill, width, height);
         assert_eq!(painted.bounds(|p| p == first), None, "{of:?} {width}");
     }
     for (width, height) in [(110, 200), (400, 29)] {
@@ -698,7 +927,7 @@ fn the_cameramen_have_big_letters_and_pages_without_a_name() {
 #[test]
 fn every_type_of_false_colour_has_a_scale() {
     for of in FALSE_COLOURS {
-        let scale = scale(of).unwrap();
+        let scale = scale(&of).unwrap();
         assert_ne!(scale[16], scale[126], "{of:?}");
     }
 }

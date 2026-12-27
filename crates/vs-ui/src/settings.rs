@@ -17,6 +17,10 @@ pub struct Form {
     pub recorded: Vec<SourceId>,
     pub sound_delay_ms: String,
     pub ndi: Vec<NdiSetting>,
+    /// The source that is the stream.
+    pub stream: Option<SourceId>,
+    /// The address that says whether it is live.
+    pub stream_status: String,
 }
 
 impl Form {
@@ -24,6 +28,8 @@ impl Form {
         fn text<T: ToString>(value: Option<T>) -> String {
             value.map(|value| value.to_string()).unwrap_or_default()
         }
+        let stream = settings.stream.clone().flatten();
+        let stream = stream.map(|it| (it.source, it.status)).unzip();
         Self {
             fade: seconds(settings.fade_ms),
             cg_fade: seconds(settings.cg_fade_ms),
@@ -32,6 +38,8 @@ impl Form {
             recorded: settings.record_with_program.clone().unwrap_or_default(),
             sound_delay_ms: text(settings.sound_delay_ms),
             ndi: settings.ndi.clone().unwrap_or_default(),
+            stream: stream.0,
+            stream_status: text(stream.1),
         }
     }
 
@@ -90,6 +98,7 @@ impl Form {
                 DELAY,
             )?,
             ndi: self.outputs(before, state)?,
+            stream: self.on_stream(before, state)?,
             buttons: None,
         })
     }
@@ -110,6 +119,39 @@ impl Form {
             }
         }
         Some(all)
+    }
+
+    /// The stream, when it was changed here. Without a source there is none. When only the address was changed here,
+    /// the source is the one that vswitcher has now. What the address is now the state does not say.
+    fn on_stream(
+        &self,
+        before: &Self,
+        state: &State,
+    ) -> Result<Option<Option<StreamSetting>>, &'static str> {
+        const SOURCE: &str = "K adrese streamu treba vybrať aj zdroj";
+        const ADDRESS: &str = "Adresa stavu streamu začína http://";
+        const GONE: &str = "Stream medzitým niekto zrušil. Zahoď zmeny a nastav ho znova.";
+        let is_other = self.stream != before.stream;
+        if !is_other && self.stream_status == before.stream_status {
+            return Ok(None);
+        }
+        let status = self.stream_status.trim();
+        let Some(own) = &self.stream else {
+            return match status {
+                _ if is_other => Ok(Some(None)),
+                "" => Ok(None),
+                _ => Err(SOURCE),
+            };
+        };
+        if !status.starts_with("http://") {
+            return Err(ADDRESS);
+        }
+        let there = state.stream.as_ref().map(|stream| &stream.source);
+        let source = if is_other { Some(own) } else { there };
+        Ok(Some(Some(StreamSetting {
+            source: source.ok_or(GONE)?.clone(),
+            status: status.into(),
+        })))
     }
 
     /// The outputs over NDI, when they were changed here. They are sent all together, so they are those that
@@ -183,6 +225,12 @@ impl Form {
     }
 }
 
+/// The sources of which one can be the stream, with their names.
+pub fn sources(state: &State) -> Vec<(SourceId, String)> {
+    let all = state.sources.iter();
+    all.map(|it| (it.id.clone(), it.name.clone())).collect()
+}
+
 /// Settings that change only the buttons of the control screen.
 pub fn of_buttons(state: &State, buttons: Vec<SourceId>) -> Settings {
     Settings {
@@ -197,6 +245,7 @@ pub fn of_buttons(state: &State, buttons: Vec<SourceId>) -> Settings {
         record_with_program: None,
         sound_delay_ms: None,
         ndi: None,
+        stream: None,
         buttons: Some(buttons),
     }
 }

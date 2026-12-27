@@ -132,6 +132,7 @@ impl Program {
     }
 
     fn mix(&mut self, shown: &Shown, send: impl FnOnce(&Picture)) -> Result<(), Error> {
+        self.desk.set_time(self.due.grid_ns);
         for _ in 0..REQUESTS {
             let Ok(request) = self.requests.try_recv() else {
                 break;
@@ -180,6 +181,7 @@ impl Program {
             state: self.state(),
             level: self.desk.switcher().level().copied(),
             performance: Arc::clone(self.desk.performance()),
+            lut_tables: Arc::clone(self.desk.switcher().lut_tables()),
             program: self.plan.clone()?,
             black: self.black.clone()?,
             shown,
@@ -192,7 +194,7 @@ impl Program {
         let switcher = self.desk.switcher();
         match &self.state {
             Some(state) if state.rev == switcher.rev() => Arc::clone(state),
-            _ => Arc::clone(self.state.insert(Arc::new(switcher.state()))),
+            _ => Arc::clone(self.state.insert(Arc::new(self.desk.state()))),
         }
     }
 

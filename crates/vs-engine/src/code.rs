@@ -91,7 +91,8 @@ mod tests {
         assert!(of(1280, 720).is_ok());
         assert!(of(16, 16).is_err());
         let room = |height| slot_rect(BurnSlot::BottomLeft, 1920, height).unwrap().h;
-        let just = (720..1080).find(|height| room(*height) == square().height());
+        let side = square().height();
+        let just = (720..1080).find(|height| room(*height) == side);
         assert!(of(1920, just.unwrap()).is_ok());
     }
 }

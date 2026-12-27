@@ -613,6 +613,7 @@ mod tests {
                 clock_locked: Some(true),
                 card_percent: Some(84),
                 processor_percent: Some(24),
+                ..Computer::default()
             },
         };
         (state, performance)

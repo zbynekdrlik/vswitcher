@@ -1,8 +1,10 @@
 //! The sources: finding one, and whether it fits where it is wanted.
 
+use std::fmt::Display;
+
 use vs_api::{
     CAMERA_ZOOM, CameraSetting, LONGEST_NAME, Signal, SourceAddress, SourceId, SourceKind,
-    SourceName,
+    SourceName, StreamSetting,
 };
 
 use super::Switcher;
@@ -101,6 +103,17 @@ impl Switcher {
             .map_err(|why| CommandError::BadValue(format!("'{id}' {why}")))
     }
 
+    /// Every source can be the stream. None means that there is no stream.
+    pub(super) fn check_stream(&self, stream: Option<&StreamSetting>) -> Result<(), CommandError> {
+        let Some(StreamSetting { source, status }) = stream else {
+            return Ok(());
+        };
+        self.find(source)?;
+        address::check_status(status).map_err(|why| {
+            CommandError::BadValue(format!("the address of the status of the stream {why}"))
+        })
+    }
+
     pub(super) fn check_camera(
         &self,
         CameraSetting { id, zoom }: &CameraSetting,
@@ -138,7 +151,7 @@ impl Switcher {
     }
 }
 
-pub(super) fn check_name(id: &SourceId, name: &str) -> Result<(), CommandError> {
+pub(super) fn check_name(id: impl Display, name: &str) -> Result<(), CommandError> {
     if name.trim().is_empty() {
         return Err(CommandError::BadValue(format!("'{id}' has no name")));
     }

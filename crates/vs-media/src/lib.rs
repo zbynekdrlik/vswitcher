@@ -7,20 +7,26 @@
 
 #[allow(unsafe_code)]
 mod card;
+mod cuts;
 mod disk;
 #[cfg(test)]
 #[path = "../tests/all/files.rs"]
 mod files;
 mod film;
 mod h265;
+mod lists;
 mod memory;
 mod meter;
 mod ndi;
 mod recorder;
 mod recording;
+#[cfg(test)]
+mod rehearsal;
 mod slots;
 mod sound;
 mod tape;
+mod time_code;
+mod timeline;
 mod track;
 
 use std::num::NonZeroU32;
@@ -42,7 +48,8 @@ pub use recording::{Card, Encoding, Next, Packet, Packets, Quality, Reel, Refuse
 pub use sound::{Dante, Setup as SoundSetup};
 pub use tape::{Frame, SAMPLES, Tape, place};
 
-use disk::Folder;
+use disk::{Folder, Store};
+use lists::Lists;
 use memory::Memory;
 use meter::Watching;
 use ndi::{Outputs, Studio};
@@ -137,15 +144,14 @@ impl Media {
         })?;
         let Air { feeds, network } = air;
         let outputs = Outputs::new(Studio::new(feeds, network, Arc::clone(&tape), setup.rate));
-        let place = Place {
-            card,
-            folder: Arc::new(Folder::new(&setup.folder)),
-            tape,
-        };
+        let folder: Arc<dyn Store> = Arc::new(Folder::new(&setup.folder));
+        let lists = Lists::start(Arc::clone(&folder), setup.rate)?;
+        let place = Place { card, folder, tape };
         let changed = wakes.clone();
         // Nobody listens any more only when the program ends.
         let changed = move || drop(changed.send(Wake::Changed));
         let mut recorder = Recorder::new(place, setup.rate, changed);
+        recorder.list_cuts(lists);
         if let Some(path) = setup.memory {
             let (memory, before) = Memory::open(path)?;
             recorder.remember(memory, before);
@@ -180,6 +186,7 @@ fn run(
     loop {
         match wakes.recv_timeout(due.saturating_duration_since(Instant::now())) {
             Ok(Wake::News(News::State(state))) => {
+                recorder.hear(&state);
                 outputs.follow(&state);
                 // One that has not heard of the recordings yet has to hear first what runs already. What somebody
                 // asked for meanwhile begins after that: in the same report nobody could tell the two apart.
@@ -189,6 +196,10 @@ fn run(
                 }
             }
             // What is recorded and what goes out goes on without vswitcher.
+            Ok(Wake::News(News::Away)) => {
+                recorder.lose();
+                continue;
+            }
             Ok(Wake::News(_)) => continue,
             Ok(Wake::Changed) => {}
             Ok(Wake::Stop) | Err(RecvTimeoutError::Disconnected) => break,

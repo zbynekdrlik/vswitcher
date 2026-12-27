@@ -40,6 +40,7 @@ fn a_command_has_a_name_and_args() {
             "cut": [{"source": "cam3", "reason": "cannot_write"}],
             "ndi": {"program": {"signal": "ok", "receivers": 2}}
         }}),
+        json!({"name": "stream", "args": {"status": "http://stream.example/status", "live": true}}),
         json!({"name": "output", "args": {"output": "HDMI-1", "show": "multiview"}}),
         json!({"name": "ndi", "args": {"output": "program", "on": true}}),
         json!({"name": "reload", "args": {"source": "bible"}}),
@@ -50,6 +51,9 @@ fn a_command_has_a_name_and_args() {
         json!({"name": "add-scene-item", "args": {"scene": "guests", "source": "bible"}}),
         json!({"name": "delete-scene-item", "args": {"scene": "guests", "source": "bible"}}),
         json!({"name": "scene-item", "args": {"scene": "cg", "source": "presenter", "move": "up"}}),
+        json!({"name": "false-color", "args":
+            {"view": "crew", "area": 0, "field": 1, "falseColor": "lut:night-2"}}),
+        json!({"name": "delete-lut", "args": {"lut": "night-2"}}),
     ];
     for case in cases {
         let command: Command = from_value(case.clone()).unwrap();
@@ -175,6 +179,7 @@ fn an_old_client_reads_the_state_of_a_newer_vswitcher() {
             "fields": [{"source": "cam1", "falseColor": "zebra"}]
         }]}},
         "outputs": {"HDMI-1": {"show": "clock"}},
+        "stream": {"source": "resolume", "live": "paused"},
         "alerts": [{"code": "disk_full", "text": "Disk je plný"}]
     }))
     .unwrap();
@@ -194,6 +199,7 @@ fn an_old_client_reads_the_state_of_a_newer_vswitcher() {
     let field = &state.views[&ViewId::Unknown].areas[0].fields[0];
     assert_eq!(field.false_color, FalseColor::Unknown);
     assert_eq!(state.outputs["HDMI-1"].show, Show::Unknown);
+    assert_eq!(state.stream.unwrap().live, Live::Unknown);
     assert_eq!(state.alerts[0].code, AlertCode::Unknown);
 }
 
@@ -213,9 +219,11 @@ fn a_new_client_reads_the_state_of_an_older_vswitcher() {
     .unwrap();
     assert!(state.outputs.is_empty());
     assert!(state.ndi.is_empty());
+    assert!(state.luts.is_empty());
     assert_eq!(state.moderatori.over, None);
     assert_eq!(state.camera_recordings, Default::default());
     assert_eq!(state.recorder, Recorder::default());
+    assert_eq!(state.stream, None);
     assert_eq!(
         to_value(state.sound).unwrap(),
         json!({"signal": "off", "delayMs": 0})
@@ -246,6 +254,34 @@ fn settings_without_addresses_can_be_read() {
         (settings.addresses, settings.moderatori_over),
         (vec![], None)
     );
+}
+
+/// To say nothing about the stream is not the same as to take it away.
+#[test]
+fn the_stream_is_set_taken_away_or_left_as_it_is() {
+    let settings =
+        json!({"fadeMs": 500, "cgFadeMs": 400, "names": [], "addresses": [], "cameras": []});
+    let of = |stream: Option<serde_json::Value>| {
+        let mut settings = settings.clone();
+        if let Some(stream) = stream {
+            settings["stream"] = stream;
+        }
+        let read: Settings = from_value(settings.clone()).unwrap();
+        assert_eq!(
+            to_value(&read).unwrap(),
+            settings,
+            "it is written as it was read"
+        );
+        read.stream
+    };
+    assert_eq!(of(None), None);
+    assert_eq!(of(Some(json!(null))), Some(None));
+    let stream = json!({"source": "stream", "status": "http://stream.example/status"});
+    let wanted = StreamSetting {
+        source: "stream".into(),
+        status: "http://stream.example/status".into(),
+    };
+    assert_eq!(of(Some(stream)), Some(Some(wanted)));
 }
 
 #[test]
@@ -295,20 +331,68 @@ fn false_colour_is_a_type_or_the_next_one() {
     assert_eq!(next.false_color, FalseColorWish::NEXT);
     let arri = FalseColorWish::Set(FalseColor::Arri);
     assert_eq!(args("arri").false_color, arri);
-    assert_eq!(arri.resolve(FalseColor::Off), FalseColor::Arri);
+    assert_eq!(arri.resolve(&FalseColor::Off, &[]), FalseColor::Arri);
     // Of a newer vswitcher.
     let unknown = FalseColorWish::Set(FalseColor::Unknown);
     assert_eq!(args("something").false_color, unknown);
 
-    let mut now = FalseColor::Off;
-    let mut seen = Vec::new();
-    for _ in 0..4 {
-        now = FalseColorWish::NEXT.resolve(now);
-        seen.push(to_value(now).unwrap());
+    let from_off = |luts: &[Lut], times| {
+        let mut now = FalseColor::Off;
+        let next = |_| {
+            now = FalseColorWish::NEXT.resolve(&now, luts);
+            to_value(&now).unwrap()
+        };
+        (0..times).map(next).collect::<Vec<_>>()
+    };
+    assert_eq!(from_off(&[], 4), ["red-video", "arri", "spectrum", "off"]);
+    let own = ["warm", "night"].map(|id| Lut {
+        id: id.into(),
+        name: "Look".into(),
+        points: 33,
+    });
+    let after = from_off(&own, 7).split_off(2);
+    assert_eq!(
+        after,
+        ["spectrum", "lut:warm", "lut:night", "off", "red-video"]
+    );
+    // One that is gone, or of a newer vswitcher.
+    for lost in [FalseColor::Unknown, FalseColor::Lut("summer".into())] {
+        assert_eq!(FalseColorWish::NEXT.resolve(&lost, &own), FalseColor::Off);
     }
-    assert_eq!(seen, ["red-video", "arri", "spectrum", "off"]);
-    let from_unknown = FalseColorWish::NEXT.resolve(FalseColor::Unknown);
-    assert_eq!(from_unknown, FalseColor::Off);
+}
+
+#[test]
+fn a_type_of_false_colour_is_one_word() {
+    let lut = FalseColor::Lut("warm-2".into());
+    let words = ["off", "red-video", "arri", "spectrum", "lut:warm-2"];
+    for (one, word) in FalseColor::TYPES.into_iter().chain([lut]).zip(words) {
+        assert_eq!(from_value::<FalseColor>(json!(word)).unwrap(), one);
+        assert_eq!(to_value(one).unwrap(), word);
+    }
+    for unknown in ["zebra", "lut", "LUT:warm", ""] {
+        let read: FalseColor = from_value(json!(unknown)).unwrap();
+        assert_eq!(read, FalseColor::Unknown, "{unknown}");
+    }
+    assert!(from_value::<FalseColor>(json!(7)).is_err());
+    let schema = to_value(schema_for!(FalseColor)).unwrap();
+    assert_eq!(schema["type"], "string");
+    assert_eq!(schema["anyOf"][0]["enum"], json!(words[..4]));
+    assert_eq!(schema["anyOf"][1]["pattern"], "^lut:[a-z0-9-]+$");
+    // Others make types of their own from it, with this name.
+    let field = to_value(schema_for!(Field)).unwrap();
+    assert_eq!(field["$defs"]["FalseColor"]["anyOf"], schema["anyOf"]);
+}
+
+#[test]
+fn a_lut_is_given_with_its_name_and_its_text() {
+    let json = json!({"name": "Night", "text": "LUT_3D_SIZE 2", "new": true});
+    let body: LutBody = from_value(json.clone()).unwrap();
+    assert!(body.new);
+    assert_eq!(to_value(body).unwrap(), json);
+    let json = json!({"name": "Night", "text": ""});
+    let body: LutBody = from_value(json.clone()).unwrap();
+    assert!(!body.new);
+    assert_eq!(to_value(body).unwrap(), json);
 }
 
 fn message(message: serde_json::Value) -> String {
@@ -345,9 +429,59 @@ fn a_client_follows_the_state_change_by_change() {
     assert_eq!((second.rev, second.program.as_str()), (8, "cam2"));
     assert_eq!(second.preview, first.preview);
     assert_eq!(second.buttons, [SourceId::from("cam2")]);
+    let stream = |rev: u64, stream: serde_json::Value| {
+        message(json!({"type": "change", "rev": rev, "set": {"stream": stream}}))
+    };
+    let live = json!({"source": "stream", "live": "yes"});
+    let heard = [live, json!(null)].into_iter().zip(9..).map(|(is, rev)| {
+        let Heard::State(state) = follower.hear(&stream(rev, is)).unwrap() else {
+            panic!("it is a change");
+        };
+        state.stream.as_ref().map(|stream| stream.live)
+    });
+    let heard: Vec<_> = heard.collect();
+    assert_eq!(heard, [Some(Live::Yes), None], "it was taken away");
     // One was missed, and one came twice.
-    assert_eq!(follower.hear(&change(10)).unwrap(), Heard::Gap);
+    assert_eq!(follower.hear(&change(12)).unwrap(), Heard::Gap);
     assert_eq!(follower.hear(&change(8)).unwrap(), Heard::Gap);
+}
+
+#[test]
+fn a_client_knows_from_which_picture_on_the_state_holds() {
+    let mut follower = Follower::default();
+    let mut state = json!({
+        "api": 1, "version": "1.9.0", "box": "strih-snv", "rev": 7, "atMs": 1_798_362_000_033_u64,
+        "program": "cam1", "preview": "cam2",
+        "transition": {"active": false, "kind": "cut", "durationMs": 500},
+        "fades": {"sourcesMs": 500, "cgMs": 500},
+        "tally": {"program": ["cam1"], "preview": ["cam2"]},
+        "cg": {}, "moderatori": {"camera": "cam3"}, "grading": {"source": "cam3"},
+        "crew": {"cam4": false},
+        "recording": {"active": false}, "sources": [], "views": {}, "alerts": []
+    });
+    let mut hear = |value: serde_json::Value| match follower.hear(&message(value)).unwrap() {
+        Heard::State(state) => (state.rev, state.at_ms),
+        other => panic!("{other:?}"),
+    };
+    let whole = |state: &serde_json::Value| json!({"type": "state", "state": state});
+    assert_eq!(hear(whole(&state)), (7, Some(1_798_362_000_033)));
+    let change = json!({"rev": 8, "atMs": 1_798_362_000_066_u64, "set": {"program": "cam2"}});
+    let read: Change = from_value(change.clone()).unwrap();
+    assert_eq!(to_value(read).unwrap(), change);
+    let mut change = change;
+    change["type"] = "change".into();
+    assert_eq!(hear(change), (8, Some(1_798_362_000_066)));
+
+    // An older vswitcher says no time, and nobody makes one up.
+    let older = json!({"type": "change", "rev": 9, "set": {"program": "cam1"}});
+    assert_eq!(hear(older), (9, None));
+    let older = json!({"rev": 9, "set": {"program": "cam1"}});
+    let read: Change = from_value(older.clone()).unwrap();
+    assert_eq!(to_value(read).unwrap(), older);
+    state.as_object_mut().unwrap().remove("atMs");
+    assert_eq!(hear(whole(&state)), (7, None));
+    let read: State = from_value(state).unwrap();
+    assert_eq!(to_value(read).unwrap().get("atMs"), None);
 }
 
 #[test]

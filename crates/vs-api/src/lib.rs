@@ -11,21 +11,33 @@ mod command;
 mod follow;
 mod layout;
 mod level;
+mod lut;
 mod message;
 mod performance;
 mod scene;
 mod settings;
 mod state;
+mod stream;
 
 pub use command::*;
 pub use follow::*;
 pub use layout::*;
 pub use level::*;
+pub use lut::*;
 pub use message::*;
 pub use performance::*;
 pub use scene::*;
 pub use settings::*;
 pub use state::*;
+pub use stream::*;
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde asks for it like this"
+)]
+fn is_false(is_so: &bool) -> bool {
+    !is_so
+}
 
 /// The version of the API. It only changes when an old client would break.
 pub const API_VERSION: u32 = 1;

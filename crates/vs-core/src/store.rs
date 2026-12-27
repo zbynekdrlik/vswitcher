@@ -2,12 +2,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use vs_api::{Layout, SceneItem, Settings, Show, SourceId, SourceKind, ViewId};
+use vs_api::{Layout, Lut, SceneItem, Settings, Show, SourceId, SourceKind, ViewId};
 
-use crate::PutAside;
+use crate::switcher::{fields, without_lost};
+use crate::{LutFiles, LutTables, PutAside};
 
 /// What vswitcher keeps on disk between two starts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,6 +23,12 @@ pub struct Stored {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scenes: Option<BTreeMap<SourceId, Vec<SceneItem>>>,
     pub views: BTreeMap<ViewId, Layout>,
+    /// The own LUTs. A file from before them has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub luts: Vec<Lut>,
+    /// Their colours, which are in files of their own ([`crate::LutFiles`]).
+    #[serde(skip)]
+    pub lut_tables: Arc<LutTables>,
     /// The fields for which the grids of the views have no place now.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aside: Vec<PutAside>,
@@ -70,25 +79,7 @@ impl Stored {
     /// `None` when nothing has been stored yet. A damaged file is an error, and it is kept as
     /// `*.damaged`, so the next save does not write over what may still be rescued.
     pub fn load(path: &Path) -> Result<Option<Self>, StoreError> {
-        let text = match fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(source) => {
-                return Err(StoreError::Io {
-                    path: path.into(),
-                    source,
-                });
-            }
-        };
-        let source = match serde_json::from_str(&text) {
-            Ok(stored) => return Ok(Some(stored)),
-            Err(source) => source,
-        };
-        let path = path.to_path_buf();
-        Err(match fs::rename(&path, path.with_extension("damaged")) {
-            Ok(()) => StoreError::Damaged { path, source },
-            Err(source) => StoreError::Io { path, source },
-        })
+        read_json(path)
     }
 
     /// Whether the file has something that would be gone when these are written there: from a newer vswitcher, or
@@ -101,40 +92,74 @@ impl Stored {
         read().unwrap_or(true)
     }
 
+    /// The same without the LUTs that have no file. Their fields show the pictures as they are.
+    pub fn with_luts_of(mut self, files: &LutFiles) -> Self {
+        self.luts.retain(|lut| files.has(&lut.id));
+        for layout in self.views.values_mut() {
+            without_lost(&self.luts, fields(layout));
+        }
+        without_lost(&self.luts, self.aside.iter_mut().map(|one| &mut one.field));
+        self
+    }
+
     /// Writes a new file and puts it in place of the old one, so a power cut leaves one of the two
     /// whole.
     pub fn save(&self, path: &Path) -> Result<(), StoreError> {
-        self.write(path, || Ok(()))
+        write_json(path, self, || Ok(()))
     }
 
     /// The same where a file is that could not be read. It is kept as `*.unread-1`, or with the next number that
     /// is free, once the new one is on the disk. Gives its name.
     pub fn save_beside(&self, path: &Path) -> Result<Option<PathBuf>, StoreError> {
-        self.write(path, || keep(path))
+        write_json(path, self, || keep(path))
     }
+}
 
-    fn write<T>(
-        &self,
-        path: &Path,
-        before: impl FnOnce() -> io::Result<T>,
-    ) -> Result<T, StoreError> {
-        let write = || {
-            if let Some(dir) = path.parent() {
-                fs::create_dir_all(dir)?;
-            }
-            let new = path.with_extension("new");
-            let mut file = fs::File::create(&new)?;
-            file.write_all(&serde_json::to_vec_pretty(self)?)?;
-            file.sync_all()?;
-            let done = before()?;
-            fs::rename(&new, path)?;
-            Ok(done)
-        };
-        write().map_err(|source| StoreError::Io {
-            path: path.into(),
-            source,
-        })
-    }
+/// `None` when there is no such file. A damaged one is put aside as `*.damaged`.
+pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, StoreError> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => {
+            return Err(StoreError::Io {
+                path: path.into(),
+                source,
+            });
+        }
+    };
+    let source = match serde_json::from_str(&text) {
+        Ok(read) => return Ok(Some(read)),
+        Err(source) => source,
+    };
+    let path = path.to_path_buf();
+    Err(match fs::rename(&path, path.with_extension("damaged")) {
+        Ok(()) => StoreError::Damaged { path, source },
+        Err(source) => StoreError::Io { path, source },
+    })
+}
+
+/// Writes a new file and puts it in place of the old one. `before` is done between the two.
+pub(crate) fn write_json<T>(
+    path: &Path,
+    what: &impl Serialize,
+    before: impl FnOnce() -> io::Result<T>,
+) -> Result<T, StoreError> {
+    let write = || {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let new = path.with_extension("new");
+        let mut file = fs::File::create(&new)?;
+        file.write_all(&serde_json::to_vec_pretty(what)?)?;
+        file.sync_all()?;
+        let done = before()?;
+        fs::rename(&new, path)?;
+        Ok(done)
+    };
+    write().map_err(|source| StoreError::Io {
+        path: path.into(),
+        source,
+    })
 }
 
 /// Whether everything that is in `other` is here too. The order of a list does not matter.

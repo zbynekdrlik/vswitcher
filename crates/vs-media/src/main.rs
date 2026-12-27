@@ -107,6 +107,7 @@ fn main() -> anyhow::Result<()> {
         .with_ansi(std::io::stdout().is_terminal())
         .init();
     let args = Args::parse();
+    vs_memory::keep();
     let runs = Arc::new(AtomicBool::new(false));
     let stopped = when_stopped(Arc::clone(&runs))?;
     let memory = args.memory.clone().unwrap_or_default();

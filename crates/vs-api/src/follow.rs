@@ -55,6 +55,7 @@ impl State {
             state[field] = value;
         }
         state["rev"] = change.rev.into();
+        state["atMs"] = change.at_ms.into();
         serde_json::from_value(state)
     }
 }

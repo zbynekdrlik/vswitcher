@@ -35,15 +35,16 @@ tracing-subscriber.workspace = true
 v4l.workspace = true
 vs-api.workspace = true
 vs-client.workspace = true
+vs-core.workspace = true
 vs-feed.workspace = true
 vs-gpu.workspace = true
 vs-grid.workspace = true
+vs-memory.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
-vs-core.workspace = true
 vs-desk.workspace = true
 vs-link.workspace = true
 vs-server.workspace = true

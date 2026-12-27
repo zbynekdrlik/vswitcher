@@ -5,7 +5,7 @@ members = ["crates/*"]
 exclude = ["crates/vs-tray"]
 
 [workspace.package]
-version = "1.8.0"
+version = "1.9.0"
 edition = "2024"
 publish = false
 license = "LicenseRef-Proprietary"
@@ -22,6 +22,7 @@ vs-hand = { path = "crates/vs-hand" }
 vs-link = { path = "crates/vs-link" }
 vs-look = { path = "crates/vs-look" }
 vs-media = { path = "crates/vs-media" }
+vs-memory = { path = "crates/vs-memory" }
 vs-pages = { path = "crates/vs-pages" }
 vs-server = { path = "crates/vs-server" }
 vs-sim = { path = "crates/vs-sim" }
@@ -32,6 +33,7 @@ ash = "0.38"
 av-capture = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.3.0" }
 av-ndi = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.3.0" }
 axum = { version = "0.8.9", features = ["ws"] }
+base64 = "0.23.1"
 burn-geom = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.3.0", features = ["code"] }
 card-encode = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.3.0", features = ["vulkan"] }
 card-share = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.3.0", features = ["vulkan"] }
@@ -90,7 +92,7 @@ wgpu = { version = "31", default-features = false, features = ["std", "vulkan", 
 v4l = "0.14"
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11"] }
 wasm-bindgen = "0.2"
-web-sys = { version = "0.3", features = ["AbortSignal", "Document", "HtmlElement", "HtmlInputElement", "HtmlSelectElement", "Location", "RequestRedirect", "ResponseType", "Storage", "Window"] }
+web-sys = { version = "0.3", features = ["AbortSignal", "Blob", "Document", "File", "FileList", "HtmlElement", "HtmlInputElement", "HtmlSelectElement", "Location", "RequestRedirect", "ResponseType", "Storage", "Window"] }
 wstack-view = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.13.0" }
 x11-dl = "2.21"
 x11rb = { version = "0.13", features = ["randr", "xtest"] }
@@ -103,6 +105,10 @@ all = { level = "deny", priority = -1 }
 
 # It goes through millions of pixels, and the tests with a window wait for it.
 [profile.dev.package.vs-look]
+opt-level = 2
+
+# The table of a LUT goes through it, a megabyte each time.
+[profile.dev.package.base64]
 opt-level = 2
 
 # The same for the sound, which has to keep up with its clock.

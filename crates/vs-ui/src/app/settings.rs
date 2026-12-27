@@ -4,10 +4,11 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use vs_api::{Command, NdiSetting, SourceId};
 
+use super::luts::Luts;
 use super::parts::{Select, Turn};
 use crate::control;
 use crate::remote::{AGAIN, Remote};
-use crate::settings::{Form, new_output};
+use crate::settings::{Form, new_output, sources};
 
 /// What is written on the screen, and what was there when it came.
 #[derive(Clone, Copy)]
@@ -40,6 +41,7 @@ pub fn Settings() -> impl IntoView {
     view! {
         <a class="row" href="#sceny"><span>"Scény a zdroje"</span> <b>"upraviť"</b></a>
         <a class="row" href="#rozlozenie"><span>"Rozloženie obrazov"</span> <b>"upraviť"</b></a>
+        <Luts/>
         {move || match form.get() {
             Some(own) => view! { <Fields own form load/> }.into_any(),
             None => view! { <p class="wait">"Čakám na nastavenia…"</p> }.into_any(),
@@ -97,6 +99,7 @@ fn Fields(
                 <Times paper/>
                 <Recorded paper/>
                 <Senders paper/>
+                <OnStream paper/>
                 <div class="pair save">
                     <button class="big" type="submit" disabled=is_same>"Uložiť"</button>
                     <button class="big" type="button" disabled=is_same on:click=forget>
@@ -271,6 +274,32 @@ fn Senders(paper: Paper) -> impl IntoView {
             <summary>"Výstupy cez NDI"</summary>
             <For each=move || ids.get() key=Clone::clone children=row/>
             <button type="button" class="row" on:click=add>"Pridať výstup"</button>
+        </details>
+    }
+}
+
+/// The picture that goes out to the people, and who says whether they see it.
+#[component]
+fn OnStream(paper: Paper) -> impl IntoView {
+    const SOURCE: &str = "Zdroj streamu";
+    let remote = expect_context::<Remote>();
+    let options = remote.show(sources);
+    let options = Signal::derive(move || options.get().unwrap_or_default());
+    let chosen = Signal::derive(move || paper.now.with(|form| form.stream.clone()));
+    let choose = move |source| paper.now.update(|form| form.stream = source);
+    let text = paper.now.with_untracked(|form| form.stream_status.clone());
+    let write = move |text| paper.now.update(|form| form.stream_status = text);
+    view! {
+        <details>
+            <summary>"Stream"</summary>
+            <p class="hint">
+                "Pole s týmto zdrojom hovorí namiesto názvu, či sme LIVE. Vie to počítač, ktorý stream posiela, na adrese svojho stavu."
+            </p>
+            <label>
+                <span>{SOURCE}</span>
+                <Select label=SOURCE options chosen nothing="žiadny" choose/>
+            </label>
+            <Write label="Adresa stavu" is_exact=true text write/>
         </details>
     }
 }
