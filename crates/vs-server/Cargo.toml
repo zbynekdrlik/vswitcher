@@ -26,6 +26,7 @@ serde_path_to_error.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+url.workspace = true
 vs-api.workspace = true
 vs-core.workspace = true
 vs-link.workspace = true
