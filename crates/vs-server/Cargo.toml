@@ -30,6 +30,7 @@ url.workspace = true
 vs-api.workspace = true
 vs-core.workspace = true
 vs-link.workspace = true
+vs-look.workspace = true
 vs-words.workspace = true
 wstack-view = { workspace = true, features = ["serve"] }
 

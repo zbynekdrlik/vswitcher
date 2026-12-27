@@ -5,6 +5,7 @@ mod documentation;
 mod http;
 mod live;
 mod log;
+mod luts;
 mod page;
 mod process;
 mod rig;

@@ -5362,6 +5362,7 @@ dependencies = [
  "vs-api",
  "vs-core",
  "vs-link",
+ "vs-look",
  "vs-sim",
  "vs-words",
  "wstack-view",
