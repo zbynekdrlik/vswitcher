@@ -107,10 +107,10 @@ impl Said {
         let live = learned.as_ref().ok().copied();
         if live.is_some() {
             self.heard = Instant::now();
-        } else if self.heard.elapsed() < Duration::from_secs(STREAM_PATIENCE) {
-            return;
         }
-        if self.line.replace(live) == Some(live) {
+        let is_silent = self.heard.elapsed() >= Duration::from_secs(STREAM_PATIENCE);
+        let is_known = live.is_some() || is_silent;
+        if !is_known || self.line.replace(live) == Some(live) {
             return;
         }
         let status = &self.status;

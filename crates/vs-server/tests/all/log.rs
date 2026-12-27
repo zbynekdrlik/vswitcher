@@ -203,6 +203,14 @@ async fn only_what_is_new_of_the_stream_is_there() {
         said[2].contains("the stream is not live, says http://"),
         "{said:?}"
     );
+
+    // Who says it is a part of it.
+    let other = Computer::new(Answer::good(false, true)).await;
+    server.set_stream(&other.url).await;
+    come(4).await;
+    let last = lines().remove(3);
+    let from = format!("the stream is not live, says {}", other.url);
+    assert!(last.ends_with(&from), "{last}");
 }
 
 /// The settings that dcontroller has kept can be older than the last source that somebody deleted.
