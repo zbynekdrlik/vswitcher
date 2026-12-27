@@ -60,3 +60,4 @@ One line for each ticket: when it was live, the ticket, the pull request, the ve
 - 27.12.2026 #83 a camera recorded beside the program ends while there is room on the disk for three hours of the program, and the time that is left counts the cameras that begin with it: 1.9.1; `a_camera_ends_while_there_is_room_for_the_program` of `vs-media` 20dbc3d (red) → 0946d79 (green)
 - 27.12.2026 #8 the trial of a release works in Poprad too (`scripts/rig.sh release ARCHIVE --at pp`), and in both houses it keeps away from the events by dcontroller's plan: scripts only, `test_rig_test.py` 00ae891 (red) → e80ab06 (green); left: the trial itself, when vswitcher is installed there
 - 27.12.2026 #85 the picture of the stream has a frame and a small tag as the program has: grey with "VÝSTUP STREAMU", red with "LIVE": 1.9.2
+- 27.12.2026 #8 dstack 1.0.7 → 1.4.0 before the installation in Poprad (zbynekdrlik/dstack#652): 1.9.2
