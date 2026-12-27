@@ -58,6 +58,10 @@ pub struct State {
     pub box_name: String,
     /// Grows by one with every change.
     pub rev: u64,
+    /// The time of the picture of the program from which on all of this holds, in whole ms since 1970, rounded down.
+    /// It came in 1.9.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
     /// The source in program. During a fade it is already the new one.
     pub program: SourceId,
     /// The source in preview.

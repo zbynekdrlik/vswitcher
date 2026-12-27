@@ -1,13 +1,16 @@
 use std::collections::BTreeSet;
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use anyhow::Context;
 use jiff::ZonedDateTime;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, MissedTickBehavior, interval};
 use vs_api::*;
 use vs_core::{Effect, Setup};
 use vs_desk::Desk;
+use vs_grid::{Grid, Slot, Ticks};
 use vs_link::{Link, Request};
 
 use crate::recorder::Recorder;
@@ -30,9 +33,11 @@ pub struct Simulator {
 
 /// Starts vswitcher. Settings and layouts are kept in `store`, or nowhere without one.
 pub async fn start(setup: Setup, store: Option<PathBuf>) -> anyhow::Result<Simulator> {
-    let rate = setup.rate;
+    let grid = Grid::new(NonZeroU32::new(setup.rate).context("no pictures at all")?);
     // Reading the settings may wait for the disk.
     let mut desk = tokio::task::spawn_blocking(move || Desk::open(setup, store)).await??;
+    let clock = Clock::start(grid);
+    let frame = clock.tell(&mut desk);
     for source in desk.switcher().state().sources {
         if source.kind != SourceKind::Composition {
             desk.set_signal(&source.id, Signal::Ok)?;
@@ -40,11 +45,35 @@ pub async fn start(setup: Setup, store: Option<PathBuf>) -> anyhow::Result<Simul
     }
     tell_cameras(&mut desk);
     let report = Recorder::default().report(&desk.switcher().state());
-    tell(&mut desk, report, 0);
+    tell(&mut desk, report, frame);
     let (link, requests) = Link::new();
     let (pretend, pretends) = mpsc::channel(8);
-    tokio::spawn(run(desk, rate, requests, pretends));
+    tokio::spawn(run(desk, clock, requests, pretends));
     Ok(Simulator { link, pretend })
+}
+
+/// The pretended pictures of the program: each has its frame and its time, as those of the engine.
+struct Clock {
+    started: Instant,
+    grid: Grid,
+    first: Slot,
+}
+
+impl Clock {
+    fn start(grid: Grid) -> Self {
+        Self {
+            started: Instant::now(),
+            grid,
+            first: grid.slot_at(Ticks::now()),
+        }
+    }
+
+    /// Tells the desk which picture is made now, and gives its frame.
+    fn tell(&self, desk: &mut Desk) -> u64 {
+        let frame = self.started.elapsed().as_millis() as u64 * self.grid.rate() / 1000;
+        desk.set_time(self.grid.start_ns(self.first.later(frame)));
+        frame
+    }
 }
 
 /// The cameras as they are pretended. Nobody counts their pictures.
@@ -122,35 +151,40 @@ fn tell_cameras(desk: &mut Desk) {
 
 async fn run(
     mut desk: Desk,
-    rate: u32,
+    clock: Clock,
     mut requests: mpsc::Receiver<Request>,
     mut pretends: mpsc::Receiver<Pretend>,
 ) {
-    let started = Instant::now();
-    let frame = || started.elapsed().as_millis() as u64 * u64::from(rate) / 1000;
-    let mut frames = interval(Duration::from_secs(1) / rate);
+    // As long as a slot, in units of 100 ns.
+    let mut frames = interval(Duration::from_nanos(clock.grid.slot_length() * 100));
     frames.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut recorder = Recorder::default();
     let mut reports = interval(Duration::from_secs(1));
     let mut known = ids(&desk);
     loop {
         tokio::select! {
-            _ = frames.tick() => desk.step(frame()),
+            _ = frames.tick() => {
+                let frame = clock.tell(&mut desk);
+                desk.step(frame);
+            }
             request = requests.recv() => match request {
                 Some(request) => {
-                    desk.serve(request, frame(), pretend);
+                    let frame = clock.tell(&mut desk);
+                    desk.serve(request, frame, pretend);
                     show_new(&mut desk, &mut known);
                     if let Some(news) = recorder.follow(&desk.switcher().state(), &ZonedDateTime::now()) {
-                        tell(&mut desk, news, frame());
+                        tell(&mut desk, news, frame);
                     }
                 }
                 None => return,
             },
             _ = reports.tick() => {
+                let frame = clock.tell(&mut desk);
                 let report = recorder.report(&desk.switcher().state());
-                tell(&mut desk, report, frame());
+                tell(&mut desk, report, frame);
             }
             Some(p) = pretends.recv() => {
+                clock.tell(&mut desk);
                 let done = desk.set_signal(&p.source, p.signal);
                 tell_cameras(&mut desk);
                 // The one who asked may be gone.

@@ -132,6 +132,7 @@ impl Program {
     }
 
     fn mix(&mut self, shown: &Shown, send: impl FnOnce(&Picture)) -> Result<(), Error> {
+        self.desk.set_time(self.due.grid_ns);
         for _ in 0..REQUESTS {
             let Ok(request) = self.requests.try_recv() else {
                 break;
@@ -189,10 +190,9 @@ impl Program {
 
     /// The state after the last program.
     pub fn state(&mut self) -> Arc<State> {
-        let switcher = self.desk.switcher();
         match &self.state {
-            Some(state) if state.rev == switcher.rev() => Arc::clone(state),
-            _ => Arc::clone(self.state.insert(Arc::new(switcher.state()))),
+            Some(state) if state.rev == self.desk.switcher().rev() => Arc::clone(state),
+            _ => Arc::clone(self.state.insert(Arc::new(self.desk.state()))),
         }
     }
 

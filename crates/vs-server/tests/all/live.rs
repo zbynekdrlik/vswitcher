@@ -175,7 +175,12 @@ async fn a_recording_that_the_card_refuses_goes_before_the_pages() {
     let alert = |reason: &str| {
         let alert = json!([{ "code": "not_recording", "text": "x", "reason": reason }]);
         let set = serde_json::Map::from_iter([("alerts".to_owned(), alert)]);
-        tell.send(Change { rev: 1, set }).unwrap();
+        let change = Change {
+            rev: 1,
+            at_ms: None,
+            set,
+        };
+        tell.send(change).unwrap();
     };
     alert("cannot_encode");
     until(State::Off).await;

@@ -146,6 +146,43 @@ fn everybody_hears_what_changed() {
 }
 
 #[test]
+fn what_changed_holds_from_the_picture_that_is_made_then() {
+    let mut desk = desk(None);
+    let ms = |slot: i64| 1_798_362_000_000 + slot * 1000 / 30;
+    let start = |slot: i64| 1_798_362_000_000_000_000 + slot * 1_000_000_000 / 30;
+    let at = |ms: i64| Some(ms as u64);
+    // Nothing was made yet for which it could hold.
+    desk.set_card_failed(true);
+    assert_eq!(watch(&mut desk).state.at_ms, None);
+    desk.set_time(start(0));
+    let Watch { state, mut changes } = watch(&mut desk);
+    assert_eq!(state.at_ms, at(ms(0)));
+
+    // The whole ms before the picture: 33.3 and 66.7 ms after the first one.
+    let fade = Command::Take(TakeArgs {
+        kind: TransitionKind::Fade,
+        duration_ms: Some(33),
+    });
+    let (request, answer) = command(fade);
+    desk.set_time(start(1));
+    desk.serve(request, 1, nothing);
+    done(answer);
+    let begins = changes.try_recv().unwrap();
+    assert_eq!(begins.at_ms, at(1_798_362_000_033));
+    desk.set_time(start(2));
+    desk.step(2);
+    let ends = changes.try_recv().unwrap();
+    assert_eq!(ends.set["transition"]["active"], false);
+    assert_eq!(ends.at_ms, at(1_798_362_000_066));
+
+    // The pictures go on, and the state is still the one from then.
+    desk.set_time(start(9));
+    desk.step(9);
+    assert_eq!(watch(&mut desk).state.at_ms, ends.at_ms);
+    assert_eq!(desk.state().at_ms, ends.at_ms);
+}
+
+#[test]
 fn what_the_logic_cannot_do_is_told() {
     let mut desk = desk(None);
     let nowhere = Command::Preview(PreviewArgs {

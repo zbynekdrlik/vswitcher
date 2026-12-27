@@ -54,9 +54,13 @@ pub enum ServerMessage {
 
 /// The parts of the state that changed, each of them whole.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct Change {
     /// The number of the state after this change, always one more than before it.
     pub rev: u64,
+    /// The time of the picture of the program from which on it holds, see [`State::at_ms`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
     /// The new values of the changed top-level fields of the state.
     pub set: Map<String, Value>,
 }

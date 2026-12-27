@@ -37,6 +37,8 @@ impl Switcher {
             version: self.version.clone(),
             box_name: self.box_name.clone(),
             rev: self.rev,
+            // It knows no clock.
+            at_ms: None,
             program: self.program.clone(),
             preview: self.preview.clone(),
             transition: Transition {

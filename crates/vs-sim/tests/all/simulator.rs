@@ -44,6 +44,43 @@ async fn a_fade_takes_as_long_as_it_should() {
     assert!((1960..=2040).contains(&took), "{took} ms");
 }
 
+/// As the engine does: whoever tries it without a strih finds the pictures in the same way.
+#[tokio::test(start_paused = true)]
+async fn a_change_has_the_time_of_a_picture_on_the_grid() {
+    let simulator = start(strih("test"), None).await.unwrap();
+    let mut watch = simulator.link.watch().await.unwrap();
+    let first = watch.state.at_ms.unwrap();
+    let real = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let age = real.unwrap().as_millis() as u64 - first;
+    assert!(age < 20_000, "{age} ms ago");
+    tokio::time::sleep(Duration::from_millis(5_010)).await;
+    let fade = Command::Take(TakeArgs {
+        kind: TransitionKind::Fade,
+        duration_ms: Some(2000),
+    });
+    done(simulator.link.command(fade).await);
+    let change = async |watch: &mut Watch| {
+        let change = next_change(watch).await;
+        (change.at_ms.unwrap(), change.set["transition"].clone())
+    };
+    let (begins, transition) = change(&mut watch).await;
+    assert_eq!(transition["active"], true);
+    // The clock of the test stands but for the sleep.
+    assert!((begins - first).abs_diff(5_010) <= 34, "{first} {begins}");
+    let (ends, transition) = change(&mut watch).await;
+    assert_eq!(transition["active"], false);
+    assert_eq!((ends - begins).abs_diff(2000), 0, "{begins} {ends}");
+    for ms in [first, begins, ends] {
+        // The start of a slot, rounded down.
+        let slot = (ms % 1000 * 30).div_ceil(1000);
+        assert_eq!(slot * 1000 / 30, ms % 1000, "{ms}");
+    }
+    assert_eq!(
+        simulator.link.watch().await.unwrap().state.at_ms,
+        Some(ends)
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_answer_to_a_reload_has_the_number_of_the_state() {
     let simulator = start(strih("test"), None).await.unwrap();
