@@ -443,7 +443,7 @@ fn news(cameras: &[(&Source, Option<&CameraReserve>)]) -> Said {
     });
     if let Some((source, since, until)) = dark.max_by_key(|(.., until)| *until) {
         let [since, until] = [since, until].map(|at| clock(at).unwrap_or(at));
-        let text = format!("{} nedávala signál {since} – {until}", source.name);
+        let text = format!("{}: bez signálu {since} – {until}", source.name);
         return said(text, Tone::Unknown);
     }
     let left_out = seen()
@@ -451,7 +451,7 @@ fn news(cameras: &[(&Source, Option<&CameraReserve>)]) -> Said {
     if let Some((source, last)) = left_out.min_by_key(|(_, last)| last.seconds_ago) {
         let at = clock(&last.at).unwrap_or(&last.at);
         let pictures = in_words(last.pictures, PICTURES);
-        let text = format!("{} neposlala {pictures} o {at}", source.name);
+        let text = format!("{}: kamera neposlala {pictures} o {at}", source.name);
         return said(text, Tone::Unknown);
     }
     said("Nestratil sa ani jeden obraz", Tone::Good)
@@ -508,6 +508,7 @@ fn in_words(number: u64, words: [&str; 3]) -> String {
 
 fn what_happened(loss: &Loss) -> String {
     let words = match loss.kind {
+        LossKind::Unknown => ["obraz chýba", "obrazy chýbajú", "obrazov chýba"],
         LossKind::Late => ["obraz meškal", "obrazy meškali", "obrazov meškalo"],
         LossKind::Damaged => [
             "obraz prišiel poškodený",
@@ -1107,7 +1108,7 @@ mod tests {
             dark(now, 2, Some(ends[1]));
             dark(now, 4, Some(ends[0]));
         });
-        let text = "Cam 3 nedávala signál 9:03:36 – 9:34:50";
+        let text = "Cam 3: bez signálu 9:03:36 – 9:34:50";
         assert_eq!(over, is(text, Tone::Unknown), "the newest one");
         let loss = told(|_, now| {
             dark(now, 2, Some(ends[0]));
@@ -1131,7 +1132,7 @@ mod tests {
             (4, "4 obrazy"),
             (5, "5 obrazov"),
         ] {
-            let text = format!("Cam 3 neposlala {words} o 8:48:12");
+            let text = format!("Cam 3: kamera neposlala {words} o 8:48:12");
             let one = told(|_, now| {
                 now.cameras[1].last_left_out = left_out(9, 21);
                 now.cameras[2].last_left_out = left_out(pictures, 20);
@@ -1143,7 +1144,7 @@ mod tests {
             let until = Some("2026-12-27T09:04:00+01:00");
             now.cameras[2].no_signal = Some(dark(24, until));
         });
-        assert_eq!(changed.0, "Cam 3 nedávala signál 9:03:36 – 9:04:00");
+        assert_eq!(changed.0, "Cam 3: bez signálu 9:03:36 – 9:04:00");
     }
 
     #[test]
@@ -1159,8 +1160,43 @@ mod tests {
             (Lost, 1, "1 obraz sa stratil"),
             (Lost, 3, "3 obrazy sa stratili"),
             (Lost, 73, "73 obrazov sa stratilo"),
+            (Unknown, 2, "2 obrazy chýbajú"),
         ] {
             assert_eq!(what_happened(&loss(kind, pictures, 0)), text);
+        }
+    }
+
+    /// In the field of the multiview, whose places are as wide as [`Panel::paint`] makes them.
+    #[test]
+    fn the_longest_sentences_have_room() {
+        let unit = 25.6;
+        let whole = Rect {
+            x: 0,
+            y: 0,
+            width: 2133,
+            height: 240,
+        };
+        let gap = pixels(GAP * unit);
+        let parts = columns(shrunk(whole, gap, gap), gap, &PARTS);
+        let has_room = |part: usize, text: &str| {
+            let inside = shrunk(parts[part], pixels(PADDING.0 * unit), 0);
+            let pen = Pen::text(SMALL * unit);
+            assert_eq!(pen.fit(text, inside.width as f32), text);
+        };
+        let (_, mut performance) = well();
+        performance.ready_at = Some("2026-12-24T17:55:11+01:00".into());
+        has_room(0, &missed(&performance).text);
+        performance.missed_at = Some("2026-12-24T20:48:58+01:00".into());
+        for count in [4, 88_888] {
+            performance.missed = 2 + count;
+            has_room(0, &missed(&performance).text);
+        }
+        for text in [
+            "Cam 6: 888 obrazov prišlo poškodených o 20:48:58",
+            "Cam 6: kamera neposlala 888 obrazov o 20:48:58",
+            "Cam 1, Cam 2, Cam 3, Cam 4, Cam 5, Cam 6 nedávajú signál",
+        ] {
+            has_room(1, text);
         }
     }
 

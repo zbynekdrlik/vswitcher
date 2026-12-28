@@ -119,6 +119,9 @@ pub enum LossKind {
     /// It never came. The camera may have left it out itself, when it does not say what it sent or was away for two
     /// seconds or more.
     Lost,
+    /// Something a newer vswitcher knows and this version of the types does not.
+    #[serde(other)]
+    Unknown,
 }
 
 /// The program as it is sent over JPEG XS.

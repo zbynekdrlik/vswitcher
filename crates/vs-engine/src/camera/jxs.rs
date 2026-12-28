@@ -108,9 +108,8 @@ impl Arrivals for Jxs {
         Traffic {
             received: totals.frames,
             damaged: Some(totals.concealed_frames),
-            // It knows nothing of the time before it was opened, so all of them are counted by their times. For the
-            // camera, one that came and could not be read is no lost one.
-            lost: said.map(|said| said.lost + totals.undecodable_frames),
+            // It knows nothing of the time before it was opened, so all of them are counted by their times.
+            lost: said.map(|said| lost_on_way(said.lost, totals.undecodable_frames)),
             unsent: said.map(|said| said.left_out),
             has_signal: said.and_then(|said| said.signal),
             left_out: totals.dropped_unread,
@@ -127,5 +126,22 @@ impl Arrivals for Jxs {
                 pixels: self.pixels,
             }),
         }
+    }
+}
+
+/// The pictures that the camera sent and nobody could use. For the camera, one that came and could not be read is no
+/// lost one.
+fn lost_on_way(lost: u64, unreadable: u64) -> u64 {
+    lost + unreadable
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_that_could_not_be_read_was_sent_too() {
+        assert_eq!(lost_on_way(3, 2), 5);
+        assert_eq!(lost_on_way(0, 2), 2);
     }
 }

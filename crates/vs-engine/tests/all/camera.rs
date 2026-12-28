@@ -1,7 +1,7 @@
 //! A real sender and a real receiver of vstack over the loopback.
 
 use std::net::{SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -159,13 +159,16 @@ fn what_is_lost_or_damaged_on_the_way_is_counted() {
         30..38 => true,
         _ => false,
     });
-    // The camera may say of the lost ones that it did not send them, and its word is awaited.
-    send_until(&sender(way, 1), |_| camera.traffic().received >= 90);
+    let sender = sender(way, 1);
+    send_until(&sender, |_| camera.traffic().received >= 40);
     let traffic = camera.traffic();
     assert!(traffic.damaged >= Some(4), "{traffic:?}");
-    // A busy computer leaves some out.
-    assert!(traffic.lost >= Some(6), "{traffic:?}");
     assert_eq!(traffic.left_out, 0, "{traffic:?}");
+    // The camera may say of the lost ones that it did not send them, and its word is awaited.
+    send_until(&sender, |_| camera.traffic().received >= 90);
+    // A busy computer leaves some out.
+    let traffic = camera.traffic();
+    assert!(traffic.lost >= Some(6), "{traffic:?}");
 }
 
 #[test]
@@ -351,10 +354,20 @@ fn a_camera_stops_soon() {
 fn what_the_camera_did_not_send_is_told_with_its_signal() {
     let port = free_port();
     let camera = Camera::start("cam1", jxs(port), grid(), first_byte, Arc::default()).unwrap();
-    let is_broken = Arc::new(AtomicBool::new(false));
+    let to_lose = Arc::new(AtomicU32::new(0));
     let way = network(port, {
-        let is_broken = Arc::clone(&is_broken);
-        move |_, _| is_broken.load(Ordering::Relaxed)
+        let to_lose = Arc::clone(&to_lose);
+        let (mut last, mut is_lost) = (0, false);
+        move |picture, _| {
+            // Each of them whole.
+            if picture > last {
+                last = picture;
+                let left = to_lose.load(Ordering::Relaxed);
+                is_lost = left > 0;
+                to_lose.store(left.saturating_sub(1), Ordering::Relaxed);
+            }
+            is_lost
+        }
     });
     let sender = sender(way, 1);
     let data = vec![128; (WIDTH * HEIGHT * 2) as usize];
@@ -394,11 +407,9 @@ fn what_the_camera_did_not_send_is_told_with_its_signal() {
     });
     assert_eq!(after.0, on_way, "nothing happened on the way");
 
-    is_broken.store(true, Ordering::Relaxed);
+    // One or two of them only measure the way.
+    to_lose.store(3, Ordering::Relaxed);
     let received = camera.traffic().received;
-    let end = Instant::now() + Duration::from_millis(70);
-    until(None, &|_| Instant::now() >= end);
-    is_broken.store(false, Ordering::Relaxed);
     let lost = until(None, &|now| {
         now.received >= received + 5 && now.lost > now.unsent.map(|unsent| unsent + on_way)
     });

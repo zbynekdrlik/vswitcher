@@ -203,6 +203,14 @@ fn an_old_client_reads_the_state_of_a_newer_vswitcher() {
     assert_eq!(state.alerts[0].code, AlertCode::Unknown);
 }
 
+#[test]
+fn a_loss_of_a_new_kind_is_still_a_loss() {
+    let told =
+        json!({"at": "2026-12-28T10:00:00+01:00", "secondsAgo": 5, "pictures": 2, "kind": "torn"});
+    let loss: Loss = from_value(told).unwrap();
+    assert_eq!((loss.pictures, loss.kind), (2, LossKind::Unknown));
+}
+
 /// And a client may be updated before its vswitcher.
 #[test]
 fn a_new_client_reads_the_state_of_an_older_vswitcher() {

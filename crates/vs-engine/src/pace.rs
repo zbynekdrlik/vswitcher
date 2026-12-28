@@ -247,6 +247,14 @@ impl Hourly {
         Some(same.is_some())
     }
 
+    /// The last ones, but none that are more than an hour old.
+    fn last(&self) -> Option<Last> {
+        self.last.map(|last| Last {
+            pictures: last.pictures.min(self.in_hour()),
+            ..last
+        })
+    }
+
     fn in_hour(&self) -> u64 {
         let first_and_last = self.ends.front().zip(self.ends.back());
         first_and_last.map_or(0, |(first, last)| last.saturating_sub(*first))
@@ -359,14 +367,14 @@ impl Lately {
             camera: self.camera.clone(),
             reserve_ms: oldest.map(|age| self.latency.as_millis() as i64 - age.as_millis() as i64),
             lost_in_hour: self.losses.in_hour() + left_out.map_or(0, Hourly::in_hour),
-            last_loss: self.losses.last.map(|last| Loss {
+            last_loss: self.losses.last().map(|last| Loss {
                 at: here(last.at, zone),
                 seconds_ago: last.ago as u64,
                 pictures: last.pictures,
                 kind: self.kind,
             }),
             left_out_in_hour: left_out.map(Hourly::in_hour),
-            last_left_out: left_out.and_then(|it| it.last).map(|last| LeftOut {
+            last_left_out: left_out.and_then(Hourly::last).map(|last| LeftOut {
                 at: here(last.at, zone),
                 seconds_ago: last.ago as u64,
                 pictures: last.pictures,
@@ -645,11 +653,15 @@ mod tests {
         // Nine seconds after it, and then ten.
         assert_eq!(after(1, true, no), dark("00:00:04", None, 34));
         let over = dark("00:00:04", Some("00:00:39"), 35);
+        assert_eq!(after(2, true, yes), over);
+        // It is still the same one, however often that happens.
+        assert_eq!(after(1, true, no), dark("00:00:04", None, 37));
+        let over = dark("00:00:04", Some("00:00:42"), 38);
         assert_eq!(after(11, true, yes), over);
-        assert_eq!(after(1, true, no), dark("00:00:50", None, 0));
+        assert_eq!(after(1, true, no), dark("00:00:53", None, 0));
         // Nothing comes, and after ten seconds it is off.
-        assert_eq!(after(9, false, no), dark("00:00:50", None, 9));
-        let over = dark("00:00:50", Some("00:01:00"), 10);
+        assert_eq!(after(9, false, no), dark("00:00:53", None, 9));
+        let over = dark("00:00:53", Some("00:01:03"), 10);
         assert_eq!(after(1, false, no), over);
         assert_eq!(after(3599, true, yes), over);
         assert_eq!(after(1, true, yes), None, "an hour ago");
@@ -706,7 +718,9 @@ mod tests {
         assert_eq!(after(9, 2, 5, 2), loss("00:29", 0, 4, LossKind::Damaged));
         assert_eq!(after(10, 3, 8, 3), loss("00:39", 0, 5, LossKind::Lost));
         assert_eq!(after(1, 4, 8, 3), loss("00:40", 0, 6, LossKind::Lost));
-        assert_eq!(after(3599, 4, 8, 3), loss("00:40", 3599, 6, LossKind::Lost));
+        assert_eq!(after(3570, 4, 8, 3), loss("00:40", 3570, 6, LossKind::Lost));
+        // The others are not of the last hour any more.
+        assert_eq!(after(29, 4, 8, 3), loss("00:40", 3599, 1, LossKind::Lost));
         assert_eq!(after(1, 4, 8, 3), None);
     }
 
