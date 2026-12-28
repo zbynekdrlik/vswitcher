@@ -5163,6 +5163,7 @@ dependencies = [
  "vs-feed",
  "vs-gpu",
  "vs-grid",
+ "vs-level",
  "vs-link",
  "vs-look",
  "vs-media",
@@ -5214,6 +5215,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vs-level"
+version = "1.10.0"
+dependencies = [
+ "vs-api",
+]
+
+[[package]]
 name = "vs-link"
 version = "1.10.0"
 dependencies = [
@@ -5249,6 +5257,7 @@ dependencies = [
  "vs-api",
  "vs-core",
  "vs-desk",
+ "vs-level",
 ]
 
 [[package]]
@@ -5287,6 +5296,7 @@ dependencies = [
  "vs-feed",
  "vs-gpu",
  "vs-grid",
+ "vs-level",
  "vs-link",
  "vs-memory",
  "vs-server",

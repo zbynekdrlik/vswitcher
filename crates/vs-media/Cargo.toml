@@ -39,6 +39,7 @@ vs-core.workspace = true
 vs-feed.workspace = true
 vs-gpu.workspace = true
 vs-grid.workspace = true
+vs-level.workspace = true
 vs-memory.workspace = true
 
 [dev-dependencies]
