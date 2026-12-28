@@ -602,8 +602,8 @@ pub enum AlertCode {
     RecordingCut,
     /// There is room for less than an hour of what is being recorded. Never while nothing is.
     DiskLow,
-    /// There is too little room, and the old recordings that should make some cannot be deleted, or nothing got free when
-    /// they were.
+    /// The old recordings that should make room cannot be deleted, or nothing got free when they were, or nobody could
+    /// say for a minute what is there.
     OldRecordingsStay,
     /// The sound of the program does not come.
     SoundLost,

@@ -287,7 +287,7 @@ impl Recordings {
         let old = report.filter(|report| report.old_stay).map(|_| Alert {
             code: AlertCode::OldRecordingsStay,
             source: None,
-            text: "Staré nahrávky sa nedajú zmazať, miesto na disku nepribúda".into(),
+            text: "Staré nahrávky sa nemažú, miesto na disku nepribúda".into(),
             reason: None,
         });
         let silent = (self.sound(frame) == Signal::Lost).then(|| Alert {

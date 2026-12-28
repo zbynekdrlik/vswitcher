@@ -364,7 +364,11 @@ impl Recorder {
                 self.no_room = None;
             }
         }
-        let camera = then(self.rooms.camera, room, self.kept_by_cameras());
+        let camera = match program {
+            // Whatever may go, the cameras are never the last ones.
+            Room::Full(_) => program,
+            _ => then(self.rooms.camera, room, self.kept_by_cameras()),
+        };
         self.no_room = match camera {
             Room::Free(_) => None,
             Room::Full(left) => {
@@ -537,6 +541,7 @@ mod tests {
     use crate::disk::standing::Standing;
     use crate::disk::{Begun, Folder, Store};
     use crate::files::{HEIGHT, WIDTH, probe, unit};
+    use crate::old::Word;
     use crate::recording::{Card, Encoding, Next, Packet, Packets, Reel, Refused};
     use crate::tape::Tape;
 
@@ -1070,7 +1075,8 @@ mod tests {
             may_go: may_go * GB,
             stays: false,
         };
-        let old = Arc::new(Mutex::new(told(60, 155)));
+        let word = |told| Word::new(told, Duration::from_secs(60));
+        let old = Arc::new(Mutex::new(word(told(60, 155))));
         let mut recorder = recorder_to(
             Small(Folder::new(dir.path()), Arc::clone(&left)),
             &Arc::default(),
@@ -1080,7 +1086,7 @@ mod tests {
         recorder.follow(&state(true));
         let look = |recorder: &mut Recorder, free: u64, old_ones| {
             left.store(free * GB, Relaxed);
-            *old.lock().unwrap() = old_ones;
+            *old.lock().unwrap() = word(old_ones);
             recorder.look_at_the_disk();
             let has_room = |room| matches!(room, Room::Free(_));
             [recorder.rooms.camera, recorder.rooms.program].map(has_room)
@@ -1097,7 +1103,7 @@ mod tests {
         assert_eq!(look(&mut recorder, 70, told(59, 15)), [false, true]);
         assert_eq!(look(&mut recorder, 70, told(70, 4)), [false, true]);
         // The program does not live of what may go.
-        assert_eq!(look(&mut recorder, 1, told(1, 155)), [true, false]);
+        assert_eq!(look(&mut recorder, 1, told(1, 155)), [false, false]);
         let stays = Told {
             stays: true,
             ..told(60, 0)
@@ -1105,7 +1111,7 @@ mod tests {
         assert_eq!(look(&mut recorder, 60, stays), [false, true]);
         assert!(recorder.report(Signal::Off).old_stay);
         // Somebody takes the disk away.
-        *old.lock().unwrap() = told(60, 155);
+        *old.lock().unwrap() = word(told(60, 155));
         recorder.place.folder = Arc::new(Folder::new(&dir.path().join("disk")));
         recorder.look_at_the_disk();
         assert_eq!(recorder.report(Signal::Off).disk, Disk::default());
@@ -1113,11 +1119,11 @@ mod tests {
     }
 
     /// A disk on which a file goes at the moment when somebody asks how much is free.
-    struct Going(Small, Arc<Mutex<Told>>);
+    struct Going(Small, Arc<Mutex<Word>>);
 
     impl Store for Going {
         fn left(&self) -> io::Result<u64> {
-            let mut told = self.1.lock().unwrap();
+            let told = &mut self.1.lock().unwrap().told;
             let left = told.left;
             told.left += told.may_go;
             told.may_go = 0;
@@ -1146,7 +1152,7 @@ mod tests {
             may_go: 30 * GB,
             stays: false,
         };
-        let told = Arc::new(Mutex::new(told));
+        let told = Arc::new(Mutex::new(Word::new(told, Duration::from_secs(60))));
         let small = Small(Folder::new(dir.path()), Arc::default());
         let mut recorder = recorder_to(Going(small, Arc::clone(&told)), &Arc::default());
         recorder.make_room(Cleaner::saying(&told));

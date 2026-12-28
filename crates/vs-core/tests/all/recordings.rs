@@ -544,7 +544,7 @@ fn old_recordings_that_stay_are_told() {
         send(&mut m, 1, "recorder", report);
         alerts(&m)
     };
-    let text = "Staré nahrávky sa nedajú zmazať, miesto na disku nepribúda";
+    let text = "Staré nahrávky sa nemažú, miesto na disku nepribúda";
     assert_eq!(
         say(true),
         [(AlertCode::OldRecordingsStay, None, text.into())]

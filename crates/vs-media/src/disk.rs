@@ -149,6 +149,12 @@ fn name(source: &SourceId, start: &ZonedDateTime) -> String {
     }
 }
 
+/// The names of the lists beside a recording of the program: for scripts, and for a program that edits.
+pub(crate) fn lists(recording: &str) -> [String; 2] {
+    let name = recording.strip_suffix(".mkv").unwrap_or(recording);
+    ["json", "xml"].map(|kind| format!("{name} cuts.{kind}"))
+}
+
 /// What the thread of a file does with it.
 pub(crate) trait Target {
     fn put(&self, bytes: &[u8], at: u64) -> io::Result<()>;
