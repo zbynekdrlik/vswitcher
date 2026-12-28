@@ -124,7 +124,7 @@ async fn the_status_says_who_it_is_and_what_it_is_connected_to() {
     assert_eq!(links.len(), 15);
     let cam2 = json!({
         "id": "camera/cam2", "to": "cam2", "kind": "jpeg-xs", "direction": "up", "health": "ok", "problems": [],
-        "detail": "0.0.0.0:7002: kvalita 8 bpp, za hodinu najmenej 8; snímky: prijaté 0, poškodené 0, stratené 0, nezobrazené 0, zopakované 0",
+        "detail": "0.0.0.0:7002: kvalita 8 bpp, za hodinu najmenej 8; snímky: prijaté 0, poškodené 0, stratené 0, neposlané kamerou 0, nezobrazené 0, zopakované 0",
     });
     assert_eq!(links[1], cam2);
     let program = json!({

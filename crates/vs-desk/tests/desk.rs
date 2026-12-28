@@ -830,6 +830,8 @@ fn who_asks_for_the_cameras_hears_how_their_pictures_come() {
         received: 45,
         damaged: None,
         lost: None,
+        left_out: None,
+        has_signal: None,
         shown: 40,
         repeated: 3,
         dropped: 2,

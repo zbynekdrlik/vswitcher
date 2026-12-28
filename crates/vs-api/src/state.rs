@@ -418,6 +418,14 @@ pub struct Reception {
     /// for NDI either.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lost: Option<u64>,
+    /// Those of the lost ones that the camera left out itself, so that nothing happened to them on the way. Not here
+    /// when it does not say that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<u64>,
+    /// Whether the box of the camera gets a picture from it. Without one it sends black. Not here when the box does
+    /// not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_signal: Option<bool>,
     /// The slots of the program with a new picture.
     pub shown: u64,
     /// The slots without one, so that the last picture stayed.

@@ -49,6 +49,8 @@ impl Owner {
             received: 45,
             damaged: Some(4),
             lost: None,
+            left_out: None,
+            has_signal: None,
             shown: 40,
             repeated: 3,
             dropped: 2,

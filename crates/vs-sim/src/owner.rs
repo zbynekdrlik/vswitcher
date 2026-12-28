@@ -91,6 +91,8 @@ fn cameras(state: &State) -> Vec<Reception> {
         received: 0,
         damaged: Some(0),
         lost: Some(0),
+        left_out: Some(0),
+        has_signal: Some(true),
         shown: 0,
         repeated: 0,
         dropped: 0,
@@ -118,6 +120,9 @@ fn performance(state: &State) -> Performance {
             reserve_ms: comes.then_some(19),
             lost_in_hour: 0,
             last_loss: None,
+            left_out_in_hour: Some(0),
+            last_left_out: None,
+            no_signal: None,
             quality: comes.then_some(highest),
         }
     };

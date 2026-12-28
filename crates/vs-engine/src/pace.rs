@@ -6,7 +6,8 @@ use std::time::Duration;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use vs_api::{
-    CameraReserve, Computer, Loss, LossKind, Performance, Reception, Second, SourceId, Stream,
+    CameraReserve, Computer, LeftOut, Loss, LossKind, NoSignal, Performance, Reception, Second,
+    SourceId, Stream,
 };
 
 use crate::quality::{Grade, Measure, Volume};
@@ -99,6 +100,7 @@ impl Pace {
     ) {
         if let Some(camera) = self.cameras.get_mut(number) {
             camera.second(oldest, Counted::of(reception), now);
+            camera.says(reception.left_out, reception.has_signal, now);
             let bits = volume.and_then(|volume| camera.measure.second(volume));
             camera.grade.second(bits);
         }
@@ -160,13 +162,13 @@ struct Counted {
 }
 
 impl Counted {
-    /// What a camera sends over the slots of the program is no loss.
+    /// What a camera sends over the slots of the program is no loss, nor is what it does not send.
     fn of(reception: &Reception) -> Self {
         let unsaid = |count: Option<u64>| count.unwrap_or(0);
         Self {
             late: reception.dropped.saturating_sub(unsaid(reception.surplus)),
             damaged: unsaid(reception.damaged),
-            lost: unsaid(reception.lost),
+            lost: unsaid(reception.lost).saturating_sub(unsaid(reception.left_out)),
         }
     }
 
@@ -186,14 +188,77 @@ impl Counted {
     }
 }
 
-/// Pictures that a camera lost, each soon after the one before.
+/// Pictures of one kind that were counted in the last hour.
+struct Hourly {
+    /// What was counted until the last second, and how much of it does not matter.
+    counted: u64,
+    excused: u64,
+    /// The rest at the end of each second.
+    ends: VecDeque<u64>,
+    last: Option<Last>,
+}
+
+/// The last pictures that were counted, each soon after the one before.
 #[derive(Clone, Copy, Debug)]
-struct Lost {
+struct Last {
     at: Timestamp,
     /// So many seconds are over since then.
     ago: usize,
     pictures: u64,
-    kind: LossKind,
+}
+
+impl Hourly {
+    fn new() -> Self {
+        Self {
+            counted: 0,
+            excused: 0,
+            ends: VecDeque::from([0]),
+            last: None,
+        }
+    }
+
+    /// So many are counted since the start when a second is over. When there are more of them, it says whether they
+    /// go together with the last ones.
+    fn second(&mut self, counted: u64, is_excused: bool, now: Timestamp) -> Option<bool> {
+        let more = counted.saturating_sub(self.counted);
+        self.counted = counted;
+        if is_excused {
+            self.excused += more;
+        }
+        self.ends.push_back(counted.saturating_sub(self.excused));
+        if self.ends.len() > HOUR + 1 {
+            self.ends.pop_front();
+        }
+
+        if let Some(last) = &mut self.last {
+            last.ago += 1;
+        }
+        self.last = self.last.filter(|last| last.ago < HOUR);
+        if more == 0 || is_excused {
+            return None;
+        }
+        let same = self.last.filter(|last| last.ago < LATELY);
+        self.last = Some(Last {
+            at: now,
+            ago: 0,
+            pictures: more + same.map_or(0, |last| last.pictures),
+        });
+        Some(same.is_some())
+    }
+
+    fn in_hour(&self) -> u64 {
+        let first_and_last = self.ends.front().zip(self.ends.back());
+        first_and_last.map_or(0, |(first, last)| last.saturating_sub(*first))
+    }
+}
+
+/// A time in which the box of a camera got no picture from it.
+#[derive(Clone, Copy, Debug)]
+struct Dark {
+    since: Timestamp,
+    until: Option<Timestamp>,
+    /// So many seconds are over since the end.
+    ago: usize,
 }
 
 /// What came from a camera in the last seconds.
@@ -203,13 +268,13 @@ struct Lately {
     oldest: VecDeque<Option<Duration>>,
     /// It has come again for so many seconds.
     since: usize,
-    /// What was counted until the last second, and how much of it is no fault.
     counted: Counted,
-    excused: u64,
-    /// The faults at the end of each second.
-    hour: VecDeque<u64>,
-    /// The last ones.
-    last: Option<Lost>,
+    losses: Hourly,
+    /// The worst of the last ones.
+    kind: LossKind,
+    /// What the camera did not send, once it says so.
+    left_out: Option<Hourly>,
+    dark: Option<Dark>,
     measure: Measure,
     grade: Grade,
 }
@@ -222,9 +287,10 @@ impl Lately {
             oldest: [None; LATELY].into(),
             since: 0,
             counted: Counted::default(),
-            excused: 0,
-            hour: VecDeque::from([0]),
-            last: None,
+            losses: Hourly::new(),
+            kind: LossKind::Late,
+            left_out: None,
+            dark: None,
             measure: Measure::default(),
             grade: Grade::default(),
         }
@@ -238,44 +304,65 @@ impl Lately {
             false => 0,
         };
         let before = std::mem::replace(&mut self.counted, counted);
-        let more = counted.all().saturating_sub(before.all());
-        if self.since <= LATELY {
-            self.excused += more;
-        }
-        self.hour
-            .push_back(counted.all().saturating_sub(self.excused));
-        if self.hour.len() > HOUR + 1 {
-            self.hour.pop_front();
-        }
-
-        if let Some(last) = &mut self.last {
-            last.ago += 1;
-        }
-        self.last = self.last.filter(|last| last.ago < HOUR);
-        if more > 0 && self.since > LATELY {
-            let same = self.last.filter(|last| last.ago < LATELY);
+        let has_just_come = self.since <= LATELY;
+        if let Some(is_same) = self.losses.second(counted.all(), has_just_come, now) {
             let kind = before.worst(counted);
-            self.last = Some(Lost {
-                at: now,
-                ago: 0,
-                pictures: more + same.map_or(0, |last| last.pictures),
-                kind: same.map_or(kind, |last| last.kind.max(kind)),
-            });
+            self.kind = if is_same { self.kind.max(kind) } else { kind };
         }
+    }
+
+    /// What the camera itself says at the end of the same second: how many pictures it did not send since the start,
+    /// and whether its box gets one.
+    fn says(&mut self, left_out: Option<u64>, has_signal: Option<bool>, now: Timestamp) {
+        if let Some(left_out) = left_out {
+            let has_just_come = self.since <= LATELY;
+            let ours = self.left_out.get_or_insert_with(Hourly::new);
+            ours.second(left_out, has_just_come, now);
+        }
+        let is_dark = self.since > 0 && has_signal == Some(false);
+        self.dark = match self.dark {
+            Some(dark) if is_dark && dark.ago < LATELY => Some(Dark {
+                until: None,
+                ago: 0,
+                ..dark
+            }),
+            _ if is_dark => Some(Dark {
+                since: now,
+                until: None,
+                ago: 0,
+            }),
+            Some(dark) => Some(Dark {
+                until: dark.until.or(Some(now)),
+                ago: dark.ago + usize::from(dark.until.is_some()),
+                ..dark
+            }),
+            None => None,
+        };
+        self.dark = self.dark.filter(|dark| dark.ago < HOUR);
     }
 
     fn told(&self, zone: &TimeZone) -> CameraReserve {
         let oldest = self.oldest.iter().flatten().max();
-        let first_and_last = self.hour.front().zip(self.hour.back());
+        let left_out = self.left_out.as_ref();
         CameraReserve {
             camera: self.camera.clone(),
             reserve_ms: oldest.map(|age| self.latency.as_millis() as i64 - age.as_millis() as i64),
-            lost_in_hour: first_and_last.map_or(0, |(first, last)| last.saturating_sub(*first)),
-            last_loss: self.last.map(|last| Loss {
+            lost_in_hour: self.losses.in_hour(),
+            last_loss: self.losses.last.map(|last| Loss {
                 at: here(last.at, zone),
                 seconds_ago: last.ago as u64,
                 pictures: last.pictures,
-                kind: last.kind,
+                kind: self.kind,
+            }),
+            left_out_in_hour: left_out.map(Hourly::in_hour),
+            last_left_out: left_out.and_then(|it| it.last).map(|last| LeftOut {
+                at: here(last.at, zone),
+                seconds_ago: last.ago as u64,
+                pictures: last.pictures,
+            }),
+            no_signal: self.dark.map(|dark| NoSignal {
+                since: here(dark.since, zone),
+                until: dark.until.map(|until| here(until, zone)),
             }),
             quality: self.grade.told(),
         }
@@ -312,6 +399,8 @@ mod tests {
             received: 1000,
             damaged,
             lost,
+            left_out: None,
+            has_signal: None,
             shown: 1000,
             repeated: 1000,
             dropped,
@@ -471,6 +560,83 @@ mod tests {
             ..reception(None, None, 300)
         };
         assert_eq!(all(&faster), 2, "a slot can take only one");
+        let honest = Reception {
+            left_out: Some(18),
+            ..reception(Some(1), Some(20), 0)
+        };
+        assert_eq!(all(&honest), 3, "the camera did not send the others");
+    }
+
+    #[test]
+    fn what_a_camera_did_not_send_is_no_loss_and_has_its_time() {
+        let mut camera = Lately::new("cam2".into(), LATENCY);
+        let mut time = 0;
+        let mut after = |seconds, left_out| {
+            for _ in 0..seconds {
+                time += 1;
+                let now = Timestamp::from_second(time).unwrap();
+                camera.second(Some(LATENCY), Counted::default(), now);
+                camera.says(left_out, None, now);
+            }
+            let told = camera.told(&TimeZone::UTC);
+            assert_eq!((told.lost_in_hour, told.last_loss), (0, None));
+            (told.left_out_in_hour, told.last_left_out)
+        };
+        let last = |at: &str, seconds_ago, pictures| {
+            Some(LeftOut {
+                at: format!("1970-01-01T{at}+00:00"),
+                seconds_ago,
+                pictures,
+            })
+        };
+        assert_eq!(after(5, None), (None, None), "it does not say it");
+        assert_eq!(after(5, Some(4)), (Some(0), None), "it has just come");
+        assert_eq!(after(1, Some(6)), (Some(2), last("00:00:11", 0, 2)));
+        assert_eq!(after(9, Some(7)), (Some(3), last("00:00:12", 8, 3)));
+        assert_eq!(after(2, Some(7)), (Some(3), last("00:00:12", 10, 3)));
+        assert_eq!(after(1, Some(8)), (Some(4), last("00:00:23", 0, 1)));
+        let (in_hour, latest) = after(3599, Some(8));
+        assert_eq!((in_hour, latest), (Some(1), last("00:00:23", 3599, 1)));
+        assert_eq!(after(1, Some(8)), (Some(0), None));
+    }
+
+    #[test]
+    fn a_camera_without_a_signal_says_since_when() {
+        let mut camera = Lately::new("cam2".into(), LATENCY);
+        let mut time = 0;
+        let mut after = |seconds, comes: bool, has_signal| {
+            for _ in 0..seconds {
+                time += 1;
+                let now = Timestamp::from_second(time).unwrap();
+                camera.second(comes.then_some(LATENCY), Counted::default(), now);
+                camera.says(None, has_signal, now);
+            }
+            camera.told(&TimeZone::UTC).no_signal
+        };
+        let dark = |since: &str, until: Option<&str>| {
+            let at = |time| format!("1970-01-01T{time}+00:00");
+            Some(NoSignal {
+                since: at(since),
+                until: until.map(at),
+            })
+        };
+        let (yes, no) = (Some(true), Some(false));
+        assert_eq!(after(3, true, yes), None);
+        assert_eq!(after(1, true, no), dark("00:00:04", None));
+        assert_eq!(after(23, true, no), dark("00:00:04", None));
+        let over = dark("00:00:04", Some("00:00:28"));
+        assert_eq!(after(1, true, yes), over);
+        assert_eq!(after(9, true, None), over);
+        // Nine seconds after it, and then ten.
+        assert_eq!(after(1, true, no), dark("00:00:04", None));
+        assert_eq!(after(11, true, yes), dark("00:00:04", Some("00:00:39")));
+        assert_eq!(after(1, true, no), dark("00:00:50", None));
+        // Nothing comes, and after ten seconds it is off.
+        assert_eq!(after(9, false, no), dark("00:00:50", None));
+        let over = dark("00:00:50", Some("00:01:00"));
+        assert_eq!(after(1, false, no), over);
+        assert_eq!(after(3599, true, yes), over);
+        assert_eq!(after(1, true, yes), None, "an hour ago");
     }
 
     /// The camera after seconds in which it came, or not, with what was counted at the end of each.

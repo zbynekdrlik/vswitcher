@@ -109,6 +109,8 @@ impl Arrivals for Jxs {
             damaged: Some(totals.concealed_frames),
             // It knows nothing of the time before it was opened, so they are counted by their times.
             lost: None,
+            unsent: None,
+            has_signal: None,
             left_out: totals.dropped_unread,
             resends: Some(Resends {
                 resend_hold_ms: self.hold,

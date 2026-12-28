@@ -74,8 +74,12 @@ pub struct Traffic {
     pub received: u64,
     /// Those that came with a part missing. `None` when the way does not say it, as below.
     pub damaged: Option<u64>,
-    /// Pictures that never came or could not be read.
+    /// Pictures that never came or could not be read. One receiver knows of them only what the camera says.
     pub lost: Option<u64>,
+    /// Those of them that the camera did not send, when it says so.
+    pub unsent: Option<u64>,
+    /// Whether the box of the camera gets a picture from it.
+    pub has_signal: Option<bool>,
     /// Pictures that came and got no place on the grid: nobody read them in time, or they were refused.
     pub left_out: u64,
     pub resends: Option<Resends>,
@@ -84,7 +88,7 @@ pub struct Traffic {
 }
 
 impl Traffic {
-    /// Together with what the next receiver has counted. No receiver says what was lost.
+    /// Together with what the next receiver has counted. No receiver knows all that was lost.
     fn and(self, next: Self) -> Self {
         let damaged = next.damaged.map(|n| self.damaged.unwrap_or(0) + n);
         let resends = next.resends.map(|next| {
@@ -109,6 +113,8 @@ impl Traffic {
             received: self.received + next.received,
             damaged,
             lost: None,
+            unsent: None,
+            has_signal: next.has_signal,
             left_out: self.left_out + next.left_out,
             resends,
             volume,
@@ -149,6 +155,52 @@ impl Gaps {
         self.unread = unread;
         if missing <= OFF * grid.rate() {
             self.lost += missing - came;
+        }
+    }
+}
+
+/// Counts those of the lost pictures that the camera did not send. It says how many were lost on the way, and the
+/// clocks that are set forwards are known only here ([`Steps`]).
+#[derive(Debug, Default)]
+struct Unsent {
+    /// The lost ones before the last picture. What the camera says of them comes behind that picture, so they wait
+    /// for the next one.
+    open: u64,
+    /// So many were lost on the way until now, as the camera says it to this receiver.
+    on_way: u64,
+    /// Those of them that are not found among the lost ones yet.
+    loose: u64,
+    /// Nobody listened before the first picture of a receiver, and that is no fault of the camera.
+    is_first: bool,
+    /// `None` when the camera has never said anything.
+    count: Option<u64>,
+}
+
+impl Unsent {
+    /// Another receiver counts from the beginning.
+    fn begin(&mut self) {
+        *self = Self {
+            is_first: true,
+            count: self.count,
+            ..Self::default()
+        };
+    }
+
+    /// A picture came, and so many before it were lost.
+    fn came(&mut self, lost: u64, on_way: Option<u64>) {
+        let is_first = std::mem::take(&mut self.is_first);
+        let Some(on_way) = on_way else {
+            self.open = 0;
+            return;
+        };
+        self.loose += on_way.saturating_sub(self.on_way);
+        self.on_way = on_way;
+        let found = self.open.min(self.loose);
+        self.loose -= found;
+        *self.count.get_or_insert(0) += self.open - found;
+        self.open = if is_first { 0 } else { lost };
+        if self.open == 0 {
+            self.loose = 0;
         }
     }
 }
@@ -281,6 +333,7 @@ impl<P: Clone + Send + 'static> Camera<P> {
             refused: None,
             before: Traffic::default(),
             gaps: Gaps::default(),
+            unsent: Unsent::default(),
         };
         let thread = thread::Builder::new()
             .name(name.to_owned())
@@ -357,6 +410,7 @@ struct Reception<P, K> {
     /// What the receivers before this one counted, and the pictures that were refused.
     before: Traffic,
     gaps: Gaps,
+    unsent: Unsent,
 }
 
 impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
@@ -394,6 +448,7 @@ impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
         };
         self.before = lock(&self.held).traffic;
         self.gaps.begin();
+        self.unsent.begin();
         while !self.is_stopped() {
             let mut came = None;
             if let Some(arrived) = arrivals.next(PATIENCE)? {
@@ -403,14 +458,17 @@ impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
             }
             let now = arrivals.traffic();
             if let Some(slot) = came {
+                let before = self.gaps.lost;
                 self.gaps.came(slot, Moment::now(), now.left_out, self.grid);
+                self.unsent.came(self.gaps.lost - before, now.lost);
             }
             let mut traffic = self.before.and(now);
             // Not every camera over NDI sends as many pictures as the program has.
             traffic.lost = match self.origin {
-                Origin::JpegXs(_) => Some(self.gaps.lost),
+                Origin::JpegXs(_) => Some(self.gaps.lost - self.unsent.open),
                 Origin::Ndi(..) => None,
             };
+            traffic.unsent = self.unsent.count;
             lock(&self.held).traffic = traffic;
         }
         Ok(())
@@ -466,6 +524,8 @@ mod tests {
             received: n,
             damaged: Some(n + 1),
             lost: None,
+            unsent: None,
+            has_signal: Some(n > 1),
             left_out: n + 2,
             resends: Some(Resends {
                 resend_hold_ms: 27,
@@ -484,6 +544,8 @@ mod tests {
             received: 101,
             damaged: Some(103),
             lost: None,
+            unsent: None,
+            has_signal: Some(true),
             left_out: 105,
             resends: Some(Resends {
                 resend_hold_ms: 27,
@@ -672,6 +734,45 @@ mod tests {
         gaps.begin();
         came(&mut gaps, 9_000_005, 1);
         assert_eq!(gaps.lost, 304, "another receiver, and one of the two came");
+    }
+
+    #[test]
+    fn what_the_camera_did_not_send_is_told_from_what_was_lost_on_the_way() {
+        let mut unsent = Unsent::default();
+        // How many of the pictures lost before this one wait for a word, and how many were not sent until now.
+        let mut came = |lost, on_way| {
+            unsent.came(lost, on_way);
+            (unsent.open, unsent.count)
+        };
+        assert_eq!(came(3, None), (0, None), "a camera that does not say it");
+        assert_eq!(came(0, Some(3)), (0, Some(0)), "these were counted before");
+        assert_eq!(came(2, Some(3)), (2, Some(0)));
+        assert_eq!(came(0, Some(3)), (0, Some(2)), "it did not send them");
+        // Its word comes before the next picture, or together with the one behind the gap.
+        assert_eq!(came(2, Some(3)), (2, Some(2)));
+        assert_eq!(came(0, Some(5)), (0, Some(2)), "both were on their way");
+        assert_eq!(came(3, Some(6)), (3, Some(2)));
+        assert_eq!(came(4, Some(6)), (4, Some(4)), "one of the three was");
+        assert_eq!(came(0, Some(9)), (0, Some(5)), "three of the four were");
+        // A long time in which it was off is no gap here, and what it says of it is of no use later.
+        assert_eq!(came(0, Some(900)), (0, Some(5)));
+        assert_eq!(came(1, Some(900)), (1, Some(5)));
+        assert_eq!(came(0, Some(900)), (0, Some(6)));
+        assert_eq!(came(2, None), (0, Some(6)), "it says nothing any more");
+    }
+
+    #[test]
+    fn nobody_blames_the_camera_for_the_time_without_a_receiver() {
+        let mut unsent = Unsent::default();
+        for (lost, on_way) in [(0, 0), (1, 7), (5, 7)] {
+            unsent.came(lost, Some(on_way));
+        }
+        unsent.begin();
+        unsent.came(8, Some(0));
+        assert_eq!((unsent.open, unsent.count), (0, Some(0)));
+        unsent.came(1, Some(0));
+        unsent.came(0, Some(0));
+        assert_eq!((unsent.open, unsent.count), (0, Some(1)));
     }
 
     #[test]

@@ -383,9 +383,10 @@ fn day_and_clock(at: &str) -> Option<String> {
     Some(format!("{day}. {month}. {hour}:{}", at.get(14..16)?))
 }
 
-/// Of `2026-12-24T13:48:10+01:00` only the time.
+/// Of `2026-12-24T09:48:10+01:00` it is `9:48:10`.
 fn clock(at: &str) -> Option<&str> {
-    at.get(11..19)
+    let clock = at.get(11..19)?;
+    Some(clock.strip_prefix('0').unwrap_or(clock))
 }
 
 /// The one thing that is most to be known of all cameras.
@@ -399,6 +400,24 @@ fn news(cameras: &[(&Source, Option<&CameraReserve>)]) -> Said {
     }
     if let Some((source, _)) = seen().find(|(source, _)| source.signal == Signal::Lost) {
         return said(format!("{} neprichádza", source.name), Tone::Bad);
+    }
+    let dark = seen().filter(|(_, counted)| has_no_signal(*counted));
+    let dark: Vec<_> = dark.map(|(source, counted)| (source, *counted)).collect();
+    match dark[..] {
+        [] => {}
+        [(source, counted)] => {
+            let since = counted.and_then(|counted| counted.no_signal.as_ref());
+            let since = since.map_or("", |dark| clock(&dark.since).unwrap_or(&dark.since));
+            let text = format!("{} nedáva signál od {since}", source.name);
+            return said(text, Tone::Near);
+        }
+        _ if dark.len() == seen().count() => {
+            return said("Žiadna kamera nedáva signál", Tone::Near);
+        }
+        _ => {
+            let names: Vec<_> = dark.iter().map(|(it, _)| it.name.as_str()).collect();
+            return said(format!("{} nedávajú signál", names.join(", ")), Tone::Near);
+        }
     }
     let losses = seen()
         .filter_map(|(source, counted)| Some((source, counted.as_ref()?.last_loss.as_ref()?)));
@@ -422,10 +441,41 @@ fn news(cameras: &[(&Source, Option<&CameraReserve>)]) -> Said {
         };
         return said(text, Tone::Near);
     }
-    match last {
-        Some(last) => said(told(last), Tone::Good),
-        None => said("Nestratil sa ani jeden obraz", Tone::Good),
+    if let Some(last) = last {
+        return said(told(last), Tone::Good);
     }
+    // What the camera did itself is no fault here. It is told so that people know of it.
+    let dark = seen().filter_map(|(source, counted)| {
+        let dark = counted.as_ref()?.no_signal.as_ref()?;
+        Some((source, &dark.since, dark.until.as_ref()?))
+    });
+    if let Some((source, since, until)) = dark.max_by_key(|(.., until)| *until) {
+        let [since, until] = [since, until].map(|at| clock(at).unwrap_or(at));
+        let text = format!("{} nedávala signál {since} – {until}", source.name);
+        return said(text, Tone::Unknown);
+    }
+    let left_out = seen()
+        .filter_map(|(source, counted)| Some((source, counted.as_ref()?.last_left_out.as_ref()?)));
+    if let Some((source, last)) = left_out.min_by_key(|(_, last)| last.seconds_ago) {
+        let at = clock(&last.at).unwrap_or(&last.at);
+        let pictures = match last.pictures {
+            1 => "obraz",
+            2..=4 => "obrazy",
+            _ => "obrazov",
+        };
+        let text = format!(
+            "{} neposlala {} {pictures} o {at}",
+            source.name, last.pictures
+        );
+        return said(text, Tone::Unknown);
+    }
+    said("Nestratil sa ani jeden obraz", Tone::Good)
+}
+
+/// Its box gets no picture from it now.
+fn has_no_signal(counted: Option<&CameraReserve>) -> bool {
+    let dark = counted.and_then(|counted| counted.no_signal.as_ref());
+    dark.is_some_and(|dark| dark.until.is_none())
 }
 
 fn what_happened(loss: &Loss) -> String {
@@ -458,7 +508,8 @@ fn camera(source: &Source, counted: Option<&CameraReserve>) -> Camera {
     let tone = match source.signal {
         Signal::Ok | Signal::Late => {
             let is_near = reserve.is_some_and(|reserve| reserve < NEAR_RESERVE);
-            Tone::near(is_near || has_just_lost || source.signal == Signal::Late)
+            let is_late = source.signal == Signal::Late;
+            Tone::near(is_near || has_just_lost || is_late || has_no_signal(counted))
         }
         Signal::Lost => Tone::Bad,
         Signal::Off | Signal::Unknown => Tone::Unknown,
@@ -660,7 +711,7 @@ fn rows(rect: Rect, parts: &[f32]) -> Vec<Rect> {
 mod tests {
     use std::path::Path;
 
-    use vs_api::{Alert, Computer, Disk, FalseColor, Quality, SourceId, Stream};
+    use vs_api::{Alert, Computer, Disk, FalseColor, LeftOut, NoSignal, Quality, SourceId, Stream};
     use vs_core::Switcher;
 
     use super::*;
@@ -693,6 +744,9 @@ mod tests {
             reserve_ms: reserve,
             lost_in_hour: 0,
             last_loss: None,
+            left_out_in_hour: Some(0),
+            last_left_out: None,
+            no_signal: None,
             quality: reserve.map(|_| quality(8)),
         };
         let reserves = [None, Some(19), Some(18), None, Some(5), None, None];
@@ -881,6 +935,13 @@ mod tests {
         assert_eq!(gone, is("7", good, Tone::Bad));
         let off = one(Signal::Off, Some(9), Some((7, 1)));
         assert_eq!(off, is("–", Tone::Unknown, Tone::Unknown));
+        for (until, tone) in [(None, near), (Some("2026-12-27T09:04:00+01:00"), good)] {
+            let counted = CameraReserve {
+                no_signal: Some(no_signal("09:03:36", until)),
+                ..performance.cameras[1].clone()
+            };
+            assert_eq!(camera(&state.sources[1], Some(&counted)).tone, tone);
+        }
         let mut crane = state.sources[1].clone();
         crane.name = "Kran".into();
         let crane = camera(&crane, None);
@@ -946,6 +1007,79 @@ mod tests {
             }
         });
         assert_eq!(none, is("Nejde žiadna kamera", Tone::Unknown));
+    }
+
+    /// On one day. The end is a whole time.
+    fn no_signal(since: &str, until: Option<&str>) -> NoSignal {
+        NoSignal {
+            since: format!("2026-12-27T{since}+01:00"),
+            until: until.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn a_camera_without_a_signal_is_told_from_a_loss() {
+        let dark = |performance: &mut Performance, number: usize, until: Option<&str>| {
+            performance.cameras[number].no_signal = Some(no_signal("09:03:36", until));
+        };
+        let new_loss = |performance: &mut Performance| {
+            performance.cameras[4].last_loss = Some(loss(LossKind::Late, 1, 20));
+        };
+        let one = told(|_, now| {
+            dark(now, 2, None);
+            new_loss(now);
+        });
+        assert_eq!(one, is("Cam 3 nedáva signál od 9:03:36", Tone::Near));
+        let two = told(|_, now| [1, 4].iter().for_each(|n| dark(now, *n, None)));
+        assert_eq!(two, is("Cam 2, Cam 5 nedávajú signál", Tone::Near));
+        let all = told(|_, now| (0..7).for_each(|n| dark(now, n, None)));
+        assert_eq!(all, is("Žiadna kamera nedáva signál", Tone::Near));
+        let off = told(|_, now| dark(now, 0, None));
+        assert_eq!(off.0, "Nestratil sa ani jeden obraz", "that one is off");
+
+        let ends = ["2026-12-27T09:04:00+01:00", "2026-12-27T09:34:50+01:00"];
+        let over = told(|_, now| {
+            dark(now, 1, Some(ends[0]));
+            dark(now, 2, Some(ends[1]));
+            dark(now, 4, Some(ends[0]));
+        });
+        let text = "Cam 3 nedávala signál 9:03:36 – 9:34:50";
+        assert_eq!(over, is(text, Tone::Unknown), "the newest one");
+        let loss = told(|_, now| {
+            dark(now, 2, Some(ends[0]));
+            new_loss(now);
+        });
+        assert_eq!(loss.0, "Cam 5: 1 obraz meškal o 10:51:33");
+    }
+
+    #[test]
+    fn what_a_camera_did_not_send_is_told() {
+        let left_out = |pictures, seconds_ago| {
+            Some(LeftOut {
+                at: "2026-12-27T08:48:12+01:00".into(),
+                seconds_ago,
+                pictures,
+            })
+        };
+        for (pictures, words) in [
+            (1, "1 obraz"),
+            (2, "2 obrazy"),
+            (4, "4 obrazy"),
+            (5, "5 obrazov"),
+        ] {
+            let text = format!("Cam 3 neposlala {words} o 8:48:12");
+            let one = told(|_, now| {
+                now.cameras[1].last_left_out = left_out(9, 21);
+                now.cameras[2].last_left_out = left_out(pictures, 20);
+            });
+            assert_eq!(one, is(&text, Tone::Unknown));
+        }
+        let changed = told(|_, now| {
+            now.cameras[2].last_left_out = left_out(3, 1);
+            let until = Some("2026-12-27T09:04:00+01:00");
+            now.cameras[2].no_signal = Some(no_signal("09:03:36", until));
+        });
+        assert_eq!(changed.0, "Cam 3 nedávala signál 9:03:36 – 9:04:00");
     }
 
     #[test]

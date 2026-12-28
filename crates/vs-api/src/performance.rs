@@ -50,11 +50,23 @@ pub struct CameraReserve {
     /// under 0 when one was late. Left out when none came.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub reserve_ms: Option<i64>,
-    /// The pictures of the last hour that never came, came with a part missing or were never shown.
+    /// The pictures of the last hour that never came, came with a part missing or were never shown. Without those
+    /// that the camera left out itself, when it says so.
     pub lost_in_hour: u64,
     /// The last time that it lost some. Left out when that was not in the last hour.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub last_loss: Option<Loss>,
+    /// The pictures of the last hour that the camera did not send, so that nothing was lost on the way. Not here when
+    /// it does not say that.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub left_out_in_hour: Option<u64>,
+    /// The last time that it did so. Not here when that was not in the last hour.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub last_left_out: Option<LeftOut>,
+    /// The last time that its box got no picture from it and sent black, for example while its battery was changed.
+    /// Not here when that was over an hour ago.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub no_signal: Option<NoSignal>,
     /// Left out when it does not come over JPEG XS, and when no picture comes.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub quality: Option<Quality>,
@@ -72,6 +84,26 @@ pub struct Loss {
     pub kind: LossKind,
 }
 
+/// Pictures that a camera did not send, each less than ten seconds after the one before.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LeftOut {
+    /// When the last of them was (RFC 3339 with the offset of the box).
+    pub at: String,
+    pub seconds_ago: u64,
+    pub pictures: u64,
+}
+
+/// The time in which the box of a camera got no picture from it (RFC 3339 with the offset of the box).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NoSignal {
+    pub since: String,
+    /// Not here while it lasts.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub until: Option<String>,
+}
+
 /// What happened to a picture, the worst at the end.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
@@ -82,7 +114,7 @@ pub enum LossKind {
     Late,
     /// It came with a part missing.
     Damaged,
-    /// It never came. The camera may have left it out itself.
+    /// It never came. The camera may have left it out itself, when it does not say what it sent.
     Lost,
 }
 
