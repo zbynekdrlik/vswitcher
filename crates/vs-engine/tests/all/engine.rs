@@ -108,14 +108,6 @@ fn start(card: Choice) -> (Engine, Cameras, Viewer) {
     (engine, Cameras::start(ports), viewer)
 }
 
-fn block_on<T>(future: impl Future<Output = T>) -> T {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .build()
-        .unwrap();
-    runtime.block_on(future)
-}
-
 fn state(engine: &Engine) -> State {
     block_on(engine.link.watch()).unwrap().state
 }
@@ -666,21 +658,23 @@ impl Feed for Heard {
 }
 
 #[test]
-fn only_the_source_that_shows_the_stream_is_listened_to() {
+fn only_the_ndi_source_that_shows_the_stream_is_listened_to() {
+    const IDS: [&str; 3] = ["moderatori-ndi", "sp-program", "bible"];
     let mut config = config(&[], free_port(), Choice::Software);
     let all = Arc::<Mutex<BTreeMap<_, _>>>::default();
     let heard = Arc::clone(&all);
     config.feeds = Box::new(move |source| {
         let (id, all) = (source.id.clone(), Arc::clone(&heard));
-        (source.kind == SourceKind::Ndi).then(|| Box::new(Heard { id, all }) as Box<dyn Feed>)
+        (source.kind != SourceKind::Camera).then(|| Box::new(Heard { id, all }) as Box<dyn Feed>)
     });
     let engine = Engine::start(config).unwrap();
     let set = |stream: Option<&str>| {
         let mut settings = block_on(engine.link.settings()).unwrap();
-        let ndi = |at: &SourceAddress| ["moderatori-ndi", "sp-program"].contains(&at.id.as_str());
-        settings.addresses.retain(ndi);
+        settings
+            .addresses
+            .retain(|at| IDS.contains(&at.id.as_str()));
         for at in &mut settings.addresses {
-            at.address = "SOMEWHERE".into();
+            at.address = "http://some.where/".into();
         }
         settings.stream = Some(stream.map(|source| StreamSetting {
             source: source.into(),
@@ -689,12 +683,12 @@ fn only_the_source_that_shows_the_stream_is_listened_to() {
         let outcome = block_on(engine.link.set_settings(settings));
         assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
     };
-    let until = |wanted: [bool; 2]| {
+    let until = |wanted: [bool; 3]| {
         let end = Instant::now() + LONG;
         loop {
             let all = all.lock().unwrap().clone();
             let of = |id: &str| all.get(&SourceId::from(id)).copied();
-            if ["moderatori-ndi", "sp-program"].map(of) == wanted.map(Some) {
+            if IDS.map(of) == wanted.map(Some) {
                 return;
             }
             assert!(Instant::now() < end, "never {wanted:?}, but {all:?}");
@@ -702,13 +696,16 @@ fn only_the_source_that_shows_the_stream_is_listened_to() {
         }
     };
     set(None);
-    until([false, false]);
+    until([false; 3]);
     set(Some("sp-program"));
-    until([false, true]);
+    until([false, true, false]);
     set(Some("moderatori-ndi"));
-    until([true, false]);
-    set(None);
-    until([false, false]);
+    until([true, false, false]);
+    // A page has none, and it would be missed for ever.
+    set(Some("bible"));
+    until([false; 3]);
+    thread::sleep(Duration::from_millis(200));
+    until([false; 3]);
 }
 
 #[test]

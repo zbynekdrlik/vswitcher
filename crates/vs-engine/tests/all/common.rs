@@ -1,8 +1,10 @@
 //! Cameras that send real JPEG XS over the loopback. Every picture tells its slot by its grey.
 
 use std::fs;
-use std::net::{SocketAddr, UdpSocket};
+use std::mem;
+use std::net::{SocketAddr, TcpListener, UdpSocket};
 use std::num::NonZeroU32;
+use std::process;
 use std::thread::{panicking, sleep};
 use std::time::{Duration, Instant};
 
@@ -54,9 +56,27 @@ pub fn grid() -> Grid {
     Grid::new(NonZeroU32::new(30).unwrap())
 }
 
+/// A port for UDP that nobody takes until the test is over. The system gives those from 32768 on to any socket that has
+/// no wish, and the tests that run at the same time see here which ones are given: such a port is held over TCP.
 pub fn free_port() -> SocketAddr {
-    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-    socket.local_addr().unwrap()
+    let first = process::id() as u16;
+    let free = (0..=u16::MAX).find_map(|n| {
+        let port = 20_000 + first.wrapping_add(n) % 12_000;
+        let address = SocketAddr::from(([127, 0, 0, 1], port));
+        let held = TcpListener::bind(address).ok()?;
+        UdpSocket::bind(address).ok()?;
+        mem::forget(held);
+        Some(address)
+    });
+    free.expect("a free port")
+}
+
+pub fn block_on<T>(future: impl Future<Output = T>) -> T {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    runtime.block_on(future)
 }
 
 pub fn sender(target: SocketAddr, camera_id: u8) -> JxsHandoff {
