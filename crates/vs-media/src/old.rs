@@ -1,7 +1,7 @@
 //! Makes room on the disk: when too little is free, the oldest recordings go, also while others are being written.
 
 use std::collections::BTreeSet;
-use std::fs::{self, File};
+use std::fs::{self, DirEntry, File};
 use std::io::{self, ErrorKind};
 use std::os::unix::fs::MetadataExt;
 use std::sync::atomic::AtomicBool;
@@ -56,6 +56,29 @@ pub(crate) struct Found {
     pub written: Timestamp,
     /// With a second name somewhere, deleting this one gives no room.
     pub names: u64,
+}
+
+impl Found {
+    /// Nothing when it is no file.
+    fn of(entry: &DirEntry) -> io::Result<Option<Self>> {
+        // A name that is no text is nothing of ours.
+        let Ok(name) = entry.file_name().into_string() else {
+            return Ok(None);
+        };
+        let about = match entry.metadata() {
+            Ok(about) => about,
+            // The lists are put there under another name first, and that one goes again.
+            Err(gone) if gone.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(why) => return Err(why),
+        };
+        let written = about.modified()?.try_into().map_err(io::Error::other)?;
+        Ok(about.is_file().then_some(Self {
+            name,
+            bytes: about.len(),
+            written,
+            names: about.nlink(),
+        }))
+    }
 }
 
 /// A recording that may go.
@@ -200,29 +223,9 @@ impl Shelf for Folder {
     }
 
     fn files(&self) -> io::Result<Vec<Found>> {
-        let mut found = Vec::new();
-        for entry in fs::read_dir(self.path())? {
-            let entry = entry?;
-            // One that is no text is nothing of ours.
-            let Ok(name) = entry.file_name().into_string() else {
-                continue;
-            };
-            let about = match entry.metadata() {
-                Ok(about) => about,
-                // The lists are put there under another name first, and that one goes again.
-                Err(gone) if gone.kind() == ErrorKind::NotFound => continue,
-                Err(why) => return Err(why),
-            };
-            if about.is_file() {
-                found.push(Found {
-                    name,
-                    bytes: about.len(),
-                    written: about.modified()?.try_into().map_err(io::Error::other)?,
-                    names: about.nlink(),
-                });
-            }
-        }
-        Ok(found)
+        let entries = fs::read_dir(self.path())?;
+        let found = entries.map(|entry| Found::of(&entry?));
+        found.filter_map(Result::transpose).collect()
     }
 
     fn delete(&self, name: &str) -> io::Result<bool> {
@@ -458,7 +461,8 @@ impl<S: Shelf> Work<S> {
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
-    use std::sync::atomic::Ordering;
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt;
 
     use jiff::tz::TimeZone;
     use signal_hook::low_level::raise;
@@ -612,6 +616,8 @@ mod tests {
         files.push(found("2026-12-19 23-50-00 cam5.mkv", 550, 60_000));
         files.push(found("2026-12-19 23-50-00 cam3.mkv", 490, 50_000));
         files.push(found("2026-12-20 08-00-00.mkv", 90, 14_000));
+        // The rehearsal of that day stays with it.
+        files.push(found("2026-12-20 07-00-00.mkv", 30, 4_000));
         let old = plan(&files, &at("2026-12-28T20:10:00"));
         // What ended before it is of something else.
         let ended = "2026-12-19 23-50-00 cam3.mkv";
@@ -920,20 +926,19 @@ mod tests {
     #[test]
     fn a_file_that_is_gone_already_is_passed_over() {
         let dir = tempdir().unwrap();
-        let folder = Folder::new(dir.path());
-        let ends = AtomicBool::new(false);
-        thread::scope(|scope| {
-            scope.spawn(|| {
-                while !ends.load(Ordering::Relaxed) {
-                    folder
-                        .replace("2026-12-27 10-00-00 cuts.json", b"{}")
-                        .unwrap();
-                }
-            });
-            let looks: io::Result<Vec<_>> = (0..3000).map(|_| folder.files()).collect();
-            ends.store(true, Ordering::Relaxed);
-            looks.unwrap();
-        });
+        fs::write(dir.path().join("cuts.new"), "").unwrap();
+        let entry = fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap();
+        assert!(Found::of(&entry).unwrap().is_some());
+        // Without the right to look into the folder nobody can say what is there.
+        let may = |mode| fs::set_permissions(dir.path(), Permissions::from_mode(mode)).unwrap();
+        may(0o600);
+        let (one, all) = (Found::of(&entry), Folder::new(dir.path()).files());
+        may(0o700);
+        for why in [one.unwrap_err(), all.unwrap_err()] {
+            assert_eq!(why.kind(), ErrorKind::PermissionDenied);
+        }
+        fs::remove_file(entry.path()).unwrap();
+        assert!(Found::of(&entry).unwrap().is_none());
     }
 
     /// The recorder reads the two a moment after each other.
