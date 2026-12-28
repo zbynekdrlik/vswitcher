@@ -45,9 +45,13 @@ impl Ticks {
 
     /// Sleeps until the next slot is to be served.
     pub fn wait(&mut self) -> Tick {
+        self.wait_with(thread::sleep)
+    }
+
+    fn wait_with(&mut self, sleep: impl FnOnce(Duration)) -> Tick {
         let now = || Self::now().saturating_sub(self.delay);
         let tick = self.after(self.grid.slot_at(now()), Instant::now());
-        thread::sleep(self.until(tick.slot, now()));
+        sleep(self.until(tick.slot, now()));
         self.last = Some((tick.slot, Instant::now()));
         tick
     }
@@ -113,6 +117,26 @@ mod tests {
         // 98, 99 and 100 are gone. The last one can have been served late.
         assert_eq!(after(Some(97), 100, 110), (101, 3));
         assert_eq!(after(Some(97), 100, 80), (101, 3));
+    }
+
+    /// As on a box that has no time for its thread.
+    #[test]
+    fn slots_that_pass_while_it_sleeps_too_long_are_missed() {
+        let mut ticks = Ticks::new(Grid::new(NonZeroU32::new(30).unwrap()));
+        let last = ticks.wait_with(|left| thread::sleep(left + Duration::from_millis(200)));
+        let tick = ticks.wait();
+        assert_eq!(tick.missed, tick.slot.0 - last.slot.0 - 1);
+        assert!(tick.missed >= 5, "{}", tick.missed);
+    }
+
+    #[test]
+    fn a_slot_is_served_when_the_sleep_was_to_end() {
+        let mut ticks = Ticks::new(Grid::new(NonZeroU32::new(30).unwrap()));
+        let (began, mut left) = (Instant::now(), Duration::ZERO);
+        // It is woken at once.
+        ticks.wait_with(|wanted| left = wanted);
+        let (_, served) = ticks.last.unwrap();
+        assert!(served >= began + left && served <= Instant::now() + left);
     }
 
     #[test]
