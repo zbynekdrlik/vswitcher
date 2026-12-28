@@ -353,14 +353,16 @@ impl Disk {
     /// so many together with theirs. They leave room for so many `minutes` of the program, and what it takes of that
     /// they need not leave any more, except in its last hour.
     pub fn beside_the_program(free: u64, mbps: u32, cameras: u32, minutes: u32) -> Self {
-        let room = |minutes: u32| free.saturating_sub(Self::kept_by_cameras(minutes, mbps));
-        let last = minutes.min(Self::LAST_MINUTES);
-        let before_the_last = room(minutes) / Self::in_a_minute(cameras);
-        if before_the_last > u64::from(minutes - last) {
-            let kept = Self::kept_by_cameras(last, mbps);
-            return Self::of(free, mbps + Self::SOUND_MBPS + cameras, kept);
+        let kept = |minutes| Self::kept_by_cameras(minutes, mbps);
+        let before_the_last = Self::of(free, cameras, kept(minutes));
+        let last = kept(minutes.min(Self::LAST_MINUTES));
+        let in_the_last = Self::of(free, mbps + Self::SOUND_MBPS + cameras, last);
+        // The shorter one is right: the first forgets that an hour of room stays at the end, and the second that more
+        // has to stay before that.
+        Self {
+            minutes_left: before_the_last.minutes_left.min(in_the_last.minutes_left),
+            ..before_the_last
         }
-        Self::of(free, cameras, Self::kept_by_cameras(minutes, mbps))
     }
 
     /// In bytes.

@@ -40,8 +40,11 @@ pub(crate) struct Recorder {
     rooms: Rooms,
     /// So many hours the program may take. The cameras leave room for what is still to come of it.
     program_hours: u32,
-    /// Since when the program is asked for, in seconds since 1970.
+    /// Since when the program is asked for, in seconds since 1970. A clock that is set forwards by hours makes it look
+    /// longer; an hour of room stays then too.
     program_since: Option<u64>,
+    /// While there is no room for cameras: for so many minutes of the program they had to leave it.
+    left_then: Option<u32>,
     /// What is wrong with the disk.
     trouble: Said,
     /// What the next recording of the program begins with.
@@ -136,6 +139,7 @@ impl Recorder {
             rooms: Rooms::default(),
             program_hours: 0,
             program_since: None,
+            left_then: None,
             trouble: Said::default(),
             next: Next::default(),
             memory: None,
@@ -328,6 +332,11 @@ impl Recorder {
         };
         let program = then(self.rooms.program, Disk::KEPT);
         let camera = then(self.rooms.camera, self.kept_by_cameras());
+        self.left_then = match camera {
+            Room::Free(_) => None,
+            Room::Full(_) => Some(self.minutes_to_come()),
+            Room::Away => self.left_then,
+        };
         self.rooms = Rooms { program, camera };
         let trouble = left.map_or_else(|why| why.to_string(), |_| self.rooms.trouble());
         if self.trouble.is_new(&trouble) {
@@ -345,10 +354,12 @@ impl Recorder {
         Disk::kept_by_cameras(self.minutes_to_come(), mbps)
     }
 
-    /// For so many minutes of the program the cameras leave room now.
+    /// For so many minutes of the program the cameras leave room now. When they had to end, it gets no less: the program
+    /// takes a little less than it may, and they would begin again and again for a moment.
     fn minutes_to_come(&self) -> u32 {
         let recorded = (self.since()).map_or(0, |since| now().saturating_sub(since));
-        Disk::minutes_to_come(self.program_hours, Duration::from_secs(recorded))
+        let minutes = Disk::minutes_to_come(self.program_hours, Duration::from_secs(recorded));
+        minutes.max(self.left_then.unwrap_or(0))
     }
 
     /// A start of the whole strih in the middle of a service does not begin the hours anew.
@@ -1025,11 +1036,18 @@ mod tests {
             ..Recorded::default()
         };
         // It is known before vswitcher says a word, and it holds when it says it.
-        recorder.before = Some(Entry::of(recorded(5)));
+        let (path, before) = (dir.path().join("recorded.json"), recorded(5));
+        let (memory, _) = Memory::open(path.clone()).unwrap();
+        recorder.remember(memory, Some(Entry::of(before.clone())));
         assert_eq!(kept(&recorder), 22_700);
         recorder.follow(&state(true));
-        assert_eq!(recorder.program_since, recorded(5).program_since);
+        assert_eq!(recorder.program_since, before.program_since);
         assert_eq!(kept(&recorder), 22_700);
+        // The next start will know it too.
+        let memory = recorder.memory.take().unwrap();
+        memory.end(Instant::now() + Duration::from_secs(20));
+        let kept_on_disk = Memory::open(path).unwrap().1.unwrap().recorded;
+        assert_eq!(kept_on_disk, before);
         recorder.program_since = recorded(9).program_since;
         recorder.follow(&state(true));
         assert_eq!(kept(&recorder), 12_350, "an hour stays");
@@ -1039,6 +1057,35 @@ mod tests {
         let start = now();
         recorder.follow(&state(true));
         assert!((start..=now()).contains(&recorder.program_since.unwrap()));
+        recorder.end(Instant::now() + Duration::from_secs(20));
+    }
+
+    /// The program writes a little less than it may, so there is more and more room beside what it needs.
+    #[test]
+    fn a_camera_that_ended_for_want_of_room_does_not_begin_again_by_itself() {
+        let dir = tempdir().unwrap();
+        let left = Arc::new(AtomicU64::new(100_000_000_000));
+        let small = Small(Folder::new(dir.path()), Arc::clone(&left));
+        let mut recorder = recorder_to(small, &Arc::default());
+        recorder.leave_for_the_program(7);
+        recorder.follow(&state(true));
+        let has_room = |recorder: &mut Recorder, hours: u64, bytes: u64| {
+            recorder.program_since = Some(now() - hours * 3600 - 5);
+            left.store(bytes, Relaxed);
+            recorder.look_at_the_disk();
+            matches!(recorder.rooms.camera, Room::Free(_))
+        };
+        // After an hour 64.1 GB are for the program.
+        assert!(has_room(&mut recorder, 1, 64_100_000_000));
+        assert!(!has_room(&mut recorder, 1, 64_099_999_999));
+        // Four hours later it would be 22.7.
+        assert!(!has_room(&mut recorder, 5, 40_000_000_000));
+        // A disk that was away for a moment is no new room.
+        recorder.rooms.camera = Room::Away;
+        assert!(!has_room(&mut recorder, 5, 40_000_000_000));
+        // Somebody deleted something. From then on it is reckoned as before.
+        assert!(has_room(&mut recorder, 5, 65_100_000_000));
+        assert!(has_room(&mut recorder, 5, 22_700_000_000));
         recorder.end(Instant::now() + Duration::from_secs(20));
     }
 
