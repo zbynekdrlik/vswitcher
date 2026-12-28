@@ -43,7 +43,7 @@ impl Line {
 pub fn whole(state: &State, server: Option<&str>) -> Vec<Line> {
     vec![
         program(state),
-        missed(state.health.missed),
+        missed(state.health),
         cameras(state),
         sound(state.sound.signal),
         recording(state),
@@ -75,7 +75,11 @@ fn program(state: &State) -> Line {
     Line::new("Program do streamu", value, mood)
 }
 
-fn missed(missed: u64) -> Line {
+/// While vswitcher is only being set up there is no program that could miss one.
+fn missed(health: Health) -> Line {
+    let missed = health
+        .missed
+        .saturating_sub(health.missed_at_start.unwrap_or(0));
     Line::new("Vynechané snímky", missed.to_string(), Mood::Plain)
 }
 

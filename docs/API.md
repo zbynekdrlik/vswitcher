@@ -78,7 +78,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
     "program": { "name": "2ME PGM", "show": "program", "on": true, "signal": "ok", "receivers": 2 }
   },
   "stream": { "source": "stream", "live": "yes" },
-  "health": { "missed": 0 },
+  "health": { "missed": 2, "missedAtStart": 2 },
   "buttons": ["cam5", "cam6", "moderatori", "bible"],
   "measurementCode": false,
   "alerts": [ { "code": "source_lost", "source": "cam6", "text": "Cam 6 nemá obraz" } ]
@@ -105,7 +105,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - `ndi` are the pictures that go out over NDI, by their ids. `name` is the name in the network after the one of the computer, and `show` is `program`, `preview`, `grading`, `cg`, one of the `views` or a source. The program has its sound with it. `receivers` says how many take it. One that is `on` and does not go out is `lost`, and the alert `ndi_lost` comes; a camera that is off goes out black, and that is `ok`.
 - `stream` is there only when the settings have it. Its `source` is the one with the picture that the stream computer sends to the people, and `live` says whether they see it: `yes`, `no`, or `unknown` when nobody has said it for five seconds. In the views, the field that shows this source says so in the place of its name. It came in 1.9.0.
 - `measurementCode` says that a code for measuring lies over the program: in the lower left corner, in the recording of the program, in what goes to the stream and in the program over NDI, but not in the views and not on the screens. The release test of the strih reads it: a number for each picture and the time of its slot. It is off after every start, and while it is on, the alert `measurement_code` says so.
-- `health.missed` counts the pictures of the program since the start of vswitcher that were not made in their time; the one before stayed for them. It stands still when all is well.
+- `health.missed` counts the pictures of the program since the start of vswitcher that were not made in their time; the one before stayed for them. It stands still when all is well. `missedAtStart` are those of them in the first ten seconds, when all of it is only being set up, so the difference says whether vswitcher keeps up.
 
 ## Cameras
 
@@ -149,10 +149,11 @@ The exact description is made from the code and served by vswitcher itself: a pa
 {
   "slotMs": 33.3,
   "seconds": [ { "longestMs": 6.4, "missed": 0 }, { "longestMs": 48.1, "missed": 1 } ],
-  "missed": 1, "missedAt": "2026-12-24T10:41:52+01:00",
+  "missed": 3, "missedAt": "2026-12-24T10:41:52+01:00",
+  "missedAtStart": 2, "readyAt": "2026-12-24T07:55:11+01:00",
   "cameras": [
     { "camera": "cam2", "reserveMs": 19, "lostInHour": 0, "quality": { "bitsPerPixel": 8, "lowestInHour": 8 } },
-    { "camera": "cam3", "reserveMs": 18, "lostInHour": 12, "quality": { "bitsPerPixel": 6, "lowestInHour": 4 } },
+    { "camera": "cam3", "reserveMs": 18, "lostInHour": 12, "lastLoss": { "at": "2026-12-24T10:41:50+01:00", "secondsAgo": 260, "pictures": 2, "kind": "late" }, "quality": { "bitsPerPixel": 6, "lowestInHour": 4 } },
     { "camera": "cam6", "reserveMs": 21, "lostInHour": 0 }
   ],
   "stream": { "address": "stream-snv.lan:7100", "quality": { "bitsPerPixel": 8, "lowestInHour": 8 } },
@@ -161,8 +162,9 @@ The exact description is made from the code and served by vswitcher itself: a pa
 ```
 
 - `seconds` is the last minute, the newest second at the end. `longestMs` is the time that the slowest picture of the program took in it. It has to be ready within `slotMs`; when it is not, the next ones are `missed`, and the one before stays for them.
-- `missed` counts from the start of vswitcher, as `health.missed` of the state, and `missedAt` is the time of the last one. Without it there was none.
+- `missed` counts from the start of vswitcher, as `health.missed` of the state, and `missedAt` is the time of the last one. Without it there was none. `missedAtStart` are those of the first ten seconds, which were over at `readyAt`: since then the others were missed.
 - `reserveMs` of a camera is how long before it is mixed its picture is ready: the shortest time of the last ten seconds, under 0 when one was late, and left out when none came. `lostInHour` are the pictures of the last hour that were not seen as they were captured: `lost`, `damaged` and `dropped` of `GET /cameras` together, without what a camera sends over the slots of the program and without those of the first ten seconds after the camera came.
+- `lastLoss` is the last time in that hour that the camera lost some, and without it there was none: `at` is when, `pictures` how many, each less than ten seconds after the one before, and `kind` the worst that happened to them, `late` (it came when its time was over), `damaged` (a part of it was missing) or `lost` (it never came; the camera may have left it out itself).
 - `stream` is the program on its way out of the strih over JPEG XS, and `address` is where it goes.
 - `quality` is that of a stream over JPEG XS, and only what comes or goes that way has it. Its sender takes 4 to 8 bits a pixel: it goes down as soon as a picture is lost or late or its computer does not keep up, and up again by one after ten good seconds or more. `bitsPerPixel` is what it takes now. For a camera it is measured from what came, so a change is seen after three seconds; for the program it is told every five. `quality` is left out when no picture comes from the camera, and while nobody takes the program.
 - `lowestInHour` is the lowest of the last hour. A sender begins at 4, so its way up in the first minute after it came does not count; a fall in that minute does, and so does the way up of a camera that was away for less than ten seconds.

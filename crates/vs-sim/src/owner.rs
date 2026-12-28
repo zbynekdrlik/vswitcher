@@ -117,6 +117,7 @@ fn performance(state: &State) -> Performance {
             camera: camera.camera,
             reserve_ms: comes.then_some(19),
             lost_in_hour: 0,
+            last_loss: None,
             quality: comes.then_some(highest),
         }
     };
@@ -131,6 +132,8 @@ fn performance(state: &State) -> Performance {
         ],
         missed: 0,
         missed_at: None,
+        missed_at_start: Some(0),
+        ready_at: None,
         cameras: cameras(state).into_iter().map(reserve).collect(),
         stream: Some(Stream {
             address: "stream.lan:7100".into(),

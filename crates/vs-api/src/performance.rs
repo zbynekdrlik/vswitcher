@@ -17,6 +17,13 @@ pub struct Performance {
     /// When the last of them was (RFC 3339 with the offset of the box).
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub missed_at: Option<String>,
+    /// Those of them in the first ten seconds of vswitcher, when all of it is only being set up. Left out when
+    /// they are not counted apart.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub missed_at_start: Option<u64>,
+    /// When these seconds were over. Left out until then.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub ready_at: Option<String>,
     pub cameras: Vec<CameraReserve>,
     /// The program on its way out of the strih.
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -45,9 +52,38 @@ pub struct CameraReserve {
     pub reserve_ms: Option<i64>,
     /// The pictures of the last hour that never came, came with a part missing or were never shown.
     pub lost_in_hour: u64,
+    /// The last time that it lost some. Left out when that was not in the last hour.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub last_loss: Option<Loss>,
     /// Left out when it does not come over JPEG XS, and when no picture comes.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub quality: Option<Quality>,
+}
+
+/// Pictures of a camera that were not seen as they were captured, each less than ten seconds after the one before.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Loss {
+    /// When the last of them was (RFC 3339 with the offset of the box).
+    pub at: String,
+    pub seconds_ago: u64,
+    pub pictures: u64,
+    /// The worst of what happened to them.
+    pub kind: LossKind,
+}
+
+/// What happened to a picture, the worst at the end.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum LossKind {
+    /// It came, and its time was over.
+    Late,
+    /// It came with a part missing.
+    Damaged,
+    /// It never came. The camera may have left it out itself.
+    Lost,
 }
 
 /// The program as it is sent over JPEG XS.

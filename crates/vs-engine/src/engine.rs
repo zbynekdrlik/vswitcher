@@ -480,6 +480,8 @@ impl Line {
             self.program.set_unheard(self.output.is_lost());
             let (missed, took) = (tick.missed, started.elapsed());
             self.pace.slot(missed, made.is_ok(), took, Timestamp::now());
+            let at_start = self.pace.missed_at_start();
+            self.program.set_missed_at_start(at_start);
             // Once a second is enough for people and for the rig test.
             if self.pulse.is_due(started) {
                 self.tell();
@@ -509,7 +511,8 @@ impl Line {
         for (number, (input, reception)) in self.cameras.iter().zip(&cameras).enumerate() {
             let oldest = input.camera.take_oldest();
             let volume = input.camera.traffic().volume;
-            self.pace.camera(number, oldest, reception, volume);
+            self.pace
+                .camera(number, oldest, reception, volume, Timestamp::now());
         }
         self.pace.stream(self.output.renewed(), self.output.bits());
         self.program.set_cameras(cameras);

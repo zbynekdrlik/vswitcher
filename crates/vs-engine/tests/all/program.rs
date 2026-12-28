@@ -411,6 +411,12 @@ fn every_slot_without_a_program_is_counted() {
     good.make(due(2), &Shown::default(), |_| ()).unwrap();
     good.make(due(1), &Shown::default(), |_| ()).unwrap();
     assert_eq!(missed(&mut good), 3);
+    // Whoever counts the time says which of them were at the start.
+    assert_eq!(good.state().health.missed_at_start, None);
+    good.set_missed_at_start(2);
+    good.make(due(0), &Shown::default(), |_| ()).unwrap();
+    let health = good.state().health;
+    assert_eq!((health.missed, health.missed_at_start), (3, Some(2)));
 
     // Black in this size has no place in the mix, so there is never a program.
     let setup = Setup {

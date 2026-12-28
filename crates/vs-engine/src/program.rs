@@ -86,7 +86,7 @@ pub struct Program {
     /// Counts the slots from the start. Unlike them it never goes back, also when the clock does.
     frame: u64,
     /// The slots that had no program.
-    missed: u64,
+    health: Health,
     /// The last one that was to be made.
     due: Due,
     /// What the last program was made of.
@@ -104,7 +104,7 @@ impl Program {
             size,
             black: None,
             frame: 0,
-            missed: 0,
+            health: Health::default(),
             due: Due::default(),
             plan: None,
             state: None,
@@ -127,10 +127,8 @@ impl Program {
         self.frame += 1 + due.missed;
         self.due = due;
         let made = self.mix(shown, send);
-        self.missed += due.missed + u64::from(made.is_err());
-        self.desk.set_health(Health {
-            missed: self.missed,
-        });
+        self.health.missed += due.missed + u64::from(made.is_err());
+        self.desk.set_health(self.health);
         made
     }
 
@@ -209,6 +207,11 @@ impl Program {
     /// Whether vswitcher keeps up, for the views and for whoever asks.
     pub fn set_performance(&mut self, performance: Performance) {
         self.desk.set_performance(performance);
+    }
+
+    /// So many slots had no program while all of it was only being set up.
+    pub fn set_missed_at_start(&mut self, missed: u64) {
+        self.health.missed_at_start = Some(missed);
     }
 
     /// Whether the program goes nowhere, for the alerts.

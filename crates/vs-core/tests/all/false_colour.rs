@@ -54,9 +54,13 @@ fn a_field_that_is_not_there_has_no_false_colour() {
 #[test]
 fn the_state_says_how_the_program_goes() {
     let mut m = switcher();
-    assert_eq!(m.state().health, Health { missed: 0 });
-    assert_eq!(m.set_health(Health { missed: 0 }), None, "no news");
-    let change = m.set_health(Health { missed: 3 }).unwrap();
+    let health = |missed| Health {
+        missed,
+        ..Health::default()
+    };
+    assert_eq!(m.state().health, health(0));
+    assert_eq!(m.set_health(health(0)), None, "no news");
+    let change = m.set_health(health(3)).unwrap();
     assert_eq!(change.set["health"], json!({ "missed": 3 }));
     assert_eq!(m.state().health.missed, 3);
 }

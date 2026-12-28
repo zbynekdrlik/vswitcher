@@ -41,9 +41,11 @@ async fn the_example_of_the_performance_is_whole() {
     let mut example: Value = serde_json::from_str(block("performance")).unwrap();
     let (_, real) = server().await.get("/performance").await;
     let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
-    // Nothing was missed there.
-    let at = example.as_object_mut().unwrap().remove("missedAt");
-    assert!(at.is_some_and(|at| at.is_string()));
+    // Nothing was missed there, and there is nothing to set up.
+    for only_here in ["missedAt", "readyAt"] {
+        let at = example.as_object_mut().unwrap().remove(only_here);
+        assert!(at.is_some_and(|at| at.is_string()));
+    }
     assert_eq!(keys(&example), keys(&real));
     assert_eq!(keys(&example["computer"]), keys(&real["computer"]));
     assert_eq!(keys(&example["stream"]), keys(&real["stream"]));
