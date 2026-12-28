@@ -370,13 +370,18 @@ impl<S: Shelf> Work<S> {
 
     fn run(&mut self, word: &Mutex<Word>, ended: &Receiver<()>) {
         loop {
-            // One look that fails is no reason to end a camera.
-            if let Some(told) = self.look(&ZonedDateTime::now()) {
-                *held(word) = Word::new(told, HOLDS);
-            }
+            self.tell(word, &ZonedDateTime::now());
             if ended.recv_timeout(EVERY) != Err(RecvTimeoutError::Timeout) {
                 return;
             }
+        }
+    }
+
+    /// Looks, and says what it found. After a look that fails the last word holds, but no longer than it would have: it is
+    /// no reason to end a camera, and nobody may count on it for ever.
+    fn tell(&mut self, word: &Mutex<Word>, now: &ZonedDateTime) {
+        if let Some(told) = self.look(now) {
+            *held(word) = Word::new(told, HOLDS);
         }
     }
 
@@ -739,6 +744,8 @@ mod tests {
         late: Cell<(u32, u64)>,
         /// Nothing is deleted as long as a test holds it.
         gate: Arc<Mutex<()>>,
+        /// Nobody can read what is there.
+        is_broken: Cell<bool>,
     }
 
     impl Rack {
@@ -751,6 +758,7 @@ mod tests {
                 stuck: "",
                 late: Cell::new((0, 0)),
                 gate: Arc::default(),
+                is_broken: Cell::new(false),
             }
         }
 
@@ -770,7 +778,10 @@ mod tests {
         }
 
         fn files(&self) -> io::Result<Vec<Found>> {
-            Ok(self.files.borrow().clone())
+            match self.is_broken.get() {
+                true => Err(io::Error::other("it is broken")),
+                false => Ok(self.files.borrow().clone()),
+            }
         }
 
         fn delete(&self, name: &str) -> io::Result<bool> {
@@ -945,6 +956,27 @@ mod tests {
         let mut work = Work::new(away, 60 * GB, Duration::ZERO);
         assert_eq!(work.look(&ZonedDateTime::now()), None);
         assert_eq!(Told::default().room(7), 7);
+    }
+
+    #[test]
+    fn after_a_look_that_fails_the_last_word_holds_and_no_longer_than_before() {
+        let now = at("2026-12-28T20:10:00");
+        let mut work = work(Rack::new(week(), 60 * GB));
+        let word = Mutex::new(Word::new(Told::default(), Duration::ZERO));
+        work.tell(&word, &now);
+        let says = || {
+            let word = held(&word);
+            (word.told, word.until)
+        };
+        let before = says();
+        assert_eq!(before.0, told(60, 84, false));
+        assert!(is_ahead(before.1));
+        work.shelf.is_broken.set(true);
+        work.tell(&word, &now);
+        assert_eq!(says(), before);
+        work.shelf.is_broken.set(false);
+        work.tell(&word, &now);
+        assert!(says().1 > before.1);
     }
 
     /// The folder cannot be read for good, or the disk hangs.
