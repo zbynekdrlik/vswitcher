@@ -589,19 +589,59 @@ mod tests {
         }
     }
 
+    /// Nobody reads for 300 ms, and the pictures that are read then are from before the step.
+    #[test]
+    fn a_pause_while_the_clock_is_set_takes_no_picture_away() {
+        let mut house = House::new();
+        house.came(1, 1, 0);
+        house.set = 10_000_000;
+        assert_eq!([10, 11].map(|n| house.came(n, n, 8)), [0, 0]);
+        assert_eq!(house.came(12, 42, 8), 0);
+        assert_eq!(house.came(15, 45, 8), 2, "these never came");
+    }
+
+    /// The way stands still, and what it holds comes at once.
+    #[test]
+    fn many_pictures_from_before_the_step_can_come() {
+        let mut house = House::new();
+        house.came(1, 1, 0);
+        house.set = 10_000_000;
+        for stamp in 2..=10 {
+            assert_eq!(house.came(10, stamp, 0), 0, "{stamp}");
+        }
+        assert_eq!(house.came(11, 41, 0), 0);
+    }
+
     /// Then only this computer was set, and not the camera.
     #[test]
-    fn a_step_is_forgotten_after_five_pictures() {
-        for (pictures, lost) in [(5, 0), (6, 30)] {
+    fn a_step_is_forgotten_after_a_while() {
+        for (last, lost) in [(10, 0), (11, 30)] {
             let mut house = House::new();
             house.came(1, 1, 0);
             house.set = 10_000_000;
-            for n in 2..=pictures {
+            for n in 2..=last {
                 assert_eq!(house.came(n, n, 0), 0);
             }
-            let next = pictures + 1;
-            assert_eq!(house.came(next, next + 30, 0), lost, "{pictures}");
+            let next = last + 1;
+            assert_eq!(house.came(next, next + 30, 0), lost, "{next}");
         }
+    }
+
+    /// Nothing comes for longer than a step is remembered.
+    #[test]
+    fn a_step_is_not_forgotten_in_a_gap() {
+        let mut house = House::new();
+        house.came(1, 1, 0);
+        house.set = 10_000_000;
+        assert_eq!(house.came(2, 2, 0), 0);
+        assert_eq!(house.came(40, 70, 0), 37);
+    }
+
+    #[test]
+    fn a_moment_has_the_time_of_this_computer() {
+        let before = Ticks::now();
+        let clock = Moment::now().clock;
+        assert!((before..=Ticks::now()).contains(&clock));
     }
 
     #[test]
