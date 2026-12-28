@@ -322,6 +322,9 @@ impl Disk {
 
     /// So many hours of the program the cameras leave room for, when nobody says otherwise.
     pub const PROGRAM_HOURS: u32 = 3;
+    /// So many minutes of the program they leave room for at least, however long it is recorded already: a service can
+    /// take longer than anybody thought.
+    const LAST_MINUTES: u32 = 60;
 
     /// Of a disk with so many bytes free, for files that have `mbps` together and leave `kept` bytes free.
     pub fn of(free: u64, mbps: u32, kept: u64) -> Self {
@@ -334,8 +337,10 @@ impl Disk {
 
     /// For so many minutes of the program the cameras leave room, when it may take so many hours and is `recorded` for
     /// so long already.
-    pub fn minutes_to_come(hours: u32, _recorded: Duration) -> u32 {
-        hours.saturating_mul(60)
+    pub fn minutes_to_come(hours: u32, recorded: Duration) -> u32 {
+        let all = hours.saturating_mul(60);
+        let gone = u32::try_from(recorded.as_secs() / 60).unwrap_or(u32::MAX);
+        all.saturating_sub(gone).max(all.min(Self::LAST_MINUTES))
     }
 
     /// So many bytes the recordings of cameras leave free: for the box, and for so many minutes of the program, which
@@ -348,8 +353,14 @@ impl Disk {
     /// so many together with theirs. They leave room for so many `minutes` of the program, and what it takes of that
     /// they need not leave any more, except in its last hour.
     pub fn beside_the_program(free: u64, mbps: u32, cameras: u32, minutes: u32) -> Self {
-        let kept = Self::kept_by_cameras(minutes, mbps);
-        Self::of(free, mbps + Self::SOUND_MBPS + cameras, kept)
+        let room = |minutes: u32| free.saturating_sub(Self::kept_by_cameras(minutes, mbps));
+        let last = minutes.min(Self::LAST_MINUTES);
+        let before_the_last = room(minutes) / Self::in_a_minute(cameras);
+        if before_the_last > u64::from(minutes - last) {
+            let kept = Self::kept_by_cameras(last, mbps);
+            return Self::of(free, mbps + Self::SOUND_MBPS + cameras, kept);
+        }
+        Self::of(free, cameras, Self::kept_by_cameras(minutes, mbps))
     }
 
     /// In bytes.
