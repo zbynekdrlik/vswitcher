@@ -154,7 +154,8 @@ fn what_is_lost_or_damaged_on_the_way_is_counted() {
         30..38 => true,
         _ => false,
     });
-    send_until(&sender(way, 1), |_| camera.traffic().received >= 40);
+    // The camera may say of the lost ones that it did not send them, and its word is awaited.
+    send_until(&sender(way, 1), |_| camera.traffic().received >= 90);
     let traffic = camera.traffic();
     assert!(traffic.damaged >= Some(4), "{traffic:?}");
     // A busy computer leaves some out.
@@ -294,7 +295,7 @@ fn what_is_lost_after_late_pictures_is_counted_too() {
         }
         (23..=32).contains(&picture)
     });
-    send_until(&sender(way, 1), |_| camera.traffic().received >= 40);
+    send_until(&sender(way, 1), |_| camera.traffic().received >= 90);
     let lost = camera.traffic().lost.unwrap();
     assert!((10..30).contains(&lost), "{lost}");
 }
