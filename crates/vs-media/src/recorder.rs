@@ -46,7 +46,7 @@ pub(crate) struct Recorder {
     /// So many hours the program may take. The cameras leave room for what is still to come of it.
     program_hours: u32,
     /// Since when the program is asked for, in seconds since 1970. A clock that is set forwards by hours makes it look
-    /// longer; an hour of room stays then too.
+    /// longer; three hours of room stay then too.
     program_since: Option<u64>,
     /// While there is no room for cameras.
     no_room: Option<NoRoom>,
@@ -347,8 +347,10 @@ impl Recorder {
 
     fn look_at_the_disk(&mut self) {
         // Before the disk, see `Told::room`.
-        self.old = self.cleaner.as_ref().map(Cleaner::told).unwrap_or_default();
+        let old = self.cleaner.as_ref().map(Cleaner::told);
         let left = self.place.folder.left();
+        // Of a disk that is away nothing can go.
+        self.old = old.filter(|_| left.is_ok()).unwrap_or_default();
         // The program goes on for as long as there is really room, and a camera for as long as some can be made.
         let room = left.as_ref().ok().map(|left| self.old.room(*left));
         let then = |before: Room, left: Option<u64>, kept| {
@@ -357,7 +359,7 @@ impl Recorder {
         let program = then(self.rooms.program, left.as_ref().ok().copied(), Disk::KEPT);
         if let (Some(no_room), Some(room)) = (&mut self.no_room, room) {
             no_room.least = no_room.least.min(room);
-            // Recordings only take room, so somebody deleted something.
+            // Recordings only take room, so something was deleted, or it may be now.
             if room >= no_room.least + MORE {
                 self.no_room = None;
             }
@@ -1102,6 +1104,11 @@ mod tests {
         };
         assert_eq!(look(&mut recorder, 60, stays), [false, true]);
         assert!(recorder.report(Signal::Off).old_stay);
+        // Somebody takes the disk away.
+        *old.lock().unwrap() = told(60, 155);
+        recorder.place.folder = Arc::new(Folder::new(&dir.path().join("disk")));
+        recorder.look_at_the_disk();
+        assert_eq!(recorder.report(Signal::Off).disk, Disk::default());
         recorder.end(Instant::now() + Duration::from_secs(20));
     }
 
