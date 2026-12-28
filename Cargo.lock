@@ -5311,6 +5311,7 @@ dependencies = [
  "dstack-resample",
  "ebur128",
  "jiff",
+ "libc",
  "oxideav-core",
  "oxideav-mkv",
  "rustix 1.1.7",

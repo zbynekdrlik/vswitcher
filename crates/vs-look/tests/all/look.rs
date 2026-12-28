@@ -996,6 +996,7 @@ fn the_meter_says_when_no_sound_comes() {
         state.sound.signal = signal;
         state.recorder.disk = with_recorder.then_some(vs_api::Disk {
             free_gb: 1,
+            may_go_gb: 0,
             minutes_left: 1,
         });
         Meter::of(&state, level)

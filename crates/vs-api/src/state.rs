@@ -287,6 +287,10 @@ fn is_none(count: &u64) -> bool {
     *count == 0
 }
 
+fn is_zero(count: &u32) -> bool {
+    *count == 0
+}
+
 /// The part of vswitcher that writes the recordings.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -303,14 +307,24 @@ pub struct Recorder {
     pub disk: Option<Disk>,
 }
 
+const GB: u64 = 1_000_000_000;
+
+fn whole(n: u64) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
 /// The disk of the recordings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Disk {
     /// In whole GB (10^9 bytes).
     pub free_gb: u32,
+    /// So much of what is there are old recordings that vswitcher deletes when there is too little room, in whole GB.
+    /// Left out when there are none.
+    #[serde(skip_serializing_if = "is_zero", default)]
+    pub may_go_gb: u32,
     /// For how long there is room, until the first of the files ends: of what is recorded now, or when nothing is, of
-    /// what the next recording of the program begins with.
+    /// what the next recording of the program begins with. Together with the room of what may go.
     pub minutes_left: u32,
 }
 
@@ -324,14 +338,23 @@ impl Disk {
     pub const PROGRAM_HOURS: u32 = 3;
     /// So many minutes of the program they leave room for at least, however long it is recorded already: a service can
     /// take longer than anybody thought.
-    const LAST_MINUTES: u32 = 60;
+    const LAST_MINUTES: u32 = 180;
 
     /// Of a disk with so many bytes free, for files that have `mbps` together and leave `kept` bytes free.
     pub fn of(free: u64, mbps: u32, kept: u64) -> Self {
-        let whole = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
         Self {
-            free_gb: whole(free / 1_000_000_000),
+            free_gb: whole(free / GB),
+            may_go_gb: 0,
             minutes_left: whole(free.saturating_sub(kept) / Self::in_a_minute(mbps)),
+        }
+    }
+
+    /// The same time, when only so many bytes of its room are `free` and the rest is of old recordings that may go.
+    pub fn with_old(self, free: u64, may_go: u64) -> Self {
+        Self {
+            free_gb: whole(free / GB),
+            may_go_gb: whole(may_go / GB),
+            ..self
         }
     }
 
@@ -351,13 +374,13 @@ impl Disk {
 
     /// Of a disk with so many bytes free, for the program with `mbps` without its sound, and for `cameras` that have
     /// so many together with theirs. They leave room for so many `minutes` of the program, and what it takes of that
-    /// they need not leave any more, except in its last hour.
+    /// they need not leave any more, except of its last hours.
     pub fn beside_the_program(free: u64, mbps: u32, cameras: u32, minutes: u32) -> Self {
         let kept = |minutes| Self::kept_by_cameras(minutes, mbps);
         let before_the_last = Self::of(free, cameras, kept(minutes));
         let last = kept(minutes.min(Self::LAST_MINUTES));
         let in_the_last = Self::of(free, mbps + Self::SOUND_MBPS + cameras, last);
-        // The shorter one is right: the first forgets that an hour of room stays at the end, and the second that more
+        // The shorter one is right: the first forgets that some hours of room stay at the end, and the second that more
         // has to stay before that.
         Self {
             minutes_left: before_the_last.minutes_left.min(in_the_last.minutes_left),
@@ -579,6 +602,9 @@ pub enum AlertCode {
     RecordingCut,
     /// There is room for less than an hour of what is being recorded. Never while nothing is.
     DiskLow,
+    /// There is too little room, and the old recordings that should make some cannot be deleted, or nothing got free when
+    /// they were.
+    OldRecordingsStay,
     /// The sound of the program does not come.
     SoundLost,
     /// An NDI output is on and does not go out.

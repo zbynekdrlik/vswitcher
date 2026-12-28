@@ -63,6 +63,7 @@ impl Recorder {
             with_program: Vec::new(),
             recordings: self.files.values().cloned().collect(),
             disk,
+            old_stay: false,
             sound: Signal::Ok,
             sound_counts: Some(vs_api::SoundCounts::default()),
             troubles: Vec::new(),

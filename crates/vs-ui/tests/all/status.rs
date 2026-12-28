@@ -81,16 +81,19 @@ fn the_sound_and_the_disk_have_their_lines() {
         state.sound.signal = signal;
         assert_eq!(line(&state, "Zvuk z pultu"), is(value, mood));
     }
-    let mut disk = |minutes_left| {
+    let mut disk = |minutes_left, may_go_gb| {
         state.recorder.disk = Some(Disk {
             free_gb: 347,
+            may_go_gb,
             minutes_left,
         });
         line(&state, "Miesto na nahrávky")
     };
-    assert_eq!(disk(365), is("347 GB, na 6 h 5 min", Mood::Good));
-    assert_eq!(disk(60), is("347 GB, na 1 h 0 min", Mood::Good));
-    assert_eq!(disk(59), is("347 GB, na 0 h 59 min", Mood::Bad));
+    assert_eq!(disk(365, 0), is("347 GB, na 6 h 5 min", Mood::Good));
+    assert_eq!(disk(60, 0), is("347 GB, na 1 h 0 min", Mood::Good));
+    assert_eq!(disk(59, 0), is("347 GB, na 0 h 59 min", Mood::Bad));
+    let old = is("347 GB a 155 GB zo starých, na 20 h 5 min", Mood::Good);
+    assert_eq!(disk(1205, 155), old);
     state.recorder.disk = None;
     let none = is("nahrávanie nebeží", Mood::Plain);
     assert_eq!(line(&state, "Miesto na nahrávky"), none);

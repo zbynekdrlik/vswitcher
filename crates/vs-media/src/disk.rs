@@ -16,6 +16,8 @@ use vs_api::{Recorded, SourceId};
 
 use crate::held;
 
+/// How the files are named: the time at which they were begun, by the clock on the wall.
+pub(crate) const NAMED: &str = "%Y-%m-%d %H-%M-%S";
 /// How many names are tried, each a second later than the one before.
 const NAMES: i64 = 60;
 /// How much is written to the disk at once.
@@ -91,6 +93,10 @@ impl Folder {
     pub fn new(path: &Path) -> Self {
         Self(path.to_owned())
     }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
 }
 
 impl Store for Folder {
@@ -135,7 +141,7 @@ impl Store for Folder {
 }
 
 fn name(source: &SourceId, start: &ZonedDateTime) -> String {
-    let start = start.strftime("%Y-%m-%d %H-%M-%S");
+    let start = start.strftime(NAMED);
     match source.as_str() {
         // It has a name without a source.
         SourceId::PROGRAM => format!("{start}.mkv"),

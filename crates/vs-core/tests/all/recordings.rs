@@ -360,6 +360,7 @@ fn a_silent_recorder_is_gone_after_three_seconds() {
     send(&mut m, 10, "recorder", report(&[]));
     let disk = Disk {
         free_gb: 500,
+        may_go_gb: 0,
         minutes_left: 600,
     };
     let told = |m: &Switcher| (m.state().recorder.disk, m.state().sound.signal);
@@ -532,6 +533,23 @@ fn little_room_for_the_cameras_is_not_told_of_the_program() {
     let without = &["program"];
     assert_eq!(say(both, without, trouble("no_picture")), low(" kamier"));
     assert_eq!(say(both, without, trouble("disk_full")), low(""));
+}
+
+#[test]
+fn old_recordings_that_stay_are_told() {
+    let mut m = switcher();
+    let mut say = |stay: bool| {
+        let mut report = report(&[]);
+        report["oldStay"] = stay.into();
+        send(&mut m, 1, "recorder", report);
+        alerts(&m)
+    };
+    let text = "Staré nahrávky sa nedajú zmazať, miesto na disku nepribúda";
+    assert_eq!(
+        say(true),
+        [(AlertCode::OldRecordingsStay, None, text.into())]
+    );
+    assert_eq!(say(false), []);
 }
 
 #[test]

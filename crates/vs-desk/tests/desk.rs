@@ -883,6 +883,7 @@ fn who_asks_for_the_sound_hears_what_the_recorder_counts_while_it_runs() {
         with_program: Vec::new(),
         recordings: Vec::new(),
         disk: Disk::default(),
+        old_stay: false,
         sound: Signal::Ok,
         sound_counts,
         troubles: Vec::new(),

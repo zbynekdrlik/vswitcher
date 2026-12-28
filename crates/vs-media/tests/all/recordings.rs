@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
 use tempfile::{TempDir, tempdir};
 use vs_api::{Signal, SoundCounts, SourceId, State};
 use vs_media::{Colour, Ears, Media, Setup, place};
@@ -25,6 +25,7 @@ pub struct Studio {
     signal: Arc<Mutex<Signal>>,
     /// How often the sound comes.
     every: Duration,
+    keep_free_gb: u32,
     media: Option<Media>,
     ends: Arc<AtomicBool>,
 }
@@ -54,20 +55,26 @@ impl Studio {
     }
 
     fn with_sound(every: Duration) -> Self {
+        let mut studio = Self::closed(every);
+        studio.start();
+        studio
+    }
+
+    /// Nothing runs yet.
+    fn closed(every: Duration) -> Self {
         // The first one takes a while, and the card is not to be late with it.
         unit(0);
         let folder = tempdir().unwrap();
-        let mut studio = Self {
+        Self {
             vswitcher: Vswitcher::start(),
             card: Pretend::default(),
             folder,
             signal: Arc::new(Mutex::new(Signal::Ok)),
             every,
+            keep_free_gb: 0,
             media: None,
             ends: Arc::default(),
-        };
-        studio.start();
-        studio
+        }
     }
 
     fn start(&mut self) {
@@ -77,6 +84,7 @@ impl Studio {
             memory: Some(self.folder.path().join("recorded.json")),
             // Whoever tries it may have a small disk.
             program_hours: 0,
+            keep_free_gb: self.keep_free_gb,
             rate: 30.try_into().unwrap(),
         };
         let ears = Hears(Arc::clone(&self.signal));
@@ -229,6 +237,53 @@ fn the_program_and_a_camera_are_recorded_with_the_sound() {
         }
         studio.check(name, &pictures);
     }
+}
+
+/// No disk has so much room, so everything goes that may.
+#[test]
+fn old_recordings_go_while_new_ones_are_written() {
+    let mut studio = Studio::closed(Duration::from_millis(2));
+    studio.keep_free_gb = u32::MAX;
+    let folder = studio.folder.path().join("rec");
+    fs::create_dir(&folder).unwrap();
+    // It ended so many days ago, and it took an hour.
+    let put = |days: i64, end: &str, bytes: u64| {
+        let written = Timestamp::now() - SignedDuration::from_hours(24 * days);
+        let start = (written - SignedDuration::from_hours(1)).to_zoned_datetime(TimeZone::system());
+        let name = format!("{}{end}", start.strftime("%Y-%m-%d %H-%M-%S"));
+        let file = fs::File::create(folder.join(&name)).unwrap();
+        // There is nothing in it, and it takes no room.
+        file.set_len(bytes).unwrap();
+        file.set_modified(written.try_into().unwrap()).unwrap();
+        name
+    };
+    let services = [7, 3].map(|days| put(days, ".mkv", 6_000_000_000));
+    let gone = [" cam5.mkv", ".mkv", " cuts.json", " cuts.xml"].map(|end| put(20, end, 1000));
+    let own = put(20, " shorts.mkv", 1000);
+    let there = || {
+        let files = fs::read_dir(&folder).unwrap();
+        let files = files.map(|file| file.unwrap().file_name().into_string().unwrap());
+        files.collect::<Vec<_>>()
+    };
+    studio.start();
+    studio.vswitcher.record("program", true);
+    let program = studio.vswitcher.file();
+    let end = Instant::now() + LIMIT;
+    while gone.iter().any(|name| there().contains(name)) {
+        assert!(Instant::now() < end, "they stay");
+        thread::sleep(Duration::from_millis(5));
+    }
+    // One more gets old while the program is recorded.
+    let late = put(21, ".mkv", 1000);
+    while there().contains(&late) {
+        assert!(Instant::now() < end, "it stays");
+        thread::sleep(Duration::from_millis(5));
+    }
+    for name in services.iter().chain([&own, &program]) {
+        assert!(there().contains(name), "{name} is gone");
+    }
+    studio.stop();
+    studio.check(&program, &studio.encoded(&"program".into()));
 }
 
 /// The card holds up everybody while it opens an encoder, and the engine leaves out slots.

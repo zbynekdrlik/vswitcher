@@ -22,6 +22,7 @@ dlink.workspace = true
 dstack-resample.workspace = true
 ebur128.workspace = true
 jiff.workspace = true
+libc.workspace = true
 oxideav-core.workspace = true
 oxideav-mkv.workspace = true
 rustix.workspace = true

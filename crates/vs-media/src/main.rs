@@ -52,6 +52,10 @@ struct Args {
     /// The cameras end while there is still room for so many hours of the program.
     #[arg(long, env = "VSWITCHER_PROGRAM_HOURS", default_value_t = Disk::PROGRAM_HOURS)]
     program_hours: u32,
+    /// When fewer GB are free, the oldest recordings are deleted, but never the last two services. With 0 nothing ever
+    /// is.
+    #[arg(long, env = "VSWITCHER_KEEP_FREE_GB", default_value_t = 0)]
+    keep_free_gb: u32,
     /// Pictures a second, as the engine makes them.
     #[arg(long, default_value = "30")]
     rate: NonZeroU32,
@@ -146,6 +150,7 @@ fn start(args: Args, ndi: Ndi) -> anyhow::Result<Media> {
         folder: args.folder,
         memory: args.memory,
         program_hours: args.program_hours,
+        keep_free_gb: args.keep_free_gb,
         rate: args.rate,
     };
     let air = Air {

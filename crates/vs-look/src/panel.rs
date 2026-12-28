@@ -757,6 +757,7 @@ mod tests {
         state.sound.signal = Signal::Ok;
         state.recorder.disk = Some(Disk {
             free_gb: 333,
+            may_go_gb: 0,
             minutes_left: 2000,
         });
         state.recording.active = true;

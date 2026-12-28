@@ -396,6 +396,9 @@ pub struct Report {
     /// The files that are being written.
     pub recordings: Vec<Recorded>,
     pub disk: Disk,
+    /// Old recordings should make room and do not.
+    #[serde(default)]
+    pub old_stay: bool,
     /// Of the sound of the program.
     pub sound: Signal,
     /// What came of it. It is not in the state, because it changes all the time.

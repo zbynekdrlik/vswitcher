@@ -54,6 +54,7 @@ gloo-timers = { version = "0.3", features = ["futures"] }
 jiff = "1.1"
 image = { version = "0.25", default-features = false }
 js-sys = "0.3"
+libc = "0.2"
 leptos = { version = "0.8", features = ["csr"] }
 # All crates of vstack move together, by its tag.
 camera-box-jxs = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.5.0", features = ["jxs"] }
