@@ -9,7 +9,7 @@ use tracing::{info, warn};
 use vs_api::{Disk, Report, Signal, SourceId, State, Trouble, TroubleReason};
 
 use crate::Said;
-use crate::disk::Room;
+use crate::disk::{MORE, Room};
 use crate::h265::Colour;
 use crate::lists::Lists;
 use crate::memory::{Entry, Memory, Recorded, now};
@@ -43,8 +43,8 @@ pub(crate) struct Recorder {
     /// Since when the program is asked for, in seconds since 1970. A clock that is set forwards by hours makes it look
     /// longer; an hour of room stays then too.
     program_since: Option<u64>,
-    /// While there is no room for cameras: for so many minutes of the program they had to leave it.
-    left_then: Option<u32>,
+    /// While there is no room for cameras.
+    no_room: Option<NoRoom>,
     /// What is wrong with the disk.
     trouble: Said,
     /// What the next recording of the program begins with.
@@ -61,6 +61,15 @@ pub(crate) struct Recorder {
 struct Rooms {
     program: Room,
     camera: Room,
+}
+
+/// Since the cameras had to end.
+#[derive(Clone, Copy)]
+struct NoRoom {
+    /// For so many minutes of the program they had to leave room.
+    minutes: u32,
+    /// The least that was left on the disk since.
+    least: u64,
 }
 
 impl Rooms {
@@ -139,7 +148,7 @@ impl Recorder {
             rooms: Rooms::default(),
             program_hours: 0,
             program_since: None,
-            left_then: None,
+            no_room: None,
             trouble: Said::default(),
             next: Next::default(),
             memory: None,
@@ -331,11 +340,22 @@ impl Recorder {
             Err(_) => Room::Away,
         };
         let program = then(self.rooms.program, Disk::KEPT);
+        if let (Some(no_room), Ok(left)) = (&mut self.no_room, &left) {
+            no_room.least = no_room.least.min(*left);
+            // Recordings only take room, so somebody deleted something.
+            if *left >= no_room.least + MORE {
+                self.no_room = None;
+            }
+        }
         let camera = then(self.rooms.camera, self.kept_by_cameras());
-        self.left_then = match camera {
+        self.no_room = match camera {
             Room::Free(_) => None,
-            Room::Full(_) => Some(self.minutes_to_come()),
-            Room::Away => self.left_then,
+            Room::Full(left) => {
+                let minutes = self.minutes_to_come();
+                let least = self.no_room.map_or(left, |no_room| no_room.least);
+                Some(NoRoom { minutes, least })
+            }
+            Room::Away => self.no_room,
         };
         self.rooms = Rooms { program, camera };
         let trouble = left.map_or_else(|why| why.to_string(), |_| self.rooms.trouble());
@@ -359,7 +379,7 @@ impl Recorder {
     fn minutes_to_come(&self) -> u32 {
         let recorded = (self.since()).map_or(0, |since| now().saturating_sub(since));
         let minutes = Disk::minutes_to_come(self.program_hours, Duration::from_secs(recorded));
-        minutes.max(self.left_then.unwrap_or(0))
+        minutes.max(self.no_room.map_or(0, |no_room| no_room.minutes))
     }
 
     /// A start of the whole strih in the middle of a service does not begin the hours anew.
@@ -1080,12 +1100,19 @@ mod tests {
         assert!(!has_room(&mut recorder, 1, 64_099_999_999));
         // Four hours later it would be 22.7.
         assert!(!has_room(&mut recorder, 5, 40_000_000_000));
+        assert!(!has_room(&mut recorder, 5, 39_000_000_001));
+        assert!(!has_room(&mut recorder, 5, 40_000_000_000));
         // A disk that was away for a moment is no new room.
         recorder.rooms.camera = Room::Away;
         assert!(!has_room(&mut recorder, 5, 40_000_000_000));
-        // Somebody deleted something. From then on it is reckoned as before.
-        assert!(has_room(&mut recorder, 5, 65_100_000_000));
+        // Somebody deletes one file and then another. From then on it is reckoned as before.
+        assert!(!has_room(&mut recorder, 5, 40_000_000_000));
+        assert!(has_room(&mut recorder, 5, 40_000_000_001));
         assert!(has_room(&mut recorder, 5, 22_700_000_000));
+        // There has to be enough of it all the same.
+        assert!(!has_room(&mut recorder, 5, 22_000_000_000));
+        assert!(!has_room(&mut recorder, 5, 23_699_999_999));
+        assert!(has_room(&mut recorder, 5, 23_700_000_000));
         recorder.end(Instant::now() + Duration::from_secs(20));
     }
 
