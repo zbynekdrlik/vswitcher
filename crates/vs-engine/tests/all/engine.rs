@@ -153,9 +153,8 @@ fn the_operator_cuts_and_fades_between_cameras() {
     assert!(state.alerts.iter().all(|a| a.code != AlertCode::CardFailed));
 }
 
-#[test]
-fn the_multiview_shows_the_cameras_of_the_slot_that_is_in_program() {
-    let (engine, _cameras, mut viewer) = start(Choice::Software);
+/// Three fields of 100x60 beside each other.
+fn show(engine: &Engine, fields: [&str; 3]) {
     let row = Area {
         x: 0,
         y: 0,
@@ -163,7 +162,7 @@ fn the_multiview_shows_the_cameras_of_the_slot_that_is_in_program() {
         height: 60,
         cols: 3,
         rows: 1,
-        fields: ["program", "cam1", "cam2"].map(Field::of).into(),
+        fields: fields.map(Field::of).into(),
     };
     let layout = Layout {
         width: 300,
@@ -172,6 +171,12 @@ fn the_multiview_shows_the_cameras_of_the_slot_that_is_in_program() {
     };
     let set = engine.link.set_view(ViewId::Multiview, layout);
     assert!(matches!(block_on(set), Outcome::Done(_)));
+}
+
+#[test]
+fn the_multiview_shows_the_cameras_of_the_slot_that_is_in_program() {
+    let (engine, _cameras, mut viewer) = start(Choice::Software);
+    show(&engine, ["program", "cam1", "cam2"]);
     viewer.until("the first camera in time", |s| {
         s.age == Some(0) && near(s.colour, FIRST)
     });
@@ -636,6 +641,32 @@ fn an_ndi_source_without_transparency_covers_the_camera_also_after_a_start() {
     let (_engine, mut viewer, first) = open();
     until(&mut viewer, "the source after a start", 235);
     assert_eq!(first.recv(), Ok(false), "told after its first picture");
+}
+
+#[test]
+fn the_sound_of_the_stream_is_seen_in_the_multiview() {
+    let (engine, has_no_sound) = with_stream();
+    show(&engine, ["program", "sp-program", "cam1"]);
+    let mut taker = engine.wall.take(ViewId::Multiview);
+    // At the right edge of its field, in the right bar and beside the letters.
+    let mut until = |what: &str, wanted: [u8; 3]| {
+        let end = Instant::now() + LONG;
+        loop {
+            let drawing = taker.next(LONG).expect("no multiview");
+            let at = (56 * 300 + 196) * 4;
+            let seen = &drawing.pixels[at..at + 3];
+            if seen == wanted {
+                return;
+            }
+            assert!(Instant::now() < end, "never {what}, the last was {seen:?}");
+        }
+    };
+    let (green, orange) = ([0x36, 0xd6, 0x7a], [0xf5, 0xa6, 0x23]);
+    until("a loud sound", green);
+    has_no_sound.store(true, Ordering::Relaxed);
+    until("no sound", orange);
+    has_no_sound.store(false, Ordering::Relaxed);
+    until("the sound again", green);
 }
 
 /// Says which one is listened to.

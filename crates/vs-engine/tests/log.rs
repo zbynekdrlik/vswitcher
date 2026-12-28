@@ -6,17 +6,16 @@
 mod common;
 
 use std::io::{self, Write};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::ensure;
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 use tracing_subscriber::fmt::MakeWriter;
-use vs_api::{Outcome, StreamSetting};
 use vs_engine::{Arrived, Camera, Engine, Fed, Feed, Origin};
 use vs_gpu::{Choice, Form, Layers, Size};
 use vs_grid::Ticks;
-use vs_level::Sound;
 
 use common::*;
 
@@ -169,62 +168,25 @@ fn the_log_says_once_how_much_of_a_camera_is_decoded() {
     assert_eq!(said(), [1, 1]);
 }
 
-/// The stream: its pictures come all the time, but not its sound.
-struct Fading {
-    since: Instant,
-    turn: u32,
-}
-
-impl Feed for Fading {
-    fn next(&mut self, _: &str, layers: &mut Layers) -> anyhow::Result<Option<Fed>> {
-        std::thread::sleep(Duration::from_millis(10));
-        self.turn += 1;
-        let is_silent = (1.0..4.0).contains(&self.since.elapsed().as_secs_f64());
-        if !is_silent && self.turn.is_multiple_of(2) {
-            return Ok(Some(Fed::Sound(Sound::of(48_000, 1, &[0.5; 480]))));
-        }
-        let size = Size {
-            width: WIDTH,
-            height: HEIGHT,
-        };
-        let pixels = vec![0; size.bytes() * 2];
-        let layer = layers.make(size, Form::Rgba, WIDTH as usize * 4, &pixels)?;
-        Ok(Some(Fed::Picture(layer, Ticks::now())))
-    }
-
-    fn leave(&mut self) {}
-}
-
 #[test]
 fn the_log_says_when_the_stream_lost_its_sound_and_when_it_came_again() {
     let log = Log::of_the_process();
-    let mut config = config(&[], free_port(), Choice::Software);
-    config.feeds = Box::new(|source| match source.id.as_str() {
-        "sp-program" => Some(Box::new(Fading {
-            since: Instant::now(),
-            turn: 0,
-        })),
-        _ => None,
-    });
-    let engine = Engine::start(config).unwrap();
-    let mut settings = block_on(engine.link.settings()).unwrap();
-    settings
-        .addresses
-        .retain(|at| at.id.as_str() == "sp-program");
-    settings.addresses[0].address = "STREAM".into();
-    settings.stream = Some(Some(StreamSetting {
-        source: "sp-program".into(),
-        status: "http://stream.example/api/status".into(),
-    }));
-    let outcome = block_on(engine.link.set_settings(settings));
-    assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
-    let told = || {
-        let lost = log.lines_with("sp-program: its pictures come without sound");
-        [lost, log.lines_with("sp-program: its sound comes again")].map(|lines| lines.len())
+    let (_engine, has_no_sound) = with_stream();
+    let until_told = |what: &str| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while log.lines_with(what).is_empty() {
+            assert!(Instant::now() < end, "never {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     };
-    let end = Instant::now() + Duration::from_secs(20);
-    while told() != [1, 1] {
-        assert!(Instant::now() < end, "{:?}", told());
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    until_told("sp-program: Ok, was Off");
+    let lost = "sp-program: its pictures come without sound";
+    assert!(log.lines_with(lost).is_empty());
+    has_no_sound.store(true, Ordering::Relaxed);
+    until_told(lost);
+    let again = "sp-program: its sound comes again";
+    assert!(log.lines_with(again).is_empty());
+    has_no_sound.store(false, Ordering::Relaxed);
+    until_told(again);
+    assert_eq!([lost, again].map(|line| log.lines_with(line).len()), [1, 1]);
 }
