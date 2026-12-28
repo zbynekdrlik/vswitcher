@@ -278,23 +278,22 @@ fn what_is_lost_in_a_long_gap_is_counted_too() {
     assert!((80..200).contains(&lost), "{lost}");
 }
 
-/// As at night, when the clocks of the house are set to the right time.
+/// The way stands still. What it holds comes late and close together, and what it has no room for never comes.
 #[test]
-fn a_clock_that_is_set_forwards_loses_no_picture() {
+fn what_is_lost_after_late_pictures_is_counted_too() {
     let port = free_port();
     let camera = Camera::start("cam1", jxs(port), grid(), first_byte, Arc::default()).unwrap();
-    let sender = sender(port, 1);
-    let mut ticks = Ticks::new(grid());
-    let end = Instant::now() + Duration::from_secs(20);
-    while camera.traffic().received < 40 {
-        assert!(Instant::now() < end, "it did not come");
-        let slot = ticks.wait().slot;
-        let is_set = camera.traffic().received >= 20;
-        send(&sender, slot.later(if is_set { 30 } else { 0 }), 128);
-    }
-    // A busy computer leaves some out.
+    let mut stood = false;
+    let way = network(port, move |picture, _| {
+        if picture == 20 && !stood {
+            stood = true;
+            thread::sleep(Duration::from_millis(400));
+        }
+        (23..=32).contains(&picture)
+    });
+    send_until(&sender(way, 1), |_| camera.traffic().received >= 40);
     let lost = camera.traffic().lost.unwrap();
-    assert!(lost < 15, "{lost}");
+    assert!((10..30).contains(&lost), "{lost}");
 }
 
 #[test]
