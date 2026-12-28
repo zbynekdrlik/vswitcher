@@ -18,7 +18,7 @@ pub struct Ticks {
     grid: Grid,
     /// After the start of the slot, in 100 ns.
     delay: u64,
-    /// The slot of the last tick, and when it was served.
+    /// The slot of the last tick, and when it was to be served.
     last: Option<(Slot, Instant)>,
 }
 
@@ -50,9 +50,12 @@ impl Ticks {
 
     fn wait_with(&mut self, sleep: impl FnOnce(Duration)) -> Tick {
         let now = || Self::now().saturating_sub(self.delay);
-        let tick = self.after(self.grid.slot_at(now()), Instant::now());
-        sleep(self.until(tick.slot, now()));
-        self.last = Some((tick.slot, Instant::now()));
+        let at = Instant::now();
+        let tick = self.after(self.grid.slot_at(now()), at);
+        let left = self.until(tick.slot, now());
+        sleep(left);
+        // Not when it was really woken: what passes until then is time that it did not have.
+        self.last = Some((tick.slot, at + left));
         tick
     }
 
