@@ -42,8 +42,9 @@ test('a scene with a new page over a camera is made, cut and deleted while the p
   await expect(page.getByRole('switch', { name: camera.name })).toBeVisible();
   await add('Nová stránka…');
   await press(page.getByRole('button', { name: /^Nová stránka stránka/ }));
-  // What vswitcher says about itself is a page that every strih has.
-  await page.getByLabel('Adresa stránky').fill(`${vswitcher.address}/api/status`);
+  // What vswitcher says about itself is a page that every strih has. The strih opens it, so this is its own address: the one
+  // from here may lead to it only from here, as in Poprad.
+  await page.getByLabel('Adresa stránky').fill('http://127.0.0.1:8780/api/status');
   await page.getByLabel('Adresa stránky').press('Enter');
   const find = async (name: string): Promise<Source | undefined> =>
     (await state()).sources.find((one: Source) => one.name === name);

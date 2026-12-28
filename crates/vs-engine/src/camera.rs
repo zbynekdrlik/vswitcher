@@ -32,6 +32,14 @@ const AGAIN: Duration = Duration::from_secs(1);
 /// So many seconds without a picture are no loss: the camera was off, or its clock was set.
 const OFF: u64 = 10;
 
+/// When the clock moves so far at once, in 100 ns, it was set: 100 ms. dsync sets it by 200 ms or more.
+const SET: u64 = 1_000_000;
+
+/// For so long after the clock was set pictures from before can come, and at least so many are waited for: after a
+/// pause of the network they come all at once.
+const STILL: Duration = Duration::from_millis(300);
+const PICTURES: u8 = 5;
+
 /// How a camera sends its pictures.
 #[derive(Clone, Debug)]
 pub enum Origin {
@@ -113,6 +121,7 @@ impl Traffic {
 struct Gaps {
     /// The slot of the last picture.
     last: Option<Slot>,
+    steps: Steps,
     /// How many had come until then and nobody read them.
     unread: u64,
     /// So many of them were counted by the receivers before this one.
@@ -129,17 +138,69 @@ impl Gaps {
     }
 
     /// A picture of this slot came. So many came to this receiver until now and nobody read them.
-    fn came(&mut self, slot: Slot, unread: u64, rate: u64) {
+    fn came(&mut self, slot: Slot, here: Moment, unread: u64, grid: Grid) {
         let unread = self.before + unread;
         let last = self.last.replace(slot).unwrap_or(slot);
-        let missing = slot.0.saturating_sub(last.0 + 1);
-        let came = missing.min(unread.saturating_sub(self.used));
+        let between = slot.0.saturating_sub(last.0 + 1);
+        let came = between.min(unread.saturating_sub(self.used));
+        let missing = between - self.steps.take(between - came, here, grid);
         // They are counted while the picture before them is kept, so they are for this gap or the next one.
         self.used = (self.used + came).max(self.unread);
         self.unread = unread;
-        if missing <= OFF * rate {
+        if missing <= OFF * grid.rate() {
             self.lost += missing - came;
         }
+    }
+}
+
+/// A time by the clock of this computer, in 100 ns, and by one that nobody sets.
+#[derive(Clone, Copy, Debug)]
+struct Moment {
+    clock: u64,
+    steady: Instant,
+}
+
+impl Moment {
+    fn now() -> Self {
+        Self {
+            clock: Ticks::now(),
+            steady: Instant::now(),
+        }
+    }
+}
+
+/// The slots that are in no picture because the clocks were set forwards: those of the cameras and of this computer
+/// together, as dsync does it at night.
+#[derive(Debug, Default)]
+struct Steps {
+    /// When the last picture was here.
+    last: Option<Moment>,
+    /// So many are not found between two pictures yet.
+    open: u64,
+    /// They are looked for until then, and in so many more pictures.
+    until: Option<Instant>,
+    pictures: u8,
+}
+
+impl Steps {
+    /// How many of the slots between two pictures are such.
+    fn take(&mut self, between: u64, here: Moment, grid: Grid) -> u64 {
+        let last = self.last.replace(here).unwrap_or(here);
+        let passed = here.steady.saturating_duration_since(last.steady);
+        let passed = (passed.as_nanos() / 100) as u64;
+        let step = here.clock.saturating_sub(last.clock + passed);
+        if step >= SET {
+            self.open = (step + grid.slot_length() / 2) / grid.slot_length();
+            self.until = Some(here.steady + STILL);
+            self.pictures = PICTURES;
+        }
+        if self.pictures == 0 && self.until.is_none_or(|until| here.steady > until) {
+            return 0;
+        }
+        self.pictures = self.pictures.saturating_sub(1);
+        let found = between.min(self.open);
+        self.open -= found;
+        found
     }
 }
 
@@ -342,7 +403,7 @@ impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
             }
             let now = arrivals.traffic();
             if let Some(slot) = came {
-                self.gaps.came(slot, now.left_out, self.grid.rate());
+                self.gaps.came(slot, Moment::now(), now.left_out, self.grid);
             }
             let mut traffic = self.before.and(now);
             // Not every camera over NDI sends as many pictures as the program has.
@@ -395,6 +456,8 @@ impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU32;
+
     use super::*;
 
     #[test]
@@ -441,11 +504,155 @@ mod tests {
         assert_eq!(ndi.and(ndi), ndi, "it says nothing of them");
     }
 
+    fn grid() -> Grid {
+        Grid::new(NonZeroU32::new(30).unwrap())
+    }
+
+    /// While nobody sets the clock.
+    fn came(gaps: &mut Gaps, slot: u64, unread: u64) {
+        let here = Moment {
+            clock: 0,
+            steady: Instant::now(),
+        };
+        gaps.came(Slot(slot), here, unread, grid());
+    }
+
+    /// Pictures of a camera whose clock is set together with the one of this computer.
+    struct House {
+        gaps: Gaps,
+        begun: Instant,
+        /// How far the clock was set until now, in 100 ns.
+        set: u64,
+    }
+
+    impl House {
+        fn new() -> Self {
+            Self {
+                gaps: Gaps::default(),
+                begun: Instant::now(),
+                set: 0,
+            }
+        }
+
+        /// The picture that is due in this slot is here. `stamp` is what it says. Gives how many are lost then.
+        fn came(&mut self, due: u64, stamp: u64, unread: u64) -> u64 {
+            let since = grid().start_of(Slot(due));
+            let here = Moment {
+                clock: 1_000_000_000 + since + self.set,
+                steady: self.begun + Duration::from_nanos(since * 100),
+            };
+            self.gaps.came(Slot(stamp), here, unread, grid());
+            self.gaps.lost
+        }
+    }
+
+    #[test]
+    fn a_clock_that_is_set_forwards_takes_no_picture_away() {
+        for (set, slots) in [(10_000_000, 30), (9_999_996, 30), (2_000_004, 6), (SET, 3)] {
+            let mut house = House::new();
+            assert_eq!([1, 2].map(|n| house.came(n, n, 0)), [0, 0]);
+            house.set = set;
+            // This one was on its way.
+            assert_eq!(house.came(3, 3, 0), 0, "{set}");
+            assert_eq!(house.came(4, 4 + slots, 0), 0, "{set}");
+            assert_eq!(house.came(7, 7 + slots, 0), 2, "these never came");
+            assert_eq!(house.came(100, 100 + slots, 0), 94, "nor did these");
+        }
+    }
+
+    #[test]
+    fn what_is_lost_while_the_clock_is_set_is_counted() {
+        let mut house = House::new();
+        house.came(1, 1, 0);
+        house.set = 10_000_000;
+        // One before the step and four after it. The first one is known only when the step is found.
+        assert_eq!(house.came(3, 3, 0), 0);
+        assert_eq!(house.came(8, 38, 0), 5);
+        // A step and a pause in which seven of the nine came and nobody read them.
+        house.set += 2_000_000;
+        assert_eq!(house.came(18, 54, 7), 7);
+    }
+
+    #[test]
+    fn what_the_clock_does_by_itself_is_no_step() {
+        for set in [SET - 1, 1_000] {
+            let mut house = House::new();
+            house.came(1, 1, 0);
+            house.set = set;
+            assert_eq!(house.came(5, 5, 0), 3, "{set}");
+        }
+    }
+
+    #[test]
+    fn a_step_is_rounded_to_whole_slots() {
+        for (set, slots) in [(1_160_000, 3), (1_170_000, 4)] {
+            let mut house = House::new();
+            house.came(1, 1, 0);
+            house.set = set;
+            assert_eq!(house.came(2, 12, 0), 10 - slots, "{set}");
+        }
+    }
+
+    /// Nobody reads for 300 ms, and the pictures that are read then are from before the step.
+    #[test]
+    fn a_pause_while_the_clock_is_set_takes_no_picture_away() {
+        let mut house = House::new();
+        house.came(1, 1, 0);
+        house.set = 10_000_000;
+        assert_eq!([10, 11].map(|n| house.came(n, n, 8)), [0, 0]);
+        assert_eq!(house.came(12, 42, 8), 0);
+        assert_eq!(house.came(15, 45, 8), 2, "these never came");
+    }
+
+    /// The way stands still, and what it holds comes at once.
+    #[test]
+    fn many_pictures_from_before_the_step_can_come() {
+        let mut house = House::new();
+        house.came(1, 1, 0);
+        house.set = 10_000_000;
+        for stamp in 2..=10 {
+            assert_eq!(house.came(10, stamp, 0), 0, "{stamp}");
+        }
+        assert_eq!(house.came(11, 41, 0), 0);
+    }
+
+    /// Then only this computer was set, and not the camera.
+    #[test]
+    fn a_step_is_forgotten_after_a_while() {
+        for (last, lost) in [(10, 0), (11, 30)] {
+            let mut house = House::new();
+            house.came(1, 1, 0);
+            house.set = 10_000_000;
+            for n in 2..=last {
+                assert_eq!(house.came(n, n, 0), 0);
+            }
+            let next = last + 1;
+            assert_eq!(house.came(next, next + 30, 0), lost, "{next}");
+        }
+    }
+
+    /// Nothing comes for longer than a step is remembered.
+    #[test]
+    fn a_step_is_not_forgotten_in_a_gap() {
+        let mut house = House::new();
+        house.came(1, 1, 0);
+        house.set = 10_000_000;
+        assert_eq!(house.came(2, 2, 0), 0);
+        assert_eq!(house.came(40, 70, 0), 37);
+    }
+
+    #[test]
+    fn a_moment_has_the_time_of_this_computer() {
+        let before = Ticks::now();
+        let clock = Moment::now().clock;
+        assert!((before..=Ticks::now()).contains(&clock));
+    }
+
     #[test]
     fn the_pictures_between_those_that_came_are_lost() {
         let mut gaps = Gaps::default();
         let mut lost = |slot, unread| {
-            gaps.came(Slot(slot), unread, 30);
+            came(&mut gaps, slot, unread);
             gaps.lost
         };
         assert_eq!(
@@ -463,19 +670,19 @@ mod tests {
         assert_eq!(lost(9_000_000, 6), 302, "its clock was set");
         assert_eq!(lost(9_000_002, 6), 303);
         gaps.begin();
-        gaps.came(Slot(9_000_005), 1, 30);
+        came(&mut gaps, 9_000_005, 1);
         assert_eq!(gaps.lost, 304, "another receiver, and one of the two came");
     }
 
     #[test]
     fn what_came_before_the_receiver_was_made_anew_is_not_lost() {
         let mut gaps = Gaps::default();
-        gaps.came(Slot(100), 0, 30);
-        gaps.came(Slot(101), 60, 30);
+        came(&mut gaps, 100, 0);
+        came(&mut gaps, 101, 60);
         gaps.begin();
-        gaps.came(Slot(175), 3, 30);
+        came(&mut gaps, 175, 3);
         assert_eq!(gaps.lost, 73 - 63);
-        gaps.came(Slot(177), 3, 30);
+        came(&mut gaps, 177, 3);
         assert_eq!(gaps.lost, 11, "they are used up");
     }
 
@@ -483,7 +690,7 @@ mod tests {
     fn what_came_while_a_picture_was_kept_belongs_to_the_gap_after_it() {
         let mut gaps = Gaps::default();
         let mut lost = |slot, unread| {
-            gaps.came(Slot(slot), unread, 30);
+            came(&mut gaps, slot, unread);
             gaps.lost
         };
         assert_eq!([lost(100, 0), lost(101, 5)], [0, 0]);

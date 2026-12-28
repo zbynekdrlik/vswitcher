@@ -278,6 +278,24 @@ fn what_is_lost_in_a_long_gap_is_counted_too() {
     assert!((80..200).contains(&lost), "{lost}");
 }
 
+/// The way stands still. What it holds comes late and close together, and what it has no room for never comes.
+#[test]
+fn what_is_lost_after_late_pictures_is_counted_too() {
+    let port = free_port();
+    let camera = Camera::start("cam1", jxs(port), grid(), first_byte, Arc::default()).unwrap();
+    let mut stood = false;
+    let way = network(port, move |picture, _| {
+        if picture == 20 && !stood {
+            stood = true;
+            thread::sleep(Duration::from_millis(400));
+        }
+        (23..=32).contains(&picture)
+    });
+    send_until(&sender(way, 1), |_| camera.traffic().received >= 40);
+    let lost = camera.traffic().lost.unwrap();
+    assert!((10..30).contains(&lost), "{lost}");
+}
+
 #[test]
 fn a_picture_that_comes_while_another_one_is_kept_slowly_is_left_out_too() {
     let port = free_port();
