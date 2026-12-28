@@ -30,6 +30,9 @@ pub(crate) struct Recorded {
     pub wanted: BTreeSet<SourceId>,
     /// The cameras among them that end with the program.
     pub with_program: BTreeSet<SourceId>,
+    /// Since when the program is among them, in seconds since 1970. Not known from a version before 1.11.1.
+    #[serde(default)]
+    pub program_since: Option<u64>,
 }
 
 /// The same with the time when it was so, in seconds since 1970.
@@ -41,6 +44,12 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
+    /// So it is now.
+    pub fn of(recorded: Recorded) -> Self {
+        let at = now();
+        Self { at, recorded }
+    }
+
     pub fn is_valid(&self) -> bool {
         self.is_valid_at(now())
     }
@@ -124,10 +133,7 @@ fn write(path: &Path, jobs: &Receiver<Recorded>) {
         while let Ok(newer) = jobs.try_recv() {
             recorded = newer;
         }
-        let entry = Entry {
-            at: now(),
-            recorded,
-        };
+        let entry = Entry::of(recorded);
         let trouble = store(path, &entry).err().map(|why| why.to_string());
         let trouble = trouble.unwrap_or_default();
         not_written = (!trouble.is_empty()).then_some(entry.recorded);
@@ -156,7 +162,8 @@ fn store(path: &Path, entry: &Entry) -> io::Result<()> {
     replace(path, &serde_json::to_vec(entry)?)
 }
 
-fn now() -> u64 {
+/// In seconds since 1970.
+pub(crate) fn now() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.map_or(0, |since| since.as_secs())
 }
@@ -171,6 +178,7 @@ mod tests {
         Recorded {
             wanted: ["cam2".into(), "program".into()].into(),
             with_program: ["cam2".into()].into(),
+            program_since: Some(9_000),
         }
     }
 
@@ -249,7 +257,15 @@ mod tests {
         store(&path, &Entry { at, recorded }).unwrap();
         assert_eq!(Memory::open(path.clone()).unwrap().1, None);
         fs::write(&path, "{").unwrap();
-        assert_eq!(Memory::open(path).unwrap().1, None);
+        assert_eq!(Memory::open(path.clone()).unwrap().1, None);
+        // It can be from a version that did not write everything.
+        let old = format!(
+            r#"{{"at":{},"wanted":["program"],"withProgram":[]}}"#,
+            now()
+        );
+        fs::write(&path, old).unwrap();
+        let recorded = Memory::open(path).unwrap().1.unwrap().recorded;
+        assert_eq!((recorded.wanted.len(), recorded.program_since), (1, None));
         // One that is not there is no trouble, one that cannot be read is.
         assert_eq!(load(&folder.path().join("no")).unwrap(), None);
         assert!(load(folder.path()).is_err());

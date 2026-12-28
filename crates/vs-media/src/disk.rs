@@ -28,7 +28,7 @@ const SURE: Duration = Duration::from_secs(1);
 const SLOW: Duration = Duration::from_millis(500);
 
 /// After it was full for a recording, there has to be so much more before one begins.
-const MORE: u64 = 1_000_000_000;
+pub(crate) const MORE: u64 = 1_000_000_000;
 
 /// The bytes that are left on the disk, and whether that is enough for a recording.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

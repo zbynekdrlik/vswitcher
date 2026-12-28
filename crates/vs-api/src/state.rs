@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt;
+use std::time::Duration;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -321,6 +322,9 @@ impl Disk {
 
     /// So many hours of the program the cameras leave room for, when nobody says otherwise.
     pub const PROGRAM_HOURS: u32 = 3;
+    /// So many minutes of the program they leave room for at least, however long it is recorded already: a service can
+    /// take longer than anybody thought.
+    const LAST_MINUTES: u32 = 60;
 
     /// Of a disk with so many bytes free, for files that have `mbps` together and leave `kept` bytes free.
     pub fn of(free: u64, mbps: u32, kept: u64) -> Self {
@@ -331,10 +335,34 @@ impl Disk {
         }
     }
 
-    /// So many bytes the recordings of cameras leave free: for the box, and for so many hours of the program, which has
-    /// `mbps` without its sound.
-    pub fn kept_by_cameras(hours: u32, mbps: u32) -> u64 {
-        Self::KEPT + u64::from(hours) * 60 * Self::in_a_minute(mbps + Self::SOUND_MBPS)
+    /// For so many minutes of the program the cameras leave room, when it may take so many hours and is `recorded` for
+    /// so long already.
+    pub fn minutes_to_come(hours: u32, recorded: Duration) -> u32 {
+        let all = hours.saturating_mul(60);
+        let gone = u32::try_from(recorded.as_secs() / 60).unwrap_or(u32::MAX);
+        all.saturating_sub(gone).max(all.min(Self::LAST_MINUTES))
+    }
+
+    /// So many bytes the recordings of cameras leave free: for the box, and for so many minutes of the program, which
+    /// has `mbps` without its sound.
+    pub fn kept_by_cameras(minutes: u32, mbps: u32) -> u64 {
+        Self::KEPT + u64::from(minutes) * Self::in_a_minute(mbps + Self::SOUND_MBPS)
+    }
+
+    /// Of a disk with so many bytes free, for the program with `mbps` without its sound, and for `cameras` that have
+    /// so many together with theirs. They leave room for so many `minutes` of the program, and what it takes of that
+    /// they need not leave any more, except in its last hour.
+    pub fn beside_the_program(free: u64, mbps: u32, cameras: u32, minutes: u32) -> Self {
+        let kept = |minutes| Self::kept_by_cameras(minutes, mbps);
+        let before_the_last = Self::of(free, cameras, kept(minutes));
+        let last = kept(minutes.min(Self::LAST_MINUTES));
+        let in_the_last = Self::of(free, mbps + Self::SOUND_MBPS + cameras, last);
+        // The shorter one is right: the first forgets that an hour of room stays at the end, and the second that more
+        // has to stay before that.
+        Self {
+            minutes_left: before_the_last.minutes_left.min(in_the_last.minutes_left),
+            ..before_the_last
+        }
     }
 
     /// In bytes.
