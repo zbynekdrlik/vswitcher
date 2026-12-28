@@ -79,6 +79,8 @@ pub struct Guest {
     thread: Option<JoinHandle<()>>,
     /// The last one told in the log.
     signal: Signal,
+    /// What was heard for the last slot.
+    hearing: Option<Hearing>,
 }
 
 /// What the thread of the guest and the program share.
@@ -152,6 +154,7 @@ impl Guest {
             ending,
             thread: Some(thread),
             signal: Signal::Off,
+            hearing: None,
         })
     }
 
@@ -185,12 +188,10 @@ impl Guest {
         }
     }
 
-    /// What is heard of it now. `None` when its sound is not wanted, or when it has no pictures that sound could come
-    /// with.
+    /// What was heard of it when it was taken. `None` when its sound is not wanted, or when it had no pictures that
+    /// sound could come with.
     pub fn heard(&self) -> Option<Hearing> {
-        let held = lock(&self.held);
-        let is_heard = held.is_heard && self.signal == Signal::Ok;
-        is_heard.then(|| held.ear.tell(Instant::now())).flatten()
+        self.hearing
     }
 
     /// What it has for a slot: its own picture, or the last one before it. A page paints only when
@@ -213,7 +214,18 @@ impl Guest {
             // When it comes back, its first sound may be a moment behind its first picture.
             held.ear = Ear::default();
         }
+        let hearing = held.is_heard.then(|| held.ear.tell()).flatten();
         drop(held);
+        match (self.hearing, hearing) {
+            (Some(Hearing::Level(_)), Some(Hearing::Nothing)) => {
+                warn!("{}: its pictures come without sound", self.id);
+            }
+            (Some(Hearing::Nothing), Some(Hearing::Level(_))) => {
+                info!("{}: its sound comes again", self.id);
+            }
+            _ => {}
+        }
+        self.hearing = hearing;
         if signal != self.signal {
             info!("{}: {:?}, was {:?}", self.id, signal, self.signal);
             self.signal = signal;

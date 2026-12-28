@@ -6,7 +6,7 @@ use crate::painter::{THICK, pixels};
 use crate::{Canvas, Plate, Rect, Spot};
 
 /// Lengths in hundredths of the width of the view, like those of the big meter.
-pub(crate) const WIDTH: f32 = 2.0 * PADDING + 2.0 * BAR + GAP;
+const WIDTH: f32 = 2.0 * PADDING + 2.0 * BAR + GAP;
 const PADDING: f32 = 0.2;
 const BAR: f32 = 0.5;
 const GAP: f32 = 0.15;

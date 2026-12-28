@@ -350,7 +350,8 @@ fn a_guest_is_heard_while_its_pictures_come() {
     assert_eq!(level(heard), [-20.0, -60.0]);
     // The same again and again changes nothing, and the pictures alone are not sound.
     guest.be_heard(true);
-    assert_eq!(level(guest.heard()), [-20.0, -60.0]);
+    let heard = next(&mut guest, Vec::new());
+    assert_eq!(level(heard), [-20.0, -60.0]);
     let start = Instant::now();
     let nothing = loop {
         match next(&mut guest, vec![Step::Picture(now())]) {
@@ -381,7 +382,7 @@ fn a_guest_is_heard_while_its_pictures_come() {
     );
     next(&mut guest, vec![Step::Sound(0.1)]);
     guest.be_heard(false);
-    assert_eq!(guest.heard(), None);
+    assert_eq!(next(&mut guest, Vec::new()), None);
     guest.be_heard(true);
     assert_eq!(
         level(next(&mut guest, vec![Step::Picture(now())])),

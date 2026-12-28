@@ -113,23 +113,27 @@ pub enum Hearing {
 pub struct Ear {
     bars: Bars,
     /// When there was sound the last time, or when the pictures began.
-    since: Option<Instant>,
+    sound: Option<Instant>,
+    /// When the last picture came.
+    picture: Option<Instant>,
 }
 
 impl Ear {
     /// A picture came.
     pub fn see(&mut self, now: Instant) {
-        self.since.get_or_insert(now);
+        self.sound.get_or_insert(now);
+        self.picture = Some(now);
     }
 
     pub fn hear(&mut self, sound: Sound, now: Instant) {
         self.bars.rise(sound.peaks, sound.time);
-        self.since = Some(now);
+        self.sound = Some(now);
     }
 
-    /// `None` when neither pictures nor sound came yet.
-    pub fn tell(&self, now: Instant) -> Option<Hearing> {
-        let quiet = now.saturating_duration_since(self.since?);
+    /// `None` before the first picture. When nothing at all comes any more, it stays as it was: then the source is away,
+    /// and not only its sound.
+    pub fn tell(&self) -> Option<Hearing> {
+        let quiet = self.picture?.saturating_duration_since(self.sound?);
         Some(if quiet < PATIENCE {
             Hearing::Level(self.bars.channels())
         } else {
@@ -200,29 +204,37 @@ mod tests {
     }
 
     #[test]
-    fn a_source_is_heard_until_a_second_has_no_sound() {
+    fn a_source_is_heard_until_a_second_of_its_pictures_has_no_sound() {
         let silent = ChannelLevel {
             peak_db: -60.0,
             held_db: -60.0,
         };
-        let start = Instant::now();
-        let at = |ms| start + Duration::from_millis(ms);
-        let mut ear = Ear::default();
-        assert_eq!(ear.tell(at(0)), None);
-        // Its first picture can come before its sound.
-        ear.see(at(0));
-        assert_eq!(ear.tell(at(999)), Some(Hearing::Level([silent; 2])));
-        ear.see(at(999));
-        assert_eq!(ear.tell(at(1000)), Some(Hearing::Nothing));
-
-        ear.hear(Sound::of(48_000, 2, &[0.1, 0.0]), at(1500));
         let loud = ChannelLevel {
             peak_db: -20.0,
             held_db: -20.0,
         };
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let sound = Sound::of(48_000, 2, &[0.1, 0.0]);
+        let mut ear = Ear::default();
+        ear.hear(sound, at(0));
+        assert_eq!(ear.tell(), None, "sound alone is no source");
+
+        // Its first picture can come before its sound.
+        let mut ear = Ear::default();
+        ear.see(at(0));
+        ear.see(at(999));
+        assert_eq!(ear.tell(), Some(Hearing::Level([silent; 2])));
+        ear.see(at(1000));
+        assert_eq!(ear.tell(), Some(Hearing::Nothing));
+
+        ear.hear(sound, at(1500));
         let level = Some(Hearing::Level([loud, silent]));
-        assert_eq!([at(1500), at(2499)].map(|now| ear.tell(now)), [level; 2]);
+        assert_eq!(ear.tell(), level);
+        // Without a picture it is not known whether the sound alone is away.
         ear.see(at(2499));
-        assert_eq!(ear.tell(at(2500)), Some(Hearing::Nothing));
+        assert_eq!(ear.tell(), level);
+        ear.see(at(2500));
+        assert_eq!(ear.tell(), Some(Hearing::Nothing));
     }
 }

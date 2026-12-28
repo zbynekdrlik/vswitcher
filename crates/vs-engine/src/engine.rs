@@ -383,8 +383,8 @@ impl Guests {
         self.all.iter().find_map(|(_, guest)| guest.heard())
     }
 
-    /// Tells each where it is now. It never waits: the program is made in this thread. Only the one that shows the
-    /// stream is listened to.
+    /// Tells each where it is now. It never waits: the program is made in this thread. Only the NDI source that shows
+    /// the stream is listened to.
     fn follow(&mut self, sources: &[Source], stream: Option<&SourceId>) {
         // Another one can have the same id by now.
         let is_one = |(kind, guest): &(SourceKind, Guest), source: &Source| {
@@ -403,7 +403,8 @@ impl Guests {
             let (_, guest) = &self.all[at];
             // Before the address, so that it holds for the first picture too.
             guest.be_transparent(source.transparent.unwrap_or(true));
-            guest.be_heard(stream == Some(&source.id));
+            // A page has no sound that could be missed.
+            guest.be_heard(source.kind == SourceKind::Ndi && stream == Some(&source.id));
             guest.follow(source.address.as_deref().unwrap_or_default());
         }
     }

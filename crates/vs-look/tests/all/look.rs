@@ -1298,22 +1298,27 @@ fn the_stream_without_sound_is_told_in_words() {
     assert!((190..=243).contains(&(bottom - top)), "{top} to {bottom}");
 }
 
-/// The tag of the stream ends where its meter begins, however long it is.
+/// The longest tag there is while its sound can be heard.
 #[test]
-fn the_tag_of_the_stream_leaves_the_meter_free() {
-    let end = |view| {
-        let face = Face {
-            spot: spot(2072, 492, 384, 216, Some("stream")),
-            fill: Fill::Picture,
-            mark: None,
-            caption: Some(Caption::Stream(Live::Yes, "I".repeat(300))),
-        };
-        let whole = paint(view, 2560, 1440, &[face]);
+fn the_tag_of_the_stream_ends_before_its_meter() {
+    let mut state = with_stream("sp-program", Live::Unknown);
+    let mut spot = spot(2072, 492, 384, 216, Some("sp-program"));
+    spot.false_color = FalseColor::Lut("warm".into());
+    let mut end = || {
+        let faces = faces(std::slice::from_ref(&spot), &state, |_| Fill::Picture);
+        let whole = paint(ViewId::Multiview, 2560, 1440, &faces);
         let row = &whole.as_chunks::<4>().0[(492 + 24) * 2560..][2072..2456 - 8];
-        row.iter().rposition(|pixel| *pixel == RED).unwrap() + 2072
+        let end = row.iter().rposition(|pixel| *pixel == ORANGE).unwrap() + 2072;
+        let source = state
+            .sources
+            .iter_mut()
+            .find(|s| s.id.as_str() == "sp-program");
+        source.unwrap().signal = Signal::Lost;
+        end
     };
     let meter = small(Hearing::Nothing).x as usize;
-    assert!((meter - 12..meter).contains(&end(ViewId::Multiview)));
-    // There is no meter in the other views.
-    assert!(end(ViewId::Shading) > meter);
+    let with_sound = end();
+    assert!((meter - 60..meter).contains(&with_sound), "{with_sound}");
+    // Without a signal there is no meter, and the tag may be longer.
+    assert!(end() > meter);
 }

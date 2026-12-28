@@ -104,7 +104,7 @@ impl Source {
     pub fn next(&mut self, within: Duration) -> anyhow::Result<Option<HeldVideo>> {
         let within = u32::try_from(within.as_millis())?;
         let came = self.receiver.ndi.capture_held_video(within)?;
-        self.goes_on(came.is_some(), came.is_some())?;
+        self.goes_on(came.is_some())?;
         Ok(came)
     }
 
@@ -112,13 +112,13 @@ impl Source {
     pub fn next_with_sound(&mut self, within: Duration) -> anyhow::Result<Option<Held>> {
         let within = u32::try_from(within.as_millis())?;
         let came = self.receiver.ndi.capture_held(within)?;
-        self.goes_on(came.is_some(), matches!(came, Some(Held::Video(_))))?;
+        self.goes_on(matches!(came, Some(Held::Video(_))))?;
         Ok(came)
     }
 
-    /// Something came, or a picture. Sound alone is of no use.
-    fn goes_on(&mut self, something: bool, picture: bool) -> anyhow::Result<()> {
-        self.receiver.goes_on(something);
+    /// Whether a picture came. Sound alone is of no use.
+    fn goes_on(&mut self, picture: bool) -> anyhow::Result<()> {
+        self.receiver.goes_on(picture);
         if picture {
             self.useful = Instant::now();
         } else if self.useful.elapsed() >= NO_USE {
