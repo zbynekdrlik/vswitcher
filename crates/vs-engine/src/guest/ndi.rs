@@ -1,10 +1,11 @@
-//! The pictures of an NDI source.
+//! The pictures of an NDI source, and its sound when it is listened to.
 
 use anyhow::{Context, bail};
-use av_ndi::ndi::{HeldVideo, RecvColor};
+use av_ndi::ndi::{Held, HeldVideo, RecvColor};
 use vs_gpu::{Error, Form, Layer, Layers};
+use vs_level::Sound;
 
-use super::{Feed, TURN};
+use super::{Fed, Feed, TURN};
 use crate::ndi::{Library, Source, size, stamp};
 
 pub(crate) struct Ndi {
@@ -12,6 +13,7 @@ pub(crate) struct Ndi {
     /// With the address it was looked for with.
     open: Option<(String, Source)>,
     is_transparent: bool,
+    is_heard: bool,
 }
 
 impl Ndi {
@@ -20,13 +22,14 @@ impl Ndi {
             library,
             open: None,
             is_transparent: true,
+            is_heard: false,
         }
     }
 }
 
 impl Feed for Ndi {
     /// The address is the name of the source or a part of it.
-    fn next(&mut self, address: &str, layers: &mut Layers) -> anyhow::Result<Option<(Layer, u64)>> {
+    fn next(&mut self, address: &str, layers: &mut Layers) -> anyhow::Result<Option<Fed>> {
         if (self.open.as_ref()).is_none_or(|(sought, _)| sought != address) {
             // The old one goes first.
             self.open = None;
@@ -37,16 +40,31 @@ impl Feed for Ndi {
         let Some((_, source)) = &mut self.open else {
             return Ok(None);
         };
-        let Some(video) = source.next(TURN)? else {
-            return Ok(None);
+        let came = if self.is_heard {
+            source.next_with_sound(TURN)?
+        } else {
+            source.next(TURN)?.map(Held::Video)
+        };
+        let video = match came {
+            Some(Held::Video(video)) => video,
+            Some(Held::Audio(audio)) => {
+                let (rate, channels) = (audio.sample_rate, audio.channels);
+                let sound = Sound::of(rate, channels, &audio.interleaved_f32);
+                return Ok(Some(Fed::Sound(sound)));
+            }
+            None => return Ok(None),
         };
         let stamp = stamp(&video)?;
         let layer = layer(&video, self.is_transparent, layers)?;
-        Ok(layer.map(|layer| (layer, stamp)))
+        Ok(layer.map(|layer| Fed::Picture(layer, stamp)))
     }
 
     fn be_transparent(&mut self, is_it: bool) {
         self.is_transparent = is_it;
+    }
+
+    fn be_heard(&mut self, is_it: bool) {
+        self.is_heard = is_it;
     }
 
     fn leave(&mut self) {

@@ -7,6 +7,7 @@ use vs_api::{Health, Performance, Reception, Signal, SourceId, State};
 use vs_core::{Look, OnAir, Over};
 use vs_desk::Desk;
 use vs_gpu::{Error, Kept, Layer, Picture, Plan, Share, Side, Size};
+use vs_level::Hearing;
 use vs_link::Request;
 
 use crate::code::code;
@@ -35,6 +36,8 @@ pub struct Shown {
     pub uncut: BTreeMap<SourceId, Option<Kept>>,
     /// The pages and the NDI sources.
     pub layers: Vec<Came<Layer>>,
+    /// What is heard of the stream, when its pictures come.
+    pub stream: Option<Hearing>,
 }
 
 /// What came from one source.

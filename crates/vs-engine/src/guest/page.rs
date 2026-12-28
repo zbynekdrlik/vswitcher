@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use vs_api::SourceId;
 use vs_feed::{Follower, Turn};
-use vs_gpu::{Error, Layer, Layers};
+use vs_gpu::{Error, Layers};
 
-use super::{Feed, TURN};
+use super::{Fed, Feed, TURN};
 
 pub(crate) struct Page {
     id: SourceId,
@@ -28,7 +28,7 @@ impl Page {
 }
 
 impl Feed for Page {
-    fn next(&mut self, address: &str, layers: &mut Layers) -> anyhow::Result<Option<(Layer, u64)>> {
+    fn next(&mut self, address: &str, layers: &mut Layers) -> anyhow::Result<Option<Fed>> {
         let card = layers.sharing().cloned().ok_or(Error::CannotShare)?;
         let (_, follower) = match self.open.take() {
             Some(open) if open.0 == address => self.open.insert(open),
@@ -50,7 +50,7 @@ impl Feed for Page {
             Turn::New(taken) => {
                 let (layer, stamp) = taken?;
                 let stamp = u64::try_from(stamp).context("a picture from before 1970")?;
-                Ok(Some((layer, stamp)))
+                Ok(Some(Fed::Picture(layer, stamp)))
             }
             Turn::Same | Turn::Gone => Ok(None),
         }

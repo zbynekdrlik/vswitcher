@@ -8,13 +8,14 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::anyhow;
 use tracing::{info, warn};
 use vs_api::{Signal, Source, SourceId, SourceKind};
 use vs_gpu::{Layer, Layers};
 use vs_grid::{Grid, Slot, Ticks};
+use vs_level::{Ear, Hearing, Sound};
 
 use self::ndi::Ndi;
 use self::page::Page;
@@ -29,15 +30,26 @@ pub(crate) const TURN: Duration = Duration::from_millis(100);
 /// The time after a failure before it is tried again.
 const AGAIN: Duration = Duration::from_secs(1);
 
+/// What came from a guest.
+pub enum Fed {
+    /// With its stamp, in 100 ns since the Unix epoch.
+    Picture(Layer, u64),
+    /// Only from one that is to be heard.
+    Sound(Sound),
+}
+
 /// Where the pictures of a guest come from.
 pub trait Feed: Send {
-    /// Waits for the next picture from `address`, about [`TURN`] at most, and makes a layer of it. With it
-    /// comes its stamp, in 100 ns since the Unix epoch.
-    fn next(&mut self, address: &str, layers: &mut Layers) -> anyhow::Result<Option<(Layer, u64)>>;
+    /// Waits for the next picture from `address`, about [`TURN`] at most, and makes a layer of it. Sound that comes
+    /// before it is given at once.
+    fn next(&mut self, address: &str, layers: &mut Layers) -> anyhow::Result<Option<Fed>>;
 
     /// Whether the camera is seen where the next pictures cover nothing. A page is made to lie over a camera, so
     /// only NDI asks for it.
     fn be_transparent(&mut self, _is_it: bool) {}
+
+    /// Whether its sound is wanted. A page has none.
+    fn be_heard(&mut self, _is_it: bool) {}
 
     /// Lets go of everything: it is not used now, or the card is another one.
     fn leave(&mut self);
@@ -74,9 +86,12 @@ struct Held {
     /// Empty when the guest is not used.
     address: String,
     is_transparent: bool,
+    is_heard: bool,
     /// The source was deleted.
     is_over: bool,
     track: Track<Layer>,
+    /// It listens as long as pictures come.
+    ear: Ear,
 }
 
 impl Held {
@@ -111,8 +126,10 @@ impl Guest {
         let held = Arc::new(Mutex::new(Held {
             address: String::new(),
             is_transparent: true,
+            is_heard: false,
             is_over: false,
             track: Track::new(grid.rate()),
+            ear: Ear::default(),
         }));
         let reception = Reception {
             id: id.clone(),
@@ -149,6 +166,7 @@ impl Guest {
         if held.address != address {
             address.clone_into(&mut held.address);
             held.track = Track::new(self.rate);
+            held.ear = Ear::default();
         }
     }
 
@@ -156,6 +174,23 @@ impl Guest {
     /// can still be as before.
     pub fn be_transparent(&self, is_it: bool) {
         lock(&self.held).is_transparent = is_it;
+    }
+
+    /// Whether its sound is wanted. Never waits.
+    pub fn be_heard(&self, is_it: bool) {
+        let mut held = lock(&self.held);
+        if held.is_heard != is_it {
+            held.is_heard = is_it;
+            held.ear = Ear::default();
+        }
+    }
+
+    /// What is heard of it now. `None` when its sound is not wanted, or when it has no pictures that sound could come
+    /// with.
+    pub fn heard(&self) -> Option<Hearing> {
+        let held = lock(&self.held);
+        let is_heard = held.is_heard && self.signal == Signal::Ok;
+        is_heard.then(|| held.ear.tell(Instant::now())).flatten()
     }
 
     /// What it has for a slot: its own picture, or the last one before it. A page paints only when
@@ -174,6 +209,10 @@ impl Guest {
             Some(_) if held.track.silence() >= self.rate => Signal::Lost,
             Some(_) => Signal::Ok,
         };
+        if signal != Signal::Ok {
+            // When it comes back, its first sound may be a moment behind its first picture.
+            held.ear = Ear::default();
+        }
         drop(held);
         if signal != self.signal {
             info!("{}: {:?}, was {:?}", self.id, signal, self.signal);
@@ -216,7 +255,8 @@ impl Reception {
             if held.is_over {
                 break;
             }
-            let (address, is_transparent) = (held.address.clone(), held.is_transparent);
+            let (is_transparent, is_heard) = (held.is_transparent, held.is_heard);
+            let address = held.address.clone();
             drop(held);
             if address.is_empty() {
                 self.feed.leave();
@@ -225,6 +265,7 @@ impl Reception {
                 continue;
             }
             self.feed.be_transparent(is_transparent);
+            self.feed.be_heard(is_heard);
             let turn = AssertUnwindSafe(|| self.turn(&address, &mut layers));
             // The panic itself is in the log already.
             let done = catch_unwind(turn).unwrap_or_else(|_| Err(anyhow!("it broke")));
@@ -247,8 +288,16 @@ impl Reception {
                 layers.insert(inputs.layers(self.patience)?)
             }
         };
-        let Some((layer, stamp)) = self.feed.next(address, layers)? else {
-            return Ok(());
+        let (layer, stamp) = match self.feed.next(address, layers)? {
+            Some(Fed::Picture(layer, stamp)) => (layer, stamp),
+            Some(Fed::Sound(sound)) => {
+                let mut held = lock(&self.held);
+                if held.wants(address) {
+                    held.ear.hear(sound, Instant::now());
+                }
+                return Ok(());
+            }
+            None => return Ok(()),
         };
         self.tell(String::new());
         let slot = self.grid.slot_of_stamp(stamp);
@@ -257,6 +306,7 @@ impl Reception {
         // It may have been sent elsewhere meanwhile.
         if held.wants(address) {
             held.track.put(slot, now, layer);
+            held.ear.see(Instant::now());
         }
         Ok(())
     }
@@ -296,8 +346,10 @@ mod tests {
         let mut held = Held {
             address: "http://a/".into(),
             is_transparent: true,
+            is_heard: false,
             is_over: false,
             track: Track::new(30),
+            ear: Ear::default(),
         };
         assert!(held.wants("http://a/") && !held.wants("http://b/"));
         held.is_over = true;

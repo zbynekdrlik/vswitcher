@@ -29,7 +29,7 @@ pub use code::RUN;
 pub use ending::Ending;
 pub use engine::{Config, Engine};
 pub use gallery::{Drawing, Gallery, Subject, Taker, Wall};
-pub use guest::{Feed, Feeds, Guest, feeds};
+pub use guest::{Fed, Feed, Feeds, Guest, feeds};
 pub use mixing::{Mixing, Shelf, cards_on_the_way};
 pub use moment::Moment;
 pub use ndi::{Library, library};

@@ -14,6 +14,7 @@ use vs_api::{MAX_GUESTS, MAX_LAYERS, Reception, Signal, Source, SourceId, Source
 use vs_desk::Desk;
 use vs_gpu::{Choice, Enlarger, Error, Kept, Layer, Picture, Side, Size};
 use vs_grid::{Grid, Slot, Ticks};
+use vs_level::Hearing;
 use vs_link::Link;
 
 use crate::camera::{Arrived, Camera, Origin, Refused, Traffic};
@@ -377,8 +378,14 @@ impl Guests {
         all.map(|(_, guest)| guest.take(slot)).collect()
     }
 
-    /// Tells each where it is now. It never waits: the program is made in this thread.
-    fn follow(&mut self, sources: &[Source]) {
+    /// What is heard of the one that is the stream.
+    fn heard(&self) -> Option<Hearing> {
+        self.all.iter().find_map(|(_, guest)| guest.heard())
+    }
+
+    /// Tells each where it is now. It never waits: the program is made in this thread. Only the one that shows the
+    /// stream is listened to.
+    fn follow(&mut self, sources: &[Source], stream: Option<&SourceId>) {
         // Another one can have the same id by now.
         let is_one = |(kind, guest): &(SourceKind, Guest), source: &Source| {
             source.id == *guest.id() && source.kind == *kind
@@ -396,6 +403,7 @@ impl Guests {
             let (_, guest) = &self.all[at];
             // Before the address, so that it holds for the first picture too.
             guest.be_transparent(source.transparent.unwrap_or(true));
+            guest.be_heard(stream == Some(&source.id));
             guest.follow(source.address.as_deref().unwrap_or_default());
         }
     }
@@ -453,6 +461,7 @@ impl Line {
             self.follow_state();
             let mut shown = Shown {
                 layers: self.guests.take(tick.slot),
+                stream: self.guests.heard(),
                 ..Shown::default()
             };
             for camera in &mut self.cameras {
@@ -514,7 +523,8 @@ impl Line {
         if (self.known.as_ref()).is_some_and(|known| Arc::ptr_eq(known, &state)) {
             return;
         }
-        self.guests.follow(&state.sources);
+        let stream = state.stream.as_ref().map(|stream| &stream.source);
+        self.guests.follow(&state.sources, stream);
         for camera in &self.cameras {
             (camera.zoom).store(zoom(&state.sources, &camera.id), Ordering::Relaxed);
         }

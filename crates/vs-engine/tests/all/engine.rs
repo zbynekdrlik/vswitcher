@@ -1,9 +1,10 @@
 //! The whole way: cameras send real JPEG XS, the engine mixes, and the program is received again.
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -13,11 +14,11 @@ use image::GrayImage;
 use vs_api::{
     AlertCode, Area, CgArgs, Command, DeleteSourceArgs, Field, Layout, MeasurementCodeArgs,
     Outcome, PreviewArgs, ProgramArgs, Quality, SceneArgs, SceneItem, SceneItemArgs, Signal,
-    SourceAddress, SourceArgs, SourceChange, SourceId, SourceKind, State, Switch, TakeArgs,
-    TransitionKind, ViewId,
+    SourceAddress, SourceArgs, SourceChange, SourceId, SourceKind, State, StreamSetting, Switch,
+    TakeArgs, TransitionKind, ViewId,
 };
-use vs_engine::{Engine, Feed, RUN, Subject};
-use vs_gpu::{Choice, Form, Layer, Layers, Size};
+use vs_engine::{Engine, Fed, Feed, RUN, Subject};
+use vs_gpu::{Choice, Form, Layers, Size};
 use vs_grid::{Slot, Ticks};
 
 use crate::common::*;
@@ -484,7 +485,7 @@ fn a_program_that_reaches_nobody_is_an_alert() {
 struct Painted;
 
 impl Feed for Painted {
-    fn next(&mut self, address: &str, layers: &mut Layers) -> anyhow::Result<Option<(Layer, u64)>> {
+    fn next(&mut self, address: &str, layers: &mut Layers) -> anyhow::Result<Option<Fed>> {
         thread::sleep(Duration::from_millis(20));
         let halves = [address.contains("left"), address.contains("right")];
         let pixel = |x: u32| [u8::from(halves[(x * 2 / WIDTH) as usize]) * 255; 4];
@@ -495,7 +496,7 @@ impl Feed for Painted {
             height: HEIGHT,
         };
         let layer = layers.make(size, Form::Rgba, stride, &pixels)?;
-        Ok(Some((layer, Ticks::now())))
+        Ok(Some(Fed::Picture(layer, Ticks::now())))
     }
 
     fn leave(&mut self) {}
@@ -561,7 +562,7 @@ struct Clear {
 }
 
 impl Feed for Clear {
-    fn next(&mut self, _: &str, layers: &mut Layers) -> anyhow::Result<Option<(Layer, u64)>> {
+    fn next(&mut self, _: &str, layers: &mut Layers) -> anyhow::Result<Option<Fed>> {
         if let Some(first) = self.first.take() {
             let _ = first.send(self.is_transparent);
         }
@@ -576,7 +577,7 @@ impl Feed for Clear {
         };
         let pixels = [255, 255, 255, 0].repeat((WIDTH * HEIGHT) as usize);
         let layer = layers.make(size, form, WIDTH as usize * 4, &pixels)?;
-        Ok(Some((layer, Ticks::now())))
+        Ok(Some(Fed::Picture(layer, Ticks::now())))
     }
 
     fn be_transparent(&mut self, is_it: bool) {
@@ -643,6 +644,71 @@ fn an_ndi_source_without_transparency_covers_the_camera_also_after_a_start() {
     let (_engine, mut viewer, first) = open();
     until(&mut viewer, "the source after a start", 235);
     assert_eq!(first.recv(), Ok(false), "told after its first picture");
+}
+
+/// Says which one is listened to.
+struct Heard {
+    id: SourceId,
+    all: Arc<Mutex<BTreeMap<SourceId, bool>>>,
+}
+
+impl Feed for Heard {
+    fn next(&mut self, _: &str, _: &mut Layers) -> anyhow::Result<Option<Fed>> {
+        thread::sleep(Duration::from_millis(5));
+        Ok(None)
+    }
+
+    fn be_heard(&mut self, is_it: bool) {
+        self.all.lock().unwrap().insert(self.id.clone(), is_it);
+    }
+
+    fn leave(&mut self) {}
+}
+
+#[test]
+fn only_the_source_that_shows_the_stream_is_listened_to() {
+    let mut config = config(&[], free_port(), Choice::Software);
+    let all = Arc::<Mutex<BTreeMap<_, _>>>::default();
+    let heard = Arc::clone(&all);
+    config.feeds = Box::new(move |source| {
+        let (id, all) = (source.id.clone(), Arc::clone(&heard));
+        (source.kind == SourceKind::Ndi).then(|| Box::new(Heard { id, all }) as Box<dyn Feed>)
+    });
+    let engine = Engine::start(config).unwrap();
+    let set = |stream: Option<&str>| {
+        let mut settings = block_on(engine.link.settings()).unwrap();
+        let ndi = |at: &SourceAddress| ["moderatori-ndi", "sp-program"].contains(&at.id.as_str());
+        settings.addresses.retain(ndi);
+        for at in &mut settings.addresses {
+            at.address = "SOMEWHERE".into();
+        }
+        settings.stream = Some(stream.map(|source| StreamSetting {
+            source: source.into(),
+            status: "http://stream.example/api/status".into(),
+        }));
+        let outcome = block_on(engine.link.set_settings(settings));
+        assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
+    };
+    let until = |wanted: [bool; 2]| {
+        let end = Instant::now() + LONG;
+        loop {
+            let all = all.lock().unwrap().clone();
+            let of = |id: &str| all.get(&SourceId::from(id)).copied();
+            if ["moderatori-ndi", "sp-program"].map(of) == wanted.map(Some) {
+                return;
+            }
+            assert!(Instant::now() < end, "never {wanted:?}, but {all:?}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    set(None);
+    until([false, false]);
+    set(Some("sp-program"));
+    until([false, true]);
+    set(Some("moderatori-ndi"));
+    until([true, false]);
+    set(None);
+    until([false, false]);
 }
 
 #[test]

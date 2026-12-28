@@ -4,7 +4,7 @@ use crate::colour::{
     DARK, EDGE, FREE, LIGHT, OFF, PREVIEW, PROGRAM, SHADE, STRIPES, VEIL, WARNING, WHITE,
 };
 use crate::false_colour::legend;
-use crate::{Canvas, Caption, Colour, Face, Fill, Mark, Pen, Rect, meter};
+use crate::{Canvas, Caption, Colour, Face, Fill, Mark, Pen, Rect, meter, small_meter};
 
 /// Lengths in hundredths of the width of the view, so that a view of another size looks the same.
 pub const THIN: f32 = 0.18;
@@ -41,13 +41,13 @@ pub fn paint(view: ViewId, width: u32, height: u32, faces: &[Face]) -> Vec<u8> {
     let letter = line * times;
     for each in faces {
         let source = each.spot.source.as_ref();
-        let has_meter = view == ViewId::Multiview
-            && source.is_some_and(|source| source.as_str() == SourceId::PROGRAM);
+        let shows_program = source.is_some_and(|source| source.as_str() == SourceId::PROGRAM);
         // The meter of the sound is at the right edge.
-        let room = if has_meter {
-            pixels(meter::WIDTH * line)
-        } else {
-            0
+        let room = match &each.caption {
+            _ if view != ViewId::Multiview => 0,
+            Some(Caption::Stream(..)) => pixels((small_meter::WIDTH + THICK) * line),
+            _ if shows_program => pixels(meter::WIDTH * line),
+            _ => 0,
         };
         face(&mut canvas, Units { line, letter }, each, room);
     }
@@ -60,6 +60,10 @@ fn face(canvas: &mut Canvas, unit: Units, face: &Face, room: u32) {
         y: face.spot.y,
         width: face.spot.width,
         height: face.spot.height,
+    };
+    let left = Rect {
+        width: spot.width.saturating_sub(room),
+        ..spot
     };
     match face.fill {
         Fill::Picture => {}
@@ -89,17 +93,13 @@ fn face(canvas: &mut Canvas, unit: Units, face: &Face, room: u32) {
             let look = face.mark.map_or((VEIL, LIGHT), of);
             tag(canvas, spot, text, TAG * unit.letter, look);
             if face.fill == Fill::Picture {
-                let left = Rect {
-                    width: spot.width.saturating_sub(room),
-                    ..spot
-                };
                 colours(canvas, unit, left, &legend(&face.spot.false_color));
             }
         }
         Some(Caption::Name(text)) => name(canvas, unit, spot, text, LIGHT),
         Some(Caption::Lost(text)) => name(canvas, unit, spot, text, WARNING),
         Some(Caption::Stream(live, text)) => {
-            tag(canvas, spot, text, STREAM * unit.letter, of_stream(*live));
+            tag(canvas, left, text, STREAM * unit.letter, of_stream(*live));
         }
     }
 }

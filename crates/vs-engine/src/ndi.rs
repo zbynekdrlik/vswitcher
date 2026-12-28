@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, bail};
 use av_ndi::library::NdiLibrary;
 use av_ndi::library_choice::{CRASHES_WITHIN, NdiLibraryChoice, Receiver};
-use av_ndi::ndi::{HeldVideo, NdiFinder, RecvBandwidth, RecvColor, RecvOptions};
+use av_ndi::ndi::{Held, HeldVideo, NdiFinder, RecvBandwidth, RecvColor, RecvOptions};
 use av_ndi::start_mark::End;
 use tracing::{info, warn};
 use vs_gpu::Size;
@@ -104,13 +104,27 @@ impl Source {
     pub fn next(&mut self, within: Duration) -> anyhow::Result<Option<HeldVideo>> {
         let within = u32::try_from(within.as_millis())?;
         let came = self.receiver.ndi.capture_held_video(within)?;
-        self.receiver.goes_on(came.is_some());
-        if came.is_some() {
+        self.goes_on(came.is_some(), came.is_some())?;
+        Ok(came)
+    }
+
+    /// The same, and the sound that comes with the pictures.
+    pub fn next_with_sound(&mut self, within: Duration) -> anyhow::Result<Option<Held>> {
+        let within = u32::try_from(within.as_millis())?;
+        let came = self.receiver.ndi.capture_held(within)?;
+        self.goes_on(came.is_some(), matches!(came, Some(Held::Video(_))))?;
+        Ok(came)
+    }
+
+    /// Something came, or a picture. Sound alone is of no use.
+    fn goes_on(&mut self, something: bool, picture: bool) -> anyhow::Result<()> {
+        self.receiver.goes_on(something);
+        if picture {
             self.useful = Instant::now();
         } else if self.useful.elapsed() >= NO_USE {
             bail!("no more pictures");
         }
-        Ok(came)
+        Ok(())
     }
 }
 

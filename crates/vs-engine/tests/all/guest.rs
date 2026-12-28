@@ -7,9 +7,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::bail;
 use vs_api::Signal;
-use vs_engine::{Came, Feed, Guest, Mixing};
+use vs_engine::{Came, Fed, Feed, Guest, Mixing};
 use vs_gpu::{Choice, Form, Layer, Layers, Plan, Setup, Size};
 use vs_grid::{Slot, Ticks};
+use vs_level::{Hearing, Sound};
 
 use crate::common::{CardsRest, grid};
 
@@ -23,6 +24,8 @@ const LONG: Duration = Duration::from_secs(20);
 enum Step {
     /// A picture of this slot.
     Picture(Slot),
+    /// A hundredth of a second of sound that is so loud on the left side.
+    Sound(f32),
     /// Nothing. With it the step before is over for good.
     Nothing,
     Fail(&'static str),
@@ -35,6 +38,8 @@ struct Script {
     size: Size,
     steps: Arc<Mutex<VecDeque<Step>>>,
     told: Arc<Mutex<Vec<String>>>,
+    /// Whether its sound is wanted.
+    heard: Arc<Mutex<bool>>,
 }
 
 impl Script {
@@ -53,7 +58,7 @@ impl Script {
 }
 
 impl Feed for Script {
-    fn next(&mut self, address: &str, layers: &mut Layers) -> anyhow::Result<Option<(Layer, u64)>> {
+    fn next(&mut self, address: &str, layers: &mut Layers) -> anyhow::Result<Option<Fed>> {
         let mut told = self.told.lock().unwrap();
         if told.last().is_none_or(|last| last != address) {
             told.push(address.to_owned());
@@ -65,7 +70,11 @@ impl Feed for Script {
                 let size = self.size;
                 let pixels = vec![255; size.bytes() * 2];
                 let layer = layers.make(size, Form::Rgba, size.width as usize * 4, &pixels)?;
-                Ok(Some((layer, grid().start_of(slot))))
+                Ok(Some(Fed::Picture(layer, grid().start_of(slot))))
+            }
+            Some(Step::Sound(left)) => {
+                let samples = [left, 0.0].repeat(480);
+                Ok(Some(Fed::Sound(Sound::of(48_000, 2, &samples))))
             }
             Some(Step::Fail(why)) => bail!(why),
             Some(Step::Break) => panic!("on purpose"),
@@ -75,6 +84,10 @@ impl Feed for Script {
                 Ok(None)
             }
         }
+    }
+
+    fn be_heard(&mut self, is_it: bool) {
+        *self.heard.lock().unwrap() = is_it;
     }
 
     fn leave(&mut self) {
@@ -109,6 +122,7 @@ fn guest(mixing: &Mixing, size: Size) -> (Guest, Script) {
         size,
         steps: Arc::default(),
         told: Arc::default(),
+        heard: Arc::default(),
     };
     let feed = Box::new(script.clone());
     let guest = Guest::start(
@@ -240,6 +254,7 @@ fn a_guest_that_was_deleted_ends_alone() {
             size: SIZE,
             steps: Arc::default(),
             told: Arc::default(),
+            heard: Arc::default(),
         };
         let feed = Box::new(script.clone());
         let ending = Arc::clone(&ending);
@@ -302,4 +317,74 @@ fn after_a_failure_of_the_card_new_pictures_are_awaited() {
     let layer = next(&mut guest).picture.unwrap();
     let new = mixing.shelf().now();
     assert!(new.has_layer(&layer) && !old.has_layer(&layer));
+}
+
+/// Only the stream is listened to. The operator sees whether its pictures come with sound.
+#[test]
+fn a_guest_is_heard_while_its_pictures_come() {
+    let mixing = mixing(SIZE, LONG);
+    let (mut guest, script) = guest(&mixing, SIZE);
+    guest.follow("here");
+    let next = |guest: &mut Guest, steps: Vec<Step>| {
+        for step in steps {
+            script.then(step);
+        }
+        script.then(Step::Nothing);
+        until("it is taken", || script.steps.lock().unwrap().is_empty());
+        guest.take(now().next());
+        guest.heard()
+    };
+    let level = |heard| match heard {
+        Some(Hearing::Level(channels)) => channels.map(|channel| channel.peak_db),
+        other => panic!("{other:?}"),
+    };
+    let heard = next(&mut guest, vec![Step::Picture(now()), Step::Sound(1.0)]);
+    assert_eq!(heard, None, "nobody wants to hear it");
+    assert!(!*script.heard.lock().unwrap());
+
+    guest.be_heard(true);
+    until("it is told", || *script.heard.lock().unwrap());
+    let heard = next(&mut guest, vec![Step::Picture(now())]);
+    assert_eq!(level(heard), [-60.0, -60.0], "nothing yet");
+    let heard = next(&mut guest, vec![Step::Sound(0.1), Step::Picture(now())]);
+    assert_eq!(level(heard), [-20.0, -60.0]);
+    // The same again and again changes nothing, and the pictures alone are not sound.
+    guest.be_heard(true);
+    assert_eq!(level(guest.heard()), [-20.0, -60.0]);
+    let start = Instant::now();
+    let nothing = loop {
+        match next(&mut guest, vec![Step::Picture(now())]) {
+            Some(Hearing::Level(_)) => assert!(start.elapsed() < LONG, "it is heard for ever"),
+            other => break other,
+        }
+        sleep(Duration::from_millis(20));
+    };
+    assert_eq!(nothing, Some(Hearing::Nothing));
+    let heard = next(&mut guest, vec![Step::Sound(0.1), Step::Picture(now())]);
+    assert_eq!(level(heard), [-20.0, -60.0]);
+
+    // Without pictures it is not the stream that is heard, and when they come back its sound may be behind them.
+    next(&mut guest, vec![Step::Picture(now()), Step::Sound(0.1)]);
+    until("it is lost", || {
+        guest.take(now().next()).signal == Signal::Lost
+    });
+    assert_eq!(guest.heard(), None);
+    let heard = next(&mut guest, vec![Step::Picture(now())]);
+    assert_eq!(level(heard), [-60.0, -60.0]);
+
+    // So it is with pictures from elsewhere, and with a source that nobody listened to for a while.
+    next(&mut guest, vec![Step::Sound(0.1)]);
+    guest.follow("there");
+    assert_eq!(
+        level(next(&mut guest, vec![Step::Picture(now())])),
+        [-60.0; 2]
+    );
+    next(&mut guest, vec![Step::Sound(0.1)]);
+    guest.be_heard(false);
+    assert_eq!(guest.heard(), None);
+    guest.be_heard(true);
+    assert_eq!(
+        level(next(&mut guest, vec![Step::Picture(now())])),
+        [-60.0; 2]
+    );
 }

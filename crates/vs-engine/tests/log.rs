@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use anyhow::ensure;
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 use tracing_subscriber::fmt::MakeWriter;
-use vs_engine::{Arrived, Camera, Engine, Feed, Origin};
-use vs_gpu::{Choice, Form, Layer, Layers, Size};
+use vs_engine::{Arrived, Camera, Engine, Fed, Feed, Origin};
+use vs_gpu::{Choice, Form, Layers, Size};
 use vs_grid::Ticks;
 
 use common::*;
@@ -61,7 +61,7 @@ impl<'a> MakeWriter<'a> for Log {
 struct Late(u32);
 
 impl Feed for Late {
-    fn next(&mut self, _: &str, layers: &mut Layers) -> anyhow::Result<Option<(Layer, u64)>> {
+    fn next(&mut self, _: &str, layers: &mut Layers) -> anyhow::Result<Option<Fed>> {
         self.0 += 1;
         ensure!(self.0 > 2, "nobody is there");
         std::thread::sleep(Duration::from_millis(100));
@@ -71,7 +71,7 @@ impl Feed for Late {
         };
         let pixels = vec![0; size.bytes() * 2];
         let layer = layers.make(size, Form::Rgba, WIDTH as usize * 4, &pixels)?;
-        Ok(Some((layer, Ticks::now())))
+        Ok(Some(Fed::Picture(layer, Ticks::now())))
     }
 
     fn leave(&mut self) {}

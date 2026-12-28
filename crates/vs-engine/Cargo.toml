@@ -42,6 +42,7 @@ vs-desk.workspace = true
 vs-feed.workspace = true
 vs-gpu.workspace = true
 vs-grid.workspace = true
+vs-level.workspace = true
 vs-link.workspace = true
 vs-look.workspace = true
 vs-memory.workspace = true

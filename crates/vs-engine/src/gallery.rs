@@ -17,7 +17,8 @@ use vs_gpu::{
     Views, ViewsSetup,
 };
 use vs_look::{
-    FALSE_COLOURS, Face, Fill, Meter, Panel, Plate, Spot, faces, paint, scale, spots, spots_now,
+    Caption, FALSE_COLOURS, Face, Fill, Meter, Panel, Plate, SmallMeter, Spot, faces, paint, scale,
+    spots, spots_now,
 };
 
 use crate::idle::Idle;
@@ -492,7 +493,12 @@ impl Canvas {
             ViewId::Multiview => meter(self.size, moment, &faces)?,
             _ => None,
         };
-        let patches = self.panel(moment, &spots)?.into_iter().chain(meter);
+        let of_stream = match view {
+            ViewId::Multiview => small_meter(self.size, moment, &faces)?,
+            _ => None,
+        };
+        let patches = self.panel(moment, &spots)?.into_iter();
+        let patches = patches.chain(meter).chain(of_stream);
         self.over = Some((faces, Arc::clone(&over)));
         Ok(Some(Scene {
             fields,
@@ -590,6 +596,16 @@ fn meter(view: Size, moment: &Moment, faces: &[Face]) -> Result<Option<Patch>, E
     let mut programs = spots.filter(|spot| spot.source.as_ref().is_some_and(shows_program));
     let meter = Meter::of(&moment.state, moment.level.as_ref());
     let plate = meter.and_then(|meter| programs.find_map(|spot| meter.paint(view.width, spot)));
+    plate.map(patch).transpose()
+}
+
+/// The meter of the stream, in the first field with its picture that has room for it.
+fn small_meter(view: Size, moment: &Moment, faces: &[Face]) -> Result<Option<Patch>, Error> {
+    let shows_stream = |face: &&Face| matches!(face.caption, Some(Caption::Stream(..)));
+    let mut streams = faces.iter().filter(shows_stream);
+    let meter = moment.shown.stream.map(SmallMeter);
+    let plate =
+        meter.and_then(|meter| streams.find_map(|face| meter.paint(view.width, &face.spot)));
     plate.map(patch).transpose()
 }
 
