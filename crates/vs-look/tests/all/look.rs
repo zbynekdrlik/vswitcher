@@ -1286,14 +1286,23 @@ fn the_stream_without_sound_is_told_in_words() {
     let is_other = |p: [u8; 4]| p[3] != 255 || p[0] > ORANGE[0];
     assert_eq!(ink(&plate, 0..plate.height, is_other)[0], u32::MAX);
     // In a low field there is no room for the letters, and in a high one they do not grow with it.
-    let of = |height| {
+    let of = |view, height| {
         let field = spot(0, 0, 384, height, None);
-        let plate = SmallMeter(Hearing::Nothing).paint(2560, &field).unwrap();
+        let plate = SmallMeter(Hearing::Nothing).paint(view, &field).unwrap();
         ink(&plate, 0..plate.height, is_dark)
     };
-    assert_eq!(of(128)[0], u32::MAX);
-    assert!(of(144)[0] != u32::MAX);
-    let [_, top, _, bottom] = of(1016);
+    // Between the frame there are 98 and 99 rows, and the least letters are ten high with eleven for a line.
+    assert_eq!(of(2000, 110)[0], u32::MAX);
+    // All nine lines have room also in a height that is not nine times something.
+    for height in 111..=120 {
+        let [left, top, _, bottom] = of(2000, height);
+        assert!(left != u32::MAX, "{height}");
+        assert!(
+            bottom - top > 80 && bottom < height - 12,
+            "{height}: {top} to {bottom}"
+        );
+    }
+    let [_, top, _, bottom] = of(2560, 1016);
     assert!((top + bottom).abs_diff(1000) <= 6, "{top} to {bottom}");
     assert!((190..=243).contains(&(bottom - top)), "{top} to {bottom}");
 }

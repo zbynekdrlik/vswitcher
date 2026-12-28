@@ -130,6 +130,25 @@ mod tests {
     }
 
     #[test]
+    fn a_bar_falls_by_the_time_of_the_sound() {
+        let mut meter = Meter::new().unwrap();
+        meter.hear(&tone(-6.0, TENTH));
+        let mut after = |tenths| {
+            let level = (0..tenths).map(|_| meter.hear(&[[0.0; 2]; TENTH])).last();
+            level.unwrap().channels[0]
+        };
+        // The first silent samples still belong to the tone.
+        let before = after(1);
+        assert!(near(before.held_db, -6.0), "{before:?}");
+        let later = after(17);
+        assert!(near(before.peak_db - later.peak_db, 20.0), "{later:?}");
+        assert!(
+            later.held_db < -20.0,
+            "it stays for a second and a half: {later:?}"
+        );
+    }
+
+    #[test]
     fn silence_has_no_loudness() {
         let mut meter = Meter::new().unwrap();
         let level = (0..40).map(|_| meter.hear(&[[0.0; 2]; TENTH])).last();
