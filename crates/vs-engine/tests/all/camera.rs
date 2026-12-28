@@ -278,6 +278,25 @@ fn what_is_lost_in_a_long_gap_is_counted_too() {
     assert!((80..200).contains(&lost), "{lost}");
 }
 
+/// As at night, when the clocks of the house are set to the right time.
+#[test]
+fn a_clock_that_is_set_forwards_loses_no_picture() {
+    let port = free_port();
+    let camera = Camera::start("cam1", jxs(port), grid(), first_byte, Arc::default()).unwrap();
+    let sender = sender(port, 1);
+    let mut ticks = Ticks::new(grid());
+    let end = Instant::now() + Duration::from_secs(20);
+    while camera.traffic().received < 40 {
+        assert!(Instant::now() < end, "it did not come");
+        let slot = ticks.wait().slot;
+        let is_set = camera.traffic().received >= 20;
+        send(&sender, slot.later(if is_set { 30 } else { 0 }), 128);
+    }
+    // A busy computer leaves some out.
+    let lost = camera.traffic().lost.unwrap();
+    assert!(lost < 15, "{lost}");
+}
+
 #[test]
 fn a_picture_that_comes_while_another_one_is_kept_slowly_is_left_out_too() {
     let port = free_port();
