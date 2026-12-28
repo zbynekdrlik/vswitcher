@@ -7,11 +7,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use camera_box_jxs::jxs_recv::ReceiverConfig;
-use camera_box_jxs::jxs_send::{BppMode, JxsHandoff, JxsSender};
+use camera_box_jxs::jxs_send::{BppMode, JxsHandoff, JxsSender, Offered};
 use vs_api::Signal;
 use vs_engine::{Arrived, Camera, Origin, Refused, Traffic};
 use vs_gpu::{Decoded, Picture, Size};
-use vs_grid::{Slot, Ticks};
+use vs_grid::{Slot, Tick, Ticks};
 
 use crate::common::*;
 
@@ -232,7 +232,8 @@ fn how_much_came_says_in_how_many_bits_a_pixel_the_camera_sends() {
     }
 }
 
-/// What comes from a camera while the computer is so busy that nobody reads its pictures for a while.
+/// What comes from a camera while the computer is so busy that nobody reads its pictures for a while. Without those
+/// that were never sent, because it was too busy for that as well.
 fn traffic_after(pause: Duration) -> Traffic {
     let port = free_port();
     let mut seen = 0;
@@ -244,8 +245,10 @@ fn traffic_after(pause: Duration) -> Traffic {
         Ok::<_, Refused>(())
     };
     let camera = Camera::start("cam1", jxs(port), grid(), keep, Arc::default()).unwrap();
-    send_until(&sender(port, 1), |_| camera.traffic().received >= 30);
-    camera.traffic()
+    let not_sent = send_until(&sender(port, 1), |_| camera.traffic().received >= 30);
+    let mut traffic = camera.traffic();
+    traffic.lost = traffic.lost.map(|lost| lost.saturating_sub(not_sent));
+    traffic
 }
 
 /// They came, so the network is well.
@@ -337,15 +340,16 @@ fn a_camera_stops_soon() {
     assert!(start.elapsed() < Duration::from_secs(2));
 }
 
-/// Sends the pictures of a camera until `done`.
-fn send_until(sender: &JxsHandoff, mut done: impl FnMut(Slot) -> bool) {
+/// Sends the pictures of a camera until `done`, and says how many of them a busy computer did not send.
+fn send_until(sender: &JxsHandoff, mut done: impl FnMut(Slot) -> bool) -> u64 {
     let mut ticks = Ticks::new(grid());
     let end = Instant::now() + Duration::from_secs(20);
+    let mut not_sent = 0;
     loop {
-        let slot = ticks.wait().slot;
-        send(sender, slot, 128);
+        let Tick { slot, missed } = ticks.wait();
+        not_sent += missed + u64::from(send(sender, slot, 128) != Offered::Taken);
         if done(slot) {
-            return;
+            return not_sent;
         }
         assert!(Instant::now() < end, "it did not come");
     }

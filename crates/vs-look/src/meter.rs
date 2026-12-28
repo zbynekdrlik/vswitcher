@@ -8,7 +8,7 @@ use crate::{Canvas, Colour, Pen, Rect, Spot};
 pub(crate) const WIDTH: f32 = 3.4;
 const MOST_HEIGHT: f32 = 30.0;
 /// In pixels. In a smaller view nobody could read it.
-const LEAST_UNIT: f32 = 3.0;
+pub(crate) const LEAST_UNIT: f32 = 3.0;
 /// A field smaller than this has no room for a meter.
 const LEAST_FIELD: (f32, f32) = (4.0 * WIDTH, 10.0);
 const PADDING: f32 = 0.3;
@@ -169,7 +169,12 @@ impl Meter {
 }
 
 /// One channel, from the loudest value at its top to the lowest one. Without a channel it is dark.
-fn bar_of(canvas: &mut Canvas, rect: Rect, thickness: u32, channel: Option<ChannelLevel>) {
+pub(crate) fn bar_of(
+    canvas: &mut Canvas,
+    rect: Rect,
+    thickness: u32,
+    channel: Option<ChannelLevel>,
+) {
     let db_of = |row: f64| ChannelLevel::BOTTOM_DB * row / f64::from(rect.height);
     let (lit, held) = match channel {
         None => (f64::NEG_INFINITY, None),
@@ -217,7 +222,13 @@ fn loudness(lufs: Option<f64>) -> String {
     format!("{sign}{},{}", tenths / 10, tenths % 10)
 }
 
-fn in_the_middle(canvas: &mut Canvas, size: f32, inside: Rect, text: &str, colour: Colour) {
+pub(crate) fn in_the_middle(
+    canvas: &mut Canvas,
+    size: f32,
+    inside: Rect,
+    text: &str,
+    colour: Colour,
+) {
     let pen = Pen::tag(size);
     let left = (inside.width as f32 - pen.width(text)) / 2.0;
     canvas.write(&pen, inside.x as f32 + left, inside, text, colour);

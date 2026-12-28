@@ -1,8 +1,12 @@
 //! Cameras that send real JPEG XS over the loopback. Every picture tells its slot by its grey.
 
 use std::fs;
-use std::net::{SocketAddr, UdpSocket};
+use std::mem;
+use std::net::{SocketAddr, TcpListener, UdpSocket};
 use std::num::NonZeroU32;
+use std::process;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{panicking, sleep};
 use std::time::{Duration, Instant};
 
@@ -11,9 +15,11 @@ use camera_box_jxs::jxs_recv::ReceiverConfig;
 use camera_box_jxs::jxs_send::{
     BppMode, JxsHandoff, JxsSender, LinkConfig, Offered, RawFrame, RawLayout, SenderOptions,
 };
-use vs_engine::{Config, Library, Origin, cards_on_the_way};
-use vs_gpu::{Choice, Size};
-use vs_grid::{Grid, Slot};
+use vs_api::{Outcome, StreamSetting};
+use vs_engine::{Config, Engine, Fed, Feed, Library, Origin, cards_on_the_way};
+use vs_gpu::{Choice, Form, Layers, Size};
+use vs_grid::{Grid, Slot, Ticks};
+use vs_level::Sound;
 
 /// A test in which a card is opened again begins with one of these, so that it goes as the last: it waits until no
 /// card is opened or closed any more, and its thread is gone. A process that ends meanwhile breaks in the driver.
@@ -54,9 +60,27 @@ pub fn grid() -> Grid {
     Grid::new(NonZeroU32::new(30).unwrap())
 }
 
+/// A port for UDP that nobody takes until the test is over. The system gives those from 32768 on to any socket that has
+/// no wish, and the tests that run at the same time see here which ones are given: such a port is held over TCP.
 pub fn free_port() -> SocketAddr {
-    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-    socket.local_addr().unwrap()
+    let first = process::id() as u16;
+    let free = (0..=u16::MAX).find_map(|n| {
+        let port = 20_000 + first.wrapping_add(n) % 12_000;
+        let address = SocketAddr::from(([127, 0, 0, 1], port));
+        let held = TcpListener::bind(address).ok()?;
+        UdpSocket::bind(address).ok()?;
+        mem::forget(held);
+        Some(address)
+    });
+    free.expect("a free port")
+}
+
+pub fn block_on<T>(future: impl Future<Output = T>) -> T {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    runtime.block_on(future)
 }
 
 pub fn sender(target: SocketAddr, camera_id: u8) -> JxsHandoff {
@@ -146,4 +170,56 @@ pub fn config(cameras: &[SocketAddr], program: SocketAddr, card: Choice) -> Conf
         clock: "http://127.0.0.1:1/status".into(),
         report: Duration::from_millis(500),
     }
+}
+
+/// The stream as it comes back: black pictures all the time, and a loud sound while it is not silenced.
+struct Stream {
+    has_no_sound: Arc<AtomicBool>,
+    turn: u32,
+}
+
+impl Feed for Stream {
+    fn next(&mut self, _: &str, layers: &mut Layers) -> anyhow::Result<Option<Fed>> {
+        sleep(Duration::from_millis(10));
+        self.turn += 1;
+        if self.turn.is_multiple_of(2) && !self.has_no_sound.load(Ordering::Relaxed) {
+            return Ok(Some(Fed::Sound(Sound::of(48_000, 1, &[1.0; 480]))));
+        }
+        let size = Size {
+            width: WIDTH,
+            height: HEIGHT,
+        };
+        let black = [0, 0, 0, 255].repeat(size.width as usize * size.height as usize);
+        let layer = layers.make(size, Form::Rgba, WIDTH as usize * 4, &black)?;
+        Ok(Some(Fed::Picture(layer, Ticks::now())))
+    }
+
+    fn leave(&mut self) {}
+}
+
+/// An engine whose stream is `sp-program`, and what silences it.
+pub fn with_stream() -> (Engine, Arc<AtomicBool>) {
+    let mut config = config(&[], free_port(), Choice::Software);
+    let has_no_sound = Arc::<AtomicBool>::default();
+    let switch = Arc::clone(&has_no_sound);
+    config.feeds = Box::new(move |source| {
+        let feed = Stream {
+            has_no_sound: Arc::clone(&switch),
+            turn: 0,
+        };
+        (source.id.as_str() == "sp-program").then(|| Box::new(feed) as Box<dyn Feed>)
+    });
+    let engine = Engine::start(config).unwrap();
+    let mut settings = block_on(engine.link.settings()).unwrap();
+    settings
+        .addresses
+        .retain(|at| at.id.as_str() == "sp-program");
+    settings.addresses[0].address = "STREAM".into();
+    settings.stream = Some(Some(StreamSetting {
+        source: "sp-program".into(),
+        status: "http://stream.example/api/status".into(),
+    }));
+    let outcome = block_on(engine.link.set_settings(settings));
+    assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
+    (engine, has_no_sound)
 }

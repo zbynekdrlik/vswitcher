@@ -604,7 +604,7 @@ fn is_inside([x, y]: [u32; 2], size: Size, view: Size) -> bool {
 
 impl Patch {
     /// The most of them in a view.
-    pub const MOST: usize = 2;
+    pub const MOST: usize = 3;
 
     /// The most bytes of its pixels: a quarter of the view, or what a small one can have too. The card has so much
     /// room for each of them.
@@ -704,7 +704,7 @@ impl Canvas {
                 buffer,
             })
         };
-        let small = [small()?, small()?];
+        let small = [small()?, small()?, small()?];
         Ok(Self {
             over: None,
             over_bytes,

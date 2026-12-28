@@ -6,12 +6,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use vs_api::{
-    Area, ChannelLevel, FalseColor, Field, Layout, Level, Lut, Performance, SceneItem, Second,
-    Signal, SourceId, State, ViewId,
+    Area, ChannelLevel, FalseColor, Field, Layout, Level, Live, Lut, OnStream, Performance,
+    SceneItem, Second, Signal, SourceId, State, ViewId,
 };
 use vs_core::{LutTable, Switcher};
 use vs_engine::{Came, Drawing, Gallery, Mixing, Moment, Shown, Subject, Taker};
 use vs_gpu::{Choice, Form, Kept, Layer, Plan, Setup, Share, Side, Size};
+use vs_level::Hearing;
 use vs_look::Cube;
 
 use crate::common::CardsRest;
@@ -928,4 +929,61 @@ fn whether_vswitcher_keeps_up_is_seen_in_every_view_with_a_field_for_it() {
     let drawing = seen(&mut multiview, &state, &slow);
     assert!(is_in([0, 22, 1000, 655], &drawing, &state, &slow));
     assert_eq!(pixel(&drawing, 500, 10), [5, 5, 8]);
+}
+
+/// The stream computer has a sound of its own, and the operator sees whether it sends any.
+#[test]
+fn the_sound_of_the_stream_is_seen_in_its_own_field() {
+    let mixing = mixing(Choice::Software);
+    let mut gallery = Gallery::start(mixing.shelf(), LONG, None).unwrap();
+    let mut multiview = gallery.wall().take(ViewId::Multiview);
+    let mut crew = gallery.wall().take(ViewId::Crew);
+    let mut state = state(&["program", "stream", "cam1"]);
+    state.views.insert(ViewId::Crew, row(&["stream"]));
+    state.sound.signal = Signal::Ok;
+    let mut stream = state.sources.last().unwrap().clone();
+    (stream.id, stream.kind) = ("stream".into(), vs_api::SourceKind::Ndi);
+    state.sources.push(stream);
+    state.stream = Some(OnStream {
+        source: "stream".into(),
+        live: Live::No,
+    });
+    let state = Arc::new(state);
+    let next = |heard: Option<Hearing>| {
+        let (mixing, state) = (&mixing, &state);
+        move |frame| {
+            let mut moment = moment(mixing, frame, state);
+            moment.shown.layers.push(came("stream", page(mixing, 255)));
+            moment.shown.stream = heard;
+            moment
+        }
+    };
+    let level = |db| {
+        let channel = ChannelLevel {
+            peak_db: db,
+            held_db: db,
+        };
+        Some(Hearing::Level([channel; 2]))
+    };
+    // It is 7 wide and ends before the frame, which has 1.
+    let of_meter = |drawing: &Drawing, field: u32| pixel(drawing, field * 100 + 96, 50);
+    let mut drawn = |heard| until_drawn(&mut gallery, &mut multiview, next(heard));
+    let loud = drawn(level(0.0));
+    assert_eq!(of_meter(&loud, 1), GREEN);
+    assert_eq!(of_meter(&loud, 2), [255; 3], "a camera has none");
+    assert_eq!(pixel(&loud, 190, 50), [255; 3], "beside the meter");
+    // The one of the program is there too, and does not follow the stream.
+    assert_eq!(pixel(&loud, 96, 30), GREEN.map(|part| part / 5));
+    assert_eq!(
+        of_meter(&drawn(level(-60.0)), 1),
+        GREEN.map(|part| part / 5)
+    );
+    assert_eq!(
+        pixel(&drawn(Some(Hearing::Nothing)), 193, 2),
+        [0xf5, 0xa6, 0x23]
+    );
+    assert_eq!(of_meter(&drawn(None), 1), [255; 3]);
+
+    let for_crew = until_drawn(&mut gallery, &mut crew, next(level(0.0)));
+    assert_eq!(of_meter(&for_crew, 0), [255; 3]);
 }

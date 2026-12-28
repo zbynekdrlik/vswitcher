@@ -1,9 +1,10 @@
 //! The whole way: cameras send real JPEG XS, the engine mixes, and the program is received again.
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -13,11 +14,11 @@ use image::GrayImage;
 use vs_api::{
     AlertCode, Area, CgArgs, Command, DeleteSourceArgs, Field, Layout, MeasurementCodeArgs,
     Outcome, PreviewArgs, ProgramArgs, Quality, SceneArgs, SceneItem, SceneItemArgs, Signal,
-    SourceAddress, SourceArgs, SourceChange, SourceId, SourceKind, State, Switch, TakeArgs,
-    TransitionKind, ViewId,
+    SourceAddress, SourceArgs, SourceChange, SourceId, SourceKind, State, StreamSetting, Switch,
+    TakeArgs, TransitionKind, ViewId,
 };
-use vs_engine::{Engine, Feed, RUN, Subject};
-use vs_gpu::{Choice, Form, Layer, Layers, Size};
+use vs_engine::{Engine, Fed, Feed, RUN, Subject};
+use vs_gpu::{Choice, Form, Layers, Size};
 use vs_grid::{Slot, Ticks};
 
 use crate::common::*;
@@ -107,14 +108,6 @@ fn start(card: Choice) -> (Engine, Cameras, Viewer) {
     (engine, Cameras::start(ports), viewer)
 }
 
-fn block_on<T>(future: impl Future<Output = T>) -> T {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .build()
-        .unwrap();
-    runtime.block_on(future)
-}
-
 fn state(engine: &Engine) -> State {
     block_on(engine.link.watch()).unwrap().state
 }
@@ -160,9 +153,8 @@ fn the_operator_cuts_and_fades_between_cameras() {
     assert!(state.alerts.iter().all(|a| a.code != AlertCode::CardFailed));
 }
 
-#[test]
-fn the_multiview_shows_the_cameras_of_the_slot_that_is_in_program() {
-    let (engine, _cameras, mut viewer) = start(Choice::Software);
+/// Three fields of 100x60 beside each other.
+fn show(engine: &Engine, fields: [&str; 3]) {
     let row = Area {
         x: 0,
         y: 0,
@@ -170,7 +162,7 @@ fn the_multiview_shows_the_cameras_of_the_slot_that_is_in_program() {
         height: 60,
         cols: 3,
         rows: 1,
-        fields: ["program", "cam1", "cam2"].map(Field::of).into(),
+        fields: fields.map(Field::of).into(),
     };
     let layout = Layout {
         width: 300,
@@ -179,6 +171,12 @@ fn the_multiview_shows_the_cameras_of_the_slot_that_is_in_program() {
     };
     let set = engine.link.set_view(ViewId::Multiview, layout);
     assert!(matches!(block_on(set), Outcome::Done(_)));
+}
+
+#[test]
+fn the_multiview_shows_the_cameras_of_the_slot_that_is_in_program() {
+    let (engine, _cameras, mut viewer) = start(Choice::Software);
+    show(&engine, ["program", "cam1", "cam2"]);
     viewer.until("the first camera in time", |s| {
         s.age == Some(0) && near(s.colour, FIRST)
     });
@@ -484,7 +482,7 @@ fn a_program_that_reaches_nobody_is_an_alert() {
 struct Painted;
 
 impl Feed for Painted {
-    fn next(&mut self, address: &str, layers: &mut Layers) -> anyhow::Result<Option<(Layer, u64)>> {
+    fn next(&mut self, address: &str, layers: &mut Layers) -> anyhow::Result<Option<Fed>> {
         thread::sleep(Duration::from_millis(20));
         let halves = [address.contains("left"), address.contains("right")];
         let pixel = |x: u32| [u8::from(halves[(x * 2 / WIDTH) as usize]) * 255; 4];
@@ -495,7 +493,7 @@ impl Feed for Painted {
             height: HEIGHT,
         };
         let layer = layers.make(size, Form::Rgba, stride, &pixels)?;
-        Ok(Some((layer, Ticks::now())))
+        Ok(Some(Fed::Picture(layer, Ticks::now())))
     }
 
     fn leave(&mut self) {}
@@ -561,7 +559,7 @@ struct Clear {
 }
 
 impl Feed for Clear {
-    fn next(&mut self, _: &str, layers: &mut Layers) -> anyhow::Result<Option<(Layer, u64)>> {
+    fn next(&mut self, _: &str, layers: &mut Layers) -> anyhow::Result<Option<Fed>> {
         if let Some(first) = self.first.take() {
             let _ = first.send(self.is_transparent);
         }
@@ -576,7 +574,7 @@ impl Feed for Clear {
         };
         let pixels = [255, 255, 255, 0].repeat((WIDTH * HEIGHT) as usize);
         let layer = layers.make(size, form, WIDTH as usize * 4, &pixels)?;
-        Ok(Some((layer, Ticks::now())))
+        Ok(Some(Fed::Picture(layer, Ticks::now())))
     }
 
     fn be_transparent(&mut self, is_it: bool) {
@@ -643,6 +641,102 @@ fn an_ndi_source_without_transparency_covers_the_camera_also_after_a_start() {
     let (_engine, mut viewer, first) = open();
     until(&mut viewer, "the source after a start", 235);
     assert_eq!(first.recv(), Ok(false), "told after its first picture");
+}
+
+#[test]
+fn the_sound_of_the_stream_is_seen_in_the_multiview() {
+    let (engine, has_no_sound) = with_stream();
+    show(&engine, ["program", "sp-program", "cam1"]);
+    let mut taker = engine.wall.take(ViewId::Multiview);
+    // At the right edge of its field, in the right bar and beside the letters.
+    let mut until = |what: &str, wanted: [u8; 3]| {
+        let end = Instant::now() + LONG;
+        loop {
+            let drawing = taker.next(LONG).expect("no multiview");
+            let at = (56 * 300 + 196) * 4;
+            let seen = &drawing.pixels[at..at + 3];
+            if seen == wanted {
+                return;
+            }
+            assert!(Instant::now() < end, "never {what}, the last was {seen:?}");
+        }
+    };
+    let (green, orange) = ([0x36, 0xd6, 0x7a], [0xf5, 0xa6, 0x23]);
+    until("a loud sound", green);
+    has_no_sound.store(true, Ordering::Relaxed);
+    until("no sound", orange);
+    has_no_sound.store(false, Ordering::Relaxed);
+    until("the sound again", green);
+}
+
+/// Says which one is listened to.
+struct Heard {
+    id: SourceId,
+    all: Arc<Mutex<BTreeMap<SourceId, bool>>>,
+}
+
+impl Feed for Heard {
+    fn next(&mut self, _: &str, _: &mut Layers) -> anyhow::Result<Option<Fed>> {
+        thread::sleep(Duration::from_millis(5));
+        Ok(None)
+    }
+
+    fn be_heard(&mut self, is_it: bool) {
+        self.all.lock().unwrap().insert(self.id.clone(), is_it);
+    }
+
+    fn leave(&mut self) {}
+}
+
+#[test]
+fn only_the_ndi_source_that_shows_the_stream_is_listened_to() {
+    const IDS: [&str; 3] = ["moderatori-ndi", "sp-program", "bible"];
+    let mut config = config(&[], free_port(), Choice::Software);
+    let all = Arc::<Mutex<BTreeMap<_, _>>>::default();
+    let heard = Arc::clone(&all);
+    config.feeds = Box::new(move |source| {
+        let (id, all) = (source.id.clone(), Arc::clone(&heard));
+        (source.kind != SourceKind::Camera).then(|| Box::new(Heard { id, all }) as Box<dyn Feed>)
+    });
+    let engine = Engine::start(config).unwrap();
+    let set = |stream: Option<&str>| {
+        let mut settings = block_on(engine.link.settings()).unwrap();
+        settings
+            .addresses
+            .retain(|at| IDS.contains(&at.id.as_str()));
+        for at in &mut settings.addresses {
+            at.address = "http://some.where/".into();
+        }
+        settings.stream = Some(stream.map(|source| StreamSetting {
+            source: source.into(),
+            status: "http://stream.example/api/status".into(),
+        }));
+        let outcome = block_on(engine.link.set_settings(settings));
+        assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
+    };
+    let until = |wanted: [bool; 3]| {
+        let end = Instant::now() + LONG;
+        loop {
+            let all = all.lock().unwrap().clone();
+            let of = |id: &str| all.get(&SourceId::from(id)).copied();
+            if IDS.map(of) == wanted.map(Some) {
+                return;
+            }
+            assert!(Instant::now() < end, "never {wanted:?}, but {all:?}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    set(None);
+    until([false; 3]);
+    set(Some("sp-program"));
+    until([false, true, false]);
+    set(Some("moderatori-ndi"));
+    until([true, false, false]);
+    // A page has none, and it would be missed for ever.
+    set(Some("bible"));
+    until([false; 3]);
+    thread::sleep(Duration::from_millis(200));
+    until([false; 3]);
 }
 
 #[test]

@@ -5,9 +5,10 @@ use vs_api::{
     Signal, SourceId, State, ViewId,
 };
 use vs_core::Switcher;
+use vs_level::Hearing;
 use vs_look::{
-    Caption, FALSE_COLOURS, Face, Fill, Mark, Meter, Plate, Spot, faces, is_layer, paint, scale,
-    spots, spots_now,
+    Caption, FALSE_COLOURS, Face, Fill, Mark, Meter, Plate, SmallMeter, Spot, faces, is_layer,
+    paint, scale, spots, spots_now,
 };
 
 const RED: [u8; 4] = [0xff, 0x3b, 0x30, 255];
@@ -1212,4 +1213,121 @@ fn lost_sound_is_told_in_words() {
     // The bars are dark.
     let is_lit = |[r, g, b, _]: [u8; 4]| [r, g, b] == GREEN[..3] || [r, g, b] == RED[..3];
     assert_eq!(ink(&plate, 0..plate.height, is_lit)[0], u32::MAX);
+}
+
+/// The meter in the picture of the stream as it lies over the program, in a view of 2560x1440.
+fn small(hearing: Hearing) -> Plate {
+    let field = spot(2072, 492, 384, 216, Some("stream"));
+    SmallMeter(hearing).paint(2560, &field).unwrap()
+}
+
+#[test]
+fn the_small_meter_stands_at_the_right_edge_of_the_stream_inside_its_frame() {
+    let place = |view, field: Spot| {
+        let plate = SmallMeter(Hearing::Nothing).paint(view, &field)?;
+        assert_eq!(plate.pixels.len() as u32, plate.width * plate.height * 4);
+        Some([plate.x, plate.y, plate.width, plate.height])
+    };
+    let field = |x, y, width, height| spot(x, y, width, height, None);
+    let over_program = place(2560, field(2072, 492, 384, 216));
+    assert_eq!(over_program, Some([2456 - 8 - 40, 500, 40, 200]));
+    // It is as high as a big field.
+    let alone = place(2000, field(1000, 0, 1000, 562));
+    assert_eq!(alone, Some([2000 - 6 - 31, 6, 31, 550]));
+    // It would cover a small one.
+    assert!(place(2000, field(0, 0, 124, 100)).is_some());
+    assert_eq!(place(2000, field(0, 0, 123, 100)), None);
+    assert_eq!(place(2000, field(0, 0, 124, 99)), None);
+    assert!(place(300, field(0, 0, 30, 20)).is_some());
+    assert_eq!(place(299, field(0, 0, 30, 20)), None, "nobody could see it");
+}
+
+#[test]
+fn the_small_meter_has_a_bar_for_each_side() {
+    let with = |left, right| small(Hearing::Level([channel(left), channel(right)]));
+    let is_green = |[r, g, b, _]: [u8; 4]| [r, g, b] == GREEN[..3];
+    let is_red = |[r, g, b, _]: [u8; 4]| [r, g, b] == RED[..3];
+    let whole = |plate: &Plate, is: &dyn Fn([u8; 4]) -> bool| ink(plate, 0..plate.height, is);
+    // From -30 to -60 is a half of the 190 rows. The left bar is 13 wide and 5 from the edge.
+    assert_eq!(whole(&with(-30.0, -60.0), &is_green), [5, 100, 17, 194]);
+    // From -45 it is a quarter.
+    assert_eq!(whole(&with(-60.0, -45.0), &is_green), [22, 147, 34, 194]);
+    let full = with(0.0, 0.0);
+    assert_eq!(whole(&full, &is_red), [5, 5, 34, 13], "too loud from -3 on");
+    // Silence is seen as dark bars, not as no meter.
+    let silent = with(-60.0, -60.0);
+    assert_eq!(whole(&silent, &is_green)[0], u32::MAX);
+    let is_dark_green = |[r, g, b, _]: [u8; 4]| [r, g, b] == [0x36 / 5, 0xd6 / 5, 0x7a / 5];
+    assert_eq!(whole(&silent, &is_dark_green), [5, 62, 34, 194]);
+}
+
+#[test]
+fn the_stream_without_sound_is_told_in_words() {
+    let plate = small(Hearing::Nothing);
+    let is_dark = |p: [u8; 4]| p == DARK;
+    // Nine lines of 22 rows with a letter in each but the fourth one, in the middle of the strip.
+    for line in 0..9 {
+        let rows = 1 + 22 * line..1 + 22 * (line + 1);
+        let [left, top, right, bottom] = ink(&plate, rows.clone(), is_dark);
+        if line == 3 {
+            assert_eq!(left, u32::MAX, "between the words");
+            continue;
+        }
+        assert!(
+            (left + right).abs_diff(plate.width) <= 4,
+            "{left} to {right}"
+        );
+        assert!(bottom + 1 - top >= 13, "{line}: {top} to {bottom}");
+        assert!(
+            top > rows.start && bottom + 1 < rows.end,
+            "{line}: {top} to {bottom}"
+        );
+    }
+    let is_other = |p: [u8; 4]| p[3] != 255 || p[0] > ORANGE[0];
+    assert_eq!(ink(&plate, 0..plate.height, is_other)[0], u32::MAX);
+    // In a low field there is no room for the letters, and in a high one they do not grow with it.
+    let of = |view, height| {
+        let field = spot(0, 0, 384, height, None);
+        let plate = SmallMeter(Hearing::Nothing).paint(view, &field).unwrap();
+        ink(&plate, 0..plate.height, is_dark)
+    };
+    // Between the frame there are 98 and 99 rows, and the least letters are ten high with eleven for a line.
+    assert_eq!(of(2000, 110)[0], u32::MAX);
+    // All nine lines have room also in a height that is not nine times something.
+    for height in 111..=120 {
+        let [left, top, _, bottom] = of(2000, height);
+        assert!(left != u32::MAX, "{height}");
+        assert!(
+            bottom - top > 80 && bottom < height - 12,
+            "{height}: {top} to {bottom}"
+        );
+    }
+    let [_, top, _, bottom] = of(2560, 1016);
+    assert!((top + bottom).abs_diff(1000) <= 6, "{top} to {bottom}");
+    assert!((190..=243).contains(&(bottom - top)), "{top} to {bottom}");
+}
+
+/// The longest tag there is while its sound can be heard.
+#[test]
+fn the_tag_of_the_stream_ends_before_its_meter() {
+    let mut state = with_stream("sp-program", Live::Unknown);
+    let mut spot = spot(2072, 492, 384, 216, Some("sp-program"));
+    spot.false_color = FalseColor::Lut("warm".into());
+    let mut end = || {
+        let faces = faces(std::slice::from_ref(&spot), &state, |_| Fill::Picture);
+        let whole = paint(ViewId::Multiview, 2560, 1440, &faces);
+        let row = &whole.as_chunks::<4>().0[(492 + 24) * 2560..][2072..2456 - 8];
+        let end = row.iter().rposition(|pixel| *pixel == ORANGE).unwrap() + 2072;
+        let source = state
+            .sources
+            .iter_mut()
+            .find(|s| s.id.as_str() == "sp-program");
+        source.unwrap().signal = Signal::Lost;
+        end
+    };
+    let meter = small(Hearing::Nothing).x as usize;
+    let with_sound = end();
+    assert!((meter - 60..meter).contains(&with_sound), "{with_sound}");
+    // Without a signal there is no meter, and the tag may be longer.
+    assert!(end() > meter);
 }

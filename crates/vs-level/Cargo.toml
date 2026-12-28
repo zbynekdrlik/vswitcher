@@ -1,0 +1,13 @@
+[package]
+name = "vs-level"
+description = "How the bars of a meter move, and whether a source that should have sound has any"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+vs-api.workspace = true
+
+[lints]
+workspace = true

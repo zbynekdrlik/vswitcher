@@ -8,16 +8,13 @@ use std::time::Duration;
 
 use ebur128::{EbuR128, Mode};
 use tracing::error;
-use vs_api::{ChannelLevel, Level};
+use vs_api::Level;
+use vs_level::{Bars, tenths};
 
 use crate::tape::{Frame, SAMPLES, Tape};
 
 /// As often as the multiview is drawn.
 const EVERY: Duration = Duration::from_millis(33);
-/// How fast a bar falls, in dB for a sample: 20 dB in 1.7 s, as the meters of studios do (IEC 60268-10).
-const FALL: f64 = 20.0 / 1.7 / SAMPLES as f64;
-/// For how many samples the highest peak stays.
-const HOLD: usize = SAMPLES as usize * 3 / 2;
 /// Under it R 128 takes everything for silence, in LUFS.
 const SILENCE: f64 = -70.0;
 
@@ -55,14 +52,14 @@ fn watch(tape: &Tape, tell: &impl Fn(Level), end: &Receiver<()>) {
 
 struct Meter {
     loudness: EbuR128,
-    bars: [Bar; 2],
+    bars: Bars,
 }
 
 impl Meter {
     fn new() -> Result<Self, ebur128::Error> {
         Ok(Self {
             loudness: EbuR128::new(2, SAMPLES, Mode::S | Mode::TRUE_PEAK)?,
-            bars: [Bar::default(); 2],
+            bars: Bars::default(),
         })
     }
 
@@ -70,61 +67,26 @@ impl Meter {
     fn hear(&mut self, frames: &[Frame]) -> Level {
         let of_two = "a meter of two channels that was asked for this";
         (self.loudness.add_frames_f32(frames.as_flattened())).expect(of_two);
-        for (channel, bar) in (0..).zip(&mut self.bars) {
+        let peaks = [0, 1].map(|channel| {
             let peak = self.loudness.prev_true_peak(channel).expect(of_two);
-            bar.rise(20.0 * peak.log10(), frames.len());
-        }
+            20.0 * peak.log10()
+        });
+        let time = Duration::from_secs_f64(frames.len() as f64 / f64::from(SAMPLES));
+        self.bars.rise(peaks, time);
         let lufs = self.loudness.loudness_shortterm().expect(of_two);
         Level {
-            channels: self.bars.map(|bar| ChannelLevel {
-                peak_db: tenths(bar.peak),
-                held_db: tenths(bar.held),
-            }),
+            channels: self.bars.channels(),
             lufs: (lufs >= SILENCE).then(|| tenths(lufs)),
         }
     }
-}
-
-/// The bar of a channel, in dB.
-#[derive(Clone, Copy)]
-struct Bar {
-    peak: f64,
-    held: f64,
-    /// For how many samples.
-    since: usize,
-}
-
-impl Default for Bar {
-    fn default() -> Self {
-        Self {
-            peak: ChannelLevel::BOTTOM_DB,
-            held: ChannelLevel::BOTTOM_DB,
-            since: 0,
-        }
-    }
-}
-
-impl Bar {
-    /// `peak` is the highest one in so many samples.
-    fn rise(&mut self, peak: f64, samples: usize) {
-        let fallen = self.peak - FALL * samples as f64;
-        self.peak = peak.max(fallen).max(ChannelLevel::BOTTOM_DB);
-        let is_highest = self.peak >= self.held;
-        self.since = if is_highest { 0 } else { self.since + samples };
-        if is_highest || self.since >= HOLD {
-            self.held = self.peak;
-        }
-    }
-}
-
-fn tenths(value: f64) -> f64 {
-    (value * 10.0).round() / 10.0
 }
 
 #[cfg(test)]
 mod tests {
     use std::f32::consts::TAU;
     use std::time::Instant;
+
+    use vs_api::ChannelLevel;
 
     use super::*;
 
@@ -168,6 +130,25 @@ mod tests {
     }
 
     #[test]
+    fn a_bar_falls_by_the_time_of_the_sound() {
+        let mut meter = Meter::new().unwrap();
+        meter.hear(&tone(-6.0, TENTH));
+        let mut after = |tenths| {
+            let level = (0..tenths).map(|_| meter.hear(&[[0.0; 2]; TENTH])).last();
+            level.unwrap().channels[0]
+        };
+        // The first silent samples still belong to the tone.
+        let before = after(1);
+        assert!(near(before.held_db, -6.0), "{before:?}");
+        let later = after(17);
+        assert!(near(before.peak_db - later.peak_db, 20.0), "{later:?}");
+        assert!(
+            later.held_db < -20.0,
+            "it stays for a second and a half: {later:?}"
+        );
+    }
+
+    #[test]
     fn silence_has_no_loudness() {
         let mut meter = Meter::new().unwrap();
         let level = (0..40).map(|_| meter.hear(&[[0.0; 2]; TENTH])).last();
@@ -180,31 +161,6 @@ mod tests {
             lufs: None,
         };
         assert_eq!(level, Some(silent));
-    }
-
-    #[test]
-    fn a_bar_rises_at_once_and_falls_slowly_and_its_peak_stays_a_while() {
-        let second = SAMPLES as usize;
-        let mut bar = Bar::default();
-        let mut after = |peak, samples| {
-            bar.rise(peak, samples);
-            [bar.peak, bar.held].map(tenths)
-        };
-        assert_eq!(after(-10.0, 1), [-10.0, -10.0]);
-        // 20 dB in 1.7 s.
-        assert_eq!(after(-80.0, second), [-21.8, -10.0]);
-        assert_eq!(after(-20.0, second / 4), [-20.0, -10.0]);
-        assert_eq!(after(-80.0, second / 4), [-22.9, -22.9]);
-        // From there it falls with the bar, until the bar rises again.
-        assert_eq!(after(-80.0, second / 10), [-24.1, -24.1]);
-        assert_eq!(after(-20.0, second / 10), [-20.0, -20.0]);
-        assert_eq!(after(-80.0, second / 10), [-21.2, -20.0]);
-        assert_eq!(after(f64::NEG_INFINITY, 9 * second), [-60.0, -60.0]);
-        // The same peak again stays as long as the first one.
-        assert_eq!(after(-10.0, 1), [-10.0, -10.0]);
-        assert_eq!(after(-80.0, second)[1], -10.0);
-        assert_eq!(after(-10.0, 1), [-10.0, -10.0]);
-        assert_eq!(after(-80.0, second)[1], -10.0);
     }
 
     #[test]

@@ -6,14 +6,15 @@
 mod common;
 
 use std::io::{self, Write};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::ensure;
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 use tracing_subscriber::fmt::MakeWriter;
-use vs_engine::{Arrived, Camera, Engine, Feed, Origin};
-use vs_gpu::{Choice, Form, Layer, Layers, Size};
+use vs_engine::{Arrived, Camera, Engine, Fed, Feed, Origin};
+use vs_gpu::{Choice, Form, Layers, Size};
 use vs_grid::Ticks;
 
 use common::*;
@@ -61,7 +62,7 @@ impl<'a> MakeWriter<'a> for Log {
 struct Late(u32);
 
 impl Feed for Late {
-    fn next(&mut self, _: &str, layers: &mut Layers) -> anyhow::Result<Option<(Layer, u64)>> {
+    fn next(&mut self, _: &str, layers: &mut Layers) -> anyhow::Result<Option<Fed>> {
         self.0 += 1;
         ensure!(self.0 > 2, "nobody is there");
         std::thread::sleep(Duration::from_millis(100));
@@ -71,7 +72,7 @@ impl Feed for Late {
         };
         let pixels = vec![0; size.bytes() * 2];
         let layer = layers.make(size, Form::Rgba, WIDTH as usize * 4, &pixels)?;
-        Ok(Some((layer, Ticks::now())))
+        Ok(Some(Fed::Picture(layer, Ticks::now())))
     }
 
     fn leave(&mut self) {}
@@ -165,4 +166,27 @@ fn the_log_says_once_how_much_of_a_camera_is_decoded() {
     camera.be_small(false);
     send(10);
     assert_eq!(said(), [1, 1]);
+}
+
+#[test]
+fn the_log_says_when_the_stream_lost_its_sound_and_when_it_came_again() {
+    let log = Log::of_the_process();
+    let (_engine, has_no_sound) = with_stream();
+    let until_told = |what: &str| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while log.lines_with(what).is_empty() {
+            assert!(Instant::now() < end, "never {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    until_told("sp-program: Ok, was Off");
+    let lost = "sp-program: its pictures come without sound";
+    assert!(log.lines_with(lost).is_empty());
+    has_no_sound.store(true, Ordering::Relaxed);
+    until_told(lost);
+    let again = "sp-program: its sound comes again";
+    assert!(log.lines_with(again).is_empty());
+    has_no_sound.store(false, Ordering::Relaxed);
+    until_told(again);
+    assert_eq!([lost, again].map(|line| log.lines_with(line).len()), [1, 1]);
 }

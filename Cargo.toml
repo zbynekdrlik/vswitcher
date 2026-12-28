@@ -5,7 +5,7 @@ members = ["crates/*"]
 exclude = ["crates/vs-tray"]
 
 [workspace.package]
-version = "1.9.3"
+version = "1.10.0"
 edition = "2024"
 publish = false
 license = "LicenseRef-Proprietary"
@@ -19,6 +19,7 @@ vs-feed = { path = "crates/vs-feed" }
 vs-gpu = { path = "crates/vs-gpu" }
 vs-grid = { path = "crates/vs-grid" }
 vs-hand = { path = "crates/vs-hand" }
+vs-level = { path = "crates/vs-level" }
 vs-link = { path = "crates/vs-link" }
 vs-look = { path = "crates/vs-look" }
 vs-media = { path = "crates/vs-media" }
