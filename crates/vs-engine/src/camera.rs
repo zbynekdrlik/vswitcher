@@ -35,8 +35,10 @@ const OFF: u64 = 10;
 /// When the clock moves so far at once, in 100 ns, it was set: 100 ms. dsync sets it by 200 ms or more.
 const SET: u64 = 1_000_000;
 
-/// So many pictures can come after the clock was set and be from before, or be the first one after it.
-const STILL: u8 = 5;
+/// For so long after the clock was set pictures from before can come, and at least so many are waited for: after a
+/// pause of the network they come all at once.
+const STILL: Duration = Duration::from_millis(300);
+const PICTURES: u8 = 5;
 
 /// How a camera sends its pictures.
 #[derive(Clone, Debug)]
@@ -140,8 +142,8 @@ impl Gaps {
         let unread = self.before + unread;
         let last = self.last.replace(slot).unwrap_or(slot);
         let between = slot.0.saturating_sub(last.0 + 1);
-        let missing = between - self.steps.take(between, here, grid);
-        let came = missing.min(unread.saturating_sub(self.used));
+        let came = between.min(unread.saturating_sub(self.used));
+        let missing = between - self.steps.take(between - came, here, grid);
         // They are counted while the picture before them is kept, so they are for this gap or the next one.
         self.used = (self.used + came).max(self.unread);
         self.unread = unread;
@@ -175,7 +177,8 @@ struct Steps {
     last: Option<Moment>,
     /// So many are not found between two pictures yet.
     open: u64,
-    /// They are looked for in so many more pictures.
+    /// They are looked for until then, and in so many more pictures.
+    until: Option<Instant>,
     pictures: u8,
 }
 
@@ -188,12 +191,13 @@ impl Steps {
         let step = here.clock.saturating_sub(last.clock + passed);
         if step >= SET {
             self.open = (step + grid.slot_length() / 2) / grid.slot_length();
-            self.pictures = STILL;
+            self.until = Some(here.steady + STILL);
+            self.pictures = PICTURES;
         }
-        if self.pictures == 0 {
+        if self.pictures == 0 && self.until.is_none_or(|until| here.steady > until) {
             return 0;
         }
-        self.pictures -= 1;
+        self.pictures = self.pictures.saturating_sub(1);
         let found = between.min(self.open);
         self.open -= found;
         found
