@@ -32,6 +32,10 @@ const AGAIN: Duration = Duration::from_secs(1);
 /// So many seconds without a picture are no loss: the camera was off, or its clock was set.
 const OFF: u64 = 10;
 
+/// Stamps that are further apart than the time that passed, by more than this: the clocks were set. It happens at
+/// night, by 200 ms or more (dsync), and a picture comes by up to 50 ms earlier or later than another one.
+const SET: Duration = Duration::from_millis(120);
+
 /// How a camera sends its pictures.
 #[derive(Clone, Debug)]
 pub enum Origin {
@@ -111,8 +115,8 @@ impl Traffic {
 /// Counts the pictures that should have been between those that came, whatever happens to the receiver.
 #[derive(Debug, Default)]
 struct Gaps {
-    /// The slot of the last picture.
-    last: Option<Slot>,
+    /// The slot of the last picture, and when it was here.
+    last: Option<(Slot, Instant)>,
     /// How many had come until then and nobody read them.
     unread: u64,
     /// So many of them were counted by the receivers before this one.
@@ -128,19 +132,30 @@ impl Gaps {
         self.before = self.unread;
     }
 
-    /// A picture of this slot came. So many came to this receiver until now and nobody read them.
-    fn came(&mut self, slot: Slot, unread: u64, rate: u64) {
+    /// A picture of this slot is here. So many came to this receiver until now and nobody read them.
+    fn came(&mut self, slot: Slot, here: Instant, unread: u64, rate: u64) {
         let unread = self.before + unread;
-        let last = self.last.replace(slot).unwrap_or(slot);
+        let (last, before) = self.last.replace((slot, here)).unwrap_or((slot, here));
         let missing = slot.0.saturating_sub(last.0 + 1);
         let came = missing.min(unread.saturating_sub(self.used));
         // They are counted while the picture before them is kept, so they are for this gap or the next one.
         self.used = (self.used + came).max(self.unread);
         self.unread = unread;
         if missing <= OFF * rate {
-            self.lost += missing - came;
+            let passed = here.saturating_duration_since(before);
+            self.lost += (missing - came).min(room(missing, passed, rate));
         }
     }
+}
+
+/// How many of the pictures that are missing by the stamps had room in the time that passed. All of them, unless the
+/// clocks were set forwards.
+fn room(missing: u64, passed: Duration, rate: u64) -> u64 {
+    let slots = |time: Duration| time.as_micros() as u64 * rate / 1_000_000;
+    if missing < slots(passed + SET) {
+        return missing;
+    }
+    slots(passed).saturating_sub(1)
 }
 
 /// A picture that came.
@@ -336,13 +351,14 @@ impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
         while !self.is_stopped() {
             let mut came = None;
             if let Some(arrived) = arrivals.next(PATIENCE)? {
+                let here = Instant::now();
                 self.tell(String::new());
                 self.put(&arrived);
-                came = Some(self.grid.slot_of_stamp(arrived.stamp));
+                came = Some((self.grid.slot_of_stamp(arrived.stamp), here));
             }
             let now = arrivals.traffic();
-            if let Some(slot) = came {
-                self.gaps.came(slot, now.left_out, self.grid.rate());
+            if let Some((slot, here)) = came {
+                self.gaps.came(slot, here, now.left_out, self.grid.rate());
             }
             let mut traffic = self.before.and(now);
             // Not every camera over NDI sends as many pictures as the program has.
@@ -441,13 +457,61 @@ mod tests {
         assert_eq!(ndi.and(ndi), ndi, "it says nothing of them");
     }
 
+    /// Pictures that come when they are due.
+    #[derive(Default)]
+    struct Steady {
+        gaps: Gaps,
+        begun: Option<Instant>,
+    }
+
+    impl Steady {
+        /// Gives how many are lost then.
+        fn came(&mut self, slot: u64, unread: u64) -> u64 {
+            let begun = *self.begun.get_or_insert_with(Instant::now);
+            self.gaps.came(Slot(slot), begun + long(slot), unread, 30);
+            self.gaps.lost
+        }
+    }
+
+    /// How long so many slots are.
+    fn long(slots: u64) -> Duration {
+        Duration::from_secs(slots) / 30
+    }
+
+    #[test]
+    fn a_clock_that_is_set_takes_no_picture_away() {
+        let mut steady = Steady::default();
+        assert_eq!([100, 101, 103].map(|slot| steady.came(slot, 0)), [0, 0, 1]);
+        // By a second and by 200 ms, and between them a picture that never came.
+        let begun = steady.begun.unwrap();
+        let mut lost = |slot, due| {
+            let here = begun + long(due);
+            steady.gaps.came(Slot(slot), here, 0, 30);
+            steady.gaps.lost
+        };
+        assert_eq!([lost(134, 104), lost(136, 106)], [1, 2]);
+        assert_eq!([lost(143, 107), lost(144, 108)], [2, 2]);
+        assert_eq!(
+            lost(180, 114),
+            7,
+            "a second again, and five that never came"
+        );
+    }
+
+    #[test]
+    fn so_many_pictures_are_missing_as_had_room() {
+        let ms = Duration::from_millis;
+        assert_eq!([0, 3].map(|n| room(n, ms(34), 30)), [0, 3], "it was late");
+        assert_eq!([4, 6, 30].map(|n| room(n, ms(34), 30)), [0; 3]);
+        assert_eq!([29, 30].map(|n| room(n, ms(900), 30)), [29, 26]);
+        assert_eq!(room(60, ms(500), 60), 29);
+        assert_eq!(room(30, Duration::ZERO, 30), 0);
+    }
+
     #[test]
     fn the_pictures_between_those_that_came_are_lost() {
-        let mut gaps = Gaps::default();
-        let mut lost = |slot, unread| {
-            gaps.came(Slot(slot), unread, 30);
-            gaps.lost
-        };
+        let mut steady = Steady::default();
+        let mut lost = |slot, unread| steady.came(slot, unread);
         assert_eq!(
             lost(1_000_000, 0),
             0,
@@ -462,30 +526,25 @@ mod tests {
         assert_eq!(lost(1_000_603, 6), 302, "it was off");
         assert_eq!(lost(9_000_000, 6), 302, "its clock was set");
         assert_eq!(lost(9_000_002, 6), 303);
-        gaps.begin();
-        gaps.came(Slot(9_000_005), 1, 30);
-        assert_eq!(gaps.lost, 304, "another receiver, and one of the two came");
+        steady.gaps.begin();
+        let lost = steady.came(9_000_005, 1);
+        assert_eq!(lost, 304, "another receiver, and one of the two came");
     }
 
     #[test]
     fn what_came_before_the_receiver_was_made_anew_is_not_lost() {
-        let mut gaps = Gaps::default();
-        gaps.came(Slot(100), 0, 30);
-        gaps.came(Slot(101), 60, 30);
-        gaps.begin();
-        gaps.came(Slot(175), 3, 30);
-        assert_eq!(gaps.lost, 73 - 63);
-        gaps.came(Slot(177), 3, 30);
-        assert_eq!(gaps.lost, 11, "they are used up");
+        let mut steady = Steady::default();
+        steady.came(100, 0);
+        steady.came(101, 60);
+        steady.gaps.begin();
+        assert_eq!(steady.came(175, 3), 73 - 63);
+        assert_eq!(steady.came(177, 3), 11, "they are used up");
     }
 
     #[test]
     fn what_came_while_a_picture_was_kept_belongs_to_the_gap_after_it() {
-        let mut gaps = Gaps::default();
-        let mut lost = |slot, unread| {
-            gaps.came(Slot(slot), unread, 30);
-            gaps.lost
-        };
+        let mut steady = Steady::default();
+        let mut lost = |slot, unread| steady.came(slot, unread);
         assert_eq!([lost(100, 0), lost(101, 5)], [0, 0]);
         assert_eq!(lost(109, 5), 2, "five of the seven");
         assert_eq!(lost(111, 5), 3, "they are used up");
