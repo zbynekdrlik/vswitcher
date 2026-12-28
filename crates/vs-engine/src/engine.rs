@@ -324,6 +324,8 @@ impl Input {
             received: 0,
             damaged: None,
             lost: None,
+            left_out: None,
+            has_signal: None,
             shown: 0,
             repeated: 0,
             dropped: 0,
@@ -471,6 +473,7 @@ impl Line {
             let slot = tick.slot.later(self.delay);
             let due = Due {
                 missed: tick.missed,
+                is_at_start: self.pace.is_at_start(),
                 slot: slot.0,
                 grid_ns: self.grid.start_ns(slot),
             };
@@ -509,7 +512,8 @@ impl Line {
         for (number, (input, reception)) in self.cameras.iter().zip(&cameras).enumerate() {
             let oldest = input.camera.take_oldest();
             let volume = input.camera.traffic().volume;
-            self.pace.camera(number, oldest, reception, volume);
+            self.pace
+                .camera(number, oldest, reception, volume, Timestamp::now());
         }
         self.pace.stream(self.output.renewed(), self.output.bits());
         self.program.set_cameras(cameras);
@@ -564,6 +568,8 @@ fn counted(reception: Reception, counts: Counts, traffic: Traffic) -> Reception 
         received: traffic.received,
         damaged: traffic.damaged,
         lost: traffic.lost,
+        left_out: traffic.unsent,
+        has_signal: traffic.has_signal,
         shown: counts.new,
         repeated: counts.repeated,
         dropped: counts.dropped + traffic.left_out,
@@ -590,6 +596,8 @@ mod tests {
             received: 0,
             damaged: None,
             lost: None,
+            left_out: None,
+            has_signal: None,
             shown: 0,
             repeated: 0,
             dropped: 0,
@@ -616,6 +624,8 @@ mod tests {
             received: 98,
             damaged: Some(5),
             lost: Some(6),
+            unsent: Some(2),
+            has_signal: Some(true),
             left_out: 4,
             resends,
             volume: None,
@@ -624,6 +634,8 @@ mod tests {
             received: 98,
             damaged: Some(5),
             lost: Some(6),
+            left_out: Some(2),
+            has_signal: Some(true),
             shown: 90,
             repeated: 4,
             dropped: 7,

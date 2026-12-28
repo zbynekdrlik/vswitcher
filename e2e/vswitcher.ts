@@ -52,9 +52,11 @@ export class Vswitcher {
   }
 
   /** From now on nothing gets to its disk. */
-  hangDisk(): void {
-    // Whoever opens a pipe for writing waits until somebody reads it.
-    execFileSync('mkfifo', [path.join(this.folder, 'vswitcher.new')]);
+  async hangDisk(): Promise<void> {
+    const file = path.join(this.folder, 'vswitcher.new');
+    // Whoever opens a pipe for writing waits until somebody reads it. The file is there as long as settings are written,
+    // and that is so for a moment after the start too.
+    await expect(() => execFileSync('mkfifo', [file], { stdio: 'pipe' })).toPass({ timeout: 10_000 });
   }
 
   private async ask(method: string, where: string, body: object): Promise<void> {

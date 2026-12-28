@@ -25,7 +25,10 @@ fn the_program_is_bad_when_nobody_takes_it_or_the_card_is_away() {
     switcher.set_card_failed(true);
     let without_card = is("ide bez grafickej karty", Mood::Bad);
     assert_eq!(program(switcher.state()), without_card);
-    let health = Health { missed: 4 };
+    let health = Health {
+        missed: 6,
+        missed_at_start: Some(2),
+    };
     switcher.set_health(health);
     let missed = line(&switcher.state(), "Vynechané snímky");
     assert_eq!(missed, is("4", Mood::Plain));

@@ -22,6 +22,8 @@ const REQUESTS: usize = 64;
 pub struct Due {
     /// So many slots before it had no program.
     pub missed: u64,
+    /// All of vswitcher is only being set up.
+    pub is_at_start: bool,
     /// The number of its slot on the grid.
     pub slot: u64,
     /// The start of its slot, in nanoseconds since the Unix epoch.
@@ -86,7 +88,7 @@ pub struct Program {
     /// Counts the slots from the start. Unlike them it never goes back, also when the clock does.
     frame: u64,
     /// The slots that had no program.
-    missed: u64,
+    health: Health,
     /// The last one that was to be made.
     due: Due,
     /// What the last program was made of.
@@ -104,7 +106,7 @@ impl Program {
             size,
             black: None,
             frame: 0,
-            missed: 0,
+            health: Health::default(),
             due: Due::default(),
             plan: None,
             state: None,
@@ -127,10 +129,13 @@ impl Program {
         self.frame += 1 + due.missed;
         self.due = due;
         let made = self.mix(shown, send);
-        self.missed += due.missed + u64::from(made.is_err());
-        self.desk.set_health(Health {
-            missed: self.missed,
-        });
+        let missed = due.missed + u64::from(made.is_err());
+        self.health.missed += missed;
+        let at_start = self.health.missed_at_start.get_or_insert(0);
+        if due.is_at_start {
+            *at_start += missed;
+        }
+        self.desk.set_health(self.health);
         made
     }
 

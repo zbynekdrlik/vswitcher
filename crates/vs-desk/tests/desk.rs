@@ -140,7 +140,10 @@ fn everybody_hears_what_changed() {
     desk.set_program_unheard(true);
     let nowhere = watch.changes.try_recv().unwrap();
     assert_eq!(nowhere.set["alerts"][0]["code"], "program_unheard");
-    desk.set_health(Health { missed: 2 });
+    desk.set_health(Health {
+        missed: 2,
+        missed_at_start: Some(1),
+    });
     let missed = watch.changes.try_recv().unwrap();
     assert_eq!(missed.set["health"]["missed"], 2);
 }
@@ -827,6 +830,8 @@ fn who_asks_for_the_cameras_hears_how_their_pictures_come() {
         received: 45,
         damaged: None,
         lost: None,
+        left_out: None,
+        has_signal: None,
         shown: 40,
         repeated: 3,
         dropped: 2,

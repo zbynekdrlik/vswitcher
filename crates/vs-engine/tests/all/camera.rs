@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use camera_box_jxs::jxs_recv::ReceiverConfig;
-use camera_box_jxs::jxs_send::{BppMode, JxsHandoff, JxsSender, Offered};
+use camera_box_jxs::jxs_send::{BppMode, JxsFrame, JxsHandoff, JxsSender, Offered};
 use vs_api::Signal;
 use vs_engine::{Arrived, Camera, Origin, Refused, Traffic};
 use vs_gpu::{Decoded, Picture, Size};
@@ -126,6 +126,11 @@ fn network(
                 continue;
             }
             sender = Some(from);
+            // What the camera says of its pictures is no part of one.
+            if datagram[0] == b'S' {
+                let _ = socket.send_to(datagram, to);
+                continue;
+            }
             // The header of vstack's JPEG XS: from byte 3 the time of the picture, then the number of the part.
             // A part that is sent again can come after the next picture.
             let picture = datagram[3..10].to_vec();
@@ -154,12 +159,16 @@ fn what_is_lost_or_damaged_on_the_way_is_counted() {
         30..38 => true,
         _ => false,
     });
-    send_until(&sender(way, 1), |_| camera.traffic().received >= 40);
+    let sender = sender(way, 1);
+    send_until(&sender, |_| camera.traffic().received >= 40);
     let traffic = camera.traffic();
     assert!(traffic.damaged >= Some(4), "{traffic:?}");
-    // A busy computer leaves some out.
-    assert!(traffic.lost >= Some(6), "{traffic:?}");
     assert_eq!(traffic.left_out, 0, "{traffic:?}");
+    // The camera may say of the lost ones that it did not send them, and its word is awaited.
+    send_until(&sender, |_| camera.traffic().received >= 90);
+    // A busy computer leaves some out.
+    let traffic = camera.traffic();
+    assert!(traffic.lost >= Some(6), "{traffic:?}");
 }
 
 #[test]
@@ -294,7 +303,7 @@ fn what_is_lost_after_late_pictures_is_counted_too() {
         }
         (23..=32).contains(&picture)
     });
-    send_until(&sender(way, 1), |_| camera.traffic().received >= 40);
+    send_until(&sender(way, 1), |_| camera.traffic().received >= 90);
     let lost = camera.traffic().lost.unwrap();
     assert!((10..30).contains(&lost), "{lost}");
 }
@@ -338,6 +347,74 @@ fn a_camera_stops_soon() {
     let start = Instant::now();
     drop(camera);
     assert!(start.elapsed() < Duration::from_secs(2));
+}
+
+/// As when its battery is changed.
+#[test]
+fn what_the_camera_did_not_send_is_told_with_its_signal() {
+    let port = free_port();
+    let camera = Camera::start("cam1", jxs(port), grid(), first_byte, Arc::default()).unwrap();
+    let to_lose = Arc::new(AtomicU32::new(0));
+    let way = network(port, {
+        let to_lose = Arc::clone(&to_lose);
+        let (mut last, mut is_lost) = (0, false);
+        move |picture, _| {
+            // Each of them whole.
+            if picture > last {
+                last = picture;
+                let left = to_lose.load(Ordering::Relaxed);
+                is_lost = left > 0;
+                to_lose.store(left.saturating_sub(1), Ordering::Relaxed);
+            }
+            is_lost
+        }
+    });
+    let sender = sender(way, 1);
+    let data = vec![128; (WIDTH * HEIGHT * 2) as usize];
+    let mut ticks = Ticks::new(grid());
+    let mut send = |signal| {
+        let frame = JxsFrame {
+            data: &data,
+            width: WIDTH,
+            height: HEIGHT,
+            stride: WIDTH * 2,
+            yuyv: true,
+            timecode_100ns: grid().start_of(ticks.wait().slot) as i64,
+            capture_realtime_100ns: 0,
+            emit_fps: 30,
+            signal,
+        };
+        sender.offer(&frame);
+    };
+    let mut until = |signal, done: &dyn Fn(Traffic) -> bool| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !done(camera.traffic()) {
+            assert!(Instant::now() < end, "{:?}", camera.traffic());
+            send(signal);
+        }
+        let traffic = camera.traffic();
+        let (lost, unsent) = (traffic.lost.unwrap(), traffic.unsent.unwrap());
+        (lost - unsent, unsent)
+    };
+    // The camera begins to say it only when the receiver has asked for it.
+    let (on_way, unsent) = until(Some(true), &|now| now.has_signal == Some(true));
+
+    // A busy computer leaves some more out.
+    thread::sleep(Duration::from_millis(110));
+    let is_known = move |now: Traffic| now.unsent >= Some(unsent + 3);
+    let after = until(Some(false), &|now| {
+        is_known(now) && now.has_signal == Some(false)
+    });
+    assert_eq!(after.0, on_way, "nothing happened on the way");
+
+    // One or two of them only measure the way.
+    to_lose.store(3, Ordering::Relaxed);
+    let received = camera.traffic().received;
+    let lost = until(None, &|now| {
+        now.received >= received + 5 && now.lost > now.unsent.map(|unsent| unsent + on_way)
+    });
+    assert!(lost.0 > on_way, "{lost:?}");
+    assert_eq!(camera.traffic().has_signal, None);
 }
 
 /// Sends the pictures of a camera until `done`, and says how many of them a busy computer did not send.

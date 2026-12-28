@@ -49,6 +49,7 @@ mod tests {
 
     const DUE: Due = Due {
         missed: 0,
+        is_at_start: false,
         slot: 5,
         grid_ns: 1_798_041_600_000_000_000,
     };

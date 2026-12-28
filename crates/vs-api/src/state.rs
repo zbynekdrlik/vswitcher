@@ -124,9 +124,14 @@ pub struct State {
 
 /// How the program is made since the start of vswitcher.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct Health {
     /// The pictures of the program that were not made in their time, so that the one before stayed.
     pub missed: u64,
+    /// Those of them in the first ten seconds, when all of it is only being set up. Left out when they are not
+    /// counted apart.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub missed_at_start: Option<u64>,
 }
 
 /// The change between two sources in program.
@@ -413,6 +418,14 @@ pub struct Reception {
     /// for NDI either.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lost: Option<u64>,
+    /// Those of the lost ones that the camera left out itself, so that nothing happened to them on the way. Not here
+    /// when it does not say that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<u64>,
+    /// Whether the box of the camera gets a picture from it. Without one it sends black. Not here when the box does
+    /// not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_signal: Option<bool>,
     /// The slots of the program with a new picture.
     pub shown: u64,
     /// The slots without one, so that the last picture stayed.

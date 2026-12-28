@@ -129,9 +129,15 @@ impl Link {
             "{}: {quality}snímky: prijaté {}",
             camera.address, camera.received
         );
+        // What the camera did not send is no loss on the way.
+        let unsent = camera.left_out.unwrap_or(0);
         for (what, count) in [
             ("poškodené", camera.damaged),
-            ("stratené", camera.lost),
+            (
+                "stratené",
+                camera.lost.map(|lost| lost.saturating_sub(unsent)),
+            ),
+            ("neposlané kamerou", camera.left_out),
             ("nezobrazené", Some(camera.dropped)),
             ("zopakované", Some(camera.repeated)),
         ] {
@@ -455,4 +461,42 @@ async fn turn(app: &App, who: &Who, state: OnOff) -> Result<(StatusCode, Json<St
     let status = look(app).await;
     info!(client = %who, "vswitcher is {:?} now, {:?}", status.state, status.health);
     Ok((StatusCode::ACCEPTED, Json(status)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_camera_did_not_send_is_told_apart_from_what_was_lost() {
+        let detail = |lost, left_out| {
+            let camera = Reception {
+                camera: "cam3".into(),
+                way: Way::JpegXs,
+                address: "0.0.0.0:7003".into(),
+                signal: Signal::Ok,
+                received: 900,
+                damaged: None,
+                lost,
+                left_out,
+                has_signal: None,
+                shown: 899,
+                repeated: 15,
+                dropped: 1,
+                surplus: Some(0),
+                off_clock: 0,
+                latency_ms: Some(80),
+                resends: None,
+            };
+            let detail = Link::up(&camera, None).detail;
+            let words = detail.strip_prefix("0.0.0.0:7003: snímky: prijaté 900, ");
+            let words = words.and_then(|words| words.strip_suffix("nezobrazené 1, zopakované 15"));
+            words.map(str::to_owned)
+        };
+        let is = |words: &str| Some(words.to_owned());
+        let told = detail(Some(14), Some(11));
+        assert_eq!(told, is("stratené 3, neposlané kamerou 11, "));
+        assert_eq!(detail(Some(14), None), is("stratené 14, "));
+        assert_eq!(detail(None, None), is(""), "over NDI");
+    }
 }

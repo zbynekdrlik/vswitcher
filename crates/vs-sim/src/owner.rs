@@ -44,7 +44,7 @@ pub async fn start(setup: Setup, store: Option<PathBuf>) -> anyhow::Result<Simul
             desk.set_signal(&source.id, Signal::Ok)?;
         }
     }
-    tell_cameras(&mut desk);
+    tell_cameras(&mut desk, &clock);
     let report = Recorder::default().report(&desk.switcher().state());
     tell(&mut desk, report, frame);
     let (link, requests) = Link::new();
@@ -55,6 +55,7 @@ pub async fn start(setup: Setup, store: Option<PathBuf>) -> anyhow::Result<Simul
 
 /// The pretended pictures of the program: each has its frame and its time, as those of the engine.
 struct Clock {
+    begun: ZonedDateTime,
     started: Instant,
     grid: Grid,
     first: Slot,
@@ -63,6 +64,7 @@ struct Clock {
 impl Clock {
     fn start(grid: Grid) -> Self {
         Self {
+            begun: ZonedDateTime::now(),
             started: Instant::now(),
             grid,
             first: grid.slot_at(Ticks::now()),
@@ -91,6 +93,8 @@ fn cameras(state: &State) -> Vec<Reception> {
         received: 0,
         damaged: Some(0),
         lost: Some(0),
+        left_out: Some(0),
+        has_signal: Some(true),
         shown: 0,
         repeated: 0,
         dropped: 0,
@@ -106,7 +110,7 @@ fn cameras(state: &State) -> Vec<Reception> {
 }
 
 /// A computer that keeps up.
-fn performance(state: &State) -> Performance {
+fn performance(state: &State, begun: &ZonedDateTime) -> Performance {
     let highest = Quality {
         bits_per_pixel: Quality::HIGHEST,
         lowest_in_hour: Quality::HIGHEST,
@@ -117,6 +121,10 @@ fn performance(state: &State) -> Performance {
             camera: camera.camera,
             reserve_ms: comes.then_some(19),
             lost_in_hour: 0,
+            last_loss: None,
+            left_out_in_hour: Some(0),
+            last_left_out: None,
+            no_signal: None,
             quality: comes.then_some(highest),
         }
     };
@@ -131,6 +139,8 @@ fn performance(state: &State) -> Performance {
         ],
         missed: 0,
         missed_at: None,
+        missed_at_start: Some(0),
+        ready_at: Some(begun.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string()),
         cameras: cameras(state).into_iter().map(reserve).collect(),
         stream: Some(Stream {
             address: "stream.lan:7100".into(),
@@ -146,10 +156,10 @@ fn performance(state: &State) -> Performance {
     }
 }
 
-fn tell_cameras(desk: &mut Desk) {
+fn tell_cameras(desk: &mut Desk, clock: &Clock) {
     let state = desk.switcher().state();
     desk.set_cameras(cameras(&state));
-    desk.set_performance(performance(&state));
+    desk.set_performance(performance(&state, &clock.begun));
 }
 
 async fn run(
@@ -189,7 +199,7 @@ async fn run(
             Some(p) = pretends.recv() => {
                 clock.tell(&mut desk);
                 let done = desk.set_signal(&p.source, p.signal);
-                tell_cameras(&mut desk);
+                tell_cameras(&mut desk, &clock);
                 // The one who asked may be gone.
                 let _ = p.reply.send(done.map_err(Failed::from));
             }

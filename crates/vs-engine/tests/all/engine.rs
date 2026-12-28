@@ -436,6 +436,9 @@ fn vswitcher_says_whether_it_keeps_up() {
     let missed: u64 = told.seconds.iter().map(|second| second.missed).sum();
     assert_eq!(told.missed, missed);
     assert_eq!(told.missed_at.is_some(), missed > 0);
+    // In its first ten seconds all of them are of the start.
+    let at_start = told.missed_at_start == Some(missed);
+    assert!(at_start || told.ready_at.is_some(), "{told:?}");
     // The test sends all of them with four.
     let four = Some(Quality {
         bits_per_pixel: 4,
