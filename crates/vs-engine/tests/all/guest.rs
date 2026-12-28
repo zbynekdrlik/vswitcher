@@ -365,11 +365,14 @@ fn a_guest_is_heard_while_its_pictures_come() {
     assert_eq!(level(heard), [-20.0, -60.0]);
 
     // Without pictures it is not the stream that is heard, and when they come back its sound may be behind them.
-    next(&mut guest, vec![Step::Picture(now()), Step::Sound(0.1)]);
+    let last = now();
+    next(&mut guest, vec![Step::Picture(last), Step::Sound(0.1)]);
     until("it is lost", || {
         guest.take(now().next()).signal == Signal::Lost
     });
     assert_eq!(guest.heard(), None);
+    // A second picture in the slot of the last one would not be shown.
+    until("another slot", || now() > last);
     let heard = next(&mut guest, vec![Step::Picture(now())]);
     assert_eq!(level(heard), [-60.0, -60.0]);
 
