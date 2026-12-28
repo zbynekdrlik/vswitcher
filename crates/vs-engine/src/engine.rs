@@ -473,6 +473,7 @@ impl Line {
             let slot = tick.slot.later(self.delay);
             let due = Due {
                 missed: tick.missed,
+                is_at_start: self.pace.is_at_start(),
                 slot: slot.0,
                 grid_ns: self.grid.start_ns(slot),
             };
@@ -482,8 +483,6 @@ impl Line {
             self.program.set_unheard(self.output.is_lost());
             let (missed, took) = (tick.missed, started.elapsed());
             self.pace.slot(missed, made.is_ok(), took, Timestamp::now());
-            let at_start = self.pace.missed_at_start();
-            self.program.set_missed_at_start(at_start);
             // Once a second is enough for people and for the rig test.
             if self.pulse.is_due(started) {
                 self.tell();

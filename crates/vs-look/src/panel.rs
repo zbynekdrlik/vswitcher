@@ -2,8 +2,8 @@
 //! tells a loss of a camera is from `docs/mockups/camera-losses-v1.html`.
 
 use vs_api::{
-    AlertCode, CameraReserve, Loss, LossKind, Performance, Second, Signal, Source, SourceKind,
-    State,
+    AlertCode, CameraReserve, Loss, LossKind, NoSignal, Performance, Second, Signal, Source,
+    SourceKind, State,
 };
 
 use crate::colour::{FREE, LIGHT, MUTED, PANEL, PREVIEW, PROGRAM, WARNING};
@@ -16,6 +16,8 @@ const NEAR_TIME: f64 = 0.75;
 const NEAR_RESERVE: i64 = 5;
 /// What a camera lost has a colour for so many seconds. After that it is only told.
 const NEW: u64 = 600;
+/// From this on the day belongs to the time, in seconds.
+const LONG: u64 = 12 * 3600;
 /// Less room than for so many minutes of recording is little.
 const LITTLE_ROOM: u32 = 60;
 /// So are the card and the processor from this on, in percent.
@@ -356,19 +358,20 @@ impl Panel {
 fn missed(performance: &Performance) -> Said {
     // While vswitcher is only being set up there is no program that could miss one.
     let count = (performance.missed).saturating_sub(performance.missed_at_start.unwrap_or(0));
-    let (pictures, last) = match count {
-        0 => {
-            let since = performance.ready_at.as_deref().and_then(day_and_clock);
-            let since = since.map(|since| format!("Od {since} nechýba ani jeden obraz"));
-            return said(since.unwrap_or("vswitcher sa rozbieha".into()), Tone::Good);
-        }
-        1 => ("obraz", " o"),
-        2..=4 => ("obrazy", ", naposledy"),
-        _ => ("obrazov", ", naposledy"),
-    };
+    if count == 0 {
+        let since = performance.ready_at.as_deref().and_then(day_and_clock);
+        let since = since.map(|since| format!("Od {since} nechýba ani jeden obraz"));
+        return said(since.unwrap_or("vswitcher sa rozbieha".into()), Tone::Good);
+    }
     let is_new = performance.seconds.iter().any(|second| second.missed > 0);
     let tone = if is_new { Tone::Bad } else { Tone::Good };
-    let what = format!("Program vynechal {count} {pictures}");
+    let pictures = in_words(count, PICTURES);
+    // There is no room for the program beside a large number.
+    let what = match count {
+        1..=4 => format!("Program vynechal {pictures}"),
+        _ => format!("Vynechaných {pictures}"),
+    };
+    let last = if count == 1 { " o" } else { ", naposledy o" };
     let at = performance.missed_at.as_deref().and_then(clock);
     said(
         at.map_or(what.clone(), |at| format!("{what}{last} {at}")),
@@ -401,23 +404,9 @@ fn news(cameras: &[(&Source, Option<&CameraReserve>)]) -> Said {
     if let Some((source, _)) = seen().find(|(source, _)| source.signal == Signal::Lost) {
         return said(format!("{} neprichádza", source.name), Tone::Bad);
     }
-    let dark = seen().filter(|(_, counted)| has_no_signal(*counted));
-    let dark: Vec<_> = dark.map(|(source, counted)| (source, *counted)).collect();
-    match dark[..] {
-        [] => {}
-        [(source, counted)] => {
-            let since = counted.and_then(|counted| counted.no_signal.as_ref());
-            let since = since.map_or("", |dark| clock(&dark.since).unwrap_or(&dark.since));
-            let text = format!("{} nedáva signál od {since}", source.name);
-            return said(text, Tone::Near);
-        }
-        _ if dark.len() == seen().count() => {
-            return said("Žiadna kamera nedáva signál", Tone::Near);
-        }
-        _ => {
-            let names: Vec<_> = dark.iter().map(|(it, _)| it.name.as_str()).collect();
-            return said(format!("{} nedávajú signál", names.join(", ")), Tone::Near);
-        }
+    let dark = without_signal(seen().map(|(source, counted)| (*source, *counted)));
+    if let Some((text, true)) = dark {
+        return said(text, Tone::Near);
     }
     let losses = seen()
         .filter_map(|(source, counted)| Some((source, counted.as_ref()?.last_loss.as_ref()?)));
@@ -441,6 +430,9 @@ fn news(cameras: &[(&Source, Option<&CameraReserve>)]) -> Said {
         };
         return said(text, Tone::Near);
     }
+    if let Some((text, _)) = dark {
+        return said(text, Tone::Near);
+    }
     if let Some(last) = last {
         return said(told(last), Tone::Good);
     }
@@ -458,24 +450,60 @@ fn news(cameras: &[(&Source, Option<&CameraReserve>)]) -> Said {
         .filter_map(|(source, counted)| Some((source, counted.as_ref()?.last_left_out.as_ref()?)));
     if let Some((source, last)) = left_out.min_by_key(|(_, last)| last.seconds_ago) {
         let at = clock(&last.at).unwrap_or(&last.at);
-        let pictures = match last.pictures {
-            1 => "obraz",
-            2..=4 => "obrazy",
-            _ => "obrazov",
-        };
-        let text = format!(
-            "{} neposlala {} {pictures} o {at}",
-            source.name, last.pictures
-        );
+        let pictures = in_words(last.pictures, PICTURES);
+        let text = format!("{} neposlala {pictures} o {at}", source.name);
         return said(text, Tone::Unknown);
     }
     said("Nestratil sa ani jeden obraz", Tone::Good)
 }
 
-/// Its box gets no picture from it now.
-fn has_no_signal(counted: Option<&CameraReserve>) -> bool {
+/// The cameras whose boxes get no picture from them now, and whether that is new.
+fn without_signal<'a>(
+    cameras: impl Iterator<Item = (&'a Source, Option<&'a CameraReserve>)>,
+) -> Option<(String, bool)> {
+    let mut all = 0;
+    let mut dark = Vec::new();
+    for (source, counted) in cameras {
+        all += 1;
+        dark.extend(no_signal(counted).map(|dark| (source.name.as_str(), dark)));
+    }
+    let is_new = dark.iter().any(|(_, dark)| dark.seconds < NEW);
+    let text = match dark[..] {
+        [] => return None,
+        [(name, dark)] => {
+            let since = if dark.seconds < LONG {
+                clock(&dark.since).map(str::to_owned)
+            } else {
+                day_and_clock(&dark.since)
+            };
+            let since = since.unwrap_or_else(|| dark.since.clone());
+            format!("{name} nedáva signál od {since}")
+        }
+        _ if dark.len() == all => "Žiadna kamera nedáva signál".into(),
+        _ => {
+            let names: Vec<_> = dark.iter().map(|(name, _)| *name).collect();
+            format!("{} nedávajú signál", names.join(", "))
+        }
+    };
+    Some((text, is_new))
+}
+
+/// While the box of the camera gets no picture from it.
+fn no_signal(counted: Option<&CameraReserve>) -> Option<&NoSignal> {
     let dark = counted.and_then(|counted| counted.no_signal.as_ref());
-    dark.is_some_and(|dark| dark.until.is_none())
+    dark.filter(|dark| dark.until.is_none())
+}
+
+const PICTURES: [&str; 3] = ["obraz", "obrazy", "obrazov"];
+
+/// The number with its word: for one, for two to four, and for more.
+fn in_words(number: u64, words: [&str; 3]) -> String {
+    let word = match number {
+        1 => words[0],
+        2..=4 => words[1],
+        _ => words[2],
+    };
+    format!("{number} {word}")
 }
 
 fn what_happened(loss: &Loss) -> String {
@@ -492,24 +520,22 @@ fn what_happened(loss: &Loss) -> String {
             "obrazov sa stratilo",
         ],
     };
-    let word = match loss.pictures {
-        1 => words[0],
-        2..=4 => words[1],
-        _ => words[2],
-    };
-    format!("{} {word}", loss.pictures)
+    in_words(loss.pictures, words)
 }
 
 fn camera(source: &Source, counted: Option<&CameraReserve>) -> Camera {
     let reserve = counted.and_then(|counted| counted.reserve_ms);
+    // What the camera did not send is no loss on the way.
+    let unsent = counted.and_then(|counted| counted.left_out_in_hour);
     let lost = counted.map_or(0, |counted| counted.lost_in_hour);
+    let lost = lost.saturating_sub(unsent.unwrap_or(0));
     let loss = counted.and_then(|counted| counted.last_loss.as_ref());
     let has_just_lost = loss.is_some_and(|loss| loss.seconds_ago < NEW);
     let tone = match source.signal {
         Signal::Ok | Signal::Late => {
             let is_near = reserve.is_some_and(|reserve| reserve < NEAR_RESERVE);
             let is_late = source.signal == Signal::Late;
-            Tone::near(is_near || has_just_lost || is_late || has_no_signal(counted))
+            Tone::near(is_near || has_just_lost || is_late || no_signal(counted).is_some())
         }
         Signal::Lost => Tone::Bad,
         Signal::Off | Signal::Unknown => Tone::Unknown,
@@ -711,7 +737,7 @@ fn rows(rect: Rect, parts: &[f32]) -> Vec<Rect> {
 mod tests {
     use std::path::Path;
 
-    use vs_api::{Alert, Computer, Disk, FalseColor, LeftOut, NoSignal, Quality, SourceId, Stream};
+    use vs_api::{Alert, Computer, Disk, FalseColor, LeftOut, Quality, SourceId, Stream};
     use vs_core::Switcher;
 
     use super::*;
@@ -882,9 +908,9 @@ mod tests {
         performance.missed_at = Some("2026-12-24T10:41:52+01:00".into());
         for (count, text) in [
             (1, "Program vynechal 1 obraz o 10:41:52"),
-            (2, "Program vynechal 2 obrazy, naposledy 10:41:52"),
-            (4, "Program vynechal 4 obrazy, naposledy 10:41:52"),
-            (5, "Program vynechal 5 obrazov, naposledy 10:41:52"),
+            (2, "Program vynechal 2 obrazy, naposledy o 10:41:52"),
+            (4, "Program vynechal 4 obrazy, naposledy o 10:41:52"),
+            (5, "Vynechaných 5 obrazov, naposledy o 10:41:52"),
         ] {
             performance.missed = 2 + count;
             assert_eq!(missed(&performance), said(text, Tone::Good));
@@ -892,7 +918,7 @@ mod tests {
         performance.seconds[0].missed = 1;
         assert_eq!(missed(&performance).tone, Tone::Bad);
         performance.missed_at = None;
-        assert_eq!(missed(&performance).text, "Program vynechal 5 obrazov");
+        assert_eq!(missed(&performance).text, "Vynechaných 5 obrazov");
         // It has just started, and the graph shows what was missed then.
         performance.missed = 2;
         assert_eq!(missed(&performance).tone, Tone::Good);
@@ -916,6 +942,7 @@ mod tests {
                 reserve_ms,
                 lost_in_hour: lost.map_or(0, |(pictures, _)| pictures),
                 last_loss: lost.map(|(pictures, ago)| loss(LossKind::Late, pictures, ago)),
+                left_out_in_hour: None,
                 ..performance.cameras[1].clone()
             };
             let camera = camera(&source, Some(&counted));
@@ -937,7 +964,7 @@ mod tests {
         assert_eq!(off, is("–", Tone::Unknown, Tone::Unknown));
         for (until, tone) in [(None, near), (Some("2026-12-27T09:04:00+01:00"), good)] {
             let counted = CameraReserve {
-                no_signal: Some(no_signal("09:03:36", until)),
+                no_signal: Some(dark(24, until)),
                 ..performance.cameras[1].clone()
             };
             assert_eq!(camera(&state.sources[1], Some(&counted)).tone, tone);
@@ -1009,18 +1036,37 @@ mod tests {
         assert_eq!(none, is("Nejde žiadna kamera", Tone::Unknown));
     }
 
-    /// On one day. The end is a whole time.
-    fn no_signal(since: &str, until: Option<&str>) -> NoSignal {
+    fn dark(seconds: u64, until: Option<&str>) -> NoSignal {
         NoSignal {
-            since: format!("2026-12-27T{since}+01:00"),
+            since: "2026-12-27T09:03:36+01:00".into(),
             until: until.map(Into::into),
+            seconds,
         }
     }
 
     #[test]
+    fn what_a_camera_did_not_send_is_not_among_its_losses() {
+        let (state, performance) = well();
+        let lost = |lost_in_hour, left_out_in_hour| {
+            let counted = CameraReserve {
+                lost_in_hour,
+                left_out_in_hour,
+                ..performance.cameras[1].clone()
+            };
+            camera(&state.sources[1], Some(&counted)).lost.text
+        };
+        assert_eq!(lost(14, Some(11)), "3");
+        assert_eq!(lost(14, None), "14", "its box does not say it");
+    }
+
+    #[test]
     fn a_camera_without_a_signal_is_told_from_a_loss() {
+        let ends = ["2026-12-27T09:04:00+01:00", "2026-12-27T09:34:50+01:00"];
         let dark = |performance: &mut Performance, number: usize, until: Option<&str>| {
-            performance.cameras[number].no_signal = Some(no_signal("09:03:36", until));
+            performance.cameras[number].no_signal = Some(dark(24, until));
+        };
+        let lasts = |performance: &mut Performance, number: usize, seconds| {
+            performance.cameras[number].no_signal = Some(self::dark(seconds, None));
         };
         let new_loss = |performance: &mut Performance| {
             performance.cameras[4].last_loss = Some(loss(LossKind::Late, 1, 20));
@@ -1037,7 +1083,25 @@ mod tests {
         let off = told(|_, now| dark(now, 0, None));
         assert_eq!(off.0, "Nestratil sa ani jeden obraz", "that one is off");
 
-        let ends = ["2026-12-27T09:04:00+01:00", "2026-12-27T09:34:50+01:00"];
+        // After ten minutes something new is more to be known, and after half a day the clock alone says nothing.
+        let long = |seconds| {
+            told(|_, now| {
+                lasts(now, 2, seconds);
+                new_loss(now);
+            })
+        };
+        assert_eq!(long(599).0, "Cam 3 nedáva signál od 9:03:36");
+        assert_eq!(long(600).0, "Cam 5: 1 obraz meškal o 10:51:33");
+        let long = |seconds| told(|_, now| lasts(now, 2, seconds)).0;
+        assert_eq!(long(43_199), "Cam 3 nedáva signál od 9:03:36");
+        assert_eq!(long(43_200), "Cam 3 nedáva signál od 27. 12. 9:03");
+        let one_new = told(|_, now| {
+            lasts(now, 1, 86_400);
+            lasts(now, 2, 5);
+            new_loss(now);
+        });
+        assert_eq!(one_new, is("Cam 2, Cam 3 nedávajú signál", Tone::Near));
+
         let over = told(|_, now| {
             dark(now, 1, Some(ends[0]));
             dark(now, 2, Some(ends[1]));
@@ -1077,7 +1141,7 @@ mod tests {
         let changed = told(|_, now| {
             now.cameras[2].last_left_out = left_out(3, 1);
             let until = Some("2026-12-27T09:04:00+01:00");
-            now.cameras[2].no_signal = Some(no_signal("09:03:36", until));
+            now.cameras[2].no_signal = Some(dark(24, until));
         });
         assert_eq!(changed.0, "Cam 3 nedávala signál 9:03:36 – 9:04:00");
     }

@@ -115,6 +115,7 @@ async fn play(choice: Choice) -> Vec<Vec<u8>> {
 fn due(missed: u64) -> Due {
     Due {
         missed,
+        is_at_start: false,
         slot: 0,
         grid_ns: 700,
     }
@@ -179,6 +180,7 @@ async fn a_change_says_the_time_of_the_first_picture_that_shows_it() {
         let early = asked.as_mut().now_or_never();
         let due = Due {
             missed: 0,
+            is_at_start: false,
             slot: slot as u64,
             grid_ns: at(slot as i64),
         };
@@ -296,6 +298,7 @@ async fn the_measurement_code_says_which_picture_it_is_and_when() {
         let mut luma = Vec::new();
         let due = Due {
             missed: 0,
+            is_at_start: false,
             slot,
             grid_ns: 1_798_041_600_000_000_000 + slot as i64,
         };
@@ -411,12 +414,17 @@ fn every_slot_without_a_program_is_counted() {
     good.make(due(2), &Shown::default(), |_| ()).unwrap();
     good.make(due(1), &Shown::default(), |_| ()).unwrap();
     assert_eq!(missed(&mut good), 3);
-    // Whoever counts the time says which of them were at the start.
-    assert_eq!(good.state().health.missed_at_start, None);
-    good.set_missed_at_start(2);
-    good.make(due(0), &Shown::default(), |_| ()).unwrap();
-    let health = good.state().health;
-    assert_eq!((health.missed, health.missed_at_start), (3, Some(2)));
+    let at_start = |program: &mut Program| program.state().health.missed_at_start;
+    assert_eq!(at_start(&mut good), Some(0));
+    for (is_at_start, wanted) in [(true, 2), (false, 2)] {
+        let due = Due {
+            is_at_start,
+            ..due(2)
+        };
+        good.make(due, &Shown::default(), |_| ()).unwrap();
+        assert_eq!(at_start(&mut good), Some(wanted));
+    }
+    assert_eq!(missed(&mut good), 7);
 
     // Black in this size has no place in the mix, so there is never a program.
     let setup = Setup {

@@ -77,15 +77,16 @@ impl Pace {
         if missed > 0 {
             self.missed_at = Some(now);
         }
-        if self.starting > 0 {
+        if self.is_at_start() {
             self.missed_at_start += missed;
         } else {
             self.ready_at.get_or_insert(now);
         }
     }
 
-    pub fn missed_at_start(&self) -> u64 {
-        self.missed_at_start
+    /// Whether these are the first seconds of vswitcher, in which all of it is only being set up.
+    pub fn is_at_start(&self) -> bool {
+        self.starting > 0
     }
 
     /// What came from a camera in this second: the age of its oldest picture when it was ready, and what is counted
@@ -257,7 +258,9 @@ impl Hourly {
 struct Dark {
     since: Timestamp,
     until: Option<Timestamp>,
-    /// So many seconds are over since the end.
+    /// So many seconds it lasts, or lasted.
+    seconds: u64,
+    /// So many are over since the end.
     ago: usize,
 }
 
@@ -320,20 +323,28 @@ impl Lately {
             ours.second(left_out, has_just_come, now);
         }
         let is_dark = self.since > 0 && has_signal == Some(false);
+        // The clock can be set back.
+        let seconds = |since: Timestamp| now.duration_since(since).as_secs().max(0) as u64;
         self.dark = match self.dark {
             Some(dark) if is_dark && dark.ago < LATELY => Some(Dark {
                 until: None,
+                seconds: seconds(dark.since),
                 ago: 0,
                 ..dark
             }),
             _ if is_dark => Some(Dark {
                 since: now,
                 until: None,
+                seconds: 0,
                 ago: 0,
             }),
+            Some(dark) if dark.until.is_none() => Some(Dark {
+                until: Some(now),
+                seconds: seconds(dark.since),
+                ..dark
+            }),
             Some(dark) => Some(Dark {
-                until: dark.until.or(Some(now)),
-                ago: dark.ago + usize::from(dark.until.is_some()),
+                ago: dark.ago + 1,
                 ..dark
             }),
             None => None,
@@ -347,7 +358,7 @@ impl Lately {
         CameraReserve {
             camera: self.camera.clone(),
             reserve_ms: oldest.map(|age| self.latency.as_millis() as i64 - age.as_millis() as i64),
-            lost_in_hour: self.losses.in_hour(),
+            lost_in_hour: self.losses.in_hour() + left_out.map_or(0, Hourly::in_hour),
             last_loss: self.losses.last.map(|last| Loss {
                 at: here(last.at, zone),
                 seconds_ago: last.ago as u64,
@@ -363,6 +374,7 @@ impl Lately {
             no_signal: self.dark.map(|dark| NoSignal {
                 since: here(dark.since, zone),
                 until: dark.until.map(|until| here(until, zone)),
+                seconds: dark.seconds,
             }),
             quality: self.grade.told(),
         }
@@ -439,13 +451,13 @@ mod tests {
         pace.zone = TimeZone::fixed(jiff::tz::offset(1));
         for second in 1..=12 {
             let now = Timestamp::from_second(second).unwrap();
+            assert_eq!(pace.is_at_start(), second <= 10);
             pace.slot(1, true, Duration::ZERO, now);
             pace.slot(0, true, Duration::ZERO, now);
             let told = pace.told(Computer::default());
             let second = second as u64;
             assert_eq!(told.missed, second);
             assert_eq!(told.missed_at_start, Some(second.min(10)));
-            assert_eq!(pace.missed_at_start(), second.min(10));
             let ready_at = (second > 10).then_some("1970-01-01T01:00:11+01:00");
             assert_eq!(told.ready_at.as_deref(), ready_at, "{second}");
         }
@@ -579,8 +591,10 @@ mod tests {
                 camera.says(left_out, None, now);
             }
             let told = camera.told(&TimeZone::UTC);
-            assert_eq!((told.lost_in_hour, told.last_loss), (0, None));
-            (told.left_out_in_hour, told.last_left_out)
+            let left_out = told.left_out_in_hour;
+            assert_eq!(told.lost_in_hour, left_out.unwrap_or(0));
+            assert_eq!(told.last_loss, None);
+            (left_out, told.last_left_out)
         };
         let last = |at: &str, seconds_ago, pictures| {
             Some(LeftOut {
@@ -613,27 +627,29 @@ mod tests {
             }
             camera.told(&TimeZone::UTC).no_signal
         };
-        let dark = |since: &str, until: Option<&str>| {
+        let dark = |since: &str, until: Option<&str>, seconds| {
             let at = |time| format!("1970-01-01T{time}+00:00");
             Some(NoSignal {
                 since: at(since),
                 until: until.map(at),
+                seconds,
             })
         };
         let (yes, no) = (Some(true), Some(false));
         assert_eq!(after(3, true, yes), None);
-        assert_eq!(after(1, true, no), dark("00:00:04", None));
-        assert_eq!(after(23, true, no), dark("00:00:04", None));
-        let over = dark("00:00:04", Some("00:00:28"));
+        assert_eq!(after(1, true, no), dark("00:00:04", None, 0));
+        assert_eq!(after(23, true, no), dark("00:00:04", None, 23));
+        let over = dark("00:00:04", Some("00:00:28"), 24);
         assert_eq!(after(1, true, yes), over);
         assert_eq!(after(9, true, None), over);
         // Nine seconds after it, and then ten.
-        assert_eq!(after(1, true, no), dark("00:00:04", None));
-        assert_eq!(after(11, true, yes), dark("00:00:04", Some("00:00:39")));
-        assert_eq!(after(1, true, no), dark("00:00:50", None));
+        assert_eq!(after(1, true, no), dark("00:00:04", None, 34));
+        let over = dark("00:00:04", Some("00:00:39"), 35);
+        assert_eq!(after(11, true, yes), over);
+        assert_eq!(after(1, true, no), dark("00:00:50", None, 0));
         // Nothing comes, and after ten seconds it is off.
-        assert_eq!(after(9, false, no), dark("00:00:50", None));
-        let over = dark("00:00:50", Some("00:01:00"));
+        assert_eq!(after(9, false, no), dark("00:00:50", None, 9));
+        let over = dark("00:00:50", Some("00:01:00"), 10);
         assert_eq!(after(1, false, no), over);
         assert_eq!(after(3599, true, yes), over);
         assert_eq!(after(1, true, yes), None, "an hour ago");

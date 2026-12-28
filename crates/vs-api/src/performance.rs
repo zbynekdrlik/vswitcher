@@ -50,14 +50,14 @@ pub struct CameraReserve {
     /// under 0 when one was late. Left out when none came.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub reserve_ms: Option<i64>,
-    /// The pictures of the last hour that never came, came with a part missing or were never shown. Without those
-    /// that the camera left out itself, when it says so.
+    /// The pictures of the last hour that never came, came with a part missing or were never shown.
     pub lost_in_hour: u64,
-    /// The last time that it lost some. Left out when that was not in the last hour.
+    /// The last time that some were lost, but for those that the camera did not send. Left out when that was not in
+    /// the last hour.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub last_loss: Option<Loss>,
-    /// The pictures of the last hour that the camera did not send, so that nothing was lost on the way. Not here when
-    /// it does not say that.
+    /// Those of the lost ones that the camera did not send, so that nothing happened to them on the way. Not here
+    /// when it does not say that.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub left_out_in_hour: Option<u64>,
     /// The last time that it did so. Not here when that was not in the last hour.
@@ -102,6 +102,8 @@ pub struct NoSignal {
     /// Not here while it lasts.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub until: Option<String>,
+    /// How long it lasts, or lasted.
+    pub seconds: u64,
 }
 
 /// What happened to a picture, the worst at the end.
@@ -114,7 +116,8 @@ pub enum LossKind {
     Late,
     /// It came with a part missing.
     Damaged,
-    /// It never came. The camera may have left it out itself, when it does not say what it sent.
+    /// It never came. The camera may have left it out itself, when it does not say what it sent or was away for two
+    /// seconds or more.
     Lost,
 }
 

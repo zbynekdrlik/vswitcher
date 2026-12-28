@@ -264,8 +264,8 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "av-capture"
-version = "2.3.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.3.0#c9606f676bb5c740248b2e831ce3f5f77fb8e922"
+version = "2.5.0"
+source = "git+https://github.com/zbynekdrlik/vstack?rev=bfa58ece05bda4c1917678027c02f48b83c86327#bfa58ece05bda4c1917678027c02f48b83c86327"
 dependencies = [
  "anyhow",
  "rig-core",
@@ -275,8 +275,8 @@ dependencies = [
 
 [[package]]
 name = "av-ndi"
-version = "2.3.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.3.0#c9606f676bb5c740248b2e831ce3f5f77fb8e922"
+version = "2.5.0"
+source = "git+https://github.com/zbynekdrlik/vstack?rev=bfa58ece05bda4c1917678027c02f48b83c86327#bfa58ece05bda4c1917678027c02f48b83c86327"
 dependencies = [
  "anyhow",
  "av-capture",
@@ -469,8 +469,8 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "burn-geom"
-version = "2.3.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.3.0#c9606f676bb5c740248b2e831ce3f5f77fb8e922"
+version = "2.5.0"
+source = "git+https://github.com/zbynekdrlik/vstack?rev=bfa58ece05bda4c1917678027c02f48b83c86327#bfa58ece05bda4c1917678027c02f48b83c86327"
 dependencies = [
  "crc",
  "image",
@@ -543,8 +543,8 @@ dependencies = [
 
 [[package]]
 name = "camera-box-jxs"
-version = "2.3.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.3.0#c9606f676bb5c740248b2e831ce3f5f77fb8e922"
+version = "2.5.0"
+source = "git+https://github.com/zbynekdrlik/vstack?rev=bfa58ece05bda4c1917678027c02f48b83c86327#bfa58ece05bda4c1917678027c02f48b83c86327"
 dependencies = [
  "libc",
  "rig-core",
@@ -563,8 +563,20 @@ name = "card-encode"
 version = "2.3.0"
 source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.3.0#c9606f676bb5c740248b2e831ce3f5f77fb8e922"
 dependencies = [
- "card-share",
- "pixelforge",
+ "card-share 2.3.0",
+ "pixelforge 0.16.0 (git+https://github.com/zbynekdrlik/vstack?tag=v2.3.0)",
+ "pixelforge-ash",
+ "rustix 1.1.7",
+ "tracing",
+]
+
+[[package]]
+name = "card-encode"
+version = "2.5.0"
+source = "git+https://github.com/zbynekdrlik/vstack?rev=bfa58ece05bda4c1917678027c02f48b83c86327#bfa58ece05bda4c1917678027c02f48b83c86327"
+dependencies = [
+ "card-share 2.5.0",
+ "pixelforge 0.16.0 (git+https://github.com/zbynekdrlik/vstack?rev=bfa58ece05bda4c1917678027c02f48b83c86327)",
  "pixelforge-ash",
  "rustix 1.1.7",
  "tracing",
@@ -574,6 +586,17 @@ dependencies = [
 name = "card-share"
 version = "2.3.0"
 source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.3.0#c9606f676bb5c740248b2e831ce3f5f77fb8e922"
+dependencies = [
+ "ash",
+ "libc",
+ "rustix 1.1.7",
+ "tracing",
+]
+
+[[package]]
+name = "card-share"
+version = "2.5.0"
+source = "git+https://github.com/zbynekdrlik/vstack?rev=bfa58ece05bda4c1917678027c02f48b83c86327#bfa58ece05bda4c1917678027c02f48b83c86327"
 dependencies = [
  "ash",
  "libc",
@@ -3237,6 +3260,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pixelforge"
+version = "0.16.0"
+source = "git+https://github.com/zbynekdrlik/vstack?rev=bfa58ece05bda4c1917678027c02f48b83c86327#bfa58ece05bda4c1917678027c02f48b83c86327"
+dependencies = [
+ "futures-channel",
+ "futures-core",
+ "pixelforge-ash",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "pixelforge-ash"
 version = "0.38.1+1.4.352.f4c2ca3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3718,8 +3753,8 @@ dependencies = [
 
 [[package]]
 name = "rig-core"
-version = "2.3.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.3.0#c9606f676bb5c740248b2e831ce3f5f77fb8e922"
+version = "2.5.0"
+source = "git+https://github.com/zbynekdrlik/vstack?rev=bfa58ece05bda4c1917678027c02f48b83c86327#bfa58ece05bda4c1917678027c02f48b83c86327"
 dependencies = [
  "libc",
  "tracing",
@@ -4380,8 +4415,8 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "svt-jpegxs-sys"
-version = "2.3.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.3.0#c9606f676bb5c740248b2e831ce3f5f77fb8e922"
+version = "2.5.0"
+source = "git+https://github.com/zbynekdrlik/vstack?rev=bfa58ece05bda4c1917678027c02f48b83c86327#bfa58ece05bda4c1917678027c02f48b83c86327"
 dependencies = [
  "cmake",
  "libc",
@@ -4496,7 +4531,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.7",
  "windows-sys 0.61.2",
@@ -5177,7 +5212,7 @@ name = "vs-feed"
 version = "1.11.0"
 dependencies = [
  "anyhow",
- "card-share",
+ "card-share 2.5.0",
  "tracing",
  "vs-api",
 ]
@@ -5188,7 +5223,7 @@ version = "1.11.0"
 dependencies = [
  "anyhow",
  "ash",
- "card-share",
+ "card-share 2.5.0",
  "clap",
  "fast_image_resize",
  "naga",
@@ -5269,8 +5304,8 @@ dependencies = [
  "av-capture",
  "av-ndi",
  "axum",
- "card-encode",
- "card-share",
+ "card-encode 2.5.0",
+ "card-share 2.5.0",
  "clap",
  "dlink",
  "dstack-resample",
@@ -5318,7 +5353,7 @@ version = "1.11.0"
 dependencies = [
  "anyhow",
  "ash",
- "card-share",
+ "card-share 2.5.0",
  "clap",
  "sd-notify",
  "tempfile",
@@ -5446,7 +5481,7 @@ name = "vs-view"
 version = "1.11.0"
 dependencies = [
  "anyhow",
- "card-share",
+ "card-share 2.5.0",
  "clap",
  "jiff",
  "pollster",
@@ -6158,8 +6193,8 @@ source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.13.0#69850035ed9fd87f
 dependencies = [
  "axum",
  "bytes",
- "card-encode",
- "card-share",
+ "card-encode 2.3.0",
+ "card-share 2.3.0",
  "gloo-net",
  "gloo-timers",
  "js-sys",

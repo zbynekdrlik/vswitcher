@@ -104,13 +104,15 @@ impl Arrivals for Jxs {
         let totals = self.receiver.totals();
         // It holds nothing when it has no reserve.
         let held = self.receiver.hold_counts().unwrap_or_default();
+        let said = self.receiver.take_hold_stats().sender;
         Traffic {
             received: totals.frames,
             damaged: Some(totals.concealed_frames),
-            // It knows nothing of the time before it was opened, so they are counted by their times.
-            lost: None,
-            unsent: None,
-            has_signal: None,
+            // It knows nothing of the time before it was opened, so all of them are counted by their times. For the
+            // camera, one that came and could not be read is no lost one.
+            lost: said.map(|said| said.lost + totals.undecodable_frames),
+            unsent: said.map(|said| said.left_out),
+            has_signal: said.and_then(|said| said.signal),
             left_out: totals.dropped_unread,
             resends: Some(Resends {
                 resend_hold_ms: self.hold,

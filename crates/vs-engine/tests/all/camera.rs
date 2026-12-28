@@ -1,13 +1,13 @@
 //! A real sender and a real receiver of vstack over the loopback.
 
 use std::net::{SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use camera_box_jxs::jxs_recv::ReceiverConfig;
-use camera_box_jxs::jxs_send::{BppMode, JxsHandoff, JxsSender, Offered};
+use camera_box_jxs::jxs_send::{BppMode, JxsFrame, JxsHandoff, JxsSender, Offered};
 use vs_api::Signal;
 use vs_engine::{Arrived, Camera, Origin, Refused, Traffic};
 use vs_gpu::{Decoded, Picture, Size};
@@ -126,6 +126,11 @@ fn network(
                 continue;
             }
             sender = Some(from);
+            // What the camera says of its pictures is no part of one.
+            if datagram[0] == b'S' {
+                let _ = socket.send_to(datagram, to);
+                continue;
+            }
             // The header of vstack's JPEG XS: from byte 3 the time of the picture, then the number of the part.
             // A part that is sent again can come after the next picture.
             let picture = datagram[3..10].to_vec();
@@ -339,6 +344,66 @@ fn a_camera_stops_soon() {
     let start = Instant::now();
     drop(camera);
     assert!(start.elapsed() < Duration::from_secs(2));
+}
+
+/// As when its battery is changed.
+#[test]
+fn what_the_camera_did_not_send_is_told_with_its_signal() {
+    let port = free_port();
+    let camera = Camera::start("cam1", jxs(port), grid(), first_byte, Arc::default()).unwrap();
+    let is_broken = Arc::new(AtomicBool::new(false));
+    let way = network(port, {
+        let is_broken = Arc::clone(&is_broken);
+        move |_, _| is_broken.load(Ordering::Relaxed)
+    });
+    let sender = sender(way, 1);
+    let data = vec![128; (WIDTH * HEIGHT * 2) as usize];
+    let mut ticks = Ticks::new(grid());
+    let mut send = |signal| {
+        let frame = JxsFrame {
+            data: &data,
+            width: WIDTH,
+            height: HEIGHT,
+            stride: WIDTH * 2,
+            yuyv: true,
+            timecode_100ns: grid().start_of(ticks.wait().slot) as i64,
+            capture_realtime_100ns: 0,
+            emit_fps: 30,
+            signal,
+        };
+        sender.offer(&frame);
+    };
+    let mut until = |signal, done: &dyn Fn(Traffic) -> bool| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !done(camera.traffic()) {
+            assert!(Instant::now() < end, "{:?}", camera.traffic());
+            send(signal);
+        }
+        let traffic = camera.traffic();
+        let (lost, unsent) = (traffic.lost.unwrap(), traffic.unsent.unwrap());
+        (lost - unsent, unsent)
+    };
+    // The camera begins to say it only when the receiver has asked for it.
+    let (on_way, unsent) = until(Some(true), &|now| now.has_signal == Some(true));
+
+    // A busy computer leaves some more out.
+    thread::sleep(Duration::from_millis(110));
+    let is_known = move |now: Traffic| now.unsent >= Some(unsent + 3);
+    let after = until(Some(false), &|now| {
+        is_known(now) && now.has_signal == Some(false)
+    });
+    assert_eq!(after.0, on_way, "nothing happened on the way");
+
+    is_broken.store(true, Ordering::Relaxed);
+    let received = camera.traffic().received;
+    let end = Instant::now() + Duration::from_millis(70);
+    until(None, &|_| Instant::now() >= end);
+    is_broken.store(false, Ordering::Relaxed);
+    let lost = until(None, &|now| {
+        now.received >= received + 5 && now.lost > now.unsent.map(|unsent| unsent + on_way)
+    });
+    assert!(lost.0 > on_way, "{lost:?}");
+    assert_eq!(camera.traffic().has_signal, None);
 }
 
 /// Sends the pictures of a camera until `done`, and says how many of them a busy computer did not send.

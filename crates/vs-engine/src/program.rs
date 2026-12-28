@@ -22,6 +22,8 @@ const REQUESTS: usize = 64;
 pub struct Due {
     /// So many slots before it had no program.
     pub missed: u64,
+    /// All of vswitcher is only being set up.
+    pub is_at_start: bool,
     /// The number of its slot on the grid.
     pub slot: u64,
     /// The start of its slot, in nanoseconds since the Unix epoch.
@@ -127,7 +129,12 @@ impl Program {
         self.frame += 1 + due.missed;
         self.due = due;
         let made = self.mix(shown, send);
-        self.health.missed += due.missed + u64::from(made.is_err());
+        let missed = due.missed + u64::from(made.is_err());
+        self.health.missed += missed;
+        let at_start = self.health.missed_at_start.get_or_insert(0);
+        if due.is_at_start {
+            *at_start += missed;
+        }
         self.desk.set_health(self.health);
         made
     }
@@ -207,11 +214,6 @@ impl Program {
     /// Whether vswitcher keeps up, for the views and for whoever asks.
     pub fn set_performance(&mut self, performance: Performance) {
         self.desk.set_performance(performance);
-    }
-
-    /// So many slots had no program while all of it was only being set up.
-    pub fn set_missed_at_start(&mut self, missed: u64) {
-        self.health.missed_at_start = Some(missed);
     }
 
     /// Whether the program goes nowhere, for the alerts.
