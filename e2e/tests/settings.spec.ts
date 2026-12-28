@@ -173,7 +173,7 @@ test('what is pressed right after a division is for the same field', async ({ pa
 });
 
 test('a disk that hangs hides nothing that others change', async ({ page, vswitcher, press }) => {
-  vswitcher.hangDisk();
+  await vswitcher.hangDisk();
   await press(page.getByRole('link', { name: 'Nastavenia' }));
   await press(page.getByRole('link', { name: /^Rozloženie obrazov/ }));
   await press(page.getByRole('button', { name: 'Obraz pre shading' }));
