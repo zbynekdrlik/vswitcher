@@ -376,6 +376,8 @@ fn a_guest_is_heard_while_its_pictures_come() {
     // So it is with pictures from elsewhere, and with a source that nobody listened to for a while.
     next(&mut guest, vec![Step::Sound(0.1)]);
     guest.follow("there");
+    // Until then a picture is one from the other address.
+    script.until("there");
     assert_eq!(
         level(next(&mut guest, vec![Step::Picture(now())])),
         [-60.0; 2]
