@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt;
+use std::time::Duration;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -331,10 +332,24 @@ impl Disk {
         }
     }
 
-    /// So many bytes the recordings of cameras leave free: for the box, and for so many hours of the program, which has
-    /// `mbps` without its sound.
-    pub fn kept_by_cameras(hours: u32, mbps: u32) -> u64 {
-        Self::KEPT + u64::from(hours) * 60 * Self::in_a_minute(mbps + Self::SOUND_MBPS)
+    /// For so many minutes of the program the cameras leave room, when it may take so many hours and is `recorded` for
+    /// so long already.
+    pub fn minutes_to_come(hours: u32, _recorded: Duration) -> u32 {
+        hours.saturating_mul(60)
+    }
+
+    /// So many bytes the recordings of cameras leave free: for the box, and for so many minutes of the program, which
+    /// has `mbps` without its sound.
+    pub fn kept_by_cameras(minutes: u32, mbps: u32) -> u64 {
+        Self::KEPT + u64::from(minutes) * Self::in_a_minute(mbps + Self::SOUND_MBPS)
+    }
+
+    /// Of a disk with so many bytes free, for the program with `mbps` without its sound, and for `cameras` that have
+    /// so many together with theirs. They leave room for so many `minutes` of the program, and what it takes of that
+    /// they need not leave any more, except in its last hour.
+    pub fn beside_the_program(free: u64, mbps: u32, cameras: u32, minutes: u32) -> Self {
+        let kept = Self::kept_by_cameras(minutes, mbps);
+        Self::of(free, mbps + Self::SOUND_MBPS + cameras, kept)
     }
 
     /// In bytes.

@@ -1,5 +1,7 @@
 //! The JSON the clients see. Changing one of these breaks them.
 
+use std::time::Duration;
+
 use schemars::schema_for;
 use serde_json::{from_value, json, to_value};
 use vs_api::*;
@@ -253,9 +255,40 @@ fn a_disk_has_room_for_so_many_minutes() {
     assert_eq!(disk(1_999_999_999, 1), (1, 0));
     // The cameras leave room for the program: 23 Mb/s with its sound are 10.35 GB in an hour.
     assert_eq!(Disk::kept_by_cameras(0, 20), 2_000_000_000);
-    assert_eq!(Disk::kept_by_cameras(3, 20), 33_050_000_000);
-    let camera = Disk::of(33_822_500_000, 103, Disk::kept_by_cameras(3, 20));
+    assert_eq!(Disk::kept_by_cameras(180, 20), 33_050_000_000);
+    let camera = Disk::of(33_822_500_000, 103, Disk::kept_by_cameras(180, 20));
     assert_eq!((camera.free_gb, camera.minutes_left), (33, 1));
+}
+
+#[test]
+fn the_longer_the_program_is_recorded_the_less_room_is_left_for_it() {
+    let after = |hours, minutes: u64| {
+        // A minute counts when it is over.
+        let recorded = Duration::from_secs(minutes * 60 + 59);
+        Disk::minutes_to_come(hours, recorded)
+    };
+    assert_eq!([0, 1, 300, 359].map(|n| after(7, n)), [420, 419, 120, 61]);
+    // Nobody knows how long it really takes.
+    assert_eq!([360, 361, 420, 6_000].map(|n| after(7, n)), [60; 4]);
+    assert_eq!([after(1, 0), after(1, 30), after(0, 0)], [60, 60, 0]);
+    assert_eq!(after(u32::MAX, 0), u32::MAX);
+}
+
+/// The program with 23 Mb/s and two cameras with as many each: 172.5 MB in a minute and 345 MB.
+#[test]
+fn cameras_beside_the_program_take_what_it_does_not_need_any_more() {
+    let left = |gb: u64, minutes| {
+        let disk = Disk::beside_the_program(gb * 1_000_000_000, 20, 46, minutes);
+        assert_eq!(u64::from(disk.free_gb), gb);
+        disk.minutes_left
+    };
+    // 74.45 GB are for the box and for seven hours of the program.
+    assert_eq!([74, 75, 119, 143].map(|gb| left(gb, 420)), [0, 1, 129, 198]);
+    // From the last hour of the seven on nothing of its room gets free: 517.5 MB in a minute.
+    assert_eq!([198, 199, 230].map(|gb| left(gb, 420)), [358, 360, 420]);
+    assert_eq!([12, 13].map(|gb| left(gb, 60)), [0, 1]);
+    // Without any room for the program all of them end together.
+    assert_eq!([2, 3].map(|gb| left(gb, 0)), [0, 1]);
 }
 
 /// The settings on disk and those from an older client know no addresses.
