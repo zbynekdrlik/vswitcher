@@ -51,7 +51,7 @@ impl Ticks {
     fn wait_with(&mut self, sleep: impl FnOnce(Duration)) -> Tick {
         let now = || Self::now().saturating_sub(self.delay);
         let at = Instant::now();
-        let tick = self.after(self.grid.slot_at(now()), at);
+        let tick = self.after(self.grid.slot_at(now()), Instant::now());
         let left = self.until(tick.slot, now());
         sleep(left);
         // Not when it was really woken: what passes until then is time that it did not have.
