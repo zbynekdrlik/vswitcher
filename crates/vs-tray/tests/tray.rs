@@ -49,7 +49,13 @@ fn it_asks_the_server_it_was_given_and_fails_without_a_desktop() {
             .env_remove("WAYLAND_DISPLAY");
         tray
     };
-    assert_eq!(tray(String::new()).status().unwrap().code(), Some(1));
+    let failed = tray(String::new()).output().unwrap();
+    assert_eq!(failed.status.code(), Some(1));
+    let said = String::from_utf8(failed.stderr).unwrap();
+    assert!(
+        said.ends_with("Error: Failed to initialize GTK\n"),
+        "{said}"
+    );
 
     let _tray = Process(tray(format!(":{screen}")).spawn().unwrap());
     let (tell, asked) = channel();

@@ -1,7 +1,7 @@
 //! The icon of vswitcher in the bar of the strih: how it is, and a way to its page. Ours is only its picture, the
 //! rest is `wstack-tray`.
 
-use std::io;
+use std::process::ExitCode;
 
 use clap::Parser;
 use tracing_subscriber::EnvFilter;
@@ -45,12 +45,16 @@ fn pixel(x: u32, y: u32) -> Option<[u8; 3]> {
     }
 }
 
-fn main() -> io::Result<()> {
+fn main() -> ExitCode {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     tracing_subscriber::fmt().with_env_filter(filter).init();
-    // A second icon is a failure. systemd tries it again, so the bar has one also when the other, started by hand, has
-    // ended.
-    icon(&Args::parse()).run()
+    if let Err(error) = icon(&Args::parse()).run() {
+        // Also when there is an icon already. systemd tries it again, so the bar has one also when the other, started
+        // by hand, has ended.
+        eprintln!("Error: {error}");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
 }
 
 #[cfg(test)]
@@ -77,8 +81,8 @@ mod tests {
         let rows = (0..size).map(|y| {
             let letter = |x| match pixel(x, y) {
                 None => '.',
-                // By the strongest of red, green and blue.
                 Some([red, green, _]) if red > green => 'r',
+                // The buttons have as much of blue as of green.
                 Some([_, green, blue]) if green > blue + 50 => 'g',
                 Some(_) => 'b',
             };
