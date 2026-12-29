@@ -772,15 +772,18 @@ fn a_field_has_only_a_scale_that_is_there() {
         }
     }
     // 64 of them are the most that the commands can carry.
-    let setup = |scales| ViewsSetup {
+    let setup = |scales, luts| ViewsSetup {
         views: vec![PICTURE],
         pictures: 1,
         slots: 1,
         scales: vec![odd_scale(1); scales],
-        luts: 0,
+        luts,
     };
-    assert!(inputs.views(&setup(64)).is_ok());
-    assert!(matches!(inputs.views(&setup(65)), Err(Error::Full)));
+    assert!(inputs.views(&setup(64, 0)).is_ok());
+    assert!(matches!(inputs.views(&setup(65, 0)), Err(Error::Full)));
+    // And a shader reads all LUTs from one buffer.
+    let too_many = inputs.views(&setup(0, usize::MAX));
+    assert!(matches!(too_many, Err(Error::Full)));
 }
 
 #[test]

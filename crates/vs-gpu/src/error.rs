@@ -1,18 +1,13 @@
-use ash::vk;
 use card_share::vulkan::CardError;
 
-use crate::{Choice, Size};
+use crate::Size;
 
 /// Why there is no picture from the card.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("Vulkan is not installed: {0}")]
-    NoVulkan(#[from] ash::LoadingError),
-    /// `found` names the cards that are there.
-    #[error("no card fits {choice:?}, there is only {found:?}")]
-    NoCard { choice: Choice, found: Vec<String> },
-    #[error("the card has no memory of the kind that is needed")]
-    NoMemoryType,
+    /// There is no card, or it cannot do what was asked.
+    #[error("{0}")]
+    Card(card_compute::Error),
     #[error("the card cannot work with pictures of {0}")]
     UnusableSize(Size),
     #[error("there must be a place for at least one picture and one slot")]
@@ -56,15 +51,14 @@ pub enum Error {
     /// Nothing works any more until the card is opened again.
     #[error("the card is lost")]
     Lost,
-    #[error("Vulkan: {0}")]
-    Vulkan(vk::Result),
 }
 
-impl From<vk::Result> for Error {
-    fn from(result: vk::Result) -> Self {
-        match result {
-            vk::Result::ERROR_DEVICE_LOST => Self::Lost,
-            other => Self::Vulkan(other),
+impl From<card_compute::Error> for Error {
+    fn from(error: card_compute::Error) -> Self {
+        match error {
+            card_compute::Error::Late => Self::Late,
+            card_compute::Error::Lost => Self::Lost,
+            other => Self::Card(other),
         }
     }
 }
@@ -80,11 +74,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_lost_card_is_told_apart() {
-        assert!(matches!(vk::Result::ERROR_DEVICE_LOST.into(), Error::Lost));
-        assert!(matches!(
-            vk::Result::ERROR_OUT_OF_DEVICE_MEMORY.into(),
-            Error::Vulkan(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY)
-        ));
+    fn a_late_and_a_lost_card_are_told_apart() {
+        use card_compute::Error as Of;
+        assert!(matches!(Of::Late.into(), Error::Late));
+        assert!(matches!(Of::Lost.into(), Error::Lost));
+        let other = Error::from(Of::NoMemoryType);
+        assert!(matches!(other, Error::Card(Of::NoMemoryType)));
+        assert_eq!(other.to_string(), Of::NoMemoryType.to_string());
     }
 }

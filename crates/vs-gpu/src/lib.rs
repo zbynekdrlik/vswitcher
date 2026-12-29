@@ -20,7 +20,8 @@
 //!
 //! When the card fails, [`cpu::mix`] makes the same bytes from the same plan without it.
 //!
-//! Vulkan makes `unsafe` necessary here.
+//! How a card is opened and given work is `card-compute` of zbynekdrlik/vstack. Vulkan makes `unsafe` necessary
+//! here.
 
 mod canvas;
 mod card;
@@ -31,16 +32,12 @@ mod error;
 #[cfg(test)]
 mod gate;
 mod grow;
-mod in_use;
-mod job;
 mod kept;
-mod kit;
 mod layer;
 mod lut;
 mod mix;
 mod offer;
 mod pack;
-mod pass;
 mod picture;
 mod pixels;
 mod plan;
@@ -49,7 +46,8 @@ mod takes;
 mod views;
 
 pub use canvas::{Canvas, Described, Easel, Foreign};
-pub use card::Choice;
+/// Which card to open.
+pub use card_compute::Choice;
 /// The name of an [`Offer`].
 pub use card_share::ShareName;
 pub use code::Code;

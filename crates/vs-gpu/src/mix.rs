@@ -3,13 +3,11 @@
 use std::sync::Arc;
 
 use ash::vk;
+use card_compute::{DRAWN, Job, Kit, Mapped, Pass, UPLOADED, USING};
 
-use crate::card::{Mapped, groups};
-use crate::job::{DRAWN, Job, UPLOADED, USING};
+use crate::card::groups;
 use crate::kept::Home;
-use crate::kit::Kit;
 use crate::layer::Over;
-use crate::pass::Pass;
 use crate::{Code, Error, Plan, Size};
 
 const MIX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mix.spv"));
@@ -67,11 +65,11 @@ impl Mixer {
             [room.first, room.second, home.layers, room.mixed]
         });
         let buffers: Vec<_> = buffers.collect();
-        Ok(Self {
-            size,
-            pass: Pass::new(kit, MIX, SETTINGS as u32, &buffers)?,
-            rooms,
-        })
+        // SAFETY: naga checked the shader when it was built, and it has these bindings and settings. The buffers
+        // are of this card, for shaders and not too long: `Card::check` allowed the size, and `Inputs` made that of
+        // the layers.
+        let pass = unsafe { Pass::new(kit, MIX, SETTINGS as u32, &buffers)? };
+        Ok(Self { size, pass, rooms })
     }
 
     /// `home` is the one that was given to [`new`](Self::new).
@@ -113,9 +111,9 @@ impl Mixer {
             let whole = vk::BufferCopy::default()
                 .src_offset(from)
                 .size(self.size.bytes() as u64);
-            let device = &job.card.device;
+            let device = job.card().device();
             // SAFETY: both buffers have a whole picture there. The caller answers for the rest.
-            unsafe { device.cmd_copy_buffer(job.commands, home.buffer, to, &[whole]) };
+            unsafe { device.cmd_copy_buffer(job.commands(), home.buffer, to, &[whole]) };
         };
         copy(recipe.first, first);
         if let Some(from) = recipe.second {
@@ -141,8 +139,7 @@ impl Mixer {
         // SAFETY: the caller answers for it, and the settings are those of the shader.
         unsafe {
             job.barrier(copied, read);
-            self.pass
-                .record(job.card, job.commands, room, &recipe.settings, groups);
+            self.pass.record(job, room, &recipe.settings, groups);
         }
         if let Some(code) = &recipe.code {
             let Room {
@@ -158,8 +155,8 @@ impl Mixer {
             // SAFETY: `upload` wrote the code, and `recipe` checked that it lies inside the picture.
             unsafe {
                 job.barrier(DRAWN, UPLOADED);
-                let device = &job.card.device;
-                device.cmd_copy_buffer(job.commands, from, mixed, &runs);
+                let device = job.card().device();
+                device.cmd_copy_buffer(job.commands(), from, mixed, &runs);
                 job.barrier(UPLOADED, USING);
             }
         }

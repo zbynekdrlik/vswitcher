@@ -323,7 +323,7 @@ fn what_cannot_be_opened_is_an_error() {
         height: 36,
     };
     match open(Choice::Named("no such card".into()), SMALL, 1, 1) {
-        Some(Error::NoCard { found, .. }) => {
+        Some(Error::Card(card_compute::Error::NoCard { found, .. })) => {
             assert!(
                 found.iter().any(|name| name.contains("llvmpipe")),
                 "{found:?}"

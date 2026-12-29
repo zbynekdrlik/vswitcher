@@ -1,48 +1,45 @@
 //! For the tests: a card that does not get on with its work.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use ash::vk;
+use card_compute::{Kit, point};
 
-use crate::card::{Work, held, timeline};
+use crate::card::Work;
 use crate::kept::Home;
+
+/// More than the card needs for what waited.
+const LIMIT: Duration = Duration::from_secs(20);
 
 /// Holds up everything of one kind that is handed to the card after it, until it is dropped.
 pub(crate) struct Gate {
     home: Arc<Home>,
+    /// The commands of the work that waits.
+    _kit: Kit,
     work: Work,
     semaphore: vk::Semaphore,
 }
 
 impl Gate {
     pub(crate) fn close(home: &Arc<Home>, work: Work) -> Self {
-        let home = Arc::clone(home);
         let card = &home.card;
-        let semaphore = timeline(&card.device).unwrap();
-        let lane = card.lane(work);
-        let mut submitted = held(&lane.submitted);
-        let number = *submitted + 1;
-        let on = |semaphore, value| {
-            [vk::SemaphoreSubmitInfo::default()
-                .semaphore(semaphore)
-                .value(value)
-                .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)]
+        let mut kit = card.kit();
+        let commands = kit.command_buffers(1).unwrap()[0];
+        let mut kind =
+            vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
+        let info = vk::SemaphoreCreateInfo::default().push_next(&mut kind);
+        // SAFETY: `info` lives through the call. The commands are new and do nothing, and what they wait for
+        // lives until they are done.
+        let semaphore = unsafe {
+            let semaphore = card.device().create_semaphore(&info, None).unwrap();
+            let job = card.begin(commands, None).unwrap();
+            (card.submit(work, job, &[point(semaphore, 1)], &[])).unwrap();
+            semaphore
         };
-        let (wait, signal) = (on(semaphore, 1), on(lane.timeline, number));
-        let info = vk::SubmitInfo2::default()
-            .wait_semaphore_infos(&wait)
-            .signal_semaphore_infos(&signal);
-        // SAFETY: the lock keeps others off the queue, the number is the next one, and the semaphore lives
-        // until the queue no longer waits for it.
-        unsafe {
-            card.device
-                .queue_submit2(*held(&lane.queue), &[info], vk::Fence::null())
-                .unwrap();
-        }
-        *submitted = number;
-        drop(submitted);
         Self {
-            home,
+            home: Arc::clone(home),
+            _kit: kit,
             work,
             semaphore,
         }
@@ -51,17 +48,15 @@ impl Gate {
 
 impl Drop for Gate {
     fn drop(&mut self) {
-        let device = &self.home.card.device;
+        let card = &self.home.card;
         let info = vk::SemaphoreSignalInfo::default()
             .semaphore(self.semaphore)
             .value(1);
-        // SAFETY: the semaphore is destroyed when the queue no longer waits for it, and the lock keeps others
-        // off the queue.
+        // SAFETY: nobody else signals it, and it is destroyed when the card no longer waits for it.
         unsafe {
-            device.signal_semaphore(&info).unwrap();
-            let queue = held(&self.home.card.lane(self.work).queue);
-            device.queue_wait_idle(*queue).unwrap();
-            device.destroy_semaphore(self.semaphore, None);
+            card.device().signal_semaphore(&info).unwrap();
+            assert!(card.finished(self.work, LIMIT));
+            card.device().destroy_semaphore(self.semaphore, None);
         }
     }
 }

@@ -4,13 +4,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ash::vk;
+use card_compute::{DOWNLOADING, DRAWING, DRAWN, Kit, Pass, READING, UPLOADED};
 
 use crate::card::{Work, groups};
-use crate::in_use::InUse;
-use crate::job::{DOWNLOADING, DRAWING, DRAWN, Job, READING, UPLOADED};
 use crate::kept::Home;
-use crate::kit::Kit;
-use crate::pass::Pass;
 use crate::{Decoded, Error, Inputs, Kept, Size};
 
 const GROW: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/grow.spv"));
@@ -39,11 +36,13 @@ impl Grower {
         if !size.width.is_multiple_of(8) {
             return Err(Error::UnusableSize(size));
         }
-        let mut kit = Kit::new(&home.card);
+        let mut kit = home.card.kit();
         let mut buffer = |usage| kit.card_buffer(size.bytes(), Usage::STORAGE_BUFFER | usage);
         let (came, grown) = (buffer(Usage::TRANSFER_DST)?, buffer(Usage::TRANSFER_SRC)?);
         let commands = kit.command_buffers(1)?[0];
-        let pass = Pass::new(&mut kit, GROW, SETTINGS as u32, &[[came, grown]])?;
+        // SAFETY: naga checked the shader when it was built, and it has these bindings and settings. The buffers
+        // are of this card, for shaders and not too long, because `Card::check` allowed the size.
+        let pass = unsafe { Pass::new(&mut kit, GROW, SETTINGS as u32, &[[came, grown]])? };
         Ok(Self {
             home: Arc::clone(home),
             kit,
@@ -99,31 +98,25 @@ impl Grower {
     fn start(&self, kept: &Kept, percent: u32) -> Result<u64, Error> {
         let card = &self.home.card;
         let place = kept.offset_on(&self.home)?;
-        let job = Job {
-            card,
-            commands: self.commands,
-            stamps: None,
-        };
         let settings = [self.size.width, self.size.height, percent].map(u32::to_ne_bytes);
         let settings = settings.as_flattened();
         let groups = [groups(self.size), 1];
         let whole = vk::BufferCopy::default().size(self.size.bytes() as u64);
-        let device = &card.device;
+        let (device, commands) = (card.device(), self.commands);
         // SAFETY: the card is done with the commands and the buffers, and all handles are of it. The copies
         // stay inside the buffers, because a place has the bytes of a picture. Nobody else has the picture,
         // and `keep` holds it until the card is done.
         unsafe {
-            job.begin()?;
+            let job = card.begin(commands, None)?;
             let to_card = [whole.src_offset(place)];
-            device.cmd_copy_buffer(job.commands, self.home.buffer, self.came, &to_card);
+            device.cmd_copy_buffer(commands, self.home.buffer, self.came, &to_card);
             job.barrier(UPLOADED, DRAWING);
-            self.pass.record(card, job.commands, 0, settings, groups);
+            self.pass.record(&job, 0, settings, groups);
             job.barrier(DRAWN, DOWNLOADING);
             let back = [whole.dst_offset(place)];
-            device.cmd_copy_buffer(job.commands, self.grown, self.home.buffer, &back);
+            device.cmd_copy_buffer(commands, self.grown, self.home.buffer, &back);
             job.barrier(UPLOADED, READING);
-            device.end_command_buffer(job.commands)?;
-            card.submit(Work::Cameras, job.commands, &[], &[])
+            card.submit(Work::Cameras, job, &[], &[])
         }
     }
 }
@@ -132,8 +125,8 @@ impl Drop for Grower {
     fn drop(&mut self) {
         // The next picture of the camera does not wait for a card that hangs.
         if !self.is_free() {
-            let late = self.late.take();
-            InUse::new(Work::Cameras, self.kit.take(), late, &self.home).leave();
+            let things = (self.kit.take(), self.late.take(), Arc::clone(&self.home));
+            self.home.card.in_use(Work::Cameras, things).leave();
         }
     }
 }
@@ -146,10 +139,9 @@ mod tests {
     use std::time::Instant;
 
     use super::*;
-    use crate::card::held;
+    use crate::card::LAST_WORK;
     use crate::enlarge::REST;
     use crate::gate::Gate;
-    use crate::in_use::LAST_WORK;
     use crate::{Choice, Enlarger, Setup};
 
     const SIZE: Size = Size {
@@ -180,7 +172,7 @@ mod tests {
 
     /// How often the card was asked.
     fn asked(inputs: &Inputs) -> u64 {
-        *held(&home(inputs).card.lane(Work::Cameras).submitted)
+        home(inputs).card.submitted(Work::Cameras)
     }
 
     /// A picture that is dark on its left and light on its right, a little larger.
