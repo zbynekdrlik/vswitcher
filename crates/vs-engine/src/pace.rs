@@ -800,6 +800,44 @@ mod tests {
         assert_eq!(after(1, true, 611, 598), (604, Some((1, LossKind::Lost))));
     }
 
+    /// The camera was off, and the first pictures that it sent did not come.
+    #[test]
+    fn what_a_camera_lost_before_it_was_seen_makes_it_no_older_than_it_is() {
+        // It was off, sends for a second with so many lost before it, and loses five more in the next.
+        let lost_after = |cut: u64| {
+            let mut pace = pace();
+            let seconds = [
+                (20, false, 0, 0),
+                (1, true, cut, cut),
+                (1, true, cut + 5, cut),
+            ];
+            for (seconds, comes, lost, cut) in seconds {
+                let traffic = Traffic {
+                    cut,
+                    ..Traffic::default()
+                };
+                for _ in 0..seconds {
+                    let reception = reception(Some(0), Some(lost), 0);
+                    let now = Timestamp::from_second(1).unwrap();
+                    pace.camera(0, comes.then_some(LATENCY), &reception, &traffic, now);
+                }
+            }
+            pace.told(Computer::default())
+                .cameras
+                .remove(0)
+                .lost_in_hour
+        };
+        assert_eq!(lost_after(3), 0);
+        assert_eq!(
+            lost_after(230),
+            0,
+            "it sent for eight seconds, and this is the tenth"
+        );
+        assert_eq!(lost_after(250), 5);
+        assert_eq!(lost_after(280), 285);
+        assert_eq!(lost_after(301), 306);
+    }
+
     #[test]
     fn what_was_lost_is_forgotten_after_an_hour() {
         let first = [(true, 5); 11];

@@ -480,6 +480,56 @@ fn a_part_that_is_missing_after_a_cut_is_not_taken_from_before_it() {
     assert!((31..50).contains(&traffic.lost.unwrap()), "{traffic:?}");
 }
 
+/// The way is too narrow after the cut, and none of the pictures comes whole.
+#[test]
+fn a_camera_of_which_no_picture_is_whole_after_a_cut_is_shown_after_a_second() {
+    let port = free_port();
+    let camera = Camera::start("cam1", jxs(port), grid(), first_byte, Arc::default()).unwrap();
+    let way = network(port, |picture, part| match picture {
+        0..30 => false,
+        30..50 => true,
+        _ => u32::from(part) == 1 + picture % 4,
+    });
+    let sender = sender(way, 1);
+    send_until(&sender, |_| camera.traffic().received >= 29);
+    let mut ticks = Ticks::new(grid());
+    for _ in 0..100 {
+        send(&sender, ticks.wait().slot, 128);
+    }
+    let traffic = camera.traffic();
+    let damaged = traffic.damaged.unwrap();
+    // 20 were cut, and the next 30 are awaited.
+    assert!((40..60).contains(&damaged), "{traffic:?}");
+    assert_eq!(traffic.received, 29 + damaged, "{traffic:?}");
+}
+
+/// Its box starts anew with a clock that is behind, and the first picture comes only in part.
+#[test]
+fn a_picture_in_parts_of_a_camera_whose_clock_was_set_back_breaks_nothing() {
+    let port = free_port();
+    let camera = Camera::start("cam1", jxs(port), grid(), first_byte, Arc::default()).unwrap();
+    let way = network(port, |picture, part| match picture {
+        30..50 => true,
+        50 => part == 2,
+        _ => false,
+    });
+    let sender = sender(way, 1);
+    let mut ticks = Ticks::new(grid());
+    for picture in 1..=110 {
+        let slot = ticks.wait().slot;
+        let slot = if picture < 50 { slot } else { slot.back(150) };
+        assert_eq!(send(&sender, slot, 128), Offered::Taken);
+    }
+    let end = Instant::now() + Duration::from_secs(5);
+    while camera.traffic().received < 89 && Instant::now() < end {
+        thread::sleep(Duration::from_millis(10));
+    }
+    // 29 before the pause and 60 after the one in parts. A receiver that broke misses some while it is made anew.
+    let traffic = camera.traffic();
+    assert_eq!(traffic.damaged, Some(0), "{traffic:?}");
+    assert!((88..=89).contains(&traffic.received), "{traffic:?}");
+}
+
 #[test]
 fn what_is_missing_while_the_box_of_a_camera_starts_anew_was_not_sent() {
     let port = free_port();
