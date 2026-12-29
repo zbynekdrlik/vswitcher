@@ -11,11 +11,12 @@ use std::time::{Duration, Instant};
 
 use jiff::civil::{Date, DateTime};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
+use recording_file::{Folder, MORE, NAMED};
 use signal_hook::consts::SIGIO;
 use tracing::{info, warn};
 
 use crate::alone::is_alone;
-use crate::disk::{Folder, MORE, NAMED, Store, lists};
+use crate::disk::lists;
 use crate::recorder::is_ahead;
 use crate::{Said, held};
 
@@ -139,7 +140,7 @@ pub(crate) trait Shelf: Send {
 
 impl Shelf for Folder {
     fn left(&self) -> io::Result<u64> {
-        Store::left(self)
+        Folder::left(self)
     }
 
     fn files(&self) -> io::Result<Vec<Found>> {
@@ -768,7 +769,7 @@ mod tests {
     #[test]
     fn a_look_that_fails_says_nothing() {
         let dir = tempdir().unwrap();
-        let away = Folder::new(&dir.path().join("disk"));
+        let away = Folder::new(dir.path().join("disk"));
         let mut work = Work::new(away, 60 * GB, Duration::ZERO);
         assert_eq!(work.look(&ZonedDateTime::now()), None);
         assert_eq!(Told::default().room(7), 7);

@@ -8,8 +8,7 @@ use rig_core::slots::{Grid, Slot, Ticks};
 use serde_json::Value;
 use vs_api::{CgArgs, Command, ProgramArgs, SourceId, Switch, TransitionKind};
 
-use crate::files::decode;
-use crate::recordings::Studio;
+use crate::recordings::{Studio, decode};
 use crate::vswitcher::LIMIT;
 
 fn grid() -> Grid {

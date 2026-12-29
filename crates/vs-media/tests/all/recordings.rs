@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::Path;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -12,7 +13,7 @@ use vs_api::{Signal, SoundCounts, SourceId, State};
 use vs_media::{Colour, Ears, Media, Setup, place};
 
 use crate::air::Pretend as Air;
-use crate::files::{decode, probe, unit};
+use crate::files::{probe, unit};
 use crate::pretend::Pretend;
 use crate::sound::{hum, sample};
 use crate::vswitcher::{LIMIT, Vswitcher};
@@ -28,6 +29,20 @@ pub struct Studio {
     keep_free_gb: u32,
     media: Option<Media>,
     ends: Arc<AtomicBool>,
+}
+
+/// What `ffmpeg` makes of a file, without a complaint.
+pub fn decode(file: &Path, how: &str) -> Vec<u8> {
+    let mut ffmpeg = Command::new("ffmpeg");
+    let ffmpeg = ffmpeg
+        .args(["-v", "error", "-i"])
+        .arg(file)
+        .args(how.split(' '))
+        .arg("-");
+    let made = ffmpeg.stdin(Stdio::null()).output().unwrap();
+    let errors = String::from_utf8_lossy(&made.stderr);
+    assert!(made.status.success() && errors.is_empty(), "{errors}");
+    made.stdout
 }
 
 struct Hears(Arc<Mutex<Signal>>);
@@ -170,6 +185,9 @@ impl Studio {
         let local = begun.to_zoned_datetime(TimeZone::system());
         let time = local.strftime("%Y-%m-%d %H-%M-%S").to_string();
         assert!(name.starts_with(&time), "{name}, not {time}");
+        let picture = (f64::from(local.subsec_nanosecond()) / length).round();
+        let time_code = format!("{}:{picture:02}", local.strftime("%H:%M:%S"));
+        assert_eq!(is["format"]["tags"]["TIMECODE"], time_code);
         // The state says how much later than it comes the sound belongs to the picture.
         let delay = self.vswitcher.state().sound.delay_ms;
         let first = place(pictures[0].0).strict_add_signed(-i64::from(delay) * 48);
@@ -204,6 +222,14 @@ fn the_program_and_a_camera_are_recorded_with_the_sound() {
 
     studio.vswitcher.record("program", true);
     let program = studio.vswitcher.file();
+    let since = studio.vswitcher.state().recording.since.unwrap();
+    let local = since.parse::<Timestamp>().unwrap();
+    let local = local.to_zoned_datetime(TimeZone::system());
+    assert_eq!(program, local.strftime("%Y-%m-%d %H-%M-%S.mkv").to_string());
+    assert!(
+        since.ends_with(&local.strftime("%S%:z").to_string()),
+        "{since}"
+    );
     studio.vswitcher.record("cam2", true);
     let camera = studio.vswitcher.wait("the file of the camera", |state| {
         state.camera_recordings.get(&"cam2".into())?.file.clone()

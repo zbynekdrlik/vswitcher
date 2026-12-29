@@ -14,8 +14,6 @@ mod disk;
 #[cfg(test)]
 #[path = "../tests/all/files.rs"]
 mod files;
-mod film;
-mod h265;
 mod lists;
 mod memory;
 mod meter;
@@ -39,19 +37,19 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use recording_file::Folder;
 use sd_notify::NotifyState;
 use tracing::info;
 use vs_api::{Command, Report, Signal, SoundCounts};
 use vs_client::{News, Remote};
 
 pub use card::{CardFeeds, GraphicsCard};
-pub use h265::Colour;
 pub use ndi::{Feed, Feeds, Ndi, Network, Packed, Sender as NdiSender, SoundSender};
-pub use recording::{Card, Encoding, Next, Packet, Packets, Quality, Reel, Refused};
+pub use recording::{Card, Colour, Encoding, Next, Packet, Packets, Quality, Reel, Refused};
 pub use sound::{Dante, Setup as SoundSetup};
 pub use tape::{Frame, SAMPLES, Tape, place};
 
-use disk::{Folder, Store};
+use disk::Store;
 use lists::Lists;
 use memory::Memory;
 use meter::Watching;
