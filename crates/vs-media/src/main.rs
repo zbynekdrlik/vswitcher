@@ -52,8 +52,7 @@ struct Args {
     /// The cameras end while there is still room for so many hours of the program.
     #[arg(long, env = "VSWITCHER_PROGRAM_HOURS", default_value_t = Disk::PROGRAM_HOURS)]
     program_hours: u32,
-    /// When fewer GB are free, the oldest recordings are deleted, but never the last two services. With 0 nothing ever
-    /// is.
+    /// When fewer GB are free, the oldest recordings are deleted until there are so many again. With 0 nothing ever is.
     #[arg(long, env = "VSWITCHER_KEEP_FREE_GB", default_value_t = 0)]
     keep_free_gb: u32,
     /// Pictures a second, as the engine makes them.
