@@ -5,7 +5,7 @@ members = ["crates/*"]
 exclude = ["crates/vs-tray"]
 
 [workspace.package]
-version = "1.12.8"
+version = "1.12.9"
 edition = "2024"
 publish = false
 license = "LicenseRef-Proprietary"
@@ -91,9 +91,9 @@ web-chromium = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0" 
 web-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0" }
 web-sys = { version = "0.3", features = ["Blob", "Document", "File", "FileList", "HtmlButtonElement", "HtmlElement", "HtmlInputElement", "HtmlSelectElement", "Location", "Window"] }
 # All crates of wstack move together, by its tag, and that of `vs-tray` with them.
-wstack-page = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.23.0" }
-wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.23.0" }
-wstack-view = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.23.0" }
+wstack-page = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.0" }
+wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.0" }
+wstack-view = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.0" }
 x11-dl = "2.21"
 x11rb = { version = "0.13", features = ["randr", "xtest"] }
 

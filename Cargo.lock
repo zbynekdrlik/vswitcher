@@ -5146,7 +5146,7 @@ dependencies = [
 
 [[package]]
 name = "vs-api"
-version = "1.12.8"
+version = "1.12.9"
 dependencies = [
  "schemars",
  "serde",
@@ -5156,7 +5156,7 @@ dependencies = [
 
 [[package]]
 name = "vs-client"
-version = "1.12.8"
+version = "1.12.9"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -5173,7 +5173,7 @@ dependencies = [
 
 [[package]]
 name = "vs-core"
-version = "1.12.8"
+version = "1.12.9"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -5186,7 +5186,7 @@ dependencies = [
 
 [[package]]
 name = "vs-desk"
-version = "1.12.8"
+version = "1.12.9"
 dependencies = [
  "anyhow",
  "serde",
@@ -5201,7 +5201,7 @@ dependencies = [
 
 [[package]]
 name = "vs-engine"
-version = "1.12.8"
+version = "1.12.9"
 dependencies = [
  "anyhow",
  "av-ndi",
@@ -5245,7 +5245,7 @@ dependencies = [
 
 [[package]]
 name = "vs-feed"
-version = "1.12.8"
+version = "1.12.9"
 dependencies = [
  "anyhow",
  "card-share 2.10.0",
@@ -5255,7 +5255,7 @@ dependencies = [
 
 [[package]]
 name = "vs-gpu"
-version = "1.12.8"
+version = "1.12.9"
 dependencies = [
  "anyhow",
  "ash",
@@ -5270,7 +5270,7 @@ dependencies = [
 
 [[package]]
 name = "vs-hand"
-version = "1.12.8"
+version = "1.12.9"
 dependencies = [
  "serde_json",
  "vs-api",
@@ -5281,14 +5281,14 @@ dependencies = [
 
 [[package]]
 name = "vs-level"
-version = "1.12.8"
+version = "1.12.9"
 dependencies = [
  "vs-api",
 ]
 
 [[package]]
 name = "vs-link"
-version = "1.12.8"
+version = "1.12.9"
 dependencies = [
  "serde",
  "tempfile",
@@ -5301,7 +5301,7 @@ dependencies = [
 
 [[package]]
 name = "vs-live"
-version = "1.12.8"
+version = "1.12.9"
 dependencies = [
  "anyhow",
  "clap",
@@ -5311,7 +5311,7 @@ dependencies = [
 
 [[package]]
 name = "vs-look"
-version = "1.12.8"
+version = "1.12.9"
 dependencies = [
  "image",
  "swash",
@@ -5325,7 +5325,7 @@ dependencies = [
 
 [[package]]
 name = "vs-media"
-version = "1.12.8"
+version = "1.12.9"
 dependencies = [
  "anyhow",
  "ash",
@@ -5365,7 +5365,7 @@ dependencies = [
 
 [[package]]
 name = "vs-memory"
-version = "1.12.8"
+version = "1.12.9"
 dependencies = [
  "rustix 1.1.7",
  "thiserror 2.0.21",
@@ -5375,7 +5375,7 @@ dependencies = [
 
 [[package]]
 name = "vs-out"
-version = "1.12.8"
+version = "1.12.9"
 dependencies = [
  "anyhow",
  "ash",
@@ -5399,7 +5399,7 @@ dependencies = [
 
 [[package]]
 name = "vs-pages"
-version = "1.12.8"
+version = "1.12.9"
 dependencies = [
  "anyhow",
  "axum",
@@ -5420,7 +5420,7 @@ dependencies = [
 
 [[package]]
 name = "vs-server"
-version = "1.12.8"
+version = "1.12.9"
 dependencies = [
  "aide",
  "anyhow",
@@ -5452,7 +5452,7 @@ dependencies = [
 
 [[package]]
 name = "vs-sim"
-version = "1.12.8"
+version = "1.12.9"
 dependencies = [
  "anyhow",
  "axum",
@@ -5477,7 +5477,7 @@ dependencies = [
 
 [[package]]
 name = "vs-ui"
-version = "1.12.8"
+version = "1.12.9"
 dependencies = [
  "console_error_panic_hook",
  "gloo-timers",
@@ -5497,7 +5497,7 @@ dependencies = [
 
 [[package]]
 name = "vs-view"
-version = "1.12.8"
+version = "1.12.9"
 dependencies = [
  "anyhow",
  "card-share 2.10.0",
@@ -5526,7 +5526,7 @@ dependencies = [
 
 [[package]]
 name = "vs-words"
-version = "1.12.8"
+version = "1.12.9"
 dependencies = [
  "vs-api",
  "vs-core",
@@ -6232,16 +6232,16 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "wstack-page"
-version = "0.23.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.23.0#aad5763848838c3a0702122596b71645ee13b6ff"
+version = "0.24.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.24.0#e7b415b41de3f01c917f5f4a62f9d785fc900277"
 dependencies = [
  "axum",
 ]
 
 [[package]]
 name = "wstack-state"
-version = "0.23.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.23.0#aad5763848838c3a0702122596b71645ee13b6ff"
+version = "0.24.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.24.0#e7b415b41de3f01c917f5f4a62f9d785fc900277"
 dependencies = [
  "aide",
  "axum",
@@ -6262,8 +6262,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-view"
-version = "0.23.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.23.0#aad5763848838c3a0702122596b71645ee13b6ff"
+version = "0.24.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.24.0#e7b415b41de3f01c917f5f4a62f9d785fc900277"
 dependencies = [
  "axum",
  "bytes",
