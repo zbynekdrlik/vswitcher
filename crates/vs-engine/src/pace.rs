@@ -19,7 +19,7 @@ const MINUTE: usize = 60;
 const HOUR: usize = 3600;
 /// The reserve of a camera is the shortest of so many seconds. After so many without a picture it is off, and
 /// what it loses in the first ones after that is no fault: vswitcher begins to listen in the middle of a picture.
-/// What it sent while its way was cut is one.
+/// The time in which it sent while its way was cut is one of them.
 /// What the program misses in the first seconds of vswitcher is counted apart. And losses that are not so far apart
 /// are one.
 const LATELY: usize = 10;

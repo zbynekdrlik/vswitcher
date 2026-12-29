@@ -123,7 +123,7 @@ impl Arrivals for Jxs {
 
     fn traffic(&mut self) -> Traffic {
         let totals = self.receiver.totals();
-        let unreadable = totals.undecodable_frames + self.hearing.unread;
+        let unreadable = [totals.undecodable_frames, self.hearing.unread];
         // It holds nothing when it has no reserve.
         let held = self.receiver.hold_counts().unwrap_or_default();
         let said = self.receiver.take_hold_stats().sender;
@@ -247,8 +247,8 @@ impl Hearing {
 
 /// The pictures that the camera sent and nobody could use. For the camera, one that came and could not be read is no
 /// lost one.
-fn lost_on_way(lost: u64, unreadable: u64) -> u64 {
-    lost + unreadable
+fn lost_on_way(lost: u64, unreadable: [u64; 2]) -> u64 {
+    lost + unreadable.iter().sum::<u64>()
 }
 
 #[cfg(test)]
@@ -366,7 +366,7 @@ mod tests {
 
     #[test]
     fn a_picture_that_could_not_be_read_was_sent_too() {
-        assert_eq!(lost_on_way(3, 2), 5);
-        assert_eq!(lost_on_way(0, 2), 2);
+        assert_eq!(lost_on_way(3, [2, 0]), 5);
+        assert_eq!(lost_on_way(0, [2, 7]), 9);
     }
 }
