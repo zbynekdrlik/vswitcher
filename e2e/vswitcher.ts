@@ -114,6 +114,8 @@ export class Network {
 /** What stands before vswitcher in the internet, as Cloudflare Access does: whoever is not signed in is sent away. */
 export class Access {
   isSignedIn = true;
+  /** For this address nobody is ever signed in enough. */
+  refused = '';
   private readonly open = new Set<Duplex>();
   private constructor(readonly address: string, readonly close: () => void) {}
 
@@ -124,7 +126,7 @@ export class Access {
         // Whoever comes here is signed in.
         access.isSignedIn = true;
         go('/');
-      } else if (!access.isSignedIn) {
+      } else if (!access.isSignedIn || request.url === access.refused) {
         go('/sign-in');
       } else {
         const answer = await fetch(vswitcher.address + request.url);

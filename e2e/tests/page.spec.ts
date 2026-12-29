@@ -205,6 +205,24 @@ test('a phone that slept shows no old state as a true one', async ({ page }) => 
   await expect(page.getByRole('alert')).toBeEmpty();
 });
 
+test('an answer that came while the page stood still is not told as missing', async ({ page, vswitcher }) => {
+  await page.routeWebSocket(/\/api\/v1\/ws$/, (socket) => {
+    // Late enough for the page to stand still by then.
+    socket.connectToServer().onMessage((message) => void setTimeout(() => socket.send(message), 200));
+  });
+  await page.reload();
+  await page.getByRole('button', { name: 'Strih' }).evaluate(async (button) => {
+    (button as HTMLElement).click();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // As long as it takes until the page gives a connection up.
+    for (const end = Date.now() + 3500; Date.now() < end; );
+  });
+  await expect(page.getByLabel('Program', { exact: true })).toContainText('Cam 2');
+  await expect(page.getByRole('alert')).toBeEmpty();
+  expect(await page.getByRole('status').textContent()).toBe('');
+  expect((await vswitcher.state()).program).toBe('cam2');
+});
+
 test('what vswitcher says about a command is read', async ({ page, vswitcher, press }) => {
   await page.routeWebSocket(/\/api\/v1\/ws$/, (socket) => {
     const server = socket.connectToServer();
@@ -242,6 +260,17 @@ test('a sign-in that runs out is noticed also while the connection lives', async
   await expect.poll(() => access.isSignedIn).toBe(true);
   // It is opened where it was.
   await expect(page.getByText('Časy a kvalita')).toBeVisible();
+});
+
+test('a sign-in that does not help loads the page once, and not again and again', async ({ browser, access }) => {
+  const page = await (await browser.newContext()).newPage();
+  let loads = 0;
+  page.on('load', () => loads++);
+  access.refused = '/api/status';
+  await page.goto(access.address);
+  await page.waitForTimeout(3000);
+  expect(loads).toBeLessThanOrEqual(2);
+  await expect(page.getByLabel('Program', { exact: true })).toContainText('Cam 1');
 });
 
 test('a vswitcher that is only away makes no page load again', async ({ browser, access }) => {
