@@ -1,7 +1,7 @@
 //! A real sender and a real receiver of vstack over the loopback.
 
 use std::net::{SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -107,44 +107,54 @@ fn a_picture_that_finds_no_place_is_left_out_until_there_is_one() {
     );
 }
 
-/// A network between the sender and the camera, there and back. It loses parts of the pictures: `is_lost` is
-/// asked with the number of the picture and of its part. Part 0 says what is in the others.
-fn network(
+/// A way between the sender and the camera. `is_lost` is asked of each datagram, and whether it goes back to the
+/// sender.
+fn way(
     to: SocketAddr,
-    mut is_lost: impl FnMut(u32, u8) -> bool + Send + 'static,
+    mut is_lost: impl FnMut(&[u8], bool) -> bool + Send + 'static,
 ) -> SocketAddr {
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
     let at = socket.local_addr().unwrap();
     thread::spawn(move || {
         let mut buffer = [0; 65536];
-        let (mut pictures, mut sender) = (Vec::new(), None);
+        let mut sender = None;
         while let Ok((length, from)) = socket.recv_from(&mut buffer) {
             let datagram = &buffer[..length];
-            if from == to {
-                // What the camera's receiver asks for.
-                let _ = sender.map(|sender| socket.send_to(datagram, sender));
-                continue;
+            let is_back = from == to;
+            if !is_back {
+                sender = Some(from);
             }
-            sender = Some(from);
-            // What the camera says of its pictures is no part of one.
-            if datagram[0] == b'S' {
-                let _ = socket.send_to(datagram, to);
-                continue;
-            }
-            // The header of vstack's JPEG XS: from byte 3 the time of the picture, then the number of the part.
-            // A part that is sent again can come after the next picture.
-            let picture = datagram[3..10].to_vec();
-            let place = pictures.iter().position(|known| *known == picture);
-            let place = place.unwrap_or_else(|| {
-                pictures.push(picture);
-                pictures.len() - 1
-            });
-            if !is_lost(place as u32 + 1, datagram[10]) {
-                let _ = socket.send_to(datagram, to);
+            if !is_lost(datagram, is_back) {
+                let next = if is_back { sender } else { Some(to) };
+                let _ = next.map(|next| socket.send_to(datagram, next));
             }
         }
     });
     at
+}
+
+/// One that loses parts of the pictures: `is_lost` is asked with the number of the picture and of its part. Part 0
+/// says what is in the others.
+fn network(
+    to: SocketAddr,
+    mut is_lost: impl FnMut(u32, u8) -> bool + Send + 'static,
+) -> SocketAddr {
+    let mut pictures = Vec::new();
+    way(to, move |datagram, is_back| {
+        // What the camera's receiver asks for, and what the camera says of its pictures, is no part of one.
+        if is_back || datagram[0] == b'S' {
+            return false;
+        }
+        // The header of vstack's JPEG XS: from byte 3 the time of the picture, then the number of the part.
+        // A part that is sent again can come after the next picture.
+        let picture = datagram[3..10].to_vec();
+        let place = pictures.iter().position(|known| *known == picture);
+        let place = place.unwrap_or_else(|| {
+            pictures.push(picture);
+            pictures.len() - 1
+        });
+        is_lost(place as u32 + 1, datagram[10])
+    })
 }
 
 #[test]
@@ -278,16 +288,264 @@ fn what_nobody_read_for_long_is_not_lost_either() {
     assert!(traffic.lost < Some(20), "{traffic:?}");
 }
 
-/// The receiver is made anew when nothing comes for so long.
+/// It is told more than a second later when the camera does not say whose fault it was.
 #[test]
 fn what_is_lost_in_a_long_gap_is_counted_too() {
     let port = free_port();
     let camera = Camera::start("cam1", jxs(port), grid(), first_byte, Arc::default()).unwrap();
     let gap = 10..100;
     let way = network(port, move |picture, _| gap.contains(&picture));
-    send_until(&sender(way, 1), |_| camera.traffic().received >= 20);
+    send_until(&sender(way, 1), |_| camera.traffic().received >= 60);
     let lost = camera.traffic().lost.unwrap();
     assert!((80..200).contains(&lost), "{lost}");
+}
+
+/// A grey picture, and what the box of the camera says of its signal.
+fn send_with(sender: &JxsHandoff, slot: Slot, signal: Option<bool>) {
+    sender.offer(&JxsFrame {
+        data: &vec![128; (WIDTH * HEIGHT * 2) as usize],
+        width: WIDTH,
+        height: HEIGHT,
+        stride: WIDTH * 2,
+        yuyv: true,
+        timecode_100ns: grid().start_of(slot) as i64,
+        capture_realtime_100ns: 0,
+        emit_fps: 30,
+        signal,
+    });
+}
+
+/// Pictures of the slots that follow on `slot`, faster than a camera sends them. Each of them is sent.
+fn send_at_once(sender: &JxsHandoff, slot: &mut Slot, pictures: u64) {
+    for _ in 0..pictures {
+        *slot = Slot(slot.0 + 1);
+        while send(sender, *slot, 128) != Offered::Taken {
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+/// Sends as many as a camera does until it has said how many it has sent. It says so only when the receiver has asked
+/// for it, which is once a second, and after 90 pictures without that the receiver would begin anew.
+fn traffic_when_it_says(camera: &Camera<u8>, sender: &JxsHandoff, slot: &mut Slot) -> Traffic {
+    let begun = Instant::now();
+    while camera.traffic().unsent.is_none() || begun.elapsed() < Duration::from_secs(2) {
+        assert!(begun.elapsed().as_secs() < 20, "{:?}", camera.traffic());
+        send_at_once(sender, slot, 1);
+        thread::sleep(Duration::from_millis(33));
+    }
+    camera.traffic()
+}
+
+/// A cable is out for longer than ten seconds, and the camera goes on. Later its box is off for as long.
+#[test]
+fn what_is_lost_while_the_way_is_cut_is_counted_and_a_camera_that_is_off_loses_nothing() {
+    const PAUSE: u64 = 330;
+    let port = free_port();
+    let camera = Camera::start("cam1", jxs(port), grid(), first_byte, Arc::default()).unwrap();
+    let is_cut = Arc::new(AtomicBool::new(false));
+    let way = network(port, {
+        let is_cut = Arc::clone(&is_cut);
+        move |_, _| is_cut.load(Ordering::Relaxed)
+    });
+    let mut slot = grid().slot_at(Ticks::now());
+    let lost = |sender: &JxsHandoff, slot: &mut Slot| {
+        let traffic = traffic_when_it_says(&camera, sender, slot);
+        traffic.lost.unwrap()
+    };
+
+    let first = sender(way, 1);
+    let before = lost(&first, &mut slot);
+    is_cut.store(true, Ordering::Relaxed);
+    thread::sleep(Duration::from_millis(100));
+    send_at_once(&first, &mut slot, PAUSE);
+    // Longer than a receiver is kept that gets datagrams and no picture.
+    thread::sleep(Duration::from_millis(2500));
+    is_cut.store(false, Ordering::Relaxed);
+    let cut = lost(&first, &mut slot) - before;
+    assert!((PAUSE - 2..PAUSE + 10).contains(&cut), "{cut}");
+
+    drop(first);
+    slot.0 += PAUSE;
+    let off = lost(&sender(way, 1), &mut slot) - before - cut;
+    assert!(off < 10, "{off}");
+}
+
+/// The receiver is silent for so long that the camera says nothing more until it hears from it again.
+const FORGOTTEN: Duration = Duration::from_millis(3300);
+
+/// A connector that makes contact for a second, and nothing of what the receiver sends gets through. In that time come
+/// more pictures than a gap waits for its word.
+#[test]
+fn what_is_lost_with_a_loose_connector_is_counted_too() {
+    const PAUSE: u64 = 330;
+    let port = free_port();
+    let camera = Camera::start("cam1", jxs(port), grid(), first_byte, Arc::default()).unwrap();
+    let [is_cut, is_deaf] = [false, false].map(|is| Arc::new(AtomicBool::new(is)));
+    let way = way(port, {
+        let (is_cut, is_deaf) = (Arc::clone(&is_cut), Arc::clone(&is_deaf));
+        move |_, is_back| {
+            is_cut.load(Ordering::Relaxed) || is_back && is_deaf.load(Ordering::Relaxed)
+        }
+    });
+    let sender = sender(way, 1);
+    let mut slot = grid().slot_at(Ticks::now());
+    let before = traffic_when_it_says(&camera, &sender, &mut slot).lost;
+    is_deaf.store(true, Ordering::Relaxed);
+    for _ in 0..2 {
+        for _ in 0..41 {
+            send_at_once(&sender, &mut slot, 1);
+            thread::sleep(Duration::from_millis(20));
+        }
+        is_cut.store(true, Ordering::Relaxed);
+        send_at_once(&sender, &mut slot, PAUSE);
+        thread::sleep(FORGOTTEN);
+        is_cut.store(false, Ordering::Relaxed);
+    }
+    is_deaf.store(false, Ordering::Relaxed);
+    let lost = traffic_when_it_says(&camera, &sender, &mut slot).lost;
+    let lost = lost.unwrap() - before.unwrap();
+    let all = 2 * PAUSE;
+    assert!((all - 4..all + 10).contains(&lost), "{lost}");
+}
+
+/// Its battery is changed while its way is cut.
+#[test]
+fn what_a_camera_said_before_its_way_was_cut_is_not_told_after_it() {
+    let port = free_port();
+    let camera = Camera::start("cam1", jxs(port), grid(), first_byte, Arc::default()).unwrap();
+    let is_cut = Arc::new(AtomicBool::new(false));
+    let way = way(port, {
+        let is_cut = Arc::clone(&is_cut);
+        move |_, _| is_cut.load(Ordering::Relaxed)
+    });
+    let sender = sender(way, 1);
+    let mut ticks = Ticks::new(grid());
+    let mut said_while = |signal, done: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(20);
+        let mut said = Vec::new();
+        while !done() {
+            assert!(Instant::now() < end, "it was not said");
+            send_with(&sender, ticks.wait().slot, signal);
+            said.push(camera.traffic().has_signal);
+        }
+        said
+    };
+    said_while(Some(false), &|| camera.traffic().has_signal == Some(false));
+    is_cut.store(true, Ordering::Relaxed);
+    let end = Instant::now() + FORGOTTEN;
+    let said = said_while(Some(true), &|| Instant::now() > end);
+    assert_eq!(said.last(), Some(&None));
+    is_cut.store(false, Ordering::Relaxed);
+    let said = said_while(Some(true), &|| camera.traffic().has_signal.is_some());
+    assert_eq!(camera.traffic().has_signal, Some(true));
+    assert!(!said.contains(&Some(false)), "{said:?}");
+}
+
+/// The cable comes in again in the middle of a picture.
+#[test]
+fn a_part_that_is_missing_after_a_cut_is_not_taken_from_before_it() {
+    let port = free_port();
+    let came = Arc::new(Mutex::new(Vec::new()));
+    let keep = {
+        let came = Arc::clone(&came);
+        move |arrived: &Arrived| {
+            let slot = grid().slot_of_stamp(arrived.stamp);
+            let y = whole(arrived).y;
+            came.lock().unwrap().push((slot, [y[0], y[y.len() - 1]]));
+            Ok::<_, Refused>(())
+        }
+    };
+    let camera = Camera::start("cam1", jxs(port), grid(), keep, Arc::default()).unwrap();
+    // The camera has said something before, so it says at once what is lost.
+    let way = network(port, |picture, part| match picture {
+        60..90 => true,
+        90 => part < 3,
+        // Now there is one before it.
+        100 => part == 2,
+        _ => false,
+    });
+    send_until(&sender(way, 1), |_| camera.traffic().received >= 80);
+    let traffic = camera.traffic();
+    let came = came.lock().unwrap();
+    for (slot, greys) in came.iter() {
+        for grey in greys {
+            assert_eq!(age(*grey, *slot), Some(0), "{slot:?} of {came:?}");
+        }
+    }
+    assert_eq!(traffic.damaged, Some(1), "{traffic:?}");
+    // The newest one may not be counted yet.
+    let uncounted = came.len() as u64 - traffic.received;
+    assert!(uncounted < 2, "{uncounted}: {traffic:?}");
+    assert!((31..50).contains(&traffic.lost.unwrap()), "{traffic:?}");
+}
+
+/// The way is too narrow after the cut, and none of the pictures comes whole.
+#[test]
+fn a_camera_of_which_no_picture_is_whole_after_a_cut_is_shown_after_a_second() {
+    let port = free_port();
+    let camera = Camera::start("cam1", jxs(port), grid(), first_byte, Arc::default()).unwrap();
+    let way = network(port, |picture, part| match picture {
+        0..30 => false,
+        30..50 => true,
+        _ => u32::from(part) == 1 + picture % 4,
+    });
+    let sender = sender(way, 1);
+    send_until(&sender, |_| camera.traffic().received >= 29);
+    let mut ticks = Ticks::new(grid());
+    for _ in 0..100 {
+        send(&sender, ticks.wait().slot, 128);
+    }
+    let traffic = camera.traffic();
+    let damaged = traffic.damaged.unwrap();
+    // 20 were cut, and the next 30 are awaited.
+    assert!((40..60).contains(&damaged), "{traffic:?}");
+    assert_eq!(traffic.received, 29 + damaged, "{traffic:?}");
+}
+
+/// Its box starts anew with a clock that is behind, and the first picture comes only in part.
+#[test]
+fn a_picture_in_parts_of_a_camera_whose_clock_was_set_back_breaks_nothing() {
+    let port = free_port();
+    let camera = Camera::start("cam1", jxs(port), grid(), first_byte, Arc::default()).unwrap();
+    let way = network(port, |picture, part| match picture {
+        30..50 => true,
+        50 => part == 2,
+        _ => false,
+    });
+    let sender = sender(way, 1);
+    let mut ticks = Ticks::new(grid());
+    for picture in 1..=110 {
+        let slot = ticks.wait().slot;
+        let slot = if picture < 50 { slot } else { slot.back(150) };
+        assert_eq!(send(&sender, slot, 128), Offered::Taken);
+    }
+    let end = Instant::now() + Duration::from_secs(5);
+    while camera.traffic().received < 89 && Instant::now() < end {
+        thread::sleep(Duration::from_millis(10));
+    }
+    // 29 before the pause and 60 after the one in parts. A receiver that broke misses one while it is made anew.
+    let traffic = camera.traffic();
+    assert_eq!(traffic.damaged, Some(0), "{traffic:?}");
+    assert_eq!(traffic.received, 89, "{traffic:?}");
+}
+
+#[test]
+fn what_is_missing_while_the_box_of_a_camera_starts_anew_was_not_sent() {
+    let port = free_port();
+    let camera = Camera::start("cam1", jxs(port), grid(), first_byte, Arc::default()).unwrap();
+    let mut slot = grid().slot_at(Ticks::now());
+    let before = traffic_when_it_says(&camera, &sender(port, 1), &mut slot);
+    slot.0 += 90;
+    thread::sleep(Duration::from_millis(2500));
+    let after = traffic_when_it_says(&camera, &sender(port, 1), &mut slot);
+    let unsent = after.unsent.unwrap() - before.unsent.unwrap();
+    assert!((88..100).contains(&unsent), "{before:?} {after:?}");
+    let lost = after.lost.unwrap() - before.lost.unwrap();
+    assert!(
+        (unsent..unsent + 10).contains(&lost),
+        "{before:?} {after:?}"
+    );
 }
 
 /// The way stands still. What it holds comes late and close together, and what it has no room for never comes.
@@ -370,21 +628,9 @@ fn what_the_camera_did_not_send_is_told_with_its_signal() {
         }
     });
     let sender = sender(way, 1);
-    let data = vec![128; (WIDTH * HEIGHT * 2) as usize];
     let mut ticks = Ticks::new(grid());
     let mut send = |signal| {
-        let frame = JxsFrame {
-            data: &data,
-            width: WIDTH,
-            height: HEIGHT,
-            stride: WIDTH * 2,
-            yuyv: true,
-            timecode_100ns: grid().start_of(ticks.wait().slot) as i64,
-            capture_realtime_100ns: 0,
-            emit_fps: 30,
-            signal,
-        };
-        sender.offer(&frame);
+        send_with(&sender, ticks.wait().slot, signal);
     };
     let mut until = |signal, done: &dyn Fn(Traffic) -> bool| {
         let end = Instant::now() + Duration::from_secs(20);
