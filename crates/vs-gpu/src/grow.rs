@@ -287,13 +287,13 @@ mod tests {
         let started = Instant::now();
         drop(enlarger);
         assert!(started.elapsed() < LAST_WORK / 2);
-        let mut other = Enlarger::new(SHORT);
-        assert!(matches!(keep(&inputs, &mut other), Err(Error::Full)));
+        // As it came, because the card would keep the place of another larger one, too.
+        let grey = vec![9; SIZE.bytes()];
+        let as_it_came = || inputs.keep(&SIZE.split(&grey).unwrap());
+        assert!(matches!(as_it_came(), Err(Error::Full)));
 
         drop(gate);
-        until("the place is lost for ever", || {
-            keep(&inputs, &mut other).is_ok()
-        });
+        until("the place is lost for ever", || as_it_came().is_ok());
         drop(kept);
     }
 
