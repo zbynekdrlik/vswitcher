@@ -11,6 +11,7 @@ mod alone;
 mod card;
 mod cuts;
 mod disk;
+mod ears;
 #[cfg(test)]
 #[path = "../tests/all/files.rs"]
 mod files;
@@ -24,8 +25,6 @@ mod recording;
 #[cfg(test)]
 mod rehearsal;
 mod slots;
-mod sound;
-mod tape;
 mod time_code;
 mod timeline;
 mod track;
@@ -40,14 +39,14 @@ use std::time::{Duration, Instant};
 use recording_file::Folder;
 use sd_notify::NotifyState;
 use tracing::info;
-use vs_api::{Command, Report, Signal, SoundCounts};
+use vs_api::{Command, Report};
 use vs_client::{News, Remote};
 
 pub use card::{CardFeeds, GraphicsCard};
+pub use dlink::tape::{RATE, Tape, place};
+pub use ears::{Deaf, Ears, SoundSetup, listen};
 pub use ndi::{Feed, Feeds, Ndi, Network, Packed, Sender as NdiSender, SoundSender};
 pub use recording::{Card, Colour, Encoding, Next, Packet, Packets, Quality, Reel, Refused};
-pub use sound::{Dante, Setup as SoundSetup};
-pub use tape::{Frame, SAMPLES, Tape, place};
 
 use disk::Store;
 use lists::Lists;
@@ -78,43 +77,11 @@ pub struct Setup {
     pub rate: NonZeroU32,
 }
 
-/// Whom the sound of the program comes from.
-pub trait Ears: Send {
-    /// Whether it comes.
-    fn signal(&mut self) -> Signal;
-
-    /// What came and what did not, since the start. Nothing when there is no sound to take.
-    fn counts(&mut self) -> Option<SoundCounts>;
-}
-
-impl<T: Ears + ?Sized> Ears for Box<T> {
-    fn signal(&mut self) -> Signal {
-        (**self).signal()
-    }
-
-    fn counts(&mut self) -> Option<SoundCounts> {
-        (**self).counts()
-    }
-}
-
 /// What the outputs over NDI are made of.
 #[derive(Clone)]
 pub struct Air {
     pub feeds: Arc<dyn Feeds>,
     pub network: Arc<dyn Network>,
-}
-
-/// No sound at all.
-pub struct Deaf;
-
-impl Ears for Deaf {
-    fn signal(&mut self) -> Signal {
-        Signal::Off
-    }
-
-    fn counts(&mut self) -> Option<SoundCounts> {
-        None
-    }
 }
 
 enum Wake {
@@ -261,35 +228,5 @@ mod tests {
         let mut said = Said::default();
         let new = ["", "away", "away", "full", "away", "", ""].map(|it| said.is_new(it));
         assert_eq!(new, [false, true, false, true, true, true, false]);
-    }
-
-    /// Has heard three packets.
-    struct Three;
-
-    impl Ears for Three {
-        fn signal(&mut self) -> Signal {
-            Signal::Ok
-        }
-
-        fn counts(&mut self) -> Option<SoundCounts> {
-            Some(SoundCounts {
-                packets: 3,
-                ..SoundCounts::default()
-            })
-        }
-    }
-
-    #[test]
-    fn ears_in_a_box_say_what_they_heard() {
-        let mut boxed: Box<dyn Ears> = Box::new(Three);
-        let ears: &mut dyn Ears = &mut boxed;
-        assert_eq!(ears.signal(), Signal::Ok);
-        assert_eq!(ears.counts().map(|it| it.packets), Some(3));
-    }
-
-    #[test]
-    fn who_takes_no_sound_counts_nothing() {
-        assert_eq!(Deaf.signal(), Signal::Off);
-        assert_eq!(Deaf.counts(), None);
     }
 }

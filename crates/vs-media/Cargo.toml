@@ -19,7 +19,6 @@ card-encode.workspace = true
 card-share.workspace = true
 clap.workspace = true
 dlink.workspace = true
-dstack-resample.workspace = true
 ebur128.workspace = true
 jiff.workspace = true
 libc.workspace = true

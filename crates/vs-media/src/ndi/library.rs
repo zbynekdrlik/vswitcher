@@ -19,7 +19,7 @@ use tracing::{info, warn};
 use v4l::FourCC;
 
 use super::{Network, Packed, Sender, SoundSender};
-use crate::{SAMPLES, held};
+use crate::{RATE, held};
 
 /// The real NDI, through one library for all outputs: each library gives out the ports by itself.
 pub struct Ndi {
@@ -211,7 +211,7 @@ struct Voice {
 impl SoundSender for Voice {
     fn sound(&mut self, grid_ns: i64, planes: &[f32]) -> anyhow::Result<()> {
         let sound = SentSound {
-            sample_rate: SAMPLES,
+            sample_rate: RATE,
             channels: 2,
             planes,
             timecode_100ns: grid_ns / 100,

@@ -8,6 +8,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
+use dlink::tape::{Frame, Tape};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use recording_file::{Busy, Codec, Film, Head, Later, Sound, pcm};
@@ -20,7 +21,6 @@ use crate::cuts::Footage;
 use crate::disk::{Store, ending};
 use crate::held;
 use crate::slots::{Due, Slots};
-use crate::tape::{Frame, Tape};
 use crate::time_code::TimeCode;
 use crate::track::Track;
 

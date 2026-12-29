@@ -531,6 +531,7 @@ mod tests {
     use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel, sync_channel};
     use std::thread::sleep;
 
+    use dlink::tape::Tape;
     use recording_file::{Begun, Folder};
     use rig_core::slots::Ticks;
     use tempfile::tempdir;
@@ -542,7 +543,6 @@ mod tests {
     use crate::files::{HEIGHT, WIDTH, probe, unit};
     use crate::old::Word;
     use crate::recording::{Card, Encoding, Next, Packet, Packets, Reel, Refused};
-    use crate::tape::Tape;
 
     /// Its packets end long after everything was asked to end.
     #[derive(Default)]
