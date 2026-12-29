@@ -78,7 +78,7 @@ pub struct Traffic {
     /// Pictures that never came or could not be read. One receiver knows only of those that the camera says were lost
     /// on the way.
     pub lost: Option<u64>,
-    /// Those of them that were lost while nothing came for longer than a camera is off at least.
+    /// Those of them that it sent while nothing came for more than ten seconds.
     pub cut: u64,
     /// Those of them that the camera did not send, when it says so.
     pub unsent: Option<u64>,
@@ -999,6 +999,74 @@ mod tests {
         assert_eq!(lost_after(301, &said).last(), Some(&0));
     }
 
+    /// The pictures of these slots, with what the camera has said until then. Gives how many are lost after each, and
+    /// how many of them it did not send.
+    fn counted(
+        missing: &mut Missing,
+        pictures: &[(u64, Option<(u64, u64)>)],
+    ) -> Vec<(u64, Option<u64>)> {
+        let mut came = |(slot, word): &(u64, Option<(u64, u64)>)| {
+            let now = Traffic {
+                lost: word.map(|it| it.0),
+                unsent: word.map(|it| it.1),
+                ..Traffic::default()
+            };
+            let here = Moment {
+                clock: 0,
+                steady: Instant::now(),
+            };
+            missing.came(Slot(*slot), here, &now, grid());
+            (missing.lost(), missing.unsent.count)
+        };
+        pictures.iter().map(&mut came).collect()
+    }
+
+    #[test]
+    fn what_a_camera_said_of_a_long_silence_is_not_used_for_the_next_gap() {
+        // It did not run for most of the time, and says more than there were slots.
+        let silence = [(100, Some((0, 0))), (701, Some((0, 0)))];
+        let word = Some((5, 700));
+        let mut missing = Missing::default();
+        counted(&mut missing, &silence);
+        let after = [(702, word), (705, word), (706, Some((5, 702)))];
+        assert_eq!(
+            counted(&mut missing, &after),
+            [(5, Some(0)), (5, Some(0)), (7, Some(2))]
+        );
+
+        let mut missing = Missing::default();
+        counted(&mut missing, &silence);
+        let word = Some((5, 595));
+        let after = [(702, word), (705, word), (706, word), (707, Some((7, 595)))];
+        let expected = [(5, Some(0)), (5, Some(0)), (5, Some(0)), (7, Some(0))];
+        assert_eq!(counted(&mut missing, &after), expected);
+    }
+
+    #[test]
+    fn what_was_sent_in_a_long_silence_stays_lost_for_the_next_receiver() {
+        let mut missing = Missing::default();
+        let word = Some((600, 0));
+        let first = [(100, Some((0, 0))), (701, word), (702, word)];
+        assert_eq!(counted(&mut missing, &first)[2], (600, Some(0)));
+        missing.begin();
+        // Nobody listened in this one, and these were lost later.
+        let next = [(1303, Some((0, 0))), (1304, Some((9, 0)))];
+        assert_eq!(counted(&mut missing, &next), [(600, Some(0)); 2]);
+    }
+
+    /// Nobody read some of the pictures. They were here.
+    #[test]
+    fn what_came_in_a_long_silence_is_not_lost() {
+        let mut gaps = Gaps::default();
+        came(&mut gaps, 100, 0);
+        let here = Moment {
+            clock: 0,
+            steady: Instant::now(),
+        };
+        assert_eq!(gaps.came(Slot(701), here, 40, grid()), 560);
+        assert_eq!(gaps.lost, 0);
+    }
+
     #[test]
     fn a_camera_that_was_silent_for_long_was_off_when_it_says_nothing_else() {
         let (same, all) = (Some((4, 1)), Some((604, 1)));
@@ -1007,6 +1075,8 @@ mod tests {
             [0; 3],
             "another account"
         );
+        let later = Some((9, 1));
+        assert_eq!(lost_after(600, &[None, same, later]), [0; 3]);
         for (words, lost) in [(40, 600), (41, 0)] {
             let mut words = vec![same; words];
             words.extend([all, all]);
