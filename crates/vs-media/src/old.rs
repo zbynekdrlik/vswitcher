@@ -1,6 +1,5 @@
 //! Makes room on the disk: when too little is free, the oldest recordings go, also while others are being written.
 
-use std::collections::BTreeSet;
 use std::fs::{self, DirEntry, File};
 use std::io::{self, ErrorKind};
 use std::os::unix::fs::MetadataExt;
@@ -10,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use jiff::civil::{Date, DateTime, Weekday};
+use jiff::civil::{Date, DateTime};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use signal_hook::consts::SIGIO;
 use tracing::{info, warn};
@@ -20,15 +19,6 @@ use crate::disk::{Folder, MORE, NAMED, Store, lists};
 use crate::recorder::is_ahead;
 use crate::{Said, held};
 
-/// A recording of the program that began when services do and is as long is one, when it has as many bytes in an hour.
-/// In a trial the picture often stands still, and the file is much smaller. A service at another time is not counted,
-/// and then more stays and not less.
-const SERVICE: (SignedDuration, u64) = (SignedDuration::from_hours(1), 5_000_000_000);
-/// So many services always stay, and everything since the day of the first of them. One that is being recorded is not
-/// among them yet.
-const SERVICES: usize = 2;
-/// Files that follow each other within so long are one recording.
-const GAP: SignedDuration = SignedDuration::from_mins(5);
 /// A file that was written so lately stays.
 const QUIET: SignedDuration = SignedDuration::from_hours(1);
 /// No file takes longer. One that seems to had a wrong clock, or somebody touched it.
@@ -40,15 +30,6 @@ const EVERY: Duration = Duration::from_secs(5);
 const WAIT: Duration = Duration::from_secs(10);
 /// How long the last look counts when no other comes to its end.
 const HOLDS: Duration = Duration::from_secs(60);
-
-/// The hours in which services begin, in both houses.
-fn is_time_of_a_service(start: DateTime) -> bool {
-    match start.weekday() {
-        Weekday::Sunday => (7..14).contains(&start.hour()),
-        Weekday::Wednesday | Weekday::Thursday => (15..21).contains(&start.hour()),
-        _ => false,
-    }
-}
 
 /// A file as it lies in the folder.
 #[derive(Clone, Debug)]
@@ -96,9 +77,7 @@ struct Old {
 /// A recording, by its name.
 struct Taken<'a> {
     file: &'a Found,
-    start: ZonedDateTime,
-    /// The same as the start when its times cannot be right.
-    end: Timestamp,
+    day: Date,
     is_camera: bool,
     /// Nobody has written it for a while, as far as its times can be right.
     is_quiet: bool,
@@ -120,18 +99,10 @@ impl<'a> Taken<'a> {
         let is_right = (SignedDuration::ZERO..=LONGEST).contains(&took);
         Some(Self {
             file,
-            end: match is_right {
-                true => file.written,
-                false => start.timestamp(),
-            },
-            start,
+            day: start.date(),
             is_camera,
             is_quiet: is_right && since >= QUIET,
         })
-    }
-
-    fn day(&self) -> Date {
-        self.start.date()
     }
 }
 
@@ -141,68 +112,13 @@ fn is_a_camera(end: &str) -> bool {
     number.is_some_and(|it| (1..=2).contains(&it.len()) && it.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// Recordings of the program that follow each other.
-struct Whole {
-    start: ZonedDateTime,
-    end: Timestamp,
-    bytes: u64,
-    is_quiet: bool,
-}
-
-impl Whole {
-    fn is_service(&self) -> bool {
-        let took = self.end.duration_since(self.start.timestamp());
-        let seconds = u64::try_from(took.as_secs()).unwrap_or(0);
-        let least = SERVICE.1 / 3600 * seconds;
-        let is_time = is_time_of_a_service(self.start.datetime());
-        self.is_quiet && is_time && took >= SERVICE.0 && self.bytes >= least
-    }
-}
-
-/// The first of the last services. Nothing when there are not so many.
-fn first_kept(recordings: &[Taken]) -> Option<Whole> {
-    let mut program: Vec<_> = recordings.iter().filter(|it| !it.is_camera).collect();
-    program.sort_by_key(|it| it.start.timestamp());
-    let mut wholes: Vec<Whole> = Vec::new();
-    for Taken {
-        file,
-        start,
-        end,
-        is_quiet,
-        ..
-    } in program
-    {
-        match wholes.last_mut() {
-            Some(whole) if start.timestamp().duration_since(whole.end) <= GAP => {
-                whole.end = *end;
-                whole.bytes += file.bytes;
-                whole.is_quiet &= is_quiet;
-            }
-            _ => wholes.push(Whole {
-                start: start.clone(),
-                end: *end,
-                bytes: file.bytes,
-                is_quiet: *is_quiet,
-            }),
-        }
-    }
-    wholes.retain(Whole::is_service);
-    let days: BTreeSet<_> = wholes.iter().map(|it| it.start.date()).collect();
-    let day = days.into_iter().nth_back(SERVICES - 1)?;
-    wholes.into_iter().find(|it| it.start.date() == day)
-}
-
 /// What may go, in the order in which it goes: the oldest day first, and of a day the cameras before the program.
 fn plan(files: &[Found], now: &ZonedDateTime) -> Vec<Old> {
-    let recordings: Vec<_> = files.iter().filter_map(|it| Taken::of(it, now)).collect();
-    let Some(kept) = first_kept(&recordings) else {
-        return Vec::new();
-    };
-    // A camera can begin before midnight and the program of the same service after it.
-    let is_before = |it: &Taken| it.day() < kept.start.date() && it.end < kept.start.timestamp();
-    let may_go = |it: &&Taken| is_before(it) && it.is_quiet && it.file.names == 1;
-    let mut old: Vec<_> = recordings.iter().filter(may_go).collect();
-    old.sort_by_key(|it| (it.day(), !it.is_camera, &it.file.name));
+    let recordings = files.iter().filter_map(|it| Taken::of(it, now));
+    let mut old: Vec<_> = recordings
+        .filter(|it| it.is_quiet && it.file.names == 1)
+        .collect();
+    old.sort_by_key(|it| (it.day, !it.is_camera, &it.file.name));
     let is_there = |list: &String| files.iter().any(|it| it.name == *list);
     let old = old.into_iter().map(|it| Old {
         name: it.file.name.clone(),
@@ -540,39 +456,15 @@ mod tests {
     }
 
     #[test]
-    fn the_last_two_services_stay_and_what_came_after_them() {
-        let now = at("2026-12-28T20:10:00");
-        assert_eq!(names(&plan(&snv(), &now)), ["2026-12-17 19-00-02.mkv"]);
-        // Poprad, where two of them are over soon after they are an hour long.
-        let pp = [
-            found("2026-12-13 09-58-30.mkv", 130, 19_680),
-            found("2026-12-16 18-08-31.mkv", 76, 11_520),
-            found("2026-12-20 08-58-33.mkv", 204, 30_810),
-            found("2026-12-27 09-58-29.mkv", 75, 11_340),
-            found("2026-12-27 12-14-57.mkv", 26, 3_840),
-        ];
-        let old = ["2026-12-13 09-58-30.mkv", "2026-12-16 18-08-31.mkv"];
-        assert_eq!(names(&plan(&pp, &now)), old);
-        // Of one day there can be two.
-        let day = [
-            found("2026-12-20 10-00-00.mkv", 90, 14_000),
-            found("2026-12-27 08-00-00.mkv", 90, 14_000),
-            found("2026-12-27 11-00-00.mkv", 90, 14_000),
-        ];
-        assert_eq!(plan(&day, &now), []);
-    }
-
-    #[test]
     fn the_oldest_day_goes_first_and_of_a_day_the_cameras() {
         let mut files = snv();
-        files.push(found("2026-12-31 17-00-00.mkv", 420, 70_000));
         for list in [
             "2026-12-20 10-00-00 cuts.json",
             "2026-12-20 10-00-00 cuts.xml",
         ] {
             files.push(found(list, 118, 1));
         }
-        let old = plan(&files, &at("2027-01-01T08:00:00"));
+        let old = plan(&files, &at("2026-12-28T20:10:00"));
         let is = [
             "2026-12-17 19-00-02.mkv",
             "2026-12-20 10-00-00 cam5.mkv",
@@ -580,115 +472,39 @@ mod tests {
             "2026-12-23 22-59-17.mkv",
             "2026-12-24 08-54-38.mkv",
             "2026-12-24 13-48-10.mkv",
+            "2026-12-27 10-00-00 cam5.mkv",
+            "2026-12-27 11-58-54 cam3.mkv",
+            "2026-12-27 10-00-00.mkv",
         ];
         assert_eq!(names(&old), is);
         let lists: Vec<_> = old.iter().map(|it| it.lists.len()).collect();
-        assert_eq!(lists, [0, 0, 2, 0, 0, 0], "they go with the program");
+        assert_eq!(
+            lists,
+            [0, 0, 2, 0, 0, 0, 0, 0, 0],
+            "they go with the program"
+        );
         assert_eq!(old[2].lists[0], "2026-12-20 10-00-00 cuts.json");
         assert_eq!(old[1].bytes, 17_770_000_000);
     }
 
-    /// Otherwise the one of the last week could go in the middle of the next.
+    /// Also one of the same day, and of the same service.
     #[test]
-    fn one_that_is_being_recorded_is_not_among_the_last_two() {
-        let mut files = snv();
-        files.push(found("2026-12-31 17-00-00.mkv", 420, 70_000));
+    fn what_was_written_within_the_last_hour_stays() {
+        let files = [
+            found("2026-12-31 08-00-00.mkv", 420, 70_000),
+            found("2026-12-31 15-00-00.mkv", 120, 20_000),
+        ];
         let count = |now| plan(&files, &at(now)).len();
-        assert_eq!(count("2027-01-01T00:59:59"), 1);
-        assert_eq!(count("2027-01-01T01:00:00"), 6);
-        // It goes on in a second file, which was written a moment ago, or a moment after somebody looked at the clock.
-        for minutes in [149, 151] {
-            let next = "2026-12-31 22-00-00.mkv";
-            files.truncate(9);
-            files.push(found("2026-12-31 17-00-00.mkv", 299, 45_000));
-            files.push(found(next, minutes, 10_000));
-            assert_eq!(plan(&files, &at("2027-01-01T00:30:00")).len(), 1);
-        }
-    }
-
-    /// The trials of a week took hours, and the services of the last two would have gone for them.
-    #[test]
-    fn a_long_recording_at_another_time_is_no_service() {
-        let now = at("2026-12-31T16:00:00");
-        let mut files = snv();
-        for name in [
-            "2026-12-28 17-00-00.mkv",
-            "2026-12-29 10-00-00.mkv",
-            "2026-12-30 11-00-00.mkv",
-            "2026-12-31 10-00-00.mkv",
-        ] {
-            files.push(found(name, 120, 18_000));
-        }
-        assert_eq!(names(&plan(&files, &now)), ["2026-12-17 19-00-02.mkv"]);
-        files.push(found("2026-12-30 15-00-00.mkv", 120, 18_000));
-        assert_eq!(plan(&files, &now).len(), 6);
-        let begins = |time: &str| is_time_of_a_service(at(time).datetime());
-        // A Sunday, the Wednesday of Poprad and the Thursday of Spišská Nová Ves.
-        for (day, first, last) in [("27", "07", "13"), ("30", "15", "20"), ("31", "15", "20")] {
-            assert!(begins(&format!("2026-12-{day}T{first}:00:00")));
-            assert!(begins(&format!("2026-12-{day}T{last}:59:59")));
-        }
-        for time in ["27T06:59:59", "27T14:00:00", "30T21:00:00", "31T14:59:59"] {
-            assert!(!begins(&format!("2026-12-{time}")), "{time}");
-        }
-    }
-
-    #[test]
-    fn a_camera_that_began_the_day_before_its_service_stays() {
-        let mut files = snv();
-        // The program of this one was begun after midnight, and it is the first of the two that stay.
-        files.retain(|it| it.name.as_str() < "2026-12-20" || it.name.as_str() > "2026-12-27");
-        files.push(found("2026-12-19 23-50-00 cam5.mkv", 550, 60_000));
-        files.push(found("2026-12-19 23-50-00 cam3.mkv", 490, 50_000));
-        files.push(found("2026-12-20 08-00-00.mkv", 90, 14_000));
-        // The rehearsal of that day stays with it.
-        files.push(found("2026-12-20 07-00-00.mkv", 30, 4_000));
-        let old = plan(&files, &at("2026-12-28T20:10:00"));
-        // What ended before it is of something else.
-        let ended = "2026-12-19 23-50-00 cam3.mkv";
-        assert_eq!(names(&old), ["2026-12-17 19-00-02.mkv"], "not {ended}");
-        files.push(found("2026-12-19 23-50-00 cam4.mkv", 489, 50_000));
-        let old = plan(&files, &at("2026-12-28T20:10:00"));
-        assert_eq!(names(&old)[1..], ["2026-12-19 23-50-00 cam4.mkv"]);
-    }
-
-    #[test]
-    fn a_service_is_an_hour_of_real_pictures() {
-        let now = at("2026-12-28T20:10:00");
-        let is_service = |files: &[Found]| {
-            let mut all = vec![
-                found("2026-12-01 10-00-00.mkv", 90, 14_000),
-                found("2026-12-20 10-00-00.mkv", 90, 14_000),
-            ];
-            all.extend_from_slice(files);
-            // The oldest goes only when there are two others.
-            !plan(&all, &now).is_empty()
-        };
-        let one = |minutes, mb| is_service(&[found("2026-12-27 10-00-00.mkv", minutes, mb)]);
-        assert!(one(60, 5_000));
-        assert!(!one(59, 9_000));
-        assert!(!one(60, 4_999));
-        assert!(!one(120, 9_999));
-        assert!(one(120, 10_000));
-        // One that was stopped for a moment is one.
-        let two = |second| {
-            let first = found("2026-12-27 10-00-00.mkv", 40, 6_000);
-            is_service(&[first, found(second, 20, 3_000)])
-        };
-        assert!(two("2026-12-27 10-45-00.mkv"));
-        assert!(!two("2026-12-27 10-45-01.mkv"));
-        // A camera alone is none.
-        assert!(!is_service(&[found(
-            "2026-12-27 10-00-00 cam5.mkv",
-            90,
-            14_000
-        )]));
+        assert_eq!(count("2026-12-31T15:59:59"), 0);
+        assert_eq!(count("2026-12-31T16:00:00"), 1);
+        assert_eq!(count("2026-12-31T17:59:59"), 1);
+        assert_eq!(count("2026-12-31T18:00:00"), 2);
     }
 
     #[test]
     fn only_what_is_surely_an_old_recording_goes() {
         let now = at("2026-12-28T20:10:00");
-        let mut files = snv();
+        let mut files = vec![found("2026-12-17 19-00-02.mkv", 96, 14_490)];
         let old = "2026-12-01 10-00-00";
         for name in [
             " shorts.mkv",
@@ -721,9 +537,6 @@ mod tests {
             ..found("2026-12-02 12-00-00.mkv", 10, 100)
         });
         assert_eq!(names(&plan(&files, &now)), ["2026-12-17 19-00-02.mkv"]);
-        // One with a wrong time hides no service that comes after it.
-        files.push(found("2026-12-24 17-00-00.mkv", 5 * 365 * 24 * 60, 14_000));
-        assert_eq!(plan(&files, &now).len(), 1);
         files.push(found("2026-12-02 13-00-00 cam12.mkv", 24 * 60, 100));
         assert_eq!(plan(&files, &now).len(), 2);
         // A clock that is years behind makes everything look as if it were still to come.
@@ -802,7 +615,7 @@ mod tests {
         }
     }
 
-    /// Three services and before them a week with a file of 10 GB for every day.
+    /// A file of 10 GB for every day of a week, and three of 14 GB after them.
     fn week() -> Vec<Found> {
         let mut files: Vec<_> = (1..=7)
             .map(|day| found(&format!("2026-12-0{day} 10-00-00.mkv"), 30, 10_000))
@@ -833,22 +646,23 @@ mod tests {
     fn no_more_goes_than_is_needed() {
         let now = at("2026-12-28T20:10:00");
         let mut work = work(Rack::new(week(), 60 * GB));
-        // Seven of 10 GB and the oldest service.
-        assert_eq!(look(&mut work, &now), told(60, 84, false));
+        let count = |work: &Work<Rack>| work.shelf.files.borrow().len();
+        assert_eq!(look(&mut work, &now), told(60, 112, false));
+        assert_eq!(count(&work), 10);
         work.shelf.left.set(60 * GB - 1);
-        assert_eq!(look(&mut work, &now).may_go, 74 * GB);
+        assert_eq!(look(&mut work, &now).may_go, 102 * GB);
+        assert_eq!(count(&work), 9);
         assert!(!work.shelf.has("2026-12-01 10-00-00.mkv"));
         work.shelf.left.set(35 * GB);
-        assert_eq!(look(&mut work, &now), told(65, 44, false));
-        // The last two services stay whatever happens, and that is no trouble with deleting.
+        assert_eq!(look(&mut work, &now), told(65, 72, false));
+        // Down to the newest, when there is no other way.
+        work.shelf.left.set(10 * GB);
+        assert_eq!(look(&mut work, &now), told(68, 14, false));
+        assert!(work.shelf.has("2026-12-27 10-00-00.mkv"));
+        // That nothing is left is no trouble with deleting.
         work.shelf.left.set(0);
-        assert_eq!(look(&mut work, &now), told(44, 0, false));
-        let files = work.shelf.files.borrow();
-        let files: Vec<_> = files.iter().map(|it| it.name.as_str()).collect();
-        assert_eq!(
-            files,
-            ["2026-12-24 17-00-00.mkv", "2026-12-27 10-00-00.mkv"]
-        );
+        assert_eq!(look(&mut work, &now), told(14, 0, false));
+        assert_eq!(count(&work), 0);
     }
 
     /// The owner's word: it has to make sure that there is really more room.
@@ -869,7 +683,7 @@ mod tests {
         // Half of it is there, and it goes on.
         work.shelf.gives.set(true);
         work.shelf.left.set(25 * GB);
-        assert_eq!(look(&mut work, &now), told(65, 34, false));
+        assert_eq!(look(&mut work, &now), told(65, 62, false));
         assert_eq!(count(&work), 5);
     }
 
@@ -892,7 +706,7 @@ mod tests {
         // The first look is before it is deleted.
         rack.late.set((3, 10 * GB));
         let mut work = Work::new(rack, 60 * GB, Duration::from_secs(20));
-        assert_eq!(look(&mut work, &now), told(65, 74, false));
+        assert_eq!(look(&mut work, &now), told(65, 102, false));
         assert_eq!(work.shelf.files.borrow().len(), 9);
     }
 
@@ -922,11 +736,13 @@ mod tests {
             open: first,
             ..Rack::new(week(), 55 * GB)
         });
-        assert_eq!(look(&mut used, &now), told(65, 64, false));
+        assert_eq!(look(&mut used, &now), told(65, 92, false));
         assert!(used.shelf.has(first) && !used.shelf.has(second));
-        // Now it is the only one that could go.
         used.shelf.left.set(0);
-        assert_eq!(look(&mut used, &now), told(64, 0, false));
+        assert_eq!(look(&mut used, &now), told(64, 28, false));
+        used.shelf.left.set(0);
+        assert_eq!(look(&mut used, &now), told(28, 0, false));
+        // Now it is the only one that could go.
         used.shelf.left.set(0);
         assert_eq!(look(&mut used, &now), told(0, 0, false));
 
@@ -937,8 +753,8 @@ mod tests {
             });
             look(&mut work, &now)
         };
-        assert_eq!(stuck(55), told(65, 64, false), "the others are enough");
-        assert_eq!(stuck(50), told(60, 64, false), "and here just so");
+        assert_eq!(stuck(55), told(65, 92, false), "the others are enough");
+        assert_eq!(stuck(50), told(60, 92, false), "and here just so");
         let mut only = Rack {
             stuck: first,
             ..Rack::new(week(), 0)
@@ -946,7 +762,7 @@ mod tests {
         only.files
             .get_mut()
             .retain(|it| it.name.as_str() < "2026-12-03" || it.name.as_str() > "2026-12-24");
-        assert_eq!(look(&mut work(only), &now), told(10, 0, true));
+        assert_eq!(look(&mut work(only), &now), told(38, 0, true));
     }
 
     #[test]
@@ -969,7 +785,7 @@ mod tests {
             (word.told, word.until)
         };
         let before = says();
-        assert_eq!(before.0, told(60, 84, false));
+        assert_eq!(before.0, told(60, 112, false));
         assert!(is_ahead(before.1));
         work.shelf.is_broken.set(true);
         work.tell(&word, &now);
@@ -1074,12 +890,12 @@ mod tests {
         let gate = Arc::clone(&rack.gate);
         let holds = held(&gate);
         let cleaner = Cleaner::start(rack, 60 * GB).unwrap();
-        assert_eq!(cleaner.told(), told(50, 84, false), "from the beginning");
+        assert_eq!(cleaner.told(), told(50, 112, false), "from the beginning");
         // This comes when somebody opens a file that is just being deleted, and it would end the whole process.
         raise(SIGIO).unwrap();
         drop(holds);
         let end = Instant::now() + Duration::from_secs(20);
-        while cleaner.told() != told(60, 74, false) {
+        while cleaner.told() != told(60, 102, false) {
             assert!(Instant::now() < end, "it deletes nothing");
             thread::sleep(Duration::from_millis(5));
         }

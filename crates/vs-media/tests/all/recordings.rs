@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use jiff::civil::Weekday;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use tempfile::{TempDir, tempdir};
@@ -240,13 +239,11 @@ fn the_program_and_a_camera_are_recorded_with_the_sound() {
     }
 }
 
-/// Puts a file there that was begun so many days before the last Sunday that is over, at the time of a service, and took
-/// an hour. There is nothing in it, and it takes no room.
-fn put(folder: &Path, days: i64, end: &str, bytes: u64) -> String {
-    let sunday = ZonedDateTime::now().date().nth_weekday(-1, Weekday::Sunday);
-    let start = sunday.unwrap().at(10, 0, 0, 0) - SignedDuration::from_hours(24 * days);
+/// Puts a file there that was begun so many hours before `now` and took one. There is nothing in it, and it takes no
+/// room.
+fn put(folder: &Path, now: &ZonedDateTime, hours: i64, end: &str, bytes: u64) -> String {
+    let start = now - SignedDuration::from_hours(hours);
     let name = format!("{}{end}", start.strftime("%Y-%m-%d %H-%M-%S"));
-    let start = start.to_zoned_datetime(TimeZone::system()).unwrap();
     let written = start.timestamp() + SignedDuration::from_hours(1);
     let file = fs::File::create(folder.join(&name)).unwrap();
     file.set_len(bytes).unwrap();
@@ -261,10 +258,12 @@ fn old_recordings_go_while_new_ones_are_written() {
     studio.keep_free_gb = u32::MAX;
     let folder = studio.folder.path().join("rec");
     fs::create_dir(&folder).unwrap();
-    let services = [7, 0].map(|days| put(&folder, days, ".mkv", 6_000_000_000));
+    let now = ZonedDateTime::now();
+    // It was written less than an hour ago.
+    let fresh = put(&folder, &now, 1, ".mkv", 1000);
     let gone = [" cam5.mkv", ".mkv", " cuts.json", " cuts.xml"];
-    let gone = gone.map(|end| put(&folder, 20, end, 1000));
-    let own = put(&folder, 20, " shorts.mkv", 1000);
+    let gone = gone.map(|end| put(&folder, &now, 20, end, 1000));
+    let own = put(&folder, &now, 20, " shorts.mkv", 1000);
     let there = || {
         let files = fs::read_dir(&folder).unwrap();
         let files = files.map(|file| file.unwrap().file_name().into_string().unwrap());
@@ -279,12 +278,12 @@ fn old_recordings_go_while_new_ones_are_written() {
         thread::sleep(Duration::from_millis(5));
     }
     // One more gets old while the program is recorded.
-    let late = put(&folder, 21, ".mkv", 1000);
+    let late = put(&folder, &now, 21, ".mkv", 1000);
     while there().contains(&late) {
         assert!(Instant::now() < end, "it stays");
         thread::sleep(Duration::from_millis(5));
     }
-    for name in services.iter().chain([&own, &program]) {
+    for name in [&fresh, &own, &program] {
         assert!(there().contains(name), "{name} is gone");
     }
     studio.stop();
@@ -293,13 +292,13 @@ fn old_recordings_go_while_new_ones_are_written() {
 
 #[test]
 fn nothing_may_go_where_the_box_does_not_ask_for_it() {
-    for (keep_free_gb, may_go_gb) in [(0, 0), (1, 6)] {
+    for (keep_free_gb, may_go_gb) in [(0, 0), (1, 18)] {
         let mut studio = Studio::closed(Duration::from_millis(2));
         studio.keep_free_gb = keep_free_gb;
         let folder = studio.folder.path().join("rec");
         fs::create_dir(&folder).unwrap();
-        for days in [14, 7, 0] {
-            put(&folder, days, ".mkv", 6_000_000_000);
+        for hours in [60, 30, 3] {
+            put(&folder, &ZonedDateTime::now(), hours, ".mkv", 6_000_000_000);
         }
         studio.start();
         let disk = studio.vswitcher.state().recorder.disk.unwrap();
