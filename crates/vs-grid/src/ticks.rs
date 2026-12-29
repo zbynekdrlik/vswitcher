@@ -119,7 +119,7 @@ mod tests {
         assert_eq!(after(Some(101), 100, 20), (102, 0), "woken a little early");
         // 98, 99 and 100 are gone. The last one can have been served late.
         assert_eq!(after(Some(97), 100, 110), (101, 3));
-        assert_eq!(after(Some(97), 100, 80), (101, 3));
+        assert_eq!(after(Some(97), 99, 80), (100, 2));
     }
 
     /// As on a box that has no time for its thread.
@@ -149,8 +149,9 @@ mod tests {
 
     #[test]
     fn a_clock_set_forward_misses_only_what_really_passed() {
-        assert_eq!(after(Some(100), 108_100, 20), (108_101, 1));
-        assert_eq!(after(Some(100), 108_100, 90), (108_101, 3));
+        // The next slot is served as long after the last one as always.
+        assert_eq!(after(Some(100), 108_100, 20), (108_101, 0));
+        assert_eq!(after(Some(100), 108_100, 90), (108_101, 2));
     }
 
     #[test]
