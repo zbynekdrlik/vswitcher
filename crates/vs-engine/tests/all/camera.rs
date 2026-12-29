@@ -457,14 +457,14 @@ fn a_part_that_is_missing_after_a_cut_is_not_taken_from_before_it() {
         }
     };
     let camera = Camera::start("cam1", jxs(port), grid(), keep, Arc::default()).unwrap();
+    // The camera has said something before, so it says at once what is lost.
     let way = network(port, |picture, part| match picture {
-        30..60 => true,
-        60 => part < 3,
+        60..90 => true,
+        90 => part < 3,
         // Now there is one before it.
-        70 => part == 2,
+        100 => part == 2,
         _ => false,
     });
-    // The lost ones are told when the camera has said whose they are, or after 40 pictures.
     send_until(&sender(way, 1), |_| camera.traffic().received >= 80);
     let traffic = camera.traffic();
     let came = came.lock().unwrap();

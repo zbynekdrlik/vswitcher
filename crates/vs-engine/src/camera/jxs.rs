@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use camera_box_jxs::jxs_link::SenderSays;
-use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
+use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig, ReceiverTotals};
 use tracing::{info, warn};
 use vs_api::Resends;
 use vs_gpu::{Decoded, Picture, Size};
@@ -115,16 +115,15 @@ impl Arrivals for Jxs {
     }
 
     fn traffic(&mut self) -> Traffic {
-        let totals = self.receiver.totals();
+        let totals = without(self.receiver.totals(), self.unread);
         // It holds nothing when it has no reserve.
         let held = self.receiver.hold_counts().unwrap_or_default();
         let said = self.receiver.take_hold_stats().sender;
-        let unreadable = totals.undecodable_frames + self.unread;
         Traffic {
-            received: totals.frames - self.unread,
-            damaged: Some(totals.concealed_frames - self.unread),
+            received: totals.frames,
+            damaged: Some(totals.concealed_frames),
             // It knows nothing of the time before it was opened, so all of them are counted by their times.
-            lost: said.map(|said| lost_on_way(said.lost, unreadable)),
+            lost: said.map(|said| lost_on_way(said.lost, totals.undecodable_frames)),
             cut: 0,
             unsent: said.map(|said| said.left_out),
             has_signal: said.and_then(|said| self.hearing.signal(said, Instant::now())),
@@ -212,6 +211,16 @@ impl Hearing {
         let is_known = self.is_silent && self.trouble == trouble;
         trouble.clone_into(&mut self.trouble);
         !is_known
+    }
+}
+
+/// The same when so many of the damaged pictures were not read.
+fn without(totals: ReceiverTotals, unread: u64) -> ReceiverTotals {
+    ReceiverTotals {
+        frames: totals.frames - unread,
+        concealed_frames: totals.concealed_frames - unread,
+        undecodable_frames: totals.undecodable_frames + unread,
+        ..totals
     }
 }
 
@@ -321,6 +330,18 @@ mod tests {
         assert!(!hearing.is_of_no_use(2, begun + SILENCE));
         assert!(!hearing.is_of_no_use(2, begun + 2 * SILENCE));
         assert!(hearing.is_new("no buffers"), "in the next one it is news");
+    }
+
+    #[test]
+    fn a_picture_that_is_older_than_a_silence_in_part_could_not_be_read() {
+        let totals = |frames, concealed_frames, undecodable_frames| ReceiverTotals {
+            frames,
+            concealed_frames,
+            undecodable_frames,
+            datagrams: 900,
+            ..ReceiverTotals::default()
+        };
+        assert_eq!(without(totals(100, 7, 5), 3), totals(97, 4, 8));
     }
 
     #[test]
