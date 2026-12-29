@@ -524,10 +524,10 @@ fn a_picture_in_parts_of_a_camera_whose_clock_was_set_back_breaks_nothing() {
     while camera.traffic().received < 89 && Instant::now() < end {
         thread::sleep(Duration::from_millis(10));
     }
-    // 29 before the pause and 60 after the one in parts. A receiver that broke misses some while it is made anew.
+    // 29 before the pause and 60 after the one in parts. A receiver that broke misses one while it is made anew.
     let traffic = camera.traffic();
     assert_eq!(traffic.damaged, Some(0), "{traffic:?}");
-    assert!((88..=89).contains(&traffic.received), "{traffic:?}");
+    assert_eq!(traffic.received, 89, "{traffic:?}");
 }
 
 #[test]
