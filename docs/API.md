@@ -138,8 +138,8 @@ The exact description is made from the code and served by vswitcher itself: a pa
 
 - All numbers count from the start of the recorder, which receives the sound, and they are told once a second. When the recorder starts again, they begin at 0. When it does not run or takes no sound, the four numbers are left out.
 - `packets` are those that came from the Dante network. `lost` are the samples, 48,000 for a second, that were not there when they had to be heard, because they never came or came too late. From the first sound on that is also all the time in which no sound comes, to about a second.
-- `gaps` are the breaks between the packets, and one more each time the Dante device of the recorder began anew.
-- `underruns` says how often the sound did not go on where it ended: vswitcher took it from the device too late, or the clock of the strih was set.
+- `gaps` are the breaks between the packets, and one more each time the Dante device of the recorder went away while it had sound.
+- `underruns` says how often the sound did not go on where it ended: vswitcher took it from the device too late, the clock of the strih was set, or the latency of the device was set anew.
 
 ## Whether vswitcher keeps up
 

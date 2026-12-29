@@ -532,10 +532,10 @@ pub struct SoundCounts {
     /// The samples, 48,000 for a second, that were not there when they had to be heard: they never came, or too
     /// late. From the first sound on also all the time in which nothing comes.
     pub lost: u64,
-    /// The breaks between the packets, and how often the Dante device of the recorder began anew.
+    /// The breaks between the packets, and how often the Dante device of the recorder went away while it had sound.
     pub gaps: u64,
-    /// How often the sound did not go on where it ended: vswitcher took it from the device too late, or a clock was
-    /// set.
+    /// How often the sound did not go on where it ended: vswitcher took it from the device too late, a clock was set,
+    /// or the latency of the device was.
     pub underruns: u64,
 }
 

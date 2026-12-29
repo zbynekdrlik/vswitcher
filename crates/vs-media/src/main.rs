@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 
+use anyhow::Context;
 use av_ndi::library::NdiLibrary;
 use av_ndi::start_mark;
 use clap::Parser;
@@ -141,7 +142,7 @@ fn start(args: Args, ndi: Ndi) -> anyhow::Result<Media> {
                 slot: args.dante_slot,
                 state: args.dante_state.unwrap_or_default(),
             };
-            Box::new(listen(setup, Arc::clone(&tape))?)
+            Box::new(listen(setup, Arc::clone(&tape)).context("the Dante device")?)
         }
     };
     let setup = Setup {
