@@ -90,6 +90,10 @@ async fn without_a_page_its_place_leads_to_the_description() {
     let answer = reqwest::get(format!("{server}/")).await.unwrap();
     assert_eq!(answer.url().path(), "/api/v1/docs");
     assert_eq!(answer.status(), StatusCode::OK);
+    let posted = reqwest::Client::new().request(Method::POST, format!("{server}/"));
+    assert_eq!(posted.send().await.unwrap().status(), StatusCode::NOT_FOUND);
+    let other = reqwest::get(format!("{server}/admin")).await.unwrap();
+    assert_eq!(other.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

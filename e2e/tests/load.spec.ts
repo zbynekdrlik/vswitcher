@@ -7,6 +7,7 @@ const failed = (page: Page) => page.getByText('Stránka sa nenačítala.');
 for (const [what, files] of [
   ['the program', '**/*.wasm'],
   ['its frame', '**/vs-ui-*.js'],
+  ['the loader', '**/wstack-load.js'],
 ] as const) {
   test(`without ${what} the page says that it did not load, and can be tried again`, async ({ context, vswitcher, press }) => {
     const page = await context.newPage();
@@ -15,7 +16,10 @@ for (const [what, files] of [
     await expect(failed(page)).toBeVisible();
     await expect(loading(page)).toBeHidden();
     await page.unroute(files);
-    await press(page.getByRole('button', { name: 'Skúsiť znova' }));
+    const again = page.getByRole('button', { name: 'Skúsiť znova' });
+    // A button as wide as its words, and not from edge to edge.
+    expect((await again.boundingBox())?.width).toBeLessThan(200);
+    await press(again);
     await expect(page.locator('#version')).toHaveText(/^v\d/);
     await expect(failed(page)).toHaveCount(0);
   });
