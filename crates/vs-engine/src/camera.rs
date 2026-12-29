@@ -922,6 +922,70 @@ mod tests {
         assert_eq!(came(113, 1), (7, Some(3)));
     }
 
+    /// What is lost of a camera of which `missing` pictures did not come, by what it says with each picture after that.
+    fn lost_after(missing: u64, words: &[Option<(u64, u64)>]) -> Vec<u64> {
+        let mut all = Missing::default();
+        let mut slot = 100;
+        let mut came = |slot, word: Option<(u64, u64)>| {
+            let now = Traffic {
+                lost: word.map(|it| it.0),
+                unsent: word.map(|it| it.1),
+                ..Traffic::default()
+            };
+            let here = Moment {
+                clock: 0,
+                steady: Instant::now(),
+            };
+            all.came(Slot(slot), here, &now, grid());
+            all.lost()
+        };
+        came(slot, Some((4, 1)));
+        slot += missing;
+        let mut lost = |word: &Option<(u64, u64)>| {
+            slot += 1;
+            came(slot, *word)
+        };
+        words.iter().map(&mut lost).collect()
+    }
+
+    #[test]
+    fn a_camera_that_was_silent_for_long_says_what_was_lost_on_the_way() {
+        let (same, all) = (Some((4, 1)), Some((604, 1)));
+        assert_eq!(lost_after(600, &[same, same, all, all]), [0, 0, 600, 600]);
+        assert_eq!(lost_after(600, &[all, all, all]), [0, 600, 600], "at once");
+        // It was off for a while, and the first ones that it sent were lost.
+        assert_eq!(lost_after(600, &[same, Some((9, 596))]), [0, 5]);
+        assert_eq!(
+            lost_after(600, &[same, Some((4, 601)), Some((6, 601))]),
+            [0; 3]
+        );
+        // More than did not come cannot be lost.
+        assert_eq!(lost_after(600, &[same, Some((904, 1))]), [0, 600]);
+        // Up to ten seconds nobody has to say it.
+        assert_eq!(lost_after(300, &[same, same]), [300, 300]);
+        assert_eq!(lost_after(301, &[same, same]), [0, 0]);
+    }
+
+    #[test]
+    fn a_camera_that_was_silent_for_long_was_off_when_it_says_nothing_else() {
+        let (same, all) = (Some((4, 1)), Some((604, 1)));
+        assert_eq!(
+            lost_after(600, &[None, all, all]),
+            [0; 3],
+            "another account"
+        );
+        for (words, lost) in [(40, 600), (41, 0)] {
+            let mut words = vec![same; words];
+            words.extend([all, all]);
+            assert_eq!(
+                lost_after(600, &words).last(),
+                Some(&lost),
+                "{}",
+                words.len()
+            );
+        }
+    }
+
     #[test]
     fn nobody_blames_the_camera_for_the_time_without_a_receiver() {
         let mut unsent = Unsent::default();

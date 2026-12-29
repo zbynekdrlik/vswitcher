@@ -1,7 +1,7 @@
 //! A real sender and a real receiver of vstack over the loopback.
 
 use std::net::{SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -288,6 +288,58 @@ fn what_is_lost_in_a_long_gap_is_counted_too() {
     send_until(&sender(way, 1), |_| camera.traffic().received >= 20);
     let lost = camera.traffic().lost.unwrap();
     assert!((80..200).contains(&lost), "{lost}");
+}
+
+/// Pictures of the slots that follow on `slot`, faster than a camera sends them. Each of them is sent.
+fn send_at_once(sender: &JxsHandoff, slot: &mut Slot, pictures: u64) {
+    for _ in 0..pictures {
+        *slot = Slot(slot.0 + 1);
+        while send(sender, *slot, 128) != Offered::Taken {
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+/// A cable is out for longer than ten seconds, and the camera goes on. Later its box is off for as long.
+#[test]
+fn what_is_lost_while_the_way_is_cut_is_counted_and_a_camera_that_is_off_loses_nothing() {
+    const PAUSE: u64 = 330;
+    let port = free_port();
+    let camera = Camera::start("cam1", jxs(port), grid(), first_byte, Arc::default()).unwrap();
+    let is_cut = Arc::new(AtomicBool::new(false));
+    let way = network(port, {
+        let is_cut = Arc::clone(&is_cut);
+        move |_, _| is_cut.load(Ordering::Relaxed)
+    });
+    let mut slot = Slot(0);
+    // It says how many it has sent only when the receiver has asked for it, which is once a second.
+    let until_it_says = |sender: &JxsHandoff, slot: &mut Slot| {
+        let unsent = camera.traffic().unsent;
+        let end = Instant::now() + Duration::from_secs(20);
+        while camera.traffic().unsent.is_none() || Instant::now() < end - Duration::from_secs(18) {
+            assert!(Instant::now() < end, "{unsent:?} {:?}", camera.traffic());
+            send_at_once(sender, slot, 1);
+            thread::sleep(Duration::from_millis(20));
+        }
+        camera.traffic().lost.unwrap()
+    };
+
+    let first = sender(way, 1);
+    slot.0 = grid().slot_at(Ticks::now()).0;
+    let before = until_it_says(&first, &mut slot);
+    is_cut.store(true, Ordering::Relaxed);
+    thread::sleep(Duration::from_millis(100));
+    send_at_once(&first, &mut slot, PAUSE);
+    // Longer than a receiver is kept that gets datagrams and no picture.
+    thread::sleep(Duration::from_millis(2500));
+    is_cut.store(false, Ordering::Relaxed);
+    let cut = until_it_says(&first, &mut slot) - before;
+    assert!((PAUSE - 2..PAUSE + 10).contains(&cut), "{cut}");
+
+    drop(first);
+    slot.0 += PAUSE;
+    let off = until_it_says(&sender(way, 1), &mut slot) - before - cut;
+    assert!(off < 10, "{off}");
 }
 
 /// The way stands still. What it holds comes late and close together, and what it has no room for never comes.
