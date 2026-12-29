@@ -51,7 +51,7 @@ impl Ticks {
     fn wait_with(&mut self, sleep: impl FnOnce(Duration)) -> Tick {
         let now = || Self::now().saturating_sub(self.delay);
         let at = Instant::now();
-        let tick = self.after(self.grid.slot_at(now()), Instant::now());
+        let tick = self.after(now(), Instant::now());
         let left = self.until(tick.slot, now());
         sleep(left);
         // Not when it was really woken: what passes until then is time that it did not have.
@@ -66,9 +66,9 @@ impl Ticks {
         Duration::from_nanos(left.min(self.grid.slot_length() * 2) * 100)
     }
 
-    /// The tick that follows when the slot `now` lasts, at the moment `at`.
-    fn after(&self, now: Slot, at: Instant) -> Tick {
-        let next = now.next();
+    /// The tick that follows when the clock says `now`, at the moment `at`.
+    fn after(&self, now: u64, at: Instant) -> Tick {
+        let next = self.grid.slot_at(now).next();
         let Some((last, served)) = self.last else {
             return Tick {
                 slot: next,
@@ -82,15 +82,16 @@ impl Ticks {
                 missed: 0,
             };
         }
-        let slot = Duration::from_nanos(self.grid.slot_length() * 100);
-        let passed = at
-            .duration_since(served)
-            .as_nanos()
-            .div_ceil(slot.as_nanos());
+        // From tick to tick it is a whole number of slots, but for a clock that is set by a part of one.
+        let slot = u128::from(self.grid.slot_length() * 100);
+        let passes = (at + self.until(next, now)).duration_since(served);
+        let ticks = (passes.as_nanos() + slot / 2) / slot;
+        // Zero also when the clock was set back, and when the thread stood still after it looked at the clock: that
+        // is told by the next tick.
+        let leapt = next.0.saturating_sub(last.0 + 1);
         Tick {
             slot: next,
-            // Zero also when the clock was set back.
-            missed: next.0.saturating_sub(last.0 + 1).min(passed as u64),
+            missed: leapt.min((ticks as u64).saturating_sub(1)),
         }
     }
 }
@@ -101,14 +102,23 @@ mod tests {
 
     use super::*;
 
-    /// `ms` after the last tick was served.
+    /// `ms` after the last tick was served, which was at the start of a slot, when the slot `now` lasts.
     fn after(last: Option<u64>, now: u64, ms: u64) -> (u64, u64) {
+        after_with(last, now, ms * 10_000 % 333_333, ms)
+    }
+
+    /// The same when the clock says that `now` has lasted for `since`.
+    fn after_with(last: Option<u64>, now: u64, since: u64, ms: u64) -> (u64, u64) {
+        let grid = Grid::new(NonZeroU32::new(30).unwrap());
         let served = Instant::now();
         let ticks = Ticks {
             last: last.map(|slot| (Slot(slot), served)),
-            ..Ticks::new(Grid::new(NonZeroU32::new(30).unwrap()))
+            ..Ticks::new(grid)
         };
-        let tick = ticks.after(Slot(now), served + Duration::from_millis(ms));
+        let tick = ticks.after(
+            grid.start_of(Slot(now)) + since,
+            served + Duration::from_millis(ms),
+        );
         (tick.slot.0, tick.missed)
     }
 
@@ -152,6 +162,19 @@ mod tests {
         // The next slot is served as long after the last one as always.
         assert_eq!(after(Some(100), 108_100, 20), (108_101, 0));
         assert_eq!(after(Some(100), 108_100, 90), (108_101, 2));
+    }
+
+    /// `dsync` lets it run a little faster or slower.
+    #[test]
+    fn a_clock_that_is_corrected_slowly_changes_no_count() {
+        // By the clock 87 ms have passed.
+        assert_eq!(after_with(Some(100), 102, 203_334, 86), (103, 2));
+        assert_eq!(after_with(Some(100), 102, 203_334, 88), (103, 2));
+    }
+
+    #[test]
+    fn a_stall_after_the_look_at_the_clock_is_not_told_twice() {
+        assert_eq!(after_with(Some(100), 100, 0, 110), (101, 0));
     }
 
     #[test]
