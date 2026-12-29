@@ -355,14 +355,13 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    use jiff::ZonedDateTime;
+    use recording_file::{Begun, Folder};
     use serde_json::Value;
     use tempfile::{TempDir, tempdir};
-    use vs_api::{Command, Recorded};
+    use vs_api::Command;
 
     use super::*;
     use crate::disk::standing::Standing;
-    use crate::disk::{Begun, Folder};
     use crate::rehearsal::{Rehearsal, cg, cut, fade};
 
     const PROGRAM: &str = "2026-12-27 10-00-00";
@@ -797,8 +796,8 @@ mod tests {
             self.0.left()
         }
 
-        fn begin(&self, source: &SourceId, start: &ZonedDateTime) -> io::Result<(Begun, Recorded)> {
-            self.0.begin(source, start)
+        fn begin(&self, start_ns: i64, ending: &str) -> io::Result<(Begun, String)> {
+            self.0.begin(start_ns, ending)
         }
 
         fn replace(&self, name: &str, text: &[u8]) -> io::Result<()> {

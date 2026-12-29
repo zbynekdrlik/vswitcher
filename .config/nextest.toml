@@ -1,3 +1,11 @@
 # A test that hangs fails under its own name, and does not hold up the run.
 [profile.default]
 slow-timeout = { period = "30s", terminate-after = 1 }
+
+# They encode, decode and mix Full HD in real time. Beside other tests a computer with four cores does not keep up, and
+# the views, which only get what the program leaves, do not come for a long time.
+[[profile.default.overrides]]
+filter = '''
+package(vs-engine) & test(/^engine::(a_camera_that_is_seen_small_comes_in_half|the_measurement_code_outlives_jpeg_xs)/)
+'''
+threads-required = "num-test-threads"

@@ -13,11 +13,11 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use dlink::tape::Tape;
 use rig_core::slots::Grid;
 use tracing::{info, warn};
 use vs_api::{NdiTold, Signal, SourceId, State};
 
-use crate::tape::Tape;
 use crate::{Said, held};
 pub use library::Ndi;
 use output::{Output, Wanted};
@@ -67,7 +67,7 @@ pub trait Sender: Send {
 }
 
 pub trait SoundSender: Send {
-    /// Sound at [`SAMPLES`](crate::SAMPLES) a second: first all of the left side, then as much of the right one.
+    /// Sound at [`RATE`](crate::RATE) a second: first all of the left side, then as much of the right one.
     fn sound(&mut self, grid_ns: i64, planes: &[f32]) -> anyhow::Result<()>;
 }
 

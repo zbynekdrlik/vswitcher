@@ -8,20 +8,19 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
+use dlink::tape::{Frame, Tape};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use recording_file::{Busy, Codec, Film, Head, Later, Sound, pcm};
 use rig_core::slots::{Grid, Slot, Ticks};
 use thiserror::Error;
 use tracing::info;
 use vs_api::{Recorded, SourceId, TroubleReason};
 
 use crate::cuts::Footage;
-use crate::disk::{Busy, Later, Store};
-use crate::film::{Film, Head};
-use crate::h265::Colour;
+use crate::disk::{Store, ending};
 use crate::held;
 use crate::slots::{Due, Slots};
-use crate::tape::{Frame, Tape};
 use crate::time_code::TimeCode;
 use crate::track::Track;
 
@@ -51,6 +50,15 @@ pub trait Reel: Send {
     fn fresh(&mut self, grid_ns: i64) -> anyhow::Result<()>;
     /// Encodes the picture that was encoded last once more, for this time.
     fn again(&mut self, grid_ns: i64) -> anyhow::Result<()>;
+}
+
+/// How much of its colour a picture keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Colour {
+    /// One value for four pixels (4:2:0).
+    Quarter,
+    /// One for each pixel (4:4:4).
+    Full,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -500,17 +508,23 @@ impl Binding {
         let start = grid.start_ns(self.first);
         let begun = zoned(start).because(CannotWrite)?;
         let head = Head {
+            codec: Codec::H265,
             width,
             height,
-            colour: self.order.quality.colour,
             rate: self.order.quality.rate,
-            start,
-            time_code: TimeCode::of(self.first, &begun, grid).to_string(),
+            sound: Sound::Pcm,
+            start_ns: start,
+            time_code: Some(TimeCode::of(self.first, &begun, grid).to_string()),
         };
         let source = &self.order.source;
-        let begin = || self.folder.begin(source, &begun);
-        let (file, recorded) = self.pace.disk.with(begin).because(CannotWrite)?;
-        let name = recorded.file.clone();
+        let begin = || self.folder.begin(start, &ending(source));
+        let (file, name) = self.pace.disk.with(begin).because(CannotWrite)?;
+        let recorded = Recorded {
+            source: source.clone(),
+            since: begun.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string(),
+            file: name.clone(),
+            repeated: 0,
+        };
         info!("{source} is recorded to {name}, {:?}", self.order.quality);
         let (later, writing) =
             Later::new(file, Arc::clone(&self.pace.disk)).because(CannotWrite)?;
@@ -529,7 +543,7 @@ impl Binding {
             let at = packet.grid_ns - start;
             film.picture(at, packet.key, &packet.data)
                 .because(CannotWrite)?;
-            film.sound(at, &self.sound(packet.grid_ns))
+            film.sound(at, pcm(&self.sound(packet.grid_ns)))
                 .because(CannotWrite)?;
             self.content.grow();
             packet = match next()? {

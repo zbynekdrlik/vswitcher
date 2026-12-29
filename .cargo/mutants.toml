@@ -12,8 +12,6 @@ exclude_re = [
     'vs-out/.* replace (Stage::(sharing|draw)|next) ',
     # The page is a part of the program only with the feature `ui`, and the job with the browsers has it.
     'page.rs.* replace built_in ',
-    # Only a power failure shows whether a file was made sure of.
-    'Target for File>::make_sure',
 ]
 # Pictures for other programs need a real card, and CI has none. The tests called `card` of vs-engine, vs-view
 # and vs-out cover them; they run by hand (CLAUDE.md). A connector of a card (`screen.rs`) needs a strih, and so

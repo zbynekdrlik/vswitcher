@@ -5,11 +5,11 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use dlink::tape::Frame;
 use rig_core::slots::Slot;
 use tracing::warn;
 
 use super::SoundSender;
-use crate::tape::Frame;
 use crate::track::{Track, now_ns};
 
 /// The shortest wait. A clock that was set says nothing of how long to wait.
@@ -173,7 +173,7 @@ mod tests {
             grid: Grid::new(30.try_into().unwrap()),
             delay_ms: 0,
         };
-        let place = || crate::tape::place(now_ns() - 100_000_000);
+        let place = || dlink::tape::place(now_ns() - 100_000_000);
         let (heard, sounds) = channel();
         let tape = Arc::clone(&track.tape);
         let is_over = AtomicBool::new(false);

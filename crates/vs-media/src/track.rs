@@ -5,9 +5,8 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+use dlink::tape::{self, Tape};
 use rig_core::slots::{Grid, Slot, Ticks};
-
-use crate::tape::{self, Tape};
 
 /// Sound is on the tape no later than this after it was to be heard, unless the computer is very busy.
 const SETTLED: i64 = 50_000_000;

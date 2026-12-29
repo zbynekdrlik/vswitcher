@@ -6,12 +6,11 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::Duration;
 
+use dlink::tape::{Frame, RATE, Tape};
 use ebur128::{EbuR128, Mode};
 use tracing::error;
 use vs_api::Level;
 use vs_level::{Bars, tenths};
-
-use crate::tape::{Frame, SAMPLES, Tape};
 
 /// As often as the multiview is drawn.
 const EVERY: Duration = Duration::from_millis(33);
@@ -58,7 +57,7 @@ struct Meter {
 impl Meter {
     fn new() -> Result<Self, ebur128::Error> {
         Ok(Self {
-            loudness: EbuR128::new(2, SAMPLES, Mode::S | Mode::TRUE_PEAK)?,
+            loudness: EbuR128::new(2, RATE, Mode::S | Mode::TRUE_PEAK)?,
             bars: Bars::default(),
         })
     }
@@ -71,7 +70,7 @@ impl Meter {
             let peak = self.loudness.prev_true_peak(channel).expect(of_two);
             20.0 * peak.log10()
         });
-        let time = Duration::from_secs_f64(frames.len() as f64 / f64::from(SAMPLES));
+        let time = Duration::from_secs_f64(frames.len() as f64 / f64::from(RATE));
         self.bars.rise(peaks, time);
         let lufs = self.loudness.loudness_shortterm().expect(of_two);
         Level {
@@ -90,7 +89,7 @@ mod tests {
 
     use super::*;
 
-    const TENTH: usize = SAMPLES as usize / 10;
+    const TENTH: usize = RATE as usize / 10;
 
     /// So many samples of a tone of 1 kHz with this peak on both sides.
     fn tone(db: f32, samples: usize) -> Vec<Frame> {

@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 
+use anyhow::Context;
 use av_ndi::library::NdiLibrary;
 use av_ndi::start_mark;
 use clap::Parser;
@@ -15,7 +16,7 @@ use signal_hook::low_level;
 use tracing_subscriber::EnvFilter;
 use vs_api::Disk;
 use vs_media::{
-    Air, CardFeeds, Dante, Deaf, Ears, GraphicsCard, Media, Ndi, Setup, SoundSetup, Tape,
+    Air, CardFeeds, Deaf, Ears, GraphicsCard, Media, Ndi, Setup, SoundSetup, Tape, listen,
 };
 
 /// Records the program and single cameras of vswitcher and sends pictures over NDI. What it is to do, it learns from
@@ -141,7 +142,7 @@ fn start(args: Args, ndi: Ndi) -> anyhow::Result<Media> {
                 slot: args.dante_slot,
                 state: args.dante_state.unwrap_or_default(),
             };
-            Box::new(Dante::start(setup, Arc::clone(&tape))?)
+            Box::new(listen(setup, Arc::clone(&tape)).context("the Dante device")?)
         }
     };
     let setup = Setup {

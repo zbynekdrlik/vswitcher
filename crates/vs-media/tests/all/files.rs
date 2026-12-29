@@ -1,7 +1,7 @@
 //! Pictures for a file, and a look into it. The unit tests use this, too.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::LazyLock;
 
 pub const WIDTH: u32 = 320;
@@ -49,36 +49,11 @@ pub fn unit(n: usize) -> (Vec<u8>, bool) {
 
 /// What a file is, as `ffprobe` says it without a complaint.
 pub fn probe(file: &Path) -> serde_json::Value {
-    let (is, complaints) = look(file);
-    assert_eq!(complaints, "");
-    is
-}
-
-/// What a file is, and what `ffprobe` complains about.
-pub fn look(file: &Path) -> (serde_json::Value, String) {
-    ask(file, "-show_format -show_streams -show_packets")
-}
-
-/// What `ffprobe` answers, and what it complains about.
-pub fn ask(file: &Path, what: &str) -> (serde_json::Value, String) {
     let mut ffprobe = Command::new("ffprobe");
     let ffprobe = ffprobe.args(["-v", "error", "-of", "json"]);
-    let said = ffprobe.args(what.split(' ')).arg(file).output().unwrap();
-    let complaints = String::from_utf8(said.stderr).unwrap();
-    assert!(said.status.success(), "{complaints}");
-    (serde_json::from_slice(&said.stdout).unwrap(), complaints)
-}
-
-/// What `ffmpeg` makes of a file, without a complaint.
-pub fn decode(file: &Path, how: &str) -> Vec<u8> {
-    let mut ffmpeg = Command::new("ffmpeg");
-    let ffmpeg = ffmpeg
-        .args(["-v", "error", "-i"])
-        .arg(file)
-        .args(how.split(' '))
-        .arg("-");
-    let made = ffmpeg.stdin(Stdio::null()).output().unwrap();
-    let errors = String::from_utf8_lossy(&made.stderr);
-    assert!(made.status.success() && errors.is_empty(), "{errors}");
-    made.stdout
+    let ffprobe = ffprobe.args(["-show_format", "-show_streams", "-show_packets"]);
+    let said = ffprobe.arg(file).output().unwrap();
+    assert_eq!(String::from_utf8(said.stderr).unwrap(), "");
+    assert!(said.status.success());
+    serde_json::from_slice(&said.stdout).unwrap()
 }

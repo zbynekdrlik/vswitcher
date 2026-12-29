@@ -60,3 +60,19 @@ fn sound_needs_a_network_and_a_file() {
         assert!(said.contains(needed), "{said}");
     }
 }
+
+#[test]
+fn a_dante_name_that_cannot_be_is_told_as_one() {
+    let folder = tempdir().unwrap();
+    let said = Command::new(env!("CARGO_BIN_EXE_vswitcher-media"))
+        .arg(folder.path())
+        .args(["--dante", "a name with spaces", "--dante-interface", "lo"])
+        .arg("--dante-state")
+        .arg(folder.path().join("dante.json"))
+        .env("VSWITCHER_MEMORY", folder.path().join("recorded.json"))
+        .output()
+        .unwrap();
+    assert!(!said.status.success());
+    let said = String::from_utf8(said.stderr).unwrap();
+    assert!(said.contains("the Dante device"), "{said}");
+}

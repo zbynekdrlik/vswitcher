@@ -4,8 +4,9 @@
 use std::collections::BTreeMap;
 use std::fmt::{Display, Write};
 
+use dlink::tape::RATE;
+
 use crate::cuts::{List, OnAir, Recording};
-use crate::tape::SAMPLES;
 use crate::time_code::TimeCode;
 
 /// The two channels of the sound.
@@ -225,7 +226,7 @@ impl Xml {
     fn sound(&mut self) {
         self.within("samplecharacteristics", |xml| {
             xml.leaf("depth", 24);
-            xml.leaf("samplerate", SAMPLES);
+            xml.leaf("samplerate", RATE);
         });
     }
 

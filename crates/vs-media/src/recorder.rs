@@ -5,16 +5,15 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use recording_file::{MORE, Room};
 use tracing::{info, warn};
 use vs_api::{Disk, Report, Signal, SourceId, State, Trouble, TroubleReason};
 
 use crate::Said;
-use crate::disk::{MORE, Room};
-use crate::h265::Colour;
 use crate::lists::Lists;
 use crate::memory::{Entry, Memory, Recorded, now};
 use crate::old::{Cleaner, Told};
-use crate::recording::{Failure, Order, Place, Quality, Recording};
+use crate::recording::{Colour, Failure, Order, Place, Quality, Recording};
 
 /// The time after a failure before it is tried again.
 const REST: Duration = Duration::from_secs(2);
@@ -532,18 +531,18 @@ mod tests {
     use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel, sync_channel};
     use std::thread::sleep;
 
-    use jiff::ZonedDateTime;
+    use dlink::tape::Tape;
+    use recording_file::{Begun, Folder};
     use rig_core::slots::Ticks;
     use tempfile::tempdir;
     use vs_core::Switcher;
 
     use super::*;
+    use crate::disk::Store;
     use crate::disk::standing::Standing;
-    use crate::disk::{Begun, Folder, Store};
     use crate::files::{HEIGHT, WIDTH, probe, unit};
     use crate::old::Word;
     use crate::recording::{Card, Encoding, Next, Packet, Packets, Reel, Refused};
-    use crate::tape::Tape;
 
     /// Its packets end long after everything was asked to end.
     #[derive(Default)]
@@ -727,12 +726,8 @@ mod tests {
             self.0.left()
         }
 
-        fn begin(
-            &self,
-            source: &SourceId,
-            start: &ZonedDateTime,
-        ) -> io::Result<(Begun, vs_api::Recorded)> {
-            self.0.begin(source, start)
+        fn begin(&self, start_ns: i64, ending: &str) -> io::Result<(Begun, String)> {
+            self.0.begin(start_ns, ending)
         }
 
         fn replace(&self, name: &str, _: &[u8]) -> io::Result<()> {
@@ -997,12 +992,8 @@ mod tests {
             Ok(self.1.load(Relaxed))
         }
 
-        fn begin(
-            &self,
-            source: &SourceId,
-            start: &ZonedDateTime,
-        ) -> io::Result<(Begun, vs_api::Recorded)> {
-            self.0.begin(source, start)
+        fn begin(&self, start_ns: i64, ending: &str) -> io::Result<(Begun, String)> {
+            self.0.begin(start_ns, ending)
         }
 
         fn replace(&self, name: &str, text: &[u8]) -> io::Result<()> {
@@ -1112,7 +1103,7 @@ mod tests {
         assert!(recorder.report(Signal::Off).old_stay);
         // Somebody takes the disk away.
         *old.lock().unwrap() = word(told(60, 155));
-        recorder.place.folder = Arc::new(Folder::new(&dir.path().join("disk")));
+        recorder.place.folder = Arc::new(Folder::new(dir.path().join("disk")));
         recorder.look_at_the_disk();
         assert_eq!(recorder.report(Signal::Off).disk, Disk::default());
         recorder.end(Instant::now() + Duration::from_secs(20));
@@ -1130,12 +1121,8 @@ mod tests {
             Ok(left)
         }
 
-        fn begin(
-            &self,
-            source: &SourceId,
-            start: &ZonedDateTime,
-        ) -> io::Result<(Begun, vs_api::Recorded)> {
-            self.0.begin(source, start)
+        fn begin(&self, start_ns: i64, ending: &str) -> io::Result<(Begun, String)> {
+            self.0.begin(start_ns, ending)
         }
 
         fn replace(&self, name: &str, text: &[u8]) -> io::Result<()> {
