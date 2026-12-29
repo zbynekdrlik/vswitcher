@@ -14,9 +14,8 @@ use axum::Router;
 use axum::response::Html;
 use axum::routing::get;
 use serde_json::json;
-use vs_pages::follow;
 use vs_sim::Strih;
-use web_chromium::{Setup, Wishes};
+use web_chromium::Setup;
 use web_source::{Shot, Size, Wall};
 
 const LONG: Duration = Duration::from_secs(60);
@@ -138,9 +137,7 @@ fn main() -> ExitCode {
         on_processor: true,
         size: SIZE,
     };
-    let wishes = Wishes::default();
-    let all = wishes.clone();
-    let _remote = follow(strih.address.clone(), move |pages| all.set(pages)).unwrap();
+    let vswitcher = strih.address.clone();
     let wall = Kept::default();
     let kept = wall.clone();
     // Chromium has the first thread, and it starts only once in a process.
@@ -155,7 +152,7 @@ fn main() -> ExitCode {
         println!("{said}");
         std::process::exit(i32::from(test.is_err()));
     });
-    let Err(why) = web_chromium::run(&setup, &wishes, wall, None);
+    let Err(why) = vs_pages::draw(vswitcher, &setup, wall);
     println!("{why:#}");
     std::process::exit(1)
 }

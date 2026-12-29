@@ -293,6 +293,14 @@ class Report:
         print(f"{'BAD ' if bad else 'ok  '} {what}" + "".join(f"\n       {one}" for one in bad[:12]), flush=True)
 
 
+def not_by_the_card(pages: str) -> list[str]:
+    """What is wrong with the way in which the pages are drawn, by the journal of `vswitcher-pages` (`card.rs`)."""
+    offered = [line for line in pages.splitlines() if " is offered, drawn by " in line]
+    if not offered:
+        return ["no page was offered"]
+    return [line for line in offered if not line.endswith("drawn by the card")]
+
+
 def journal(unit: str, since: float) -> str:
     return subprocess.run(["journalctl", "--user", "-u", unit, "--since", f"@{since:.0f}", "--no-pager", "-o", "cat"],
                           check=True, capture_output=True, text=True).stdout
@@ -417,7 +425,7 @@ def look() -> int:
 
     engine, pages = journal("vswitcher-engine", began), journal("vswitcher-pages", began)
     report("the card made every picture", [line for line in engine.splitlines() if any(one in line for one in BY_PROCESSOR)])
-    report("the pages are drawn on the card", [line for line in pages.splitlines() if "the processor draws" in line])
+    report("the pages are drawn on the card", not_by_the_card(pages))
     print(f"{report.failed} of the looks were bad" if report.failed else "all of it is good", flush=True)
     return 1 if report.failed else 0
 

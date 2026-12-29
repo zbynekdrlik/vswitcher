@@ -7,7 +7,11 @@
 
 #[allow(unsafe_code)]
 mod card;
+#[cfg(feature = "chromium")]
+mod draw;
 mod state;
 
 pub use card::CardWall;
+#[cfg(feature = "chromium")]
+pub use draw::draw;
 pub use state::follow;

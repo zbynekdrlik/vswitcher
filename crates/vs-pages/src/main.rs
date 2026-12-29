@@ -7,8 +7,8 @@ use clap::Parser;
 use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
 use vs_gpu::{Choice, Size};
-use vs_pages::{CardWall, follow};
-use web_chromium::{Setup, Wishes};
+use vs_pages::CardWall;
+use web_chromium::Setup;
 
 /// Draws the web pages that vswitcher shows. Which ones, it learns from vswitcher.
 #[derive(Parser)]
@@ -69,11 +69,7 @@ fn draw(args: Args) -> anyhow::Result<std::convert::Infallible> {
         env!("CARGO_PKG_VERSION"),
         args.vswitcher
     );
-    let wishes = Wishes::default();
-    let all = wishes.clone();
-    let _remote = follow(args.vswitcher, move |pages| all.set(pages))?;
-    // Nobody listens: the sound of the program comes from elsewhere.
-    web_chromium::run(&setup, &wishes, wall, None)
+    vs_pages::draw(args.vswitcher, &setup, wall)
 }
 
 fn own_store() -> anyhow::Result<PathBuf> {

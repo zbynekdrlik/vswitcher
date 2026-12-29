@@ -79,5 +79,10 @@ mod tests {
         until([page("http://bible/", 100, 1), ableset(), None]);
         strih.set_address("bible", "", None);
         until([None, ableset(), None]);
+        // Without vswitcher nothing is taken away. That it is gone is noticed at once.
+        drop(strih);
+        while let Ok(all) = given.recv_timeout(Duration::from_secs(1)) {
+            assert_eq!(all.get("ableset"), ableset().as_ref());
+        }
     }
 }

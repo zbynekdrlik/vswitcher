@@ -43,7 +43,12 @@ impl Wall for CardWall {
         if open.is_none_or(|(of, _)| of != address) {
             let name = vs_feed::page(&self.share, source, address)?;
             let canvas = self.easel.canvas(&name, self.size)?;
-            info!("{} is offered", name.as_str());
+            let by = match picture {
+                Shot::Card(_) => "the card",
+                Shot::Memory { .. } => "the processor",
+            };
+            // `scripts/rig_release.py` reads it.
+            info!("{} is offered, drawn by {by}", name.as_str());
             let open = (address.to_owned(), canvas);
             self.canvases.insert(source.to_owned(), open);
         }
