@@ -83,7 +83,8 @@ jobs:
         id: cef
         run: |
           set -euo pipefail
-          version=$(sed -n 's/^cef = .*"=\([0-9.]*\)".*/\1/p' Cargo.toml)
+          # It comes with `web-chromium` of vstack. Behind the plus is the number of the files of Chromium.
+          version=$(sed -n '/^name = "cef"$/{n;s/^version = "\(.*\)"$/\1/p}' Cargo.lock)
           test -n "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
@@ -259,7 +260,8 @@ jobs:
         id: cef
         run: |
           set -euo pipefail
-          version=$(sed -n 's/^cef = .*"=\([0-9.]*\)".*/\1/p' Cargo.toml)
+          # It comes with `web-chromium` of vstack. Behind the plus is the number of the files of Chromium.
+          version=$(sed -n '/^name = "cef"$/{n;s/^version = "\(.*\)"$/\1/p}' Cargo.lock)
           test -n "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4

@@ -4,11 +4,11 @@ use std::process::ExitCode;
 
 use anyhow::Context;
 use clap::Parser;
-use tracing::error;
+use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
 use vs_gpu::{Choice, Size};
-use vs_pages::CardWall;
-use vs_pages::chromium::{self, Setup};
+use vs_pages::{CardWall, follow};
+use web_chromium::{Setup, Wishes};
 
 /// Draws the web pages that vswitcher shows. Which ones, it learns from vswitcher.
 #[derive(Parser)]
@@ -33,7 +33,8 @@ struct Args {
 }
 
 fn main() -> ExitCode {
-    if let Some(code) = chromium::helper() {
+    // Chromium starts this program again for its other processes.
+    if let Some(code) = web_chromium::helper() {
         return code;
     }
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
@@ -52,16 +53,27 @@ fn draw(args: Args) -> anyhow::Result<std::convert::Infallible> {
     let choice = args.card.map_or(Choice::Best, Choice::Named);
     let wall = CardWall::open(&choice, args.share, size)?;
     let setup = Setup {
-        vswitcher: args.vswitcher,
         store: match args.store {
             Some(store) => store,
             None => own_store()?,
         },
         files: None,
         on_processor: args.on_processor,
-        size,
+        size: web_source::Size {
+            width: size.width,
+            height: size.height,
+        },
     };
-    chromium::run(&setup, wall)
+    info!(
+        "vswitcher-pages {} draws for {}",
+        env!("CARGO_PKG_VERSION"),
+        args.vswitcher
+    );
+    let wishes = Wishes::default();
+    let all = wishes.clone();
+    let _remote = follow(args.vswitcher, move |pages| all.set(pages))?;
+    // Nobody listens: the sound of the program comes from elsewhere.
+    web_chromium::run(&setup, &wishes, wall, None)
 }
 
 fn own_store() -> anyhow::Result<PathBuf> {

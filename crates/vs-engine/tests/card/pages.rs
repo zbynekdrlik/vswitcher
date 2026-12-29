@@ -12,7 +12,8 @@ use vs_api::{CgArgs, Command, Outcome, Signal, SourceAddress, SourceId, Switch};
 use vs_engine::{Engine, Sharing};
 use vs_gpu::{Choice, Size};
 use vs_link::Questions;
-use vs_pages::{CardWall, Shot, Wall};
+use vs_pages::CardWall;
+use web_source::{Shot, Wall};
 
 const LONG: Duration = Duration::from_secs(20);
 const SIZE: Size = Size {
@@ -90,7 +91,6 @@ fn a_page_lies_over_the_camera_and_never_the_one_from_before() {
     let show = |page: Page| *shown.lock().unwrap() = page;
     let place = share.path().to_owned();
     let drawing = thread::spawn(move || {
-        let presenter = SourceId::from("presenter");
         let mut wall = CardWall::open(&Choice::Best, place, SIZE).expect("a real card");
         let sender = sender(camera, 1);
         let y = vec![CAMERA[0]; (WIDTH * HEIGHT) as usize];
@@ -105,9 +105,11 @@ fn a_page_lies_over_the_camera_and_never_the_one_from_before() {
                 Page::Nothing => wall.keep_only(&|_| false),
                 Page::Painted(address, colour) => {
                     let bgra = &painted(colour);
-                    let shot = Shot::Memory { size: SIZE, bgra };
+                    let Size { width, height } = SIZE;
+                    let size = web_source::Size { width, height };
+                    let shot = Shot::Memory { size, bgra };
                     let start = grid().start_ns(slot);
-                    wall.show(&presenter, address, &shot, start).unwrap();
+                    wall.show("presenter", address, &shot, start).unwrap();
                 }
                 Page::End => return,
             }
