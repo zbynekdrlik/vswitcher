@@ -2128,8 +2128,8 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "wstack-tray"
-version = "0.22.1"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.22.1#d59819b9c2677b9faf952dfbd8817468331bcb4e"
+version = "0.23.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.23.0#aad5763848838c3a0702122596b71645ee13b6ff"
 dependencies = [
  "arboard",
  "gtk",

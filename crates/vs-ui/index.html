@@ -21,23 +21,13 @@
     <meta name="mobile-web-app-capable" content="yes" />
 </head>
 <body>
-    <div id="shell">
-        <p id="loading">Načítavam vswitcher…</p>
-        <div id="failed" hidden>
-            <p>Stránka sa nenačítala. Skontroluj, či je zariadenie v sieti.</p>
-            <button type="button" id="again">Skúsiť znova</button>
-        </div>
+    <!-- The loader in Trunk.toml shows the second one when the program did not come, and takes both away when it runs. -->
+    <div id="loading">Načítavam vswitcher…</div>
+    <div id="failed" hidden>
+        <p>Stránka sa nenačítala. Skontroluj, či je zariadenie v sieti.</p>
+        <button type="button" onclick="location.reload()">Skúsiť znova</button>
     </div>
     <script>
-    // The loader in Trunk.toml calls it.
-    window.notLoaded = function (error) {
-        console.log('the page did not load: ' + error);
-        document.getElementById('loading').hidden = true;
-        document.getElementById('failed').hidden = false;
-    };
-    document.getElementById('again').addEventListener('click', function () {
-        location.reload();
-    });
     // Only a page that came over https can be installed.
     if (location.protocol === 'https:' && 'serviceWorker' in navigator) {
         navigator.serviceWorker.register('/sw.js').catch(function (error) {
