@@ -230,16 +230,63 @@ fn a_clock_set_back_keeps_the_picture_and_goes_on() {
     let mut rig = Rig::new();
     rig.good(40);
     rig.now -= 500;
-    assert_eq!(rig.slot(&[]), Some(1037), "the picture on air stays");
-    assert_eq!(
-        rig.track.counts().dropped,
-        2,
-        "those that waited by the old time"
-    );
+    assert_eq!(rig.slot(&[]), Some(1038));
     let captured = rig.now;
-    rig.good(1);
-    rig.silent(1);
+    assert_eq!(rig.slot(&[captured]), Some(1039));
+    assert_eq!(rig.slot(&[]), Some(1039), "none came for this slot");
     assert_eq!(rig.slot(&[]), Some(captured));
+    assert_eq!(rig.track.counts().dropped, 0);
+}
+
+/// `dsync` sets the clocks of the cameras and of this computer back in the same moment, by 200 ms or more.
+#[test]
+fn a_clock_set_back_loses_no_picture() {
+    const STEP: u64 = 50;
+    // Whether the picture of that slot comes after the step, and whether the program asks by the new time. It may
+    // have begun to wait before the step.
+    let moments = [(true, true), (false, true), (true, false), (false, false)];
+    for back in [6, 18, 29, 500, 108_000] {
+        for travels in 0..DELAY {
+            for (put_after, take_after) in moments {
+                let case = format!("{back} back, {travels} on the way, {put_after} {take_after}");
+                let mut track = Track::new(30);
+                for real in DELAY..200 {
+                    let clock = |is_after| {
+                        let is_new = real > STEP || (real == STEP && is_after);
+                        Slot(200_000 + real - if is_new { back } else { 0 })
+                    };
+                    let captured = real - travels;
+                    let is_new = captured > STEP;
+                    let stamp = Slot(200_000 + captured - if is_new { back } else { 0 });
+                    track.put(stamp, clock(put_after), captured);
+                    let shown = track.take(clock(take_after).back(DELAY)).copied();
+                    if real >= 2 * DELAY {
+                        assert_eq!(shown, Some(real - DELAY), "{case}");
+                    }
+                }
+                let counts = track.counts();
+                let lost = (counts.repeated, counts.dropped, counts.off_clock);
+                assert_eq!(lost, (0, 0, 0), "{case}");
+                assert_eq!(track.signal(), Signal::Ok, "{case}");
+            }
+        }
+    }
+}
+
+/// Only the clock of this computer was set back.
+#[test]
+fn a_camera_that_keeps_the_old_time_is_off_our_clock() {
+    let mut rig = Rig::new();
+    rig.good(40);
+    let mut stamp = rig.now;
+    rig.now -= 18;
+    for _ in 0..60 {
+        rig.slot(&[stamp]);
+        stamp += 1;
+    }
+    let counts = rig.track.counts();
+    assert!(counts.off_clock >= 45, "{counts:?}");
+    assert_eq!(rig.track.signal(), Signal::Late);
 }
 
 #[test]
