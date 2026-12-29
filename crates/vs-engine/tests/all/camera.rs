@@ -278,14 +278,14 @@ fn what_nobody_read_for_long_is_not_lost_either() {
     assert!(traffic.lost < Some(20), "{traffic:?}");
 }
 
-/// The receiver is made anew when nothing comes for so long.
+/// It is told more than a second later when the camera does not say whose fault it was.
 #[test]
 fn what_is_lost_in_a_long_gap_is_counted_too() {
     let port = free_port();
     let camera = Camera::start("cam1", jxs(port), grid(), first_byte, Arc::default()).unwrap();
     let gap = 10..100;
     let way = network(port, move |picture, _| gap.contains(&picture));
-    send_until(&sender(way, 1), |_| camera.traffic().received >= 20);
+    send_until(&sender(way, 1), |_| camera.traffic().received >= 60);
     let lost = camera.traffic().lost.unwrap();
     assert!((80..200).contains(&lost), "{lost}");
 }
