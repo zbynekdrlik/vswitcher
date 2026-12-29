@@ -23,94 +23,39 @@ async fn server(page: Option<Files>) -> String {
 fn files(name: &str) -> Option<Cow<'static, [u8]>> {
     let names = [
         "index.html",
-        "vs-ui-9111b446f7f10398.js",
-        "vs-ui-37821a3af9b6da2f_bg.wasm",
         "vs-ui-b93b68011306b70_bg.wasm",
-        "style-a6470eb0395017c4.css",
-        "Barlow-SemiBold.ttf",
         "icons/192.png",
-        "icons/icon.svg",
         "manifest.webmanifest",
-        "sw.js",
-        "LICENSE",
-        "not-a-sum-of-anything.js",
-        "of-sixteen-abcdefghijklmnop.js",
-        "short-cafe.js",
     ];
     let name = names.into_iter().find(|it| *it == name)?;
     Some(name.as_bytes().into())
 }
 
+/// What each kind of file is and how long it is kept has its tests in `wstack-page`.
 #[tokio::test]
-async fn a_browser_gets_the_page_and_knows_what_it_may_keep() {
+async fn a_browser_gets_the_page_with_all_its_files() {
     let server = server(Some(files as Files)).await;
-    let for_ever = "public, max-age=31536000, immutable";
-    let day = "public, max-age=86400";
-    for (path, name, kind, keep) in [
-        ("/", "index.html", "text/html; charset=utf-8", "no-cache"),
+    for (path, name, kind) in [
+        ("/", "index.html", "text/html; charset=utf-8"),
         (
-            "/index.html",
-            "index.html",
-            "text/html; charset=utf-8",
-            "no-cache",
-        ),
-        (
-            "/vs-ui-9111b446f7f10398.js",
-            "",
-            "text/javascript; charset=utf-8",
-            for_ever,
-        ),
-        (
-            "/vs-ui-37821a3af9b6da2f_bg.wasm",
-            "",
+            "/vs-ui-b93b68011306b70_bg.wasm",
+            "vs-ui-b93b68011306b70_bg.wasm",
             "application/wasm",
-            for_ever,
         ),
-        (
-            "/style-a6470eb0395017c4.css",
-            "",
-            "text/css; charset=utf-8",
-            for_ever,
-        ),
-        ("/Barlow-SemiBold.ttf", "", "font/ttf", day),
-        ("/icons/192.png", "", "image/png", day),
-        ("/icons/icon.svg", "", "image/svg+xml", "no-cache"),
+        ("/icons/192.png", "icons/192.png", "image/png"),
         (
             "/manifest.webmanifest",
-            "",
+            "manifest.webmanifest",
             "application/manifest+json",
-            "no-cache",
-        ),
-        ("/sw.js", "", "text/javascript; charset=utf-8", "no-cache"),
-        ("/LICENSE", "", "application/octet-stream", "no-cache"),
-        (
-            "/not-a-sum-of-anything.js",
-            "",
-            "text/javascript; charset=utf-8",
-            "no-cache",
-        ),
-        (
-            "/of-sixteen-abcdefghijklmnop.js",
-            "",
-            "text/javascript; charset=utf-8",
-            "no-cache",
-        ),
-        (
-            "/short-cafe.js",
-            "",
-            "text/javascript; charset=utf-8",
-            "no-cache",
         ),
     ] {
         let answer = reqwest::get(format!("{server}{path}")).await.unwrap();
         assert_eq!(answer.status(), StatusCode::OK, "{path}");
         let header = |name: &str| answer.headers()[name].to_str().unwrap().to_owned();
         assert_eq!(header("content-type"), kind, "{path}");
-        assert_eq!(header("cache-control"), keep, "{path}");
         // A page from elsewhere could lay it under something else that people click on.
         let framed = header("content-security-policy");
         assert_eq!(framed, "frame-ancestors 'self'", "{path}");
-        let name = if name.is_empty() { &path[1..] } else { name };
         assert_eq!(answer.text().await.unwrap(), name);
     }
 }
