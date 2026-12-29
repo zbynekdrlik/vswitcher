@@ -37,8 +37,6 @@ pub(super) struct Jxs {
     was_small: bool,
     /// How many pixels the camera sent in the last picture.
     pixels: u64,
-    /// Pictures that were not read, because nobody has what is missing in them.
-    unread: u64,
     hearing: Hearing,
 }
 
@@ -57,7 +55,6 @@ impl Jxs {
             is_small,
             was_small: false,
             pixels: 0,
-            unread: 0,
             hearing: Hearing::new(Instant::now()),
         })
     }
@@ -84,7 +81,6 @@ impl Arrivals for Jxs {
         };
         self.hearing.useful = Instant::now();
         if !self.hearing.is_readable(frame.lost_slices) {
-            self.unread += 1;
             return Ok(None);
         }
         if frame.small != self.was_small {
@@ -115,7 +111,7 @@ impl Arrivals for Jxs {
     }
 
     fn traffic(&mut self) -> Traffic {
-        let totals = without(self.receiver.totals(), self.unread);
+        let totals = without(self.receiver.totals(), self.hearing.unread);
         // It holds nothing when it has no reserve.
         let held = self.receiver.hold_counts().unwrap_or_default();
         let said = self.receiver.take_hold_stats().sender;
@@ -154,6 +150,8 @@ struct Hearing {
     useful: Instant,
     /// The picture before this one is from before a silence.
     is_after_silence: bool,
+    /// Pictures that were not read, because nobody has what is missing in them.
+    unread: u64,
     /// What the camera had said when it was silent, and until when that is not told.
     old: Option<(SenderSays, Instant)>,
     /// What went wrong the last time while it was silent.
@@ -168,6 +166,7 @@ impl Hearing {
             is_silent: false,
             useful: now,
             is_after_silence: false,
+            unread: 0,
             old: None,
             trouble: String::new(),
         }
@@ -193,6 +192,7 @@ impl Hearing {
     /// it.
     fn is_readable(&mut self, missing: u32) -> bool {
         self.is_after_silence &= missing > 0;
+        self.unread += u64::from(self.is_after_silence);
         !self.is_after_silence
     }
 
@@ -279,6 +279,7 @@ mod tests {
             [2, 1, 0, 2].map(|n| hearing.is_readable(n)),
             [false, false, true, true]
         );
+        assert_eq!(hearing.unread, 2);
     }
 
     #[test]
