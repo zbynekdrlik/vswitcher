@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use burn_geom::code::Payload;
 use burn_geom::code_read::decode_qr_luma_all;
 use image::GrayImage;
+use rig_core::slots::Ticks;
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
@@ -21,7 +22,6 @@ use vs_api::{
 };
 use vs_engine::{Config, Engine, RUN, Sharing};
 use vs_gpu::{Choice, Size};
-use vs_grid::Ticks;
 use vs_media::{Air, CardFeeds, Deaf, GraphicsCard, Media, NdiSender, Packed, Setup, SoundSender};
 use vs_server::About;
 

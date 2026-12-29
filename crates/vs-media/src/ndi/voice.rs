@@ -5,8 +5,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use rig_core::slots::Slot;
 use tracing::warn;
-use vs_grid::Slot;
 
 use super::SoundSender;
 use crate::tape::Frame;
@@ -106,7 +106,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use vs_grid::Grid;
+    use rig_core::slots::Grid;
 
     use super::*;
 

@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 
 use crate::common::*;
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
+use rig_core::slots::Ticks;
 use vs_api::{CgArgs, Command, Outcome, Signal, SourceAddress, SourceId, Switch};
 use vs_engine::{Engine, Sharing};
 use vs_gpu::{Choice, Size};
-use vs_grid::Ticks;
 use vs_link::Questions;
 use vs_pages::{CardWall, Shot, Wall};
 

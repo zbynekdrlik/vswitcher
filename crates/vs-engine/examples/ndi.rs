@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use av_ndi::ndi::{Held, NdiLibrary, NdiReceiver, RecvBandwidth, RecvColor, RecvOptions};
 use clap::Parser;
+use rig_core::slots::{Grid, Ticks};
 use vs_engine::Times;
-use vs_grid::{Grid, Ticks};
 
 #[derive(Parser)]
 struct Args {

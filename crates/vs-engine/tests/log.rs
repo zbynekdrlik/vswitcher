@@ -12,10 +12,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::ensure;
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
+use rig_core::slots::Ticks;
 use tracing_subscriber::fmt::MakeWriter;
-use vs_engine::{Arrived, Camera, Engine, Fed, Feed, Origin};
+use vs_engine::{Engine, Fed, Feed, Origin};
 use vs_gpu::{Choice, Form, Layers, Size};
-use vs_grid::Ticks;
 
 use common::*;
 
@@ -136,36 +136,6 @@ fn the_log_says_how_the_cameras_the_guests_and_the_program_do() {
     for port in ports {
         JxsReceiver::bind(ReceiverConfig::new(port)).unwrap();
     }
-}
-
-#[test]
-fn the_log_says_once_how_much_of_a_camera_is_decoded() {
-    let log = Log::of_the_process();
-    let port = free_port();
-    let origin = Origin::JpegXs(ReceiverConfig::new(port));
-    let keep = |_: &Arrived| Ok(());
-    let camera = Camera::start("cam1", origin, grid(), keep, Arc::default()).unwrap();
-    let (sender, mut ticks) = (sender(port, 1), Ticks::new(grid()));
-    let mut send = |pictures: u64| {
-        let (before, end) = (
-            camera.traffic().received,
-            Instant::now() + Duration::from_secs(20),
-        );
-        while camera.traffic().received < before + pictures {
-            assert!(Instant::now() < end, "nothing comes");
-            common::send(&sender, ticks.wait().slot, 128);
-        }
-    };
-    let said =
-        || ["half", "all"].map(|part| log.lines_with(&format!("cam1: {part} of its size")).len());
-    send(10);
-    assert_eq!(said(), [0, 0], "it is as it always was");
-    camera.be_small(true);
-    send(10);
-    assert_eq!(said(), [1, 0]);
-    camera.be_small(false);
-    send(10);
-    assert_eq!(said(), [1, 1]);
 }
 
 #[test]

@@ -10,9 +10,9 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 use std::{io, mem, thread};
 
+use rig_core::slots::Grid;
 use tracing::{info, warn};
 use vs_api::{SourceId, State};
-use vs_grid::Grid;
 
 use crate::Said;
 use crate::cuts::{Cuts, Footage, List, Past};

@@ -25,6 +25,7 @@ jiff.workspace = true
 libc.workspace = true
 oxideav-core.workspace = true
 oxideav-mkv.workspace = true
+rig-core.workspace = true
 rustix.workspace = true
 sd-notify.workspace = true
 serde.workspace = true
@@ -39,7 +40,6 @@ vs-client.workspace = true
 vs-core.workspace = true
 vs-feed.workspace = true
 vs-gpu.workspace = true
-vs-grid.workspace = true
 vs-level.workspace = true
 vs-memory.workspace = true
 

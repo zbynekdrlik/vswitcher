@@ -4,9 +4,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use rig_core::slots::{Grid, Slot};
 use tempfile::{TempDir, tempdir};
 use vs_api::{Command, NdiArgs, NdiOutput, NdiSetting, RecordingArgs, Signal, State, Switch};
-use vs_grid::{Grid, Slot};
 use vs_media::{Deaf, Media, Setup, place};
 
 use crate::air::{Pretend, Sent, Sky, look};

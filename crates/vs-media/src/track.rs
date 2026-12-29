@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use vs_grid::{Grid, Slot, Ticks};
+use rig_core::slots::{Grid, Slot, Ticks};
 
 use crate::tape::{self, Tape};
 

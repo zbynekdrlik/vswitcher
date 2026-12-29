@@ -13,9 +13,9 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use rig_core::slots::Grid;
 use tracing::{info, warn};
 use vs_api::{NdiTold, Signal, SourceId, State};
-use vs_grid::Grid;
 
 use crate::tape::Tape;
 use crate::{Said, held};

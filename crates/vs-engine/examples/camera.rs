@@ -10,8 +10,8 @@ use anyhow::{Context, anyhow, ensure};
 use camera_box_jxs::jxs_send::{BppMode, JxsSender, LinkConfig, Offered, SenderOptions};
 use camera_box_jxs::jxs_send::{RawFrame, RawLayout};
 use clap::Parser;
+use rig_core::slots::{Grid, Ticks};
 use vs_gpu::Size;
-use vs_grid::{Grid, Ticks};
 
 #[derive(Parser)]
 struct Args {

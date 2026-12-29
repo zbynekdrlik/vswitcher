@@ -533,9 +533,9 @@ mod tests {
     use std::thread::sleep;
 
     use jiff::ZonedDateTime;
+    use rig_core::slots::Ticks;
     use tempfile::tempdir;
     use vs_core::Switcher;
-    use vs_grid::Ticks;
 
     use super::*;
     use crate::disk::standing::Standing;

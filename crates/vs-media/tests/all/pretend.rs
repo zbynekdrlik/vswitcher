@@ -7,8 +7,8 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use anyhow::bail;
+use rig_core::slots::{Grid, Ticks};
 use vs_api::SourceId;
-use vs_grid::{Grid, Ticks};
 use vs_media::{Card, Encoding, Next, Packet, Packets, Quality, Reel, Refused};
 
 use crate::files::{HEIGHT, WIDTH, unit};

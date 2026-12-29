@@ -5,6 +5,12 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, Default)]
 pub struct Times(Vec<Duration>);
 
+impl From<Vec<Duration>> for Times {
+    fn from(times: Vec<Duration>) -> Self {
+        Self(times)
+    }
+}
+
 impl Times {
     pub fn push(&mut self, time: Duration) {
         self.0.push(time);

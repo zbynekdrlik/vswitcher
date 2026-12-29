@@ -4,9 +4,9 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rig_core::slots::{Grid, Slot, Ticks};
 use serde_json::Value;
 use vs_api::{CgArgs, Command, ProgramArgs, SourceId, Switch, TransitionKind};
-use vs_grid::{Grid, Slot, Ticks};
 
 use crate::files::decode;
 use crate::recordings::Studio;

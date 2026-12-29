@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 use std::mem;
 
+use grid_source::Volume;
 use vs_api::Quality;
 
 /// So many pictures in a second say how large each of them was. One that is only half there makes the quality
@@ -18,25 +19,12 @@ const WAY_UP: usize = 60;
 const OFF: usize = 10;
 const HOUR: usize = 3600;
 
-/// How much came over JPEG XS.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Volume {
-    /// Without the headers of the packets.
-    pub bytes: u64,
-    /// So many pictures they were, with those that nobody read.
-    pub pictures: u64,
-    /// The size of the newest one. 0 before the first.
-    pub pixels: u64,
-}
-
-impl Volume {
-    /// The bits a pixel of what came after `before`.
-    fn bits_since(self, before: Self) -> Option<u32> {
-        let bytes = self.bytes.saturating_sub(before.bytes);
-        let pictures = self.pictures.saturating_sub(before.pictures);
-        let is_known = pictures >= ENOUGH && self.pixels > 0;
-        is_known.then(|| (bytes as f64 * 8.0 / (pictures * self.pixels) as f64).round() as u32)
-    }
+/// The bits a pixel of what came after `before`.
+fn bits_since(now: Volume, before: Volume) -> Option<u32> {
+    let bytes = now.bytes.saturating_sub(before.bytes);
+    let pictures = now.pictures.saturating_sub(before.pictures);
+    let is_known = pictures >= ENOUGH && now.pixels > 0;
+    is_known.then(|| (bytes as f64 * 8.0 / (pictures * now.pixels) as f64).round() as u32)
 }
 
 /// Measures the quality of a camera.
@@ -49,7 +37,7 @@ pub(crate) struct Measure {
 impl Measure {
     /// So much came until the end of this second. Says nothing of a camera that has just come or just gone.
     pub fn second(&mut self, now: Volume) -> Option<u32> {
-        let bits = now.bits_since(mem::replace(&mut self.before, now));
+        let bits = bits_since(now, mem::replace(&mut self.before, now));
         self.lately.push_back(bits);
         if self.lately.len() > MIDDLE_OF {
             self.lately.pop_front();
@@ -160,7 +148,7 @@ mod tests {
             pictures: 30,
             pixels: PIXELS,
         };
-        assert_eq!(all.bits_since(Volume::default()), Some(7));
+        assert_eq!(bits_since(all, Volume::default()), Some(7));
     }
 
     #[test]
@@ -170,7 +158,7 @@ mod tests {
             pictures,
             pixels,
         };
-        let bits = |pictures, pixels| volume(pictures, pixels).bits_since(Volume::default());
+        let bits = |pictures, pixels| bits_since(volume(pictures, pixels), Volume::default());
         assert_eq!(bits(20, 100_000), Some(4));
         assert_eq!(bits(19, 100_000), None);
         assert_eq!(bits(30, 0), None, "none was read yet");

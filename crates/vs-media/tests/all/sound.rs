@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use vs_grid::Ticks;
+use rig_core::slots::Ticks;
 use vs_media::{Tape, place};
 
 /// The loudest value of a sample.

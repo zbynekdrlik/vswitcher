@@ -5,12 +5,12 @@ use std::time::Duration;
 
 use anyhow::Context;
 use jiff::ZonedDateTime;
+use rig_core::slots::{Grid, Slot, Ticks};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, MissedTickBehavior, interval};
 use vs_api::*;
 use vs_core::{Effect, Setup};
 use vs_desk::Desk;
-use vs_grid::{Grid, Slot, Ticks};
 use vs_link::{Link, Request};
 
 use crate::recorder::Recorder;

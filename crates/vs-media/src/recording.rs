@@ -10,10 +10,10 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use rig_core::slots::{Grid, Slot, Ticks};
 use thiserror::Error;
 use tracing::info;
 use vs_api::{Recorded, SourceId, TroubleReason};
-use vs_grid::{Grid, Slot, Ticks};
 
 use crate::cuts::Footage;
 use crate::disk::{Busy, Later, Store};

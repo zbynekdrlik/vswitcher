@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
+use grid_source::Traffic;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use vs_api::{
@@ -10,7 +11,6 @@ use vs_api::{
     SourceId, Stream,
 };
 
-use crate::camera::Traffic;
 use crate::quality::{Grade, Measure};
 
 /// So many seconds of the program are told.
@@ -405,10 +405,10 @@ impl Lately {
 
 #[cfg(test)]
 mod tests {
+    use grid_source::Volume;
     use vs_api::{Quality, Signal, Way};
 
     use super::*;
-    use crate::quality::Volume;
 
     const LATENCY: Duration = Duration::from_millis(80);
     const NOW: Timestamp = Timestamp::UNIX_EPOCH;

@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, anyhow, ensure};
 use cef::args::Args;
 use cef::*;
+use rig_core::slots::{Grid, Ticks};
 use sd_notify::NotifyState;
 use signal_hook::consts::{SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
@@ -23,7 +24,6 @@ use signal_hook::low_level::emulate_default_handler;
 use tracing::{info, warn};
 use vs_api::{SourceId, State};
 use vs_client::{News, Remote};
-use vs_grid::{Grid, Ticks};
 
 use crate::stuck::Stuck;
 use crate::trial::Trial;

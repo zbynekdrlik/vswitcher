@@ -2,12 +2,12 @@
 //! files that would be recorded meanwhile.
 
 use jiff::ZonedDateTime;
+use rig_core::slots::{Grid, Slot};
 use vs_api::{
     CgArgs, Command, ModeratoriArgs, ProgramArgs, SceneArgs, SceneItem, State, Switch,
     TransitionKind,
 };
 use vs_core::Switcher;
-use vs_grid::{Grid, Slot};
 
 use crate::cuts::Footage;
 
