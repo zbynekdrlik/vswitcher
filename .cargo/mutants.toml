@@ -1,7 +1,7 @@
 profile = "mutants"
 # Flags have distinct bits, so `^` joins them just as `|` does.
 exclude_re = [
-    'crates/vs-(gpu|memory)/.* replace \| with \^',
+    'crates/vs-gpu/.* replace \| with \^',
     # Sharing, see below: what an offer must fit, and a card that can do it.
     'Views::fits',
     'Purpose::sharing',

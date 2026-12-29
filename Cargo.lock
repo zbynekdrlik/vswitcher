@@ -264,8 +264,8 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "av-capture"
-version = "2.10.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.10.0#c046380604843757f5221a3b0ed86f4feb38fda6"
+version = "2.11.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.11.0#7ee832f242c5ccc89332380e7be0394fe1b20c19"
 dependencies = [
  "anyhow",
  "rig-core",
@@ -275,8 +275,8 @@ dependencies = [
 
 [[package]]
 name = "av-ndi"
-version = "2.10.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.10.0#c046380604843757f5221a3b0ed86f4feb38fda6"
+version = "2.11.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.11.0#7ee832f242c5ccc89332380e7be0394fe1b20c19"
 dependencies = [
  "anyhow",
  "av-capture",
@@ -469,8 +469,8 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "burn-geom"
-version = "2.10.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.10.0#c046380604843757f5221a3b0ed86f4feb38fda6"
+version = "2.11.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.11.0#7ee832f242c5ccc89332380e7be0394fe1b20c19"
 dependencies = [
  "crc",
  "image",
@@ -543,8 +543,8 @@ dependencies = [
 
 [[package]]
 name = "camera-box-jxs"
-version = "2.10.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.10.0#c046380604843757f5221a3b0ed86f4feb38fda6"
+version = "2.11.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.11.0#7ee832f242c5ccc89332380e7be0394fe1b20c19"
 dependencies = [
  "libc",
  "rig-core",
@@ -560,8 +560,8 @@ checksum = "bbbad30e4b4c14a39e3cc8aed085a12a327257c316619c93581e017bc52be591"
 
 [[package]]
 name = "card-compute"
-version = "2.10.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.10.0#c046380604843757f5221a3b0ed86f4feb38fda6"
+version = "2.11.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.11.0#7ee832f242c5ccc89332380e7be0394fe1b20c19"
 dependencies = [
  "ash",
  "tracing",
@@ -581,11 +581,11 @@ dependencies = [
 
 [[package]]
 name = "card-encode"
-version = "2.10.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.10.0#c046380604843757f5221a3b0ed86f4feb38fda6"
+version = "2.11.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.11.0#7ee832f242c5ccc89332380e7be0394fe1b20c19"
 dependencies = [
- "card-share 2.10.0",
- "pixelforge 0.16.0 (git+https://github.com/zbynekdrlik/vstack?tag=v2.10.0)",
+ "card-share 2.11.0",
+ "pixelforge 0.16.0 (git+https://github.com/zbynekdrlik/vstack?tag=v2.11.0)",
  "pixelforge-ash",
  "rustix 1.1.7",
  "tracing",
@@ -604,8 +604,8 @@ dependencies = [
 
 [[package]]
 name = "card-share"
-version = "2.10.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.10.0#c046380604843757f5221a3b0ed86f4feb38fda6"
+version = "2.11.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.11.0#7ee832f242c5ccc89332380e7be0394fe1b20c19"
 dependencies = [
  "ash",
  "libc",
@@ -1740,8 +1740,8 @@ dependencies = [
 
 [[package]]
 name = "grid-source"
-version = "2.10.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.10.0#c046380604843757f5221a3b0ed86f4feb38fda6"
+version = "2.11.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.11.0#7ee832f242c5ccc89332380e7be0394fe1b20c19"
 dependencies = [
  "anyhow",
  "camera-box-jxs",
@@ -2709,6 +2709,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ndi-output"
+version = "2.11.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.11.0#7ee832f242c5ccc89332380e7be0394fe1b20c19"
+dependencies = [
+ "anyhow",
+ "av-capture",
+ "av-ndi",
+ "rig-core",
+ "tracing",
+]
+
+[[package]]
 name = "ndk"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3270,7 +3282,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 [[package]]
 name = "pixelforge"
 version = "0.16.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.10.0#c046380604843757f5221a3b0ed86f4feb38fda6"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.11.0#7ee832f242c5ccc89332380e7be0394fe1b20c19"
 dependencies = [
  "futures-channel",
  "futures-core",
@@ -3660,8 +3672,8 @@ dependencies = [
 
 [[package]]
 name = "recording-file"
-version = "2.10.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.10.0#c046380604843757f5221a3b0ed86f4feb38fda6"
+version = "2.11.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.11.0#7ee832f242c5ccc89332380e7be0394fe1b20c19"
 dependencies = [
  "jiff",
  "oxideav-core",
@@ -3785,10 +3797,20 @@ dependencies = [
 
 [[package]]
 name = "rig-core"
-version = "2.10.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.10.0#c046380604843757f5221a3b0ed86f4feb38fda6"
+version = "2.11.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.11.0#7ee832f242c5ccc89332380e7be0394fe1b20c19"
 dependencies = [
  "libc",
+ "tracing",
+]
+
+[[package]]
+name = "rig-memory"
+version = "2.11.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.11.0#7ee832f242c5ccc89332380e7be0394fe1b20c19"
+dependencies = [
+ "rustix 1.1.7",
+ "thiserror 2.0.21",
  "tracing",
 ]
 
@@ -4447,8 +4469,8 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "svt-jpegxs-sys"
-version = "2.10.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.10.0#c046380604843757f5221a3b0ed86f4feb38fda6"
+version = "2.11.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.11.0#7ee832f242c5ccc89332380e7be0394fe1b20c19"
 dependencies = [
  "cmake",
  "libc",
@@ -5213,10 +5235,12 @@ dependencies = [
  "grid-source",
  "image",
  "jiff",
+ "ndi-output",
  "nix 0.32.0",
  "nvml-wrapper",
  "quinn-udp",
  "rig-core",
+ "rig-memory",
  "sd-notify",
  "serde",
  "serde_json",
@@ -5237,7 +5261,6 @@ dependencies = [
  "vs-link",
  "vs-look",
  "vs-media",
- "vs-memory",
  "vs-pages",
  "vs-server",
  "web-source",
@@ -5248,7 +5271,7 @@ name = "vs-feed"
 version = "1.12.10"
 dependencies = [
  "anyhow",
- "card-share 2.10.0",
+ "card-share 2.11.0",
  "tracing",
  "vs-api",
 ]
@@ -5260,7 +5283,7 @@ dependencies = [
  "anyhow",
  "ash",
  "card-compute",
- "card-share 2.10.0",
+ "card-share 2.11.0",
  "clap",
  "fast_image_resize",
  "naga",
@@ -5329,18 +5352,19 @@ version = "1.12.10"
 dependencies = [
  "anyhow",
  "ash",
- "av-capture",
  "av-ndi",
  "axum",
- "card-encode 2.10.0",
- "card-share 2.10.0",
+ "card-encode 2.11.0",
+ "card-share 2.11.0",
  "clap",
  "dlink",
  "ebur128",
  "jiff",
  "libc",
+ "ndi-output",
  "recording-file",
  "rig-core",
+ "rig-memory",
  "sd-notify",
  "serde",
  "serde_json",
@@ -5350,7 +5374,6 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
- "v4l",
  "vs-api",
  "vs-client",
  "vs-core",
@@ -5359,18 +5382,7 @@ dependencies = [
  "vs-gpu",
  "vs-level",
  "vs-link",
- "vs-memory",
  "vs-server",
-]
-
-[[package]]
-name = "vs-memory"
-version = "1.12.10"
-dependencies = [
- "rustix 1.1.7",
- "thiserror 2.0.21",
- "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -5379,8 +5391,9 @@ version = "1.12.10"
 dependencies = [
  "anyhow",
  "ash",
- "card-share 2.10.0",
+ "card-share 2.11.0",
  "clap",
+ "rig-memory",
  "sd-notify",
  "tempfile",
  "thiserror 2.0.21",
@@ -5392,7 +5405,6 @@ dependencies = [
  "vs-engine",
  "vs-feed",
  "vs-gpu",
- "vs-memory",
  "x11-dl",
  "x11rb",
 ]
@@ -5500,7 +5512,7 @@ name = "vs-view"
 version = "1.12.10"
 dependencies = [
  "anyhow",
- "card-share 2.10.0",
+ "card-share 2.11.0",
  "clap",
  "jiff",
  "pollster",
@@ -5659,8 +5671,8 @@ dependencies = [
 
 [[package]]
 name = "web-chromium"
-version = "2.10.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.10.0#c046380604843757f5221a3b0ed86f4feb38fda6"
+version = "2.11.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.11.0#7ee832f242c5ccc89332380e7be0394fe1b20c19"
 dependencies = [
  "anyhow",
  "cef",
@@ -5674,8 +5686,8 @@ dependencies = [
 
 [[package]]
 name = "web-source"
-version = "2.10.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.10.0#c046380604843757f5221a3b0ed86f4feb38fda6"
+version = "2.11.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.11.0#7ee832f242c5ccc89332380e7be0394fe1b20c19"
 dependencies = [
  "anyhow",
  "tracing",

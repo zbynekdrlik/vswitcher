@@ -6,13 +6,14 @@ use std::time::Duration;
 
 use anyhow::{bail, ensure};
 use card_share::ShareName;
+use ndi_output::{PictureForm, Pictures, SentPicture};
 use tracing::warn;
 use vs_api::{SourceId, ViewId};
 use vs_feed::{Follower, Turn};
 use vs_gpu::{Choice, Colours, Easel, Packer, Size};
 
 use crate::held;
-use crate::ndi::{Feed, Feeds, Packed};
+use crate::ndi::Feeds;
 
 /// How long the card may take for a picture. This is for a card that hangs.
 const PATIENCE: Duration = Duration::from_secs(1);
@@ -52,7 +53,7 @@ impl CardFeeds {
 }
 
 impl Feeds for CardFeeds {
-    fn feed(&self, show: &SourceId) -> anyhow::Result<Box<dyn Feed>> {
+    fn feed(&self, show: &SourceId) -> anyhow::Result<Box<dyn Pictures>> {
         let name = |path: String| ShareName::under(&self.share, &path);
         // The views have the colours of a screen, and everything else those of the cameras.
         let (follower, colours) = match ViewId::named(show.as_str()) {
@@ -79,8 +80,8 @@ struct CardFeed {
     easel: Arc<Easel>,
 }
 
-impl Feed for CardFeed {
-    fn next(&mut self, within: Duration) -> anyhow::Result<Option<Packed<'_>>> {
+impl Pictures for CardFeed {
+    fn next(&mut self, within: Duration) -> anyhow::Result<Option<SentPicture<'_>>> {
         ensure!(!self.easel.is_lost(), "the card is lost");
         let (easel, packer) = (&self.easel, &mut self.packer);
         let mut failed = None;
@@ -110,11 +111,12 @@ impl Feed for CardFeed {
             Turn::Same | Turn::Gone => return Ok(None),
         };
         let pixels = packer.as_ref().and_then(Packer::packed);
-        Ok(pixels.map(|pixels| Packed {
+        Ok(pixels.map(|pixels| SentPicture {
+            form: PictureForm::Uyvy,
             width,
             height,
-            grid_ns,
             pixels,
+            timecode_100ns: grid_ns / 100,
         }))
     }
 }

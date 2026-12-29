@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use burn_geom::code::Payload;
 use burn_geom::code_read::decode_qr_luma_all;
 use image::GrayImage;
+use ndi_output::{Sender, SentPicture, SentSound, SoundSender};
 use rig_core::slots::Ticks;
 use tempfile::TempDir;
 use tokio::net::TcpListener;
@@ -22,7 +23,7 @@ use vs_api::{
 };
 use vs_engine::{Config, Engine, RUN, Sharing};
 use vs_gpu::{Choice, Size};
-use vs_media::{Air, CardFeeds, Deaf, GraphicsCard, Media, NdiSender, Packed, Setup, SoundSender};
+use vs_media::{Air, CardFeeds, Deaf, GraphicsCard, Media, Setup};
 use vs_server::About;
 
 use crate::common::*;
@@ -68,15 +69,15 @@ struct Network(Arc<Mutex<Vec<Sent>>>);
 /// A picture that went out: under which name, its size, and U, Y, V and Y in the middle.
 type Sent = (String, (u32, u32), i64, [u8; 4]);
 
-impl vs_media::Network for Network {
-    fn sender(&self, name: &str, _: NonZeroU32) -> anyhow::Result<Box<dyn NdiSender>> {
+impl ndi_output::Network for Network {
+    fn sender(&self, name: &str, _: NonZeroU32) -> anyhow::Result<Box<dyn Sender>> {
         Ok(Box::new(Sends(self.clone(), name.into())))
     }
 }
 
 struct Sends(Network, String);
 
-impl NdiSender for Sends {
+impl Sender for Sends {
     fn follow_network(&mut self) -> anyhow::Result<()> {
         Ok(())
     }
@@ -89,13 +90,18 @@ impl NdiSender for Sends {
         None
     }
 
-    fn picture(&mut self, picture: &Packed) -> anyhow::Result<()> {
+    fn picture(&mut self, picture: &SentPicture) -> anyhow::Result<()> {
         let (width, height) = (picture.width as usize, picture.height as usize);
         let middle = (height / 2 * width + width / 2) / 2;
         let (pixels, _) = picture.pixels.as_chunks::<4>();
         assert_eq!(pixels.len(), width * height / 2);
         let size = (picture.width, picture.height);
-        let sent = (self.1.clone(), size, picture.grid_ns, pixels[middle]);
+        let sent = (
+            self.1.clone(),
+            size,
+            picture.timecode_100ns * 100,
+            pixels[middle],
+        );
         self.0.0.lock().unwrap().push(sent);
         Ok(())
     }
@@ -108,7 +114,7 @@ impl NdiSender for Sends {
 struct Mute;
 
 impl SoundSender for Mute {
-    fn sound(&mut self, _: i64, _: &[f32]) -> anyhow::Result<()> {
+    fn sound(&mut self, _: &SentSound) -> anyhow::Result<()> {
         Ok(())
     }
 }

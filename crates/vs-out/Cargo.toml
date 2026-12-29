@@ -20,12 +20,12 @@ anyhow.workspace = true
 ash.workspace = true
 card-share.workspace = true
 clap.workspace = true
+rig-memory.workspace = true
 sd-notify.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 vs-feed.workspace = true
-vs-memory.workspace = true
 x11-dl.workspace = true
 x11rb.workspace = true
 

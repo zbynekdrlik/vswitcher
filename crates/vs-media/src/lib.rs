@@ -45,14 +45,15 @@ use vs_client::{News, Remote};
 pub use card::{CardFeeds, GraphicsCard};
 pub use dlink::tape::{RATE, Tape, place};
 pub use ears::{Deaf, Ears, SoundSetup, listen};
-pub use ndi::{Feed, Feeds, Ndi, Network, Packed, Sender as NdiSender, SoundSender};
+pub use ndi::Feeds;
 pub use recording::{Card, Colour, Encoding, Next, Packet, Packets, Quality, Reel, Refused};
 
 use disk::Store;
 use lists::Lists;
 use memory::Memory;
 use meter::Watching;
-use ndi::{Outputs, Studio};
+use ndi::Outputs;
+use ndi_output::Network;
 use old::Cleaner;
 use recorder::Recorder;
 use recording::Place;
@@ -116,7 +117,7 @@ impl Media {
             move |level| remote.send_level(level)
         })?;
         let Air { feeds, network } = air;
-        let outputs = Outputs::new(Studio::new(feeds, network, Arc::clone(&tape), setup.rate));
+        let outputs = Outputs::new(feeds, network, Arc::clone(&tape), setup.rate);
         let folder: Arc<dyn Store> = Arc::new(Folder::new(&setup.folder));
         let lists = Lists::start(Arc::clone(&folder), setup.rate)?;
         let place = Place { card, folder, tape };

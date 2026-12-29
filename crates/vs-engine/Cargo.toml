@@ -27,6 +27,7 @@ jiff.workspace = true
 nix.workspace = true
 nvml-wrapper.workspace = true
 rig-core.workspace = true
+rig-memory.workspace = true
 sd-notify.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -45,13 +46,13 @@ vs-gpu.workspace = true
 vs-level.workspace = true
 vs-link.workspace = true
 vs-look.workspace = true
-vs-memory.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
 burn-geom = { workspace = true, features = ["code-read"] }
 futures-util.workspace = true
 image.workspace = true
+ndi-output.workspace = true
 quinn-udp.workspace = true
 tempfile.workspace = true
 vs-media.workspace = true

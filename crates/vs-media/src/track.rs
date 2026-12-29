@@ -46,30 +46,16 @@ impl Track {
     /// Waits until the sound of the slot is on the tape, also when it comes by so many ns too late. What has not
     /// come then is silent.
     pub fn settle(&self, slot: Slot, late: i64) {
-        thread::sleep(self.wait(slot, now_ns()));
-        let end = self.places(slot).end;
-        let is_time = || !self.wait_late(slot, now_ns(), late).is_zero();
-        while !self.tape.reaches(end) && is_time() {
+        let (due, end) = (self.due_ns(slot), self.places(slot).end);
+        thread::sleep(until(due, now_ns()));
+        while !self.tape.reaches(end) && !until(due + late, now_ns()).is_zero() {
             thread::sleep(LOOK);
         }
     }
 
-    /// How long the sound of the slot can still come.
-    fn wait_late(&self, slot: Slot, now_ns: i64, late: i64) -> Duration {
-        until_heard(self.grid.start_ns(slot.next()), self.delay(), now_ns - late)
-    }
-
-    /// How long to wait until the sound of the slot is on the tape and the slot has begun.
-    pub fn wait(&self, slot: Slot, now_ns: i64) -> Duration {
-        let heard = until_heard(self.grid.start_ns(slot.next()), self.delay(), now_ns);
-        heard.max(until(self.grid.start_ns(slot), now_ns))
-    }
-
-    /// The last slot that has begun and whose sound is on the tape.
-    pub fn newest(&self, now_ns: i64) -> Slot {
-        let at = |ns: i64| self.grid.slot_at(u64::try_from(ns / 100).unwrap_or(0));
-        let heard = at(now_ns - SETTLED + self.delay()).back(1);
-        heard.min(at(now_ns))
+    /// When the sound of the slot is on the tape, in ns since 1970.
+    pub fn due_ns(&self, slot: Slot) -> i64 {
+        self.grid.start_ns(slot.next()) - self.delay() + SETTLED
     }
 
     fn delay(&self) -> i64 {
@@ -77,11 +63,7 @@ impl Track {
     }
 }
 
-/// How long to wait until the sound that belongs to the pictures up to the time `end` is on the tape.
-fn until_heard(end: i64, delay: i64, now: i64) -> Duration {
-    until(end - delay + SETTLED, now)
-}
-
+/// How long it is until then.
 fn until(time: i64, now: i64) -> Duration {
     let wait = time.saturating_sub(now);
     match wait {
@@ -109,25 +91,28 @@ mod tests {
 
     #[test]
     fn sound_gets_the_time_to_come() {
-        let ms = |n: i64| n * 1_000_000;
-        let wait = |end, now| until_heard(ms(end), 0, ms(now)).as_millis();
-        assert_eq!(wait(1000, 1000), 50);
-        assert_eq!(wait(1000, 990), 60);
-        assert_eq!(wait(1000, 1049), 1);
-        assert_eq!(wait(1000, 1051), 0);
-        assert_eq!(wait(1900, 1000), 950);
-        assert_eq!(wait(1951, 1000), 0, "a clock that was set holds up nothing");
-        assert_eq!(until_heard(ms(1000), 0, i64::MAX), Duration::ZERO);
+        let slot = Slot(30 * 100);
+        let end = track(0).grid.start_ns(slot.next());
+        let after = |delay_ms| (track(delay_ms).due_ns(slot) - end) / 1_000_000;
         // What belongs to a later picture is there sooner.
-        let delayed = |by| until_heard(ms(1000), ms(by), ms(1000)).as_millis();
-        assert_eq!([31, 60, -100].map(delayed), [19, 0, 150]);
+        assert_eq!([0, 31, 60, -100].map(after), [50, 19, -10, 150]);
+
+        let ms = |n: i64| n * 1_000_000;
+        let wait = |time, now| until(ms(time), ms(now)).as_millis();
+        assert_eq!(wait(1050, 990), 60);
+        assert_eq!(wait(1050, 1049), 1);
+        assert_eq!(wait(1050, 1051), 0);
+        assert_eq!(wait(2000, 1000), 1000);
+        assert_eq!(wait(2001, 1000), 0, "a clock that was set holds up nothing");
+        assert_eq!(until(ms(1000), i64::MAX), Duration::ZERO);
     }
 
     #[test]
     fn late_sound_is_waited_for_and_lost_sound_is_not_for_long() {
         let track = track(0);
-        // The newest slot has just ended, and its sound is due.
-        let slot = track.newest(now_ns());
+        let slot_of = |ns: i64| track.grid.slot_at((ns / 100) as u64);
+        // The last one whose sound is due.
+        let slot = slot_of(now_ns() - SETTLED).back(1);
         let end = track.places(slot).end;
         thread::scope(|scope| {
             scope.spawn(|| {
@@ -138,19 +123,16 @@ mod tests {
         });
         assert_eq!(track.of(slot).last(), Some(&[0.5; 2]));
 
-        let slot = track.newest(now_ns());
+        let slot = slot_of(now_ns() - SETTLED).back(1);
         track.tape.write(track.places(slot).end - 1, &[[0.5; 2]]);
         let start = Instant::now();
         track.settle(slot, LATE);
         assert!(start.elapsed() < Duration::from_millis(200), "it is there");
 
-        let lost = track.newest(now_ns() + 300_000_000);
+        let lost = slot_of(now_ns() + 250_000_000);
         track.settle(lost, LATE);
-        let due = track.grid.start_ns(lost.next()) + SETTLED + LATE;
-        assert!(now_ns() >= due, "it was not waited for");
-        let wait = |ms: i64| track.wait_late(lost, due - ms * 1_000_000, LATE);
-        let wait = |ms: i64| wait(ms).as_millis();
-        assert_eq!([500, 1, 0, -1].map(wait), [500, 1, 0, 0]);
+        let late = now_ns() - track.due_ns(lost);
+        assert!(late >= LATE, "it was not waited for");
     }
 
     #[test]
@@ -168,21 +150,6 @@ mod tests {
             let sound = [first, first.next()].map(|slot| track.of(slot));
             let expected = |from| (from..from + 1600).map(count).collect::<Vec<_>>();
             assert!(sound == [1, 1601].map(expected), "{delay}");
-        }
-    }
-
-    #[test]
-    fn the_newest_slot_is_the_last_one_that_is_due() {
-        for delay in [0, 31, -100, 600] {
-            let track = track(delay);
-            for passed in [0, 7, 33, 34, 500, 999] {
-                let now = 100 * SECOND + passed * 1_000_000;
-                let newest = track.newest(now);
-                let wait = |slot| track.wait(slot, now);
-                assert!(track.grid.start_ns(newest) <= now, "{delay} {passed}");
-                assert_eq!(wait(newest), Duration::ZERO, "{delay} {passed}");
-                assert!(!wait(newest.next()).is_zero(), "{delay} {passed}");
-            }
         }
     }
 }
