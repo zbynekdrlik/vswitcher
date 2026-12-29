@@ -16,7 +16,8 @@ const LAYER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/layer.spv"));
 /// The settings of the shader, in the order in which it has them.
 type Settings = [u32; 3];
 
-const DRAWING: Access = (
+/// Its shader only reads what was uploaded.
+const READ_ONLY: Access = (
     vk::PipelineStageFlags2::COMPUTE_SHADER,
     vk::AccessFlags2::SHADER_STORAGE_READ,
 );
@@ -188,7 +189,7 @@ impl Layers {
         self.submission = unsafe {
             let job = card.begin(self.commands, None)?;
             fill(self, &job);
-            job.barrier(UPLOADED, DRAWING);
+            job.barrier(UPLOADED, READ_ONLY);
             let groups = [groups(size), 1];
             (self.pass).record(&job, 0, settings.as_flattened(), groups);
             card.submit(Work::Layers, job, &[], &[])?

@@ -184,22 +184,26 @@ impl Card {
         &self,
         work: Work,
         job: Job,
-        waits: &[vk::SemaphoreSubmitInfo],
+        waits: &[vk::SemaphoreSubmitInfo<'static>],
         signals: &[vk::SemaphoreSubmitInfo],
     ) -> Result<u64, Error> {
-        let mut before = waits.to_vec();
-        before.push(self.cameras_done()?);
+        let before = self.with_cameras(waits)?;
         // SAFETY: the caller answers for it. The semaphore of the cameras lives as long as the card.
         Ok(unsafe { job.submit(work as usize, &before, signals)? })
     }
 
-    /// A wait for what the card has done for the cameras. It is over at once: a camera gives a picture out only
-    /// when the card is done with it. But only one who waited on the card sees what it wrote before.
-    fn cameras_done(&self) -> Result<vk::SemaphoreSubmitInfo<'static>, Error> {
+    /// The waits, and one for what the card has done for the cameras. That one is over at once: a camera gives a
+    /// picture out only when the card is done with it. But only one who waited on the card sees what it wrote
+    /// before.
+    fn with_cameras(
+        &self,
+        waits: &[vk::SemaphoreSubmitInfo<'static>],
+    ) -> Result<Vec<vk::SemaphoreSubmitInfo<'static>>, Error> {
         let cameras = self.own.timeline(Work::Cameras as usize);
         // SAFETY: the semaphore lives as long as the card.
         let done = unsafe { self.device().get_semaphore_counter_value(cameras) };
-        Ok(point(cameras, done.map_err(card_compute::Error::from)?))
+        let done = point(cameras, done.map_err(card_compute::Error::from)?);
+        Ok([waits, &[done]].concat())
     }
 
     /// A wait on the card for a submission.
@@ -294,6 +298,41 @@ fn view_usable(size: Size, group: u32, limits: &vk::PhysicalDeviceLimits) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Setup;
+    use crate::gate::Gate;
+
+    /// Neither a picture nor the validation layer shows it when this wait is missing.
+    #[test]
+    fn all_work_waits_for_what_the_card_did_for_the_cameras() {
+        let (inputs, _renderer) = crate::open(&Setup {
+            choice: Choice::Software,
+            size: Size {
+                width: 64,
+                height: 36,
+            },
+            pictures: 1,
+            layers: 0,
+            slots: 1,
+        })
+        .expect("Vulkan on the processor");
+        let home = inputs.home().unwrap();
+        let card = &home.card;
+        let waits = |of: &[_]| {
+            let all = card.with_cameras(of).unwrap();
+            let all = all.iter().map(|it| (it.semaphore, it.value, it.stage_mask));
+            all.collect::<Vec<_>>()
+        };
+        let [cameras, layers] =
+            [Work::Cameras, Work::Layers].map(|work| card.own.timeline(work as usize));
+        let whole = vk::PipelineStageFlags2::ALL_COMMANDS;
+        assert_eq!(waits(&[]), [(cameras, 0, whole)]);
+        // Nobody has what the card is not done with, so nobody waits for it.
+        let gate = Gate::close(home, Work::Cameras);
+        assert_eq!(waits(&[]), [(cameras, 0, whole)]);
+        drop(gate);
+        let of = [card.after(Work::Layers, 7)];
+        assert_eq!(waits(&of), [(layers, 7, whole), (cameras, 1, whole)]);
+    }
 
     #[test]
     fn a_family_that_only_computes_comes_first_for_mixing() {
