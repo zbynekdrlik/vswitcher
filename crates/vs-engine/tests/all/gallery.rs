@@ -432,16 +432,16 @@ fn the_previews_are_drawn_five_times_a_second_and_the_others_in_every_slot() {
     let mut multiview = gallery.wall().take(ViewId::Multiview);
     let mut seen = Vec::new();
     // The slot 7 is left out, so the one after it has their turn.
-    for frame in [1, 2, 5, 6, 8, 9, 13, 14] {
+    for frame in [1, 2, 5, 6, 8, 9, 13, 14, 15] {
         show(&mut gallery, || moment(&mixing, frame, &state));
-        // All pictures of a slot are finished together.
         assert_eq!(multiview.next(LONG).unwrap().frame, frame);
-        seen.extend(previews.next(Duration::from_millis(20)).map(|p| p.frame));
+        // They are there after the multiview of their slot, and before that of the next one.
+        seen.extend(previews.next(Duration::ZERO).map(|p| p.frame));
     }
     assert_eq!(seen, [1, 8, 14]);
     // Alone they do not begin anew in every slot.
     drop(multiview);
-    for frame in 15..=20 {
+    for frame in 16..=20 {
         show(&mut gallery, || moment(&mixing, frame, &state));
     }
     assert_eq!(previews.next(LONG).unwrap().frame, 20);
