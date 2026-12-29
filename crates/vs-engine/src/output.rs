@@ -8,7 +8,7 @@ use camera_box_jxs::jxs_send::{JxsHandoff, JxsSender, LinkConfig, Offered, RawFr
 use tracing::{info, warn};
 use vs_gpu::{Picture, Size};
 
-use vs_grid::{Grid, Slot};
+use rig_core::slots::{Grid, Slot};
 
 /// The time between two attempts to start the link.
 const AGAIN: Duration = Duration::from_secs(2);

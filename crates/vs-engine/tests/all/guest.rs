@@ -6,10 +6,11 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use anyhow::bail;
+use grid_source::Ending;
+use rig_core::slots::{Slot, Ticks};
 use vs_api::Signal;
 use vs_engine::{Came, Fed, Feed, Guest, Mixing};
 use vs_gpu::{Choice, Form, Layer, Layers, Plan, Setup, Size};
-use vs_grid::{Slot, Ticks};
 use vs_level::{Hearing, Sound};
 
 use crate::common::{CardsRest, grid};
@@ -131,7 +132,7 @@ fn guest(mixing: &Mixing, size: Size) -> (Guest, Script) {
         mixing.shelf(),
         feed,
         LONG,
-        Arc::default(),
+        Arc::new(Ending::new(LONG)),
     )
     .unwrap();
     (guest, script)
@@ -248,7 +249,7 @@ fn a_guest_that_is_gone_leaves_nothing_behind() {
 #[test]
 fn a_guest_that_was_deleted_ends_alone() {
     let mixing = mixing(SIZE, LONG);
-    let ending = Arc::default();
+    let ending = Arc::new(Ending::new(LONG));
     let start = |id: &str| {
         let script = Script {
             size: SIZE,

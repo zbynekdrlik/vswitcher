@@ -4,12 +4,12 @@ use std::net::{SocketAddr, TcpListener};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use rig_core::slots::{Grid, Ticks};
 use tokio::runtime::Runtime;
 use vs_api::{
     CameraRecordingArgs, Command, CountedSound, Level, Outcome, RecordingArgs, Settings, State,
 };
 use vs_desk::Desk;
-use vs_grid::{Grid, Ticks};
 use vs_link::{Link, Questions};
 use vs_server::About;
 

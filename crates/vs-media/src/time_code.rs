@@ -3,8 +3,8 @@
 use std::fmt;
 
 use jiff::ZonedDateTime;
+use rig_core::slots::{Grid, Slot};
 use serde::{Serialize, Serializer};
-use vs_grid::{Grid, Slot};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TimeCode {

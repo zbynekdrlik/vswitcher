@@ -137,7 +137,11 @@ fn sees_the_camera(process: &Process) {
             let there = |cam: &Reception| {
                 cam.way == Way::Ndi && matches!(cam.signal, Signal::Ok | Signal::Late)
             };
-            if cameras.first().is_some_and(there) {
+            if let Some(cam) = cameras.first().filter(|cam| there(cam)) {
+                assert!(cam.received > 0, "{cam:?}");
+                // NDI says nothing of what was lost, and it may send less than one for each slot.
+                let lost = (cam.damaged, cam.lost, cam.left_out, &cam.resends);
+                assert_eq!(lost, (None, None, None, &None));
                 break;
             }
             assert!(start.elapsed() < LONG, "{cameras:?}");

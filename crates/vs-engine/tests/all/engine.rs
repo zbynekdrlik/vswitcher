@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use burn_geom::code_read::decode_qr_luma_all;
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 use image::GrayImage;
+use rig_core::slots::{Slot, Ticks};
 use vs_api::{
     AlertCode, Area, CgArgs, Command, DeleteSourceArgs, Field, Layout, MeasurementCodeArgs,
     Outcome, PreviewArgs, ProgramArgs, Quality, SceneArgs, SceneItem, SceneItemArgs, Signal,
@@ -19,7 +20,6 @@ use vs_api::{
 };
 use vs_engine::{Engine, Fed, Feed, RUN, Subject};
 use vs_gpu::{Choice, Form, Layers, Size};
-use vs_grid::{Slot, Ticks};
 use vs_link::Questions;
 
 use crate::common::*;

@@ -6,9 +6,9 @@ mod list;
 use std::collections::BTreeMap;
 
 use jiff::ZonedDateTime;
+use rig_core::slots::{Grid, Slot};
 use vs_api::{CgPhase, SourceId, State, TransitionKind};
 use vs_core::Look;
-use vs_grid::{Grid, Slot};
 
 use crate::time_code::TimeCode;
 use list::ABOUT;

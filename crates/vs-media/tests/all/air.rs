@@ -7,8 +7,8 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use anyhow::bail;
+use rig_core::slots::{Grid, Ticks};
 use vs_api::SourceId;
-use vs_grid::{Grid, Ticks};
 use vs_media::{Air, Feed, Feeds, NdiSender, Network, Packed, SoundSender};
 
 use crate::vswitcher::LIMIT;

@@ -7,35 +7,38 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
 use camera_box_jxs::jxs_send::LinkConfig;
+use grid_source::{Arrived, Counts, Ending, HalfSize, Traffic};
 use jiff::Timestamp;
+use rig_core::slots::{Grid, Slot, Ticks};
 use sd_notify::NotifyState;
 use tracing::{info, warn};
 use vs_api::{MAX_GUESTS, MAX_LAYERS, Reception, Signal, Source, SourceId, SourceKind, State, Way};
 use vs_desk::Desk;
 use vs_gpu::{Choice, Enlarger, Error, Kept, Layer, Picture, Side, Size};
-use vs_grid::{Grid, Slot, Ticks};
 use vs_level::Hearing;
 use vs_link::Link;
 
-use crate::camera::{Arrived, Camera, Origin, Refused, Traffic};
 use crate::computer::Watch;
 use crate::detail::Detail;
-use crate::ending::Ending;
 use crate::gallery::{Gallery, Wall};
 use crate::guest::{Feeds, Guest};
 use crate::mixing::{Mixing, Shelf};
+use crate::origin::{self, Origin};
 use crate::output::Output;
 use crate::pace::Pace;
 use crate::program::{Came, Due, Program, Shown};
 use crate::pulse::Pulse;
-use crate::report::Report;
+use crate::report::{Report, Times};
 use crate::stand::Sharing;
 use crate::takes::{self, Takes};
-use crate::track::Counts;
 
 /// How many slots can be on the card at once. The engine waits for each before the next one, so the
 /// second place is for a slot that the card did not finish in time.
 const SLOTS: usize = 2;
+
+/// So long the end waits for the sources that receive. The shortest search of NDI takes one second, and nothing ends
+/// it before.
+const RECEIVES: Duration = Duration::from_millis(1500);
 
 const _: () = assert!(MAX_LAYERS <= Side::OVER, "a scene has what cannot be mixed");
 
@@ -107,7 +110,7 @@ impl Engine {
             ensure!(!twice, "camera {id} is given twice");
         }
         let latency = u32::try_from(config.delay.as_millis()).context("the delay is too long")?;
-        let ending = Arc::new(Ending::default());
+        let ending = Arc::new(Ending::new(RECEIVES));
         let cameras = config
             .cameras
             .into_iter()
@@ -220,6 +223,15 @@ fn rooms(guests: usize, delay: u64) -> usize {
     guests * of_each
 }
 
+/// Why a picture was not kept.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+enum Refused {
+    #[error("no free place for a picture")]
+    Full,
+    #[error("a picture of {0} does not fit the mix")]
+    Unfit(Size),
+}
+
 /// How large the pictures of a camera are made, in percent.
 pub(crate) fn zoom(sources: &[Source], camera: &SourceId) -> u32 {
     let source = sources.iter().find(|source| source.id == *camera);
@@ -229,7 +241,9 @@ pub(crate) fn zoom(sources: &[Source], camera: &SourceId) -> u32 {
 /// A camera as the program uses it.
 struct Input {
     id: SourceId,
-    camera: Camera<Shot>,
+    camera: grid_source::Source<Shot>,
+    /// Tells it that half of the size is enough.
+    half: Option<HalfSize>,
     way: Way,
     address: String,
     /// How long after it was captured its picture is mixed, in ms.
@@ -291,20 +305,23 @@ impl Input {
         let came = uncut.clone();
         let keep = move |arrived: &Arrived| {
             let percent = percent.load(Ordering::Relaxed);
+            let decoded = origin::decoded(arrived.picture);
             let picture = shelf
-                .keep_enlarged(arrived.picture, percent, &mut enlarger)
-                .map_err(|e| refused(&e, arrived.size))?;
+                .keep_enlarged(decoded, percent, &mut enlarger)
+                .map_err(|e| refused(&e, origin::size(arrived.size)))?;
             let is_larger = is_larger(percent);
             came.set(if is_larger {
                 // The program does without it, so a failure is none of the camera.
-                shelf.keep(arrived.picture).ok()
+                shelf.keep(decoded).ok()
             } else {
                 Some(picture.clone())
             });
-            Ok(Shot { picture, is_larger })
+            Ok::<_, Refused>(Shot { picture, is_larger })
         };
+        let (camera, half) = origin.start(id.as_str(), grid, keep, ending)?;
         Ok(Self {
-            camera: Camera::start(id.as_str(), origin, grid, keep, ending)?,
+            camera,
+            half,
             id,
             way,
             address,
@@ -342,7 +359,7 @@ impl Input {
     /// Adds what the camera has for this slot.
     fn take(&mut self, wanted: Slot, shown: &mut Shown) {
         let shot = self.camera.take(wanted);
-        let signal = self.camera.signal();
+        let signal = origin::signal(self.camera.signal());
         if signal != self.signal {
             info!("{}: {:?}, was {:?}", self.id, signal, self.signal);
             self.signal = signal;
@@ -540,7 +557,9 @@ impl Line {
         let over_jxs = over_jxs.map(|camera| camera.id.clone()).collect();
         let small = (self.detail).small(&state, over_jxs, self.size, Instant::now());
         for camera in &self.cameras {
-            camera.camera.be_small(small.contains(&camera.id));
+            if let Some(half) = &camera.half {
+                half.set(small.contains(&camera.id));
+            }
         }
         self.known = Some(state);
     }
@@ -556,7 +575,7 @@ impl Line {
         );
         for input in &self.cameras {
             let counts = input.camera.counts();
-            let ages = input.camera.take_ages();
+            let ages = Times::from(input.camera.take_ages());
             info!(
                 "{}: {:?}, ready after {ages} ms; since the start {counts:?}",
                 input.id, input.signal
@@ -578,14 +597,14 @@ fn counted(reception: Reception, counts: Counts, traffic: Traffic) -> Reception 
         dropped: counts.dropped + traffic.left_out,
         surplus: Some(counts.surplus),
         off_clock: counts.off_clock,
-        resends: traffic.resends,
+        resends: traffic.resends.map(origin::resends),
         ..reception
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use vs_api::Resends;
+    use grid_source::Resends;
 
     use super::*;
 
@@ -645,7 +664,13 @@ mod tests {
             dropped: 7,
             surplus: Some(1),
             off_clock: 1,
-            resends,
+            resends: Some(vs_api::Resends {
+                resend_hold_ms: 27,
+                asked: 8,
+                asked_slices: 5,
+                recovered: 7,
+                too_late: 2,
+            }),
             ..reception.clone()
         };
         assert_eq!(counted(reception, counts, traffic), expected);

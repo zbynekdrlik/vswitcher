@@ -1,8 +1,8 @@
 //! Which picture goes into which slot of a file. A file has a picture for every slot, so that its sound stays with
 //! the picture and every program counts its pictures right.
 
+use rig_core::slots::Slot;
 use thiserror::Error;
-use vs_grid::Slot;
 
 /// The clock of the box was set, or the recording stood still for so long that it looks the same: the graphics card
 /// can hold everybody up while another program opens it. One file cannot hold such a step, so a new one has to begin.

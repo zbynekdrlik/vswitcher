@@ -15,10 +15,10 @@ use camera_box_jxs::jxs_recv::ReceiverConfig;
 use camera_box_jxs::jxs_send::{
     BppMode, JxsHandoff, JxsSender, LinkConfig, Offered, RawFrame, RawLayout, SenderOptions,
 };
+use rig_core::slots::{Grid, Slot, Ticks};
 use vs_api::{Outcome, StreamSetting};
 use vs_engine::{Config, Engine, Fed, Feed, Library, Origin, cards_on_the_way};
 use vs_gpu::{Choice, Form, Layers, Size};
-use vs_grid::{Grid, Slot, Ticks};
 use vs_level::Sound;
 use vs_link::Questions;
 

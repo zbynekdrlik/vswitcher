@@ -896,7 +896,7 @@ class Looks(unittest.TestCase):
 
     def test_a_quality_that_is_not_the_one_in_the_journal_is_named(self) -> None:
         def came(name: str, fps: str, mbps: str) -> str:
-            return f"INFO vs_engine::camera::jxs: {name}: jxs recv: fps={fps} frames=150 datagrams=243316 mbps={mbps} dup=0"
+            return f"INFO grid_source::jxs: {name}: jxs recv: fps={fps} frames=150 datagrams=243316 mbps={mbps} dup=0"
 
         def went(bits: int) -> str:
             return f"INFO camera_box_jxs::jxs_send::handoff: jxs send: fps=30.0 bpp={bits} auto=on"

@@ -20,7 +20,7 @@ exclude_re = [
 # do NDI itself and `Canvas::take`, a picture that comes from Chromium over the card. What draws the pages is
 # tested with the real Chromium, in a CI job of its own, and so is what draws the page for a browser.
 exclude_globs = [
-    "crates/vs-engine/src/camera/ndi.rs",
+    "crates/vs-engine/src/origin/ndi.rs",
     "crates/vs-engine/src/guest/ndi.rs",
     "crates/vs-engine/src/guest/page.rs",
     "crates/vs-engine/src/ndi.rs",

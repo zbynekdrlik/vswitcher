@@ -11,19 +11,18 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use anyhow::anyhow;
+use grid_source::{Ending, Track};
+use rig_core::slots::{Grid, Slot, Ticks};
 use tracing::{info, warn};
 use vs_api::{Signal, Source, SourceId, SourceKind};
 use vs_gpu::{Layer, Layers};
-use vs_grid::{Grid, Slot, Ticks};
 use vs_level::{Ear, Hearing, Sound};
 
 use self::ndi::Ndi;
 use self::page::Page;
-use crate::ending::{Ending, RECEIVES};
 use crate::mixing::Shelf;
 use crate::ndi::Library;
 use crate::program::Came;
-use crate::track::Track;
 
 /// The longest wait for a picture, before the thread looks whether something changed.
 pub(crate) const TURN: Duration = Duration::from_millis(100);
@@ -249,7 +248,7 @@ impl Guest {
 impl Drop for Guest {
     fn drop(&mut self) {
         if let Some(thread) = self.thread.take() {
-            self.ending.wait(thread, RECEIVES);
+            self.ending.wait(thread);
         }
     }
 }
