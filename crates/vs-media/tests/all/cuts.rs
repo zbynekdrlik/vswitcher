@@ -188,6 +188,8 @@ fn what_was_on_air_while_vswitcher_was_away_is_not_exact() {
     studio.list(&file, |list| list["onAir"][0]["exact"] == false);
     studio.vswitcher.restart();
     assert_eq!(studio.vswitcher.file(), file);
+    // What is done in the slot in which it comes back can have been done before that.
+    studio.waits();
     studio.shows("cam3", TransitionKind::Cut);
     let list = studio.list(&file, |list| scenes(list) == ["cam1", "cam3"]);
     assert_eq!(list["onAir"][0]["exact"], false);
