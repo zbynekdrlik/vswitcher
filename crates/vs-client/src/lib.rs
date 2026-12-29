@@ -6,13 +6,16 @@ use std::time::Duration;
 
 use anyhow::{Context, bail};
 use futures_util::{SinkExt, StreamExt};
+use serde::Serialize;
 use tokio::net::TcpStream;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 use tracing::{debug, info, warn};
-use vs_api::{ClientMessage, Command, ErrorCode, Follower, Heard, Level, Outcome, State, Warning};
+use vs_api::{
+    ClientMessage, Command, ErrorCode, Follower, Heard, Level, Outcome, State, Told, Warning,
+};
 
 /// vswitcher sends something every second.
 const SILENCE: Duration = Duration::from_secs(3);
@@ -144,7 +147,7 @@ async fn talk(
                     Some(Word::Command(command)) => command,
                     Some(Word::Level(level)) => {
                         if levels != Levels::Refused {
-                            say(&mut socket, &ClientMessage::Level(level)).await?;
+                            say(&mut socket, &Told::Level(level)).await?;
                             levels = Levels::Sent;
                         }
                         continue;
@@ -199,7 +202,7 @@ async fn talk(
     }
 }
 
-async fn say(socket: &mut Socket, message: &ClientMessage) -> anyhow::Result<()> {
+async fn say(socket: &mut Socket, message: &impl Serialize) -> anyhow::Result<()> {
     let text = serde_json::to_string(message)?;
     Ok(socket.send(Message::text(text)).await?)
 }

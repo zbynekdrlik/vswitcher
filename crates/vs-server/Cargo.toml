@@ -33,6 +33,7 @@ vs-core.workspace = true
 vs-link.workspace = true
 vs-look.workspace = true
 vs-words.workspace = true
+wstack-state = { workspace = true, features = ["serve"] }
 wstack-view = { workspace = true, features = ["serve"] }
 
 [dev-dependencies]

@@ -11,7 +11,7 @@ use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio::time::sleep;
 use vs_api::*;
-use vs_link::{Link, Request, Watch};
+use vs_link::{Ask, Link, Questions, Request, Watch};
 use vs_server::{About, Identity, Machine, Parts};
 use vs_sim::Control;
 
@@ -85,8 +85,11 @@ fn with_numbers(state: State, cameras: Vec<Reception>, performance: Performance)
                     let changes = changes.subscribe();
                     drop(reply.send(Watch { state, changes }));
                 }
-                Request::Cameras { reply } => drop(reply.send(cameras.clone())),
-                Request::Performance { reply } => drop(reply.send(performance.clone())),
+                Request::Ask { ask, reply } => match ask {
+                    Ask::Cameras => reply.send(&cameras),
+                    Ask::Performance => reply.send(&performance),
+                    other => panic!("the status needs no {other:?}"),
+                },
                 other => panic!("the status needs no {other:?}"),
             }
         }
@@ -610,10 +613,11 @@ fn while_on(folder: PathBuf, link: Link) -> Link {
             }
             match request {
                 Request::Watch { reply } => drop(reply.send(link.watch().await.unwrap())),
-                Request::Cameras { reply } => drop(reply.send(link.cameras().await.unwrap())),
-                Request::Performance { reply } => {
-                    drop(reply.send(link.performance().await.unwrap()))
-                }
+                Request::Ask { ask, reply } => match ask {
+                    Ask::Cameras => reply.send(&link.cameras().await.unwrap()),
+                    Ask::Performance => reply.send(&link.performance().await.unwrap()),
+                    other => panic!("the switch needs no {other:?}"),
+                },
                 other => panic!("the switch needs no {other:?}"),
             }
         }
@@ -846,8 +850,11 @@ async fn a_change_that_is_faster_than_the_writing_is_kept() {
         let mut count = 0;
         while let Some(request) = requests.recv().await {
             match request {
-                Request::Settings { reply } => {
-                    drop(reply.send(there.settings().await.unwrap()));
+                Request::Ask {
+                    ask: Ask::Settings,
+                    reply,
+                } => {
+                    reply.send(&there.settings().await.unwrap());
                     count += 1;
                     // The second time it is read to be written.
                     if count == 2 {
@@ -856,13 +863,10 @@ async fn a_change_that_is_faster_than_the_writing_is_kept() {
                         there.set_settings(settings).await;
                     }
                 }
-                Request::Replace {
-                    read,
-                    commands,
+                Request::Ask {
+                    ask: Ask::Replace { read, commands },
                     reply,
-                } => {
-                    drop(reply.send(there.replace(*read, commands).await));
-                }
+                } => reply.send(&there.replace(*read, commands).await),
                 Request::Watch { reply } => {
                     drop(reply.send(there.watch().await.unwrap()));
                 }
@@ -944,7 +948,10 @@ async fn wrong_settings_are_refused_with_the_reason() {
     tokio::spawn(async move {
         while let Some(request) = requests.recv().await {
             match request {
-                Request::Settings { reply } => drop(reply.send(own.settings().await.unwrap())),
+                Request::Ask {
+                    ask: Ask::Settings,
+                    reply,
+                } => reply.send(&own.settings().await.unwrap()),
                 Request::Watch { reply } => drop(reply.send(own.watch().await.unwrap())),
                 _ => {}
             }

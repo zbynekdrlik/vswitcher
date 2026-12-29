@@ -24,7 +24,7 @@ pub(crate) struct Pretend {
 }
 
 /// A running vswitcher without pictures.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Simulator {
     /// For the server.
     pub link: Link,

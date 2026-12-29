@@ -15,11 +15,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tracing::{info, warn};
 use vs_api::*;
-use vs_link::Kept;
+use vs_link::{Kept, Questions};
+use wstack_state::{Code, OneLine, Who};
 
 use super::{Refused, to_the_end};
 use crate::App;
-use crate::reply::{OneLine, Who, status};
 
 /// It grows only when the meaning of the settings changes: dcontroller puts back only those of the same shape.
 const SHAPE: u32 = 1;
@@ -422,7 +422,11 @@ fn kind(state: &State, id: &SourceId) -> Option<SourceKind> {
 
 impl From<Failed> for Refused {
     fn from(failed: Failed) -> Self {
-        Self(status(failed.error.code), failed.error.message)
+        let status = StatusCode::from_u16(failed.error.code.status());
+        Self(
+            status.unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            failed.error.message,
+        )
     }
 }
 
@@ -439,9 +443,9 @@ impl From<Kept> for Tagged {
 /// The settings and the state. Somebody may change something between the two: then they are not taken for what is there
 /// when they are to be written.
 async fn now(app: &App) -> Result<(Kept, State), Refused> {
-    let state = app.link.watch().await?.state;
+    let state = app.link().watch().await?.state;
     let kept = Kept {
-        settings: app.link.settings().await?,
+        settings: app.link().settings().await?,
         scenes: state.scenes.clone(),
     };
     Ok((kept, state))
@@ -528,7 +532,7 @@ async fn change(app: &App, headers: &HeaderMap, body: &Bytes) -> Result<(Tagged,
     let before = Tagged::from(read.clone());
     let done = match known.as_bytes() == before.tag().as_bytes() {
         // Somebody can still be faster.
-        true => app.link.replace(read, commands).await,
+        true => app.link().replace(read, commands).await,
         false => None,
     };
     match done {
@@ -546,7 +550,7 @@ async fn change(app: &App, headers: &HeaderMap, body: &Bytes) -> Result<(Tagged,
 
 /// What can be chosen where the schema says `x-options`.
 pub(crate) async fn sources(Shared(app): Shared<App>) -> Result<Json<Value>, Refused> {
-    let state = app.link.watch().await?.state;
+    let state = app.link().watch().await?.state;
     let all = |list: Vec<(SourceId, String)>| -> Value {
         let item = |(id, name)| json!({"id": id, "name": name});
         list.into_iter().map(item).collect()
@@ -563,7 +567,7 @@ pub(crate) async fn sources(Shared(app): Shared<App>) -> Result<Json<Value>, Ref
 
 /// The JSON Schema of the settings, with the names of this vswitcher.
 pub(crate) async fn schema(Shared(app): Shared<App>) -> Result<Json<Value>, Refused> {
-    let settings = app.link.settings().await?;
+    let settings = app.link().settings().await?;
     fn number<T: Serialize>(title: &str, unit: &str, among: RangeInclusive<T>) -> Value {
         let (min, max) = among.into_inner();
         json!({"type": "integer", "title": title, "unit": unit, "minimum": min, "maximum": max})

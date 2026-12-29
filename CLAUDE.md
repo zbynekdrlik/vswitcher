@@ -8,7 +8,7 @@ A Rust workspace, version in the root `Cargo.toml` (`dev` must be above `main`).
 
 | Crate | What |
 |---|---|
-| `vs-api` | The types of the API: state, commands, messages. The JSON is a promise to other projects; v1 only grows |
+| `vs-api` | The types of the API: state, commands, settings. The JSON is a promise to other projects; v1 only grows. The messages and the shape of an answer are those of `wstack-state` with our types in them (`door.rs`) |
 | `vs-core` | The mixing logic: `Switcher` takes commands and frame numbers. No clock, network or pictures. How the settings lie on the disk (`store.rs`), and beside them the table of each own LUT in a file of its own (`lut_files.rs`) |
 | `vs-desk` | The owner of the mixing logic, shared by the simulator and the engine: serves the requests of the server, stores the settings. Never waits |
 | `vs-gpu` | The pictures on the graphics card: cut and fade through Vulkan, and the same on the processor; a camera made larger when its picture comes (`Enlarger`: on the card, and on the processor when that does not get on); the views (multiview and the like) made of fields. Offers a view to other programs straight from the card (`Offer`), and packs what another program offers for NDI (`Packer`) |
@@ -20,8 +20,8 @@ A Rust workspace, version in the root `Cargo.toml` (`dev` must be above `main`).
 | `vs-memory` | Keeps the memory of the engine, the recordings and the screens in the memory of the box, whatever other programs take |
 | `vs-level` | How the bars of a meter move, the same for the sound of the program (`vs-media`) and of the stream (`vs-engine`), and whether pictures come without their sound |
 | `vs-grid` | The genlock grid: slots, stamps and the clock |
-| `vs-link` | `Link`: the questions of the server to the owner of the mixing logic, in one process (the simulator) or over a unix socket (the engine, `--link`): a connection for each question, a line of JSON there and back |
-| `vs-server` | `vswitcher-server`, a process of its own on the strih: HTTP, WebSocket and their description, on port 8780. Reaches vswitcher only through `Link`. With the feature `ui` the page for a browser is in it. `rig.rs` is dcontroller's contract: status, settings, and the switch, which is the target `vswitcher.target` of systemd (`parts.rs`). `stream.rs` asks the stream computer every second whether the stream is live |
+| `vs-link` | What the server asks the owner of the mixing logic for beside the state and the commands. The way there is the `Link` of `wstack-state`: in one process (the simulator) or over a unix socket (the engine, `--link`), a connection for each question, a line of JSON there and back |
+| `vs-server` | `vswitcher-server`, a process of its own on the strih: HTTP, WebSocket and their description, on port 8780. The state, the WebSocket, the description and who may ask are the `Door` of `wstack-state`; ours are the addresses with what they do. Reaches vswitcher only through `Link`. With the feature `ui` the page for a browser is in it. `rig.rs` is dcontroller's contract: status, settings, and the switch, which is the target `vswitcher.target` of systemd (`parts.rs`). `stream.rs` asks the stream computer every second whether the stream is live |
 | `vs-ui` | That page: control, status, settings and layouts (Leptos, WASM). What it shows and sends is in plain modules with tests; `app/` only draws |
 | `vs-words` | The Slovak words that the window and the page share |
 | `vs-hand` | What a click and a double click on a field ask for, for the window and the page, and what a button and a key do in the window. It has no clock of its own, because a browser has none that Rust knows |
@@ -60,7 +60,7 @@ Vulkan (`ash`) mixes the pictures in the engine, `wgpu` with `winit` draws the o
 - What the strih's OBS does today: `docs/HANDOVER.md` and `.claude/rules/` in zbynekdrlik/obs, and its open tickets.
 - The strih boxes, their install and the release E2E: zbynekdrlik/camera-box.
 - The rig test, the lease and the map: zbynekdrlik/dcontroller.
-- Shared video code (JPEG XS, capture): zbynekdrlik/vstack. Dante code: zbynekdrlik/dstack. The icon in the bar: zbynekdrlik/wstack. A need or a bug in them goes there as a ticket.
+- Shared video code (JPEG XS, capture): zbynekdrlik/vstack. Dante code: zbynekdrlik/dstack. The door to the state, the live picture for browsers and the icon in the bar: zbynekdrlik/wstack. A need or a bug in them goes there as a ticket.
 
 Ask the linked projects with `peer_send`; `peers` lists them with the topic of each link.
 

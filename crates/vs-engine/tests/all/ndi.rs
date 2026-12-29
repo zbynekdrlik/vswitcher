@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
 use vs_api::{Reception, Signal, Way};
-use vs_link::Link;
+use vs_link::{Link, Questions};
 
 use crate::common::*;
 use crate::process::{LONG, Process};
