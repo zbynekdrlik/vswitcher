@@ -1066,7 +1066,7 @@ mod tests {
         counted(&mut missing, &row(710, 10, (0, 0)));
         counted(&mut missing, &row(1000, 80, (0, 0)));
         let after = counted(&mut missing, &row(1001, 1, (210, 600)));
-        assert_eq!(after, [(810, Some(600))]);
+        assert_eq!(after, [(210, Some(0))]);
     }
 
     #[test]

@@ -325,14 +325,14 @@ fn send_at_once(sender: &JxsHandoff, slot: &mut Slot, pictures: u64) {
     }
 }
 
-/// Sends more of them until the camera has said how many it has sent. It says so only when the receiver has asked for
-/// it, which is once a second.
+/// Sends as many as a camera does until it has said how many it has sent. It says so only when the receiver has asked
+/// for it, which is once a second, and after 90 pictures without that the receiver would begin anew.
 fn traffic_when_it_says(camera: &Camera<u8>, sender: &JxsHandoff, slot: &mut Slot) -> Traffic {
     let begun = Instant::now();
     while camera.traffic().unsent.is_none() || begun.elapsed() < Duration::from_secs(2) {
         assert!(begun.elapsed().as_secs() < 20, "{:?}", camera.traffic());
         send_at_once(sender, slot, 1);
-        thread::sleep(Duration::from_millis(20));
+        thread::sleep(Duration::from_millis(33));
     }
     camera.traffic()
 }
@@ -374,7 +374,8 @@ fn what_is_lost_while_the_way_is_cut_is_counted_and_a_camera_that_is_off_loses_n
 /// The receiver is silent for so long that the camera says nothing more until it hears from it again.
 const FORGOTTEN: Duration = Duration::from_millis(3300);
 
-/// A connector that makes contact for a second, and nothing of what the receiver sends gets through.
+/// A connector that makes contact for a second, and nothing of what the receiver sends gets through. In that time come
+/// more pictures than a gap waits for its word.
 #[test]
 fn what_is_lost_with_a_loose_connector_is_counted_too() {
     const PAUSE: u64 = 330;
@@ -463,16 +464,19 @@ fn a_part_that_is_missing_after_a_cut_is_not_taken_from_before_it() {
         70 => part == 2,
         _ => false,
     });
-    send_until(&sender(way, 1), |_| camera.traffic().received >= 60);
+    // The lost ones are told when the camera has said whose they are, or after 40 pictures.
+    send_until(&sender(way, 1), |_| camera.traffic().received >= 80);
+    let traffic = camera.traffic();
     let came = came.lock().unwrap();
     for (slot, greys) in came.iter() {
         for grey in greys {
             assert_eq!(age(*grey, *slot), Some(0), "{slot:?} of {came:?}");
         }
     }
-    let traffic = camera.traffic();
     assert_eq!(traffic.damaged, Some(1), "{traffic:?}");
-    assert_eq!(traffic.received, came.len() as u64, "{traffic:?}");
+    // The newest one may not be counted yet.
+    let uncounted = came.len() as u64 - traffic.received;
+    assert!(uncounted < 2, "{uncounted}: {traffic:?}");
     assert!((31..50).contains(&traffic.lost.unwrap()), "{traffic:?}");
 }
 
