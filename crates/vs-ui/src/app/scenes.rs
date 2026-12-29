@@ -8,13 +8,15 @@ use vs_api::{
 use web_sys::HtmlInputElement;
 
 use super::parts::{Delete, Options, Turn};
-use crate::remote::Remote;
+use crate::changes::Changes;
+use crate::remote::{Remote, is_done};
 use crate::scenes::{self, Item, Part, Place, Row, Scenes};
 
 /// The scenes as they are, with what was just changed here.
 fn now(remote: Remote) -> Memo<Option<Scenes>> {
+    let changes = expect_context::<Changes>();
     Memo::new(move |_| {
-        let made = remote.scenes.now.get();
+        let made = changes.scenes.now.get();
         made.or_else(|| Some(remote.state.read().as_ref()?.scenes.clone()))
     })
 }
@@ -108,7 +110,7 @@ fn AllScenes() -> impl IntoView {
 fn add_scene(remote: Remote, picked: RwSignal<Option<SourceId>>, new: SceneArgs) {
     spawn_local(async move {
         let id = new.scene.clone();
-        if remote.ask(Command::Scene(new)).await {
+        if is_done(&remote.ask(Command::Scene(new)).await) {
             // The screen may be gone by now.
             picked.try_set(Some(id));
         }
@@ -208,7 +210,7 @@ fn OneScene(
 /// A source in a scene.
 #[component]
 fn Line(scene: SourceId, source: SourceId, items: Memo<Vec<Item>>) -> impl IntoView {
-    let remote = expect_context::<Remote>();
+    let changes = expect_context::<Changes>();
     let is_open = RwSignal::new(false);
     let item = {
         let source = source.clone();
@@ -218,7 +220,7 @@ fn Line(scene: SourceId, source: SourceId, items: Memo<Vec<Item>>) -> impl IntoV
     let change = {
         let (scene, source) = (scene.clone(), source.clone());
         move |on, step| {
-            remote.change_scene(Command::SceneItem(SceneItemArgs {
+            changes.scene(Command::SceneItem(SceneItemArgs {
                 scene: scene.clone(),
                 source: source.clone(),
                 on,
@@ -256,7 +258,7 @@ fn Line(scene: SourceId, source: SourceId, items: Memo<Vec<Item>>) -> impl IntoV
     let remove = {
         let source = source.clone();
         move |_| {
-            remote.change_scene(Command::DeleteSceneItem(DeleteSceneItemArgs {
+            changes.scene(Command::DeleteSceneItem(DeleteSceneItemArgs {
                 scene: scene.clone(),
                 source: source.clone(),
             }));
@@ -348,7 +350,7 @@ fn Written(id: SourceId, part: Part, label: &'static str) -> impl IntoView {
         };
         match scenes::written(&state, &id, part, &input.value()) {
             Ok(new) => spawn_local(async move {
-                if !remote.ask(Command::Source(new)).await {
+                if !is_done(&remote.ask(Command::Source(new)).await) {
                     back(input);
                 }
             }),
@@ -415,6 +417,7 @@ fn Add(scene: SourceId, stored: Memo<Vec<SceneItem>>) -> impl IntoView {
         ("+ndi", "Nový NDI zdroj…", SourceKind::Ndi),
     ];
     let remote = expect_context::<Remote>();
+    let changes = expect_context::<Changes>();
     let scene = StoredValue::new(scene);
     let options = Memo::new(move |_| {
         let state = remote.state.read();
@@ -443,14 +446,16 @@ fn Add(scene: SourceId, stored: Memo<Vec<SceneItem>>) -> impl IntoView {
             })
         };
         match NEW.iter().find(|(id, ..)| *id == value) {
-            None => remote.change_scene(put_in(SourceId::new(value))),
+            None => changes.scene(put_in(SourceId::new(value))),
             Some((_, _, kind)) => {
                 let new = scenes::new_source(&state, *kind);
                 let source = new.source.clone();
                 let put_in = put_in(source.clone());
                 spawn_local(async move {
                     // When there is no room in the scene, nothing is left behind.
-                    if remote.ask(Command::Source(new)).await && !remote.ask(put_in).await {
+                    if is_done(&remote.ask(Command::Source(new)).await)
+                        && !is_done(&remote.ask(put_in).await)
+                    {
                         remote.send(Command::DeleteSource(DeleteSourceArgs { source }));
                     }
                 });

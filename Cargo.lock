@@ -5479,14 +5479,9 @@ name = "vs-ui"
 version = "1.12.7"
 dependencies = [
  "console_error_panic_hook",
- "futures-channel",
- "futures-util",
- "gloo-net",
  "gloo-timers",
  "js-sys",
  "leptos",
- "serde",
- "serde_json",
  "vs-api",
  "vs-core",
  "vs-desk",
@@ -5495,6 +5490,7 @@ dependencies = [
  "vs-words",
  "wasm-bindgen",
  "web-sys",
+ "wstack-state",
  "wstack-view",
 ]
 
@@ -6235,22 +6231,30 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "wstack-state"
-version = "0.20.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.20.0#78c89f93c0559a18125b9f78af621f43be72f313"
+version = "0.22.1"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.22.1#d59819b9c2677b9faf952dfbd8817468331bcb4e"
 dependencies = [
  "aide",
  "axum",
+ "futures-channel",
+ "futures-util",
+ "gloo-net",
+ "gloo-timers",
+ "js-sys",
+ "leptos",
  "schemars",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
 name = "wstack-view"
-version = "0.20.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.20.0#78c89f93c0559a18125b9f78af621f43be72f313"
+version = "0.22.1"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.22.1#d59819b9c2677b9faf952dfbd8817468331bcb4e"
 dependencies = [
  "axum",
  "bytes",

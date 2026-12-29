@@ -44,9 +44,7 @@ dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.6.0" }
 ebur128 = "0.1.11"
 fast_image_resize = { version = "6.2.0", default-features = false, features = ["std"] }
 console_error_panic_hook = "0.1"
-futures-channel = "0.3"
 futures-util = "0.3"
-gloo-net = { version = "0.6", default-features = false, features = ["http", "json", "websocket"] }
 gloo-timers = { version = "0.3", features = ["futures"] }
 jiff = "1.1"
 image = { version = "0.25", default-features = false }
@@ -91,10 +89,10 @@ winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "
 wasm-bindgen = "0.2"
 web-chromium = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0" }
 web-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0" }
-web-sys = { version = "0.3", features = ["AbortSignal", "Blob", "Document", "File", "FileList", "HtmlElement", "HtmlInputElement", "HtmlSelectElement", "Location", "RequestRedirect", "ResponseType", "Storage", "Window"] }
+web-sys = { version = "0.3", features = ["Blob", "Document", "File", "FileList", "HtmlElement", "HtmlInputElement", "HtmlSelectElement", "Location", "Window"] }
 # All crates of wstack move together, by its tag, and that of `vs-tray` with them.
-wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.20.0" }
-wstack-view = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.20.0" }
+wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.22.1" }
+wstack-view = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.22.1" }
 x11-dl = "2.21"
 x11rb = { version = "0.13", features = ["randr", "xtest"] }
 

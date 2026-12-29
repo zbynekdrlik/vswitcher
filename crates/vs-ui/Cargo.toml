@@ -11,20 +11,16 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 console_error_panic_hook.workspace = true
-futures-channel.workspace = true
-futures-util = { workspace = true, features = ["sink"] }
-gloo-net.workspace = true
 gloo-timers.workspace = true
 js-sys.workspace = true
 leptos.workspace = true
-serde.workspace = true
-serde_json.workspace = true
 vs-api.workspace = true
 vs-hand.workspace = true
 vs-look.workspace = true
 vs-words.workspace = true
 wasm-bindgen.workspace = true
 web-sys.workspace = true
+wstack-state = { workspace = true, features = ["page"] }
 wstack-view = { workspace = true, features = ["page"] }
 
 [dev-dependencies]

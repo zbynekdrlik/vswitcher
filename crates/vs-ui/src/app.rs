@@ -15,8 +15,8 @@ use leptos::wasm_bindgen::JsCast;
 use web_sys::HtmlButtonElement;
 
 use crate::away;
-use crate::remote::Remote;
-use crate::version::is_old;
+use crate::changes::Changes;
+use crate::remote::{self, Remote};
 
 use control::Control;
 use layouts::Layouts;
@@ -64,15 +64,17 @@ impl Screen {
 
 #[component]
 pub fn App() -> impl IntoView {
-    let remote = Remote::start();
+    let remote = remote::start();
     provide_context(remote);
+    provide_context(Changes::new(remote));
     let screen = RwSignal::new(Screen::asked());
     window_event_listener(leptos::ev::hashchange, move |_| screen.set(Screen::asked()));
     window_event_listener(leptos::ev::keydown, press_once);
-    load_new_version(remote);
 
     let box_name = remote.show(|state| state.box_name.clone());
     let server = remote.server;
+    // The page came with the server's version. The engine can have another one.
+    let known_box = move || Some(server.get()?.more.get("box")?.as_str()?.to_owned());
     let has_state = remote.show(|_| ());
     let in_menu = Screen::ALL.into_iter().filter(|it| !it.2.is_empty());
     let links = in_menu.map(|(one, name, label)| {
@@ -88,7 +90,7 @@ pub fn App() -> impl IntoView {
             <header>
                 <nav>{links.collect_view()}</nav>
                 <p class="who">
-                    <b>{move || box_name.get().or_else(|| server.get().map(|it| it.box_name))}</b>
+                    <b>{move || box_name.get().or_else(known_box)}</b>
                     <span id="version">{move || server.get().map(|it| format!("v{}", it.version))}</span>
                 </p>
                 // Over the menu, which is always at the top: nothing under it changes the program.
@@ -154,24 +156,4 @@ fn News() -> impl IntoView {
     view! {
         <ul class="alerts" role="alert">{away} {alerts} {others}</ul>
     }
-}
-
-/// After an update of the server the page is an old one, and loads itself again.
-fn load_new_version(remote: Remote) {
-    const TRIED: &str = "vswitcher-version";
-    Effect::new(move |_| {
-        let Some(server) = remote.server.get() else {
-            return;
-        };
-        let Ok(Some(memory)) = window().session_storage() else {
-            return;
-        };
-        let tried = memory.get_item(TRIED).ok().flatten();
-        let version = server.version;
-        if is_old(env!("CARGO_PKG_VERSION"), &version, tried.as_deref())
-            && memory.set_item(TRIED, &version).is_ok()
-        {
-            let _ = window().location().reload();
-        }
-    });
 }

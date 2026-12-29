@@ -9,6 +9,7 @@ use web_sys::HtmlElement;
 
 use super::News;
 use super::multiview::Multiview;
+use crate::changes::Changes;
 use crate::control::{self, Choice, Look, Move, Names, Tile};
 use crate::multiview::shows_on_air;
 use crate::remote::Remote;
@@ -373,9 +374,10 @@ fn Record() -> impl IntoView {
 #[component]
 fn Arrange() -> impl IntoView {
     let remote = expect_context::<Remote>();
+    let changes = expect_context::<Changes>();
     let shown = Memo::new(move |_| {
         let usual = || Some(control::shown(remote.state.read().as_deref()?));
-        remote.buttons.now.get().or_else(usual).unwrap_or_default()
+        changes.buttons.now.get().or_else(usual).unwrap_or_default()
     });
     let names = move |of: fn(&State, &[SourceId]) -> Names| {
         let state = remote.state.read();
@@ -390,7 +392,7 @@ fn Arrange() -> impl IntoView {
                 let Some(new) = control::moved(&shown.get_untracked(), &id, how) else {
                     return;
                 };
-                remote.set_buttons(new);
+                changes.buttons(new);
                 let button: HtmlElement = event_target(&event);
                 let same = format!(".arrange [value='{id}']");
                 request_animation_frame(move || {
