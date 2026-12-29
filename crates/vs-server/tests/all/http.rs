@@ -169,6 +169,28 @@ async fn an_address_asked_the_wrong_way_answers_in_the_same_shape() {
         (status, &answer["error"]["code"]),
         (404, &json!("not_found"))
     );
+    // Beside the API it is the same.
+    let status = format!("http://{}/api/status", s.address);
+    let answer = reqwest::Client::new().post(status).send().await.unwrap();
+    assert_eq!(answer.status(), 405);
+    let answer: Value = answer.json().await.unwrap();
+    assert_eq!(
+        (&answer["ok"], &answer["error"]["code"]),
+        (&json!(false), &json!("bad_request"))
+    );
+}
+
+#[tokio::test]
+async fn a_body_that_is_not_json_is_refused() {
+    let s = server().await;
+    let url = format!("http://{}/api/v1/take", s.address);
+    // A form or plain text is what a foreign web page could send without asking first.
+    let plain = reqwest::Client::new().post(url).body(r#"{"kind":"cut"}"#);
+    let plain = plain.send().await.unwrap();
+    assert_eq!(plain.status(), 400);
+    let answer: Value = plain.json().await.unwrap();
+    assert_eq!(answer["error"]["code"], "bad_request");
+    assert_eq!(s.get("/state").await.1["program"], "cam1");
 }
 
 #[tokio::test]

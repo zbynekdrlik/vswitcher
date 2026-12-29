@@ -152,6 +152,8 @@ async fn the_server_describes_itself() {
     assert_eq!(api["info"]["version"], "9.8.7");
     let summary = "Controls and reads vswitcher on the strih";
     assert_eq!(api["info"]["summary"], summary);
+    let more = api["info"]["description"].as_str().unwrap();
+    assert!(more.contains("/api/status"), "{more}");
 
     let at = |method: &str, path: &str, rest: &str| {
         let operation = &api["paths"][format!("/api/v1{path}")][method];

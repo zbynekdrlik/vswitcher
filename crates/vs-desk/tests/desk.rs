@@ -55,7 +55,12 @@ fn set_settings(desk: &mut Desk, settings: Settings) -> Receiver<Outcome> {
 
 fn command(command: Command) -> (Request, Receiver<Outcome>) {
     let (reply, answer) = oneshot::channel();
-    (Request::Command { command, reply }, answer)
+    let request = Request::Command {
+        command,
+        client: None,
+        reply,
+    };
+    (request, answer)
 }
 
 #[test]

@@ -28,7 +28,7 @@ vs-pages = { path = "crates/vs-pages" }
 vs-server = { path = "crates/vs-server" }
 vs-sim = { path = "crates/vs-sim" }
 vs-words = { path = "crates/vs-words" }
-aide = { version = "0.15.1", features = ["axum", "axum-json", "axum-ws", "scalar"] }
+aide = { version = "0.15.1", features = ["axum", "axum-json", "axum-ws"] }
 anyhow = "1"
 ash = "0.38"
 av-capture = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.5.0" }
@@ -96,8 +96,8 @@ winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "
 wasm-bindgen = "0.2"
 web-sys = { version = "0.3", features = ["AbortSignal", "Blob", "Document", "File", "FileList", "HtmlElement", "HtmlInputElement", "HtmlSelectElement", "Location", "RequestRedirect", "ResponseType", "Storage", "Window"] }
 # All crates of wstack move together, by its tag, and that of `vs-tray` with them.
-wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.19.0" }
-wstack-view = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.19.0" }
+wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.20.0" }
+wstack-view = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.20.0" }
 x11-dl = "2.21"
 x11rb = { version = "0.13", features = ["randr", "xtest"] }
 
