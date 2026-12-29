@@ -247,6 +247,9 @@ mod tests {
 
         fn take(&self, takes: &mut Takes, plan: Plan, patience: Duration) -> Result<(), Error> {
             takes.draw(plan, patience, &[], |job, planes| {
+                // The take before went to the same place, and it may still be on its way.
+                // SAFETY: the commands are being recorded.
+                unsafe { job.barrier(UPLOADED, UPLOADED) };
                 for ((from, start), (to, mapped)) in planes.iter().zip(&self.planes) {
                     let whole = vk::BufferCopy::default()
                         .src_offset(*start)
