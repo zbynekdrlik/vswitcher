@@ -24,7 +24,7 @@ for (const [what, files] of [
 test('a page whose program comes and cannot start says so', async ({ context, vswitcher }) => {
   const page = await context.newPage();
   await page.addInitScript(() => {
-    WebAssembly.instantiate = () => Promise.reject(new RangeError('Out of memory'));
+    Reflect.set(WebAssembly, 'instantiate', () => Promise.reject(new RangeError('Out of memory')));
   });
   await page.goto(vswitcher.address);
   await expect(failed(page)).toBeVisible();
