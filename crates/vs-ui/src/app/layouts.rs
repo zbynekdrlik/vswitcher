@@ -5,6 +5,7 @@ use vs_api::{
 };
 
 use super::parts::{Options, Select};
+use crate::changes::Changes;
 use crate::layouts::{Picked, place};
 use crate::remote::Remote;
 
@@ -12,6 +13,7 @@ use crate::remote::Remote;
 #[component]
 pub fn Layouts() -> impl IntoView {
     let remote = expect_context::<Remote>();
+    let changes = expect_context::<Changes>();
     let view = RwSignal::new(ViewId::Multiview);
     let picked = RwSignal::new(None::<Picked>);
     let tabs = ViewId::ALL.map(|one| {
@@ -26,7 +28,7 @@ pub fn Layouts() -> impl IntoView {
         }
     });
     let layout = Memo::new(move |_| {
-        let (made, state) = (remote.views.now.read(), remote.state.read());
+        let (made, state) = (changes.views.now.read(), remote.state.read());
         let views = made.as_ref().or(state.as_deref().map(|state| &state.views));
         views?.get(&view.get()).cloned()
     });
@@ -114,6 +116,7 @@ fn Sketch(layout: Memo<Option<Layout>>, picked: RwSignal<Option<Picked>>) -> imp
 #[component]
 fn Edit(field: Memo<Option<Now>>) -> impl IntoView {
     let remote = expect_context::<Remote>();
+    let changes = expect_context::<Changes>();
     let options = remote.show(vs_words::pictures);
     let options = Signal::derive(move || options.get().unwrap_or_default());
     let shown = move || {
@@ -123,7 +126,7 @@ fn Edit(field: Memo<Option<Now>>) -> impl IntoView {
     };
     let send = move |command: &dyn Fn(Now) -> Command| {
         if let Some(now) = field.get_untracked() {
-            remote.change(command(now));
+            changes.layout(command(now));
         }
     };
     let choose = move |source: Option<SourceId>| {

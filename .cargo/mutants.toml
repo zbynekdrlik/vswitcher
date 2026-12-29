@@ -15,8 +15,8 @@ exclude_re = [
 ]
 # Pictures for other programs need a real card, and CI has none. The tests called `card` of vs-engine, vs-view
 # and vs-out cover them; they run by hand (CLAUDE.md). A connector of a card (`screen.rs`) needs a strih, and so
-# do NDI itself and `Canvas::take`, a picture that comes from Chromium over the card. What draws the pages is
-# tested with the real Chromium, in a CI job of its own, and so is what draws the page for a browser.
+# do NDI itself and `Canvas::take`, a picture that comes from Chromium over the card. The program that draws the pages
+# is tested with the real Chromium, in a CI job of its own, and so is what draws the page for a browser.
 exclude_globs = [
     "crates/vs-engine/src/origin/ndi.rs",
     "crates/vs-engine/src/guest/ndi.rs",
@@ -32,11 +32,11 @@ exclude_globs = [
     "crates/vs-out/src/card.rs",
     "crates/vs-out/src/screen.rs",
     "crates/vs-pages/src/card.rs",
-    "crates/vs-pages/src/chromium.rs",
-    "crates/vs-pages/src/chromium/*.rs",
+    "crates/vs-pages/src/draw.rs",
     "crates/vs-pages/src/main.rs",
     "crates/vs-ui/src/app.rs",
     "crates/vs-ui/src/app/*.rs",
+    "crates/vs-ui/src/changes.rs",
     "crates/vs-ui/src/lib.rs",
     "crates/vs-ui/src/remote.rs",
     "crates/vs-view/src/feed.rs",

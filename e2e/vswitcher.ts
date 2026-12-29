@@ -71,6 +71,8 @@ export class Vswitcher {
 
 /** The network between the page and vswitcher. */
 export class Network {
+  /** How long everything is on its way, in ms. */
+  delay = 0;
   private isHeld = false;
   private waiting: (() => void)[] = [];
   private constructor(readonly address: string, private readonly server: Server) {}
@@ -106,14 +108,20 @@ export class Network {
   }
 
   private pass(act: () => void): void {
-    if (this.isHeld) this.waiting.push(act);
-    else act();
+    const arrive = () => {
+      if (this.isHeld) this.waiting.push(act);
+      else act();
+    };
+    if (this.delay) setTimeout(arrive, this.delay);
+    else arrive();
   }
 }
 
 /** What stands before vswitcher in the internet, as Cloudflare Access does: whoever is not signed in is sent away. */
 export class Access {
   isSignedIn = true;
+  /** For this address nobody is ever signed in enough. */
+  refused = '';
   private readonly open = new Set<Duplex>();
   private constructor(readonly address: string, readonly close: () => void) {}
 
@@ -124,7 +132,7 @@ export class Access {
         // Whoever comes here is signed in.
         access.isSignedIn = true;
         go('/');
-      } else if (!access.isSignedIn) {
+      } else if (!access.isSignedIn || request.url === access.refused) {
         go('/sign-in');
       } else {
         const answer = await fetch(vswitcher.address + request.url);

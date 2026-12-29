@@ -1,14 +1,19 @@
+use std::time::Duration;
+
 use gloo_timers::future::sleep;
 use leptos::attr::custom::custom_attribute;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use vs_api::{Command, NdiSetting, SourceId};
+use wstack_state::page::get;
 
 use super::luts::Luts;
 use super::parts::{Select, Turn};
 use crate::control;
-use crate::remote::{AGAIN, Remote};
+use crate::remote::{Remote, is_done};
 use crate::settings::{Form, new_output, sources};
+
+const AGAIN: Duration = Duration::from_millis(500);
 
 /// What is written on the screen, and what was there when it came.
 #[derive(Clone, Copy)]
@@ -19,13 +24,12 @@ struct Paper {
 
 #[component]
 pub fn Settings() -> impl IntoView {
-    let remote = expect_context::<Remote>();
     // The settings as they came.
     let form = RwSignal::new(None::<Form>);
     let load = move || {
         spawn_local(async move {
             let settings = loop {
-                if let Some(settings) = remote.settings().await {
+                if let Some(settings) = get("/api/v1/settings").await {
                     break settings;
                 }
                 sleep(AGAIN).await;
@@ -79,7 +83,7 @@ fn Fields(
             Ok(new) => {
                 is_saving.set(true);
                 spawn_local(async move {
-                    if remote.ask(Command::Settings(Box::new(new))).await {
+                    if is_done(&remote.ask(Command::Settings(Box::new(new))).await) {
                         // The alert says when they do not get to the disk.
                         remote.tell("Zmeny platia");
                         // The screen may be gone by now.

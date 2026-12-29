@@ -1,11 +1,12 @@
 //! The page of vswitcher in a browser, on a phone, a tablet and a computer. A client of API v1 like any other.
 //!
 //! What the screens show and what they ask for are plain rules with tests of their own ([`control`], [`status`],
-//! [`settings`], [`luts`], [`scenes`], [`layouts`], [`multiview`]). `app` only draws them, and `remote` is the
-//! connection.
+//! [`settings`], [`luts`], [`scenes`], [`layouts`], [`multiview`]). `app` only draws them, `remote` is the connection, and
+//! `changes` has what was changed here and vswitcher does not have yet.
 
 mod app;
 pub mod away;
+mod changes;
 pub mod control;
 pub mod layouts;
 pub mod luts;
@@ -14,7 +15,6 @@ mod remote;
 pub mod scenes;
 pub mod settings;
 pub mod status;
-pub mod version;
 
 use wasm_bindgen::prelude::wasm_bindgen;
 

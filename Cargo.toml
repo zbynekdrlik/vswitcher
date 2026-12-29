@@ -5,7 +5,7 @@ members = ["crates/*"]
 exclude = ["crates/vs-tray"]
 
 [workspace.package]
-version = "1.12.6"
+version = "1.12.7"
 edition = "2024"
 publish = false
 license = "LicenseRef-Proprietary"
@@ -30,25 +30,21 @@ vs-words = { path = "crates/vs-words" }
 aide = { version = "0.15.1", features = ["axum", "axum-json", "axum-ws"] }
 anyhow = "1"
 ash = "0.38"
-av-capture = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.9.0" }
-av-ndi = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.9.0" }
+av-capture = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0" }
+av-ndi = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0" }
 axum = { version = "0.8.9", features = ["ws"] }
 base64 = "0.23.1"
-burn-geom = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.9.0", features = ["code"] }
-card-compute = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.9.0" }
-card-encode = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.9.0", features = ["vulkan"] }
-card-share = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.9.0", features = ["vulkan"] }
-# The number is that of Chromium, too. The program and the files of Chromium beside it are of one version.
-cef = { version = "=158.1.1", default-features = false }
+burn-geom = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0", features = ["code"] }
+card-compute = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0" }
+card-encode = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0", features = ["vulkan"] }
+card-share = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0", features = ["vulkan"] }
 clap = { version = "4.6", features = ["derive", "env"] }
 # The Dante device of our own programs.
 dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.6.0" }
 ebur128 = "0.1.11"
 fast_image_resize = { version = "6.2.0", default-features = false, features = ["std"] }
 console_error_panic_hook = "0.1"
-futures-channel = "0.3"
 futures-util = "0.3"
-gloo-net = { version = "0.6", default-features = false, features = ["http", "json", "websocket"] }
 gloo-timers = { version = "0.3", features = ["futures"] }
 jiff = "1.1"
 image = { version = "0.25", default-features = false }
@@ -56,10 +52,10 @@ js-sys = "0.3"
 libc = "0.2"
 leptos = { version = "0.8", features = ["csr"] }
 # All crates of vstack move together, by its tag.
-camera-box-jxs = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.9.0", features = ["jxs"] }
-grid-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.9.0" }
-recording-file = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.9.0" }
-rig-core = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.9.0" }
+camera-box-jxs = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0", features = ["jxs"] }
+grid-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0" }
+recording-file = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0" }
+rig-core = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0" }
 swash = "0.2"
 naga = { version = "31", features = ["spv-out", "wgsl-in"] }
 nix = { version = "0.32", default-features = false, features = ["user"] }
@@ -91,10 +87,12 @@ wgpu = { version = "31", default-features = false, features = ["std", "vulkan", 
 v4l = "0.14"
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11"] }
 wasm-bindgen = "0.2"
-web-sys = { version = "0.3", features = ["AbortSignal", "Blob", "Document", "File", "FileList", "HtmlElement", "HtmlInputElement", "HtmlSelectElement", "Location", "RequestRedirect", "ResponseType", "Storage", "Window"] }
+web-chromium = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0" }
+web-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0" }
+web-sys = { version = "0.3", features = ["Blob", "Document", "File", "FileList", "HtmlButtonElement", "HtmlElement", "HtmlInputElement", "HtmlSelectElement", "Location", "Window"] }
 # All crates of wstack move together, by its tag, and that of `vs-tray` with them.
-wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.20.0" }
-wstack-view = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.20.0" }
+wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.22.1" }
+wstack-view = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.22.1" }
 x11-dl = "2.21"
 x11rb = { version = "0.13", features = ["randr", "xtest"] }
 

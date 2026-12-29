@@ -943,6 +943,12 @@ class Looks(unittest.TestCase):
         self.assertEqual(asked[0], b"GET /api/v1/views/multiview/live HTTP/1.1\r\n")
         self.assertIn(b"Upgrade: websocket\r\n", asked)
 
+    def test_the_journal_says_who_draws_the_pages(self):
+        card, processor = (f"vswitcher/page-bible-1 is offered, drawn by {who}" for who in ("the card", "the processor"))
+        self.assertEqual(rig_release.not_by_the_card(f"vswitcher-pages 1.12.7 draws\n{card}\n{card}\n"), [])
+        self.assertEqual(rig_release.not_by_the_card(f"{card}\n{processor}\n"), [processor])
+        self.assertEqual(rig_release.not_by_the_card("vswitcher-pages 1.12.7 draws\n"), ["no page was offered"])
+
     def test_no_unit_of_a_release_names_an_installed_folder(self):
         for unit in (HERE.parent / "systemd").glob("vswitcher*.service"):
             if unit.name not in ("vswitcher-sim.service", "vswitcher-tray.service"):

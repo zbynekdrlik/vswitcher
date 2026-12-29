@@ -10,13 +10,3 @@ mod scenes;
 mod settings;
 mod status;
 mod strih;
-
-use vs_ui::version::is_old;
-
-#[test]
-fn a_page_of_another_version_loads_itself_again_but_once() {
-    assert!(!is_old("0.9.0", "0.9.0", None));
-    assert!(is_old("0.9.0", "0.10.0", None));
-    assert!(is_old("0.9.0", "0.10.0", Some("0.9.1")));
-    assert!(!is_old("0.9.0", "0.10.0", Some("0.10.0")));
-}

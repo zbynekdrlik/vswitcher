@@ -1,11 +1,17 @@
+use std::time::Duration;
+
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use vs_api::{Command, DeleteLutArgs, ErrorCode, Lut};
 use web_sys::{File, HtmlInputElement};
+use wstack_state::page::put;
 
 use super::parts::Delete;
 use crate::luts;
 use crate::remote::Remote;
+
+/// A LUT can have eight megabytes, and a phone sends them slowly.
+const UPLOAD: Duration = Duration::from_secs(40);
 
 /// The own LUTs: adding one from a file, and deleting. Every change is in use at once.
 #[component]
@@ -88,6 +94,10 @@ async fn give(remote: Remote, file: File) -> Result<(), String> {
     let state = remote.state.get_untracked();
     let state = state.ok_or_else(|| vs_words::refused(ErrorCode::Unavailable))?;
     let (id, lut) = luts::new(&state, &file.name(), text)?;
-    remote.give_lut(&id, &lut).await;
+    // It has a connection of its own, so it does not matter that nothing was heard while a big file was read.
+    match put(&format!("/api/v1/luts/{id}"), &lut, UPLOAD).await {
+        Some(answer) => remote.answered(&answer),
+        None => remote.tell(vs_words::refused(ErrorCode::Unavailable)),
+    }
     Ok(())
 }
