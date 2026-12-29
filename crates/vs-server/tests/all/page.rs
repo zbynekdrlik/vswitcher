@@ -25,6 +25,7 @@ fn files(name: &str) -> Option<Cow<'static, [u8]>> {
         "index.html",
         "vs-ui-9111b446f7f10398.js",
         "vs-ui-37821a3af9b6da2f_bg.wasm",
+        "vs-ui-b93b68011306b70_bg.wasm",
         "style-a6470eb0395017c4.css",
         "Barlow-SemiBold.ttf",
         "icons/192.png",
@@ -144,4 +145,21 @@ async fn without_a_page_its_place_leads_to_the_description() {
     let answer = reqwest::get(format!("{server}/")).await.unwrap();
     assert_eq!(answer.url().path(), "/api/v1/docs");
     assert_eq!(answer.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_browser_does_not_load_again_what_it_has() {
+    let server = server(Some(files as Files)).await;
+    // Trunk writes the sum of the program without zeros in front, so this one has 15 digits.
+    let program = format!("{server}/vs-ui-b93b68011306b70_bg.wasm");
+    let program = reqwest::get(program).await.unwrap();
+    let kept = &program.headers()["cache-control"];
+    assert_eq!(kept, "public, max-age=31536000, immutable");
+    // The others are asked for each time, and come only when they changed.
+    let first = reqwest::get(format!("{server}/")).await.unwrap();
+    let mark = first.headers().get("etag").expect("nothing to know it by");
+    let ask = reqwest::Client::new().get(format!("{server}/"));
+    let again = ask.header("if-none-match", mark).send().await.unwrap();
+    assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(again.text().await.unwrap(), "");
 }
