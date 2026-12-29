@@ -68,3 +68,4 @@ One line for each ticket: when it was live, the ticket, the pull request, the ve
 - 28.12.2026 #95 cameras leave room only for what is still to come of the program, so they last as long as the disk does: 1.11.1; `the_room_for_the_program_gets_smaller_while_it_is_recorded` of `vs-media` b21b79a (red) → 78a38a7 (green)
 - 28.12.2026 #97 when less than 60 GB are free, the oldest recordings are deleted, also while others are written, and after each one it is made sure that there is really more room: 1.12.0; never the last two services; `minutesLeft` counts with what may still go; only where the box asks for it (`VSWITCHER_KEEP_FREE_GB`)
 - 28.12.2026 #99 dstack 1.4.0 → 1.5.2 (zbynekdrlik/dstack#652): 1.12.0
+- 29.12.2026 #87 a step of the clock forwards at night no longer counts one picture of the program as missed: 1.12.0; `a_clock_set_forward_misses_only_what_really_passed` of `vs-grid` 43c4a30 (red) → 4f5b64a (green)
