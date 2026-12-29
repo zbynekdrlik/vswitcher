@@ -24,7 +24,7 @@ pub enum Origin {
 
 impl Origin {
     /// Starts to receive, see [`Source::start`]. The switch for half of the size is only where the way can do it.
-    pub fn start<P: Clone + Send + 'static, E: Display + PartialEq + Send + 'static>(
+    pub(crate) fn start<P: Clone + Send + 'static, E: Display + PartialEq + Send + 'static>(
         self,
         name: &str,
         grid: Grid,

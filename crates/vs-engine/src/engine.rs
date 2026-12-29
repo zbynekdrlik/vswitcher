@@ -664,7 +664,13 @@ mod tests {
             dropped: 7,
             surplus: Some(1),
             off_clock: 1,
-            resends: resends.map(origin::resends),
+            resends: Some(vs_api::Resends {
+                resend_hold_ms: 27,
+                asked: 8,
+                asked_slices: 5,
+                recovered: 7,
+                too_late: 2,
+            }),
             ..reception.clone()
         };
         assert_eq!(counted(reception, counts, traffic), expected);

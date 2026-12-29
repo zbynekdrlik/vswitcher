@@ -116,6 +116,11 @@ fn the_log_says_how_the_cameras_the_guests_and_the_program_do() {
         send_sized(&senders[1], slot, 128, 128, 64);
     }
     assert_eq!(log.lines_with(wrong).len(), 1, "it is told once");
+    for line in log.lines_with(ready) {
+        let (_, ages) = line.split_once(ready).unwrap();
+        let median = ages.split('/').next().unwrap().parse::<f64>();
+        assert!(median.is_ok_and(|ms| ms > 0.0), "{line}");
+    }
     // Only a change is told.
     assert_eq!(log.lines_with("cam1: Ok, was Off").len(), 1);
     assert!(log.lines_with("cam2: Off, was").is_empty());
