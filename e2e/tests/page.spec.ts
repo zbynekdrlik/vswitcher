@@ -205,12 +205,12 @@ test('a phone that slept shows no old state as a true one', async ({ page }) => 
   await expect(page.getByRole('alert')).toBeEmpty();
 });
 
-test('an answer that came while the page stood still is not told as missing', async ({ page, vswitcher }) => {
-  await page.routeWebSocket(/\/api\/v1\/ws$/, (socket) => {
-    // Late enough for the page to stand still by then.
-    socket.connectToServer().onMessage((message) => void setTimeout(() => socket.send(message), 200));
-  });
-  await page.reload();
+test('an answer that came while the page stood still is not told as missing', async ({ page, vswitcher, network }) => {
+  // A real connection, so the answer waits in the browser and not in Playwright.
+  await page.goto(network.address);
+  await expect(page.getByLabel('Program', { exact: true })).toContainText('Cam 1');
+  // Late enough for the page to stand still by then.
+  network.delay = 200;
   await page.getByRole('button', { name: 'Strih' }).evaluate(async (button) => {
     (button as HTMLElement).click();
     await new Promise((resolve) => setTimeout(resolve, 50));

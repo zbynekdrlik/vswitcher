@@ -71,6 +71,8 @@ export class Vswitcher {
 
 /** The network between the page and vswitcher. */
 export class Network {
+  /** How long everything is on its way, in ms. */
+  delay = 0;
   private isHeld = false;
   private waiting: (() => void)[] = [];
   private constructor(readonly address: string, private readonly server: Server) {}
@@ -106,8 +108,12 @@ export class Network {
   }
 
   private pass(act: () => void): void {
-    if (this.isHeld) this.waiting.push(act);
-    else act();
+    const arrive = () => {
+      if (this.isHeld) this.waiting.push(act);
+      else act();
+    };
+    if (this.delay) setTimeout(arrive, this.delay);
+    else arrive();
   }
 }
 
