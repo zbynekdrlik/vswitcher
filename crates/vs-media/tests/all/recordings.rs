@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use jiff::Timestamp;
+use jiff::civil::Weekday;
 use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use tempfile::{TempDir, tempdir};
 use vs_api::{Signal, SoundCounts, SourceId, State};
 use vs_media::{Colour, Ears, Media, Setup, place};
@@ -25,6 +26,7 @@ pub struct Studio {
     signal: Arc<Mutex<Signal>>,
     /// How often the sound comes.
     every: Duration,
+    keep_free_gb: u32,
     media: Option<Media>,
     ends: Arc<AtomicBool>,
 }
@@ -54,20 +56,26 @@ impl Studio {
     }
 
     fn with_sound(every: Duration) -> Self {
+        let mut studio = Self::closed(every);
+        studio.start();
+        studio
+    }
+
+    /// Nothing runs yet.
+    fn closed(every: Duration) -> Self {
         // The first one takes a while, and the card is not to be late with it.
         unit(0);
         let folder = tempdir().unwrap();
-        let mut studio = Self {
+        Self {
             vswitcher: Vswitcher::start(),
             card: Pretend::default(),
             folder,
             signal: Arc::new(Mutex::new(Signal::Ok)),
             every,
+            keep_free_gb: 0,
             media: None,
             ends: Arc::default(),
-        };
-        studio.start();
-        studio
+        }
     }
 
     fn start(&mut self) {
@@ -77,6 +85,7 @@ impl Studio {
             memory: Some(self.folder.path().join("recorded.json")),
             // Whoever tries it may have a small disk.
             program_hours: 0,
+            keep_free_gb: self.keep_free_gb,
             rate: 30.try_into().unwrap(),
         };
         let ears = Hears(Arc::clone(&self.signal));
@@ -228,6 +237,74 @@ fn the_program_and_a_camera_are_recorded_with_the_sound() {
             assert_eq!(*fresh, came.contains(&(source.clone(), *at)), "at {at}");
         }
         studio.check(name, &pictures);
+    }
+}
+
+/// Puts a file there that was begun so many days before the last Sunday that is over, at the time of a service, and took
+/// an hour. There is nothing in it, and it takes no room.
+fn put(folder: &Path, days: i64, end: &str, bytes: u64) -> String {
+    let sunday = ZonedDateTime::now().date().nth_weekday(-1, Weekday::Sunday);
+    let start = sunday.unwrap().at(10, 0, 0, 0) - SignedDuration::from_hours(24 * days);
+    let name = format!("{}{end}", start.strftime("%Y-%m-%d %H-%M-%S"));
+    let start = start.to_zoned_datetime(TimeZone::system()).unwrap();
+    let written = start.timestamp() + SignedDuration::from_hours(1);
+    let file = fs::File::create(folder.join(&name)).unwrap();
+    file.set_len(bytes).unwrap();
+    file.set_modified(written.try_into().unwrap()).unwrap();
+    name
+}
+
+/// No disk has so much room, so everything goes that may.
+#[test]
+fn old_recordings_go_while_new_ones_are_written() {
+    let mut studio = Studio::closed(Duration::from_millis(2));
+    studio.keep_free_gb = u32::MAX;
+    let folder = studio.folder.path().join("rec");
+    fs::create_dir(&folder).unwrap();
+    let services = [7, 0].map(|days| put(&folder, days, ".mkv", 6_000_000_000));
+    let gone = [" cam5.mkv", ".mkv", " cuts.json", " cuts.xml"];
+    let gone = gone.map(|end| put(&folder, 20, end, 1000));
+    let own = put(&folder, 20, " shorts.mkv", 1000);
+    let there = || {
+        let files = fs::read_dir(&folder).unwrap();
+        let files = files.map(|file| file.unwrap().file_name().into_string().unwrap());
+        files.collect::<Vec<_>>()
+    };
+    studio.start();
+    studio.vswitcher.record("program", true);
+    let program = studio.vswitcher.file();
+    let end = Instant::now() + LIMIT;
+    while gone.iter().any(|name| there().contains(name)) {
+        assert!(Instant::now() < end, "they stay");
+        thread::sleep(Duration::from_millis(5));
+    }
+    // One more gets old while the program is recorded.
+    let late = put(&folder, 21, ".mkv", 1000);
+    while there().contains(&late) {
+        assert!(Instant::now() < end, "it stays");
+        thread::sleep(Duration::from_millis(5));
+    }
+    for name in services.iter().chain([&own, &program]) {
+        assert!(there().contains(name), "{name} is gone");
+    }
+    studio.stop();
+    studio.check(&program, &studio.encoded(&"program".into()));
+}
+
+#[test]
+fn nothing_may_go_where_the_box_does_not_ask_for_it() {
+    for (keep_free_gb, may_go_gb) in [(0, 0), (1, 6)] {
+        let mut studio = Studio::closed(Duration::from_millis(2));
+        studio.keep_free_gb = keep_free_gb;
+        let folder = studio.folder.path().join("rec");
+        fs::create_dir(&folder).unwrap();
+        for days in [14, 7, 0] {
+            put(&folder, days, ".mkv", 6_000_000_000);
+        }
+        studio.start();
+        let disk = studio.vswitcher.state().recorder.disk.unwrap();
+        assert_eq!(disk.may_go_gb, may_go_gb);
+        assert_eq!(studio.files().len(), 3);
     }
 }
 

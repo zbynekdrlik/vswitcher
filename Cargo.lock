@@ -1164,8 +1164,8 @@ dependencies = [
 
 [[package]]
 name = "dlink"
-version = "1.4.0"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.4.0#c5fe9576b9b29119a7369f0ba223c2372caa401e"
+version = "1.5.2"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.5.2#02e12f2163b65438560603e693192284aa7a8322"
 dependencies = [
  "dstack",
  "dstack-audio-io",
@@ -1217,8 +1217,8 @@ checksum = "669a445ee724c5c69b1b06fe0b63e70a1c84bc9bb7d9696cd4f4e3ec45050408"
 
 [[package]]
 name = "dstack"
-version = "1.4.0"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.4.0#c5fe9576b9b29119a7369f0ba223c2372caa401e"
+version = "1.5.2"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.5.2#02e12f2163b65438560603e693192284aa7a8322"
 dependencies = [
  "dstack-audio-io",
  "dsync-ptp",
@@ -1241,13 +1241,13 @@ dependencies = [
 
 [[package]]
 name = "dstack-audio-io"
-version = "1.4.0"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.4.0#c5fe9576b9b29119a7369f0ba223c2372caa401e"
+version = "1.5.2"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.5.2#02e12f2163b65438560603e693192284aa7a8322"
 
 [[package]]
 name = "dstack-resample"
-version = "1.4.0"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.4.0#c5fe9576b9b29119a7369f0ba223c2372caa401e"
+version = "1.5.2"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.5.2#02e12f2163b65438560603e693192284aa7a8322"
 dependencies = [
  "rubato",
 ]
@@ -2559,7 +2559,7 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 [[package]]
 name = "mdns-sd"
 version = "0.21.6"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.4.0#c5fe9576b9b29119a7369f0ba223c2372caa401e"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.5.2#02e12f2163b65438560603e693192284aa7a8322"
 dependencies = [
  "fastrand",
  "flume",
@@ -5114,7 +5114,7 @@ dependencies = [
 
 [[package]]
 name = "vs-api"
-version = "1.11.1"
+version = "1.12.0"
 dependencies = [
  "schemars",
  "serde",
@@ -5123,7 +5123,7 @@ dependencies = [
 
 [[package]]
 name = "vs-client"
-version = "1.11.1"
+version = "1.12.0"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -5139,7 +5139,7 @@ dependencies = [
 
 [[package]]
 name = "vs-core"
-version = "1.11.1"
+version = "1.12.0"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -5152,7 +5152,7 @@ dependencies = [
 
 [[package]]
 name = "vs-desk"
-version = "1.11.1"
+version = "1.12.0"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -5166,7 +5166,7 @@ dependencies = [
 
 [[package]]
 name = "vs-engine"
-version = "1.11.1"
+version = "1.12.0"
 dependencies = [
  "anyhow",
  "av-ndi",
@@ -5209,7 +5209,7 @@ dependencies = [
 
 [[package]]
 name = "vs-feed"
-version = "1.11.1"
+version = "1.12.0"
 dependencies = [
  "anyhow",
  "card-share 2.5.0",
@@ -5219,7 +5219,7 @@ dependencies = [
 
 [[package]]
 name = "vs-gpu"
-version = "1.11.1"
+version = "1.12.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -5233,14 +5233,14 @@ dependencies = [
 
 [[package]]
 name = "vs-grid"
-version = "1.11.1"
+version = "1.12.0"
 dependencies = [
  "rig-core",
 ]
 
 [[package]]
 name = "vs-hand"
-version = "1.11.1"
+version = "1.12.0"
 dependencies = [
  "serde_json",
  "vs-api",
@@ -5251,14 +5251,14 @@ dependencies = [
 
 [[package]]
 name = "vs-level"
-version = "1.11.1"
+version = "1.12.0"
 dependencies = [
  "vs-api",
 ]
 
 [[package]]
 name = "vs-link"
-version = "1.11.1"
+version = "1.12.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5273,7 +5273,7 @@ dependencies = [
 
 [[package]]
 name = "vs-live"
-version = "1.11.1"
+version = "1.12.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5283,7 +5283,7 @@ dependencies = [
 
 [[package]]
 name = "vs-look"
-version = "1.11.1"
+version = "1.12.0"
 dependencies = [
  "image",
  "swash",
@@ -5297,7 +5297,7 @@ dependencies = [
 
 [[package]]
 name = "vs-media"
-version = "1.11.1"
+version = "1.12.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -5311,6 +5311,7 @@ dependencies = [
  "dstack-resample",
  "ebur128",
  "jiff",
+ "libc",
  "oxideav-core",
  "oxideav-mkv",
  "rustix 1.1.7",
@@ -5339,7 +5340,7 @@ dependencies = [
 
 [[package]]
 name = "vs-memory"
-version = "1.11.1"
+version = "1.12.0"
 dependencies = [
  "rustix 1.1.7",
  "thiserror 2.0.21",
@@ -5349,7 +5350,7 @@ dependencies = [
 
 [[package]]
 name = "vs-out"
-version = "1.11.1"
+version = "1.12.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -5373,7 +5374,7 @@ dependencies = [
 
 [[package]]
 name = "vs-pages"
-version = "1.11.1"
+version = "1.12.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5399,7 +5400,7 @@ dependencies = [
 
 [[package]]
 name = "vs-server"
-version = "1.11.1"
+version = "1.12.0"
 dependencies = [
  "aide",
  "anyhow",
@@ -5429,7 +5430,7 @@ dependencies = [
 
 [[package]]
 name = "vs-sim"
-version = "1.11.1"
+version = "1.12.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5454,7 +5455,7 @@ dependencies = [
 
 [[package]]
 name = "vs-ui"
-version = "1.11.1"
+version = "1.12.0"
 dependencies = [
  "console_error_panic_hook",
  "futures-channel",
@@ -5478,7 +5479,7 @@ dependencies = [
 
 [[package]]
 name = "vs-view"
-version = "1.11.1"
+version = "1.12.0"
 dependencies = [
  "anyhow",
  "card-share 2.5.0",
@@ -5507,7 +5508,7 @@ dependencies = [
 
 [[package]]
 name = "vs-words"
-version = "1.11.1"
+version = "1.12.0"
 dependencies = [
  "vs-api",
  "vs-core",

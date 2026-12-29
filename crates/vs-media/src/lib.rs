@@ -2,9 +2,11 @@
 //! them there and writes them to files with the sound of the program. Also sends pictures over NDI, the program
 //! with its sound. What it is to do, it learns from API v1 of vswitcher, and there it says how it goes.
 //!
-//! `unsafe` is allowed only in `card`, which talks to Vulkan.
+//! `unsafe` is allowed only in `card`, which talks to Vulkan, and in `alone`, which asks the kernel about a file.
 #![deny(clippy::undocumented_unsafe_blocks)]
 
+#[allow(unsafe_code)]
+mod alone;
 #[allow(unsafe_code)]
 mod card;
 mod cuts;
@@ -18,6 +20,7 @@ mod lists;
 mod memory;
 mod meter;
 mod ndi;
+mod old;
 mod recorder;
 mod recording;
 #[cfg(test)]
@@ -53,6 +56,7 @@ use lists::Lists;
 use memory::Memory;
 use meter::Watching;
 use ndi::{Outputs, Studio};
+use old::Cleaner;
 use recorder::Recorder;
 use recording::Place;
 
@@ -70,6 +74,8 @@ pub struct Setup {
     pub memory: Option<PathBuf>,
     /// The cameras end while there is still room for so many hours of the program.
     pub program_hours: u32,
+    /// When fewer GB (10^9 bytes) are free, the oldest recordings are deleted. With 0 nothing ever is.
+    pub keep_free_gb: u32,
     /// Pictures a second, as the engine makes them.
     pub rate: NonZeroU32,
 }
@@ -155,6 +161,10 @@ impl Media {
         let mut recorder = Recorder::new(place, setup.rate, changed);
         recorder.list_cuts(lists);
         recorder.leave_for_the_program(setup.program_hours);
+        if setup.keep_free_gb > 0 {
+            let least = u64::from(setup.keep_free_gb) * 1_000_000_000;
+            recorder.make_room(Cleaner::start(Folder::new(&setup.folder), least)?);
+        }
         if let Some(path) = setup.memory {
             let (memory, before) = Memory::open(path)?;
             recorder.remember(memory, before);

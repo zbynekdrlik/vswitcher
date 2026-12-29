@@ -35,7 +35,8 @@ fn a_command_has_a_name_and_args() {
             "wanted": ["cam2"], "withProgram": ["cam2"],
             "recordings": [{"source": "cam2", "since": "2026-12-22T10:00:00+01:00", "file": "a.mkv",
                 "repeated": 3}],
-            "disk": {"freeGb": 347, "minutesLeft": 380},
+            "disk": {"freeGb": 347, "mayGoGb": 20, "minutesLeft": 380},
+            "oldStay": true,
             "sound": "ok",
             "soundCounts": {"packets": 6000, "lost": 32, "gaps": 2, "underruns": 1},
             "troubles": [{"source": "program", "reason": "disk_full"}],
@@ -261,15 +262,30 @@ fn a_disk_has_room_for_so_many_minutes() {
 }
 
 #[test]
+fn what_may_go_is_told_beside_what_is_free() {
+    let disk = Disk::of(215_000_000_000, 23, Disk::KEPT);
+    let old = disk.with_old(60_999_999_999, 154_999_999_999);
+    assert_eq!((old.free_gb, old.may_go_gb), (60, 154));
+    assert_eq!(old.minutes_left, disk.minutes_left);
+    let told = |disk| serde_json::to_value::<Disk>(disk).unwrap();
+    let is = json!({"freeGb": 60, "mayGoGb": 154, "minutesLeft": 1234});
+    assert_eq!(told(old), is);
+    // Where nothing is ever deleted it looks as before.
+    let without = json!({"freeGb": 215, "minutesLeft": 1234});
+    assert_eq!(told(disk), without);
+    assert_eq!(from_value::<Disk>(without).unwrap(), disk);
+}
+
+#[test]
 fn the_longer_the_program_is_recorded_the_less_room_is_left_for_it() {
     let after = |hours, minutes: u64| {
         // A minute counts when it is over.
         let recorded = Duration::from_secs(minutes * 60 + 59);
         Disk::minutes_to_come(hours, recorded)
     };
-    assert_eq!([0, 1, 300, 359].map(|n| after(7, n)), [420, 419, 120, 61]);
+    assert_eq!([0, 1, 200, 239].map(|n| after(7, n)), [420, 419, 220, 181]);
     // Nobody knows how long it really takes.
-    assert_eq!([360, 361, 420, 6_000].map(|n| after(7, n)), [60; 4]);
+    assert_eq!([240, 241, 420, 6_000].map(|n| after(7, n)), [180; 4]);
     assert_eq!([after(1, 0), after(1, 30), after(0, 0)], [60, 60, 0]);
     assert_eq!(after(u32::MAX, 0), u32::MAX);
 }
@@ -284,8 +300,8 @@ fn cameras_beside_the_program_take_what_it_does_not_need_any_more() {
     };
     // 74.45 GB are for the box and for seven hours of the program.
     assert_eq!([74, 75, 119, 143].map(|gb| left(gb, 420)), [0, 1, 129, 198]);
-    // From the last hour of the seven on nothing of its room gets free: 517.5 MB in a minute.
-    assert_eq!([198, 199, 230].map(|gb| left(gb, 420)), [358, 360, 420]);
+    // From the last three of the seven hours on nothing of its room gets free: 517.5 MB in a minute.
+    assert_eq!([157, 158, 189].map(|gb| left(gb, 420)), [239, 241, 301]);
     assert_eq!([12, 13].map(|gb| left(gb, 60)), [0, 1]);
     // Without any room for the program all of them end together.
     assert_eq!([2, 3].map(|gb| left(gb, 0)), [0, 1]);

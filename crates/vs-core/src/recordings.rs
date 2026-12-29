@@ -284,6 +284,12 @@ impl Recordings {
                 reason: None,
             }
         });
+        let old = report.filter(|report| report.old_stay).map(|_| Alert {
+            code: AlertCode::OldRecordingsStay,
+            source: None,
+            text: "Staré nahrávky sa nemažú, miesto na disku nepribúda".into(),
+            reason: None,
+        });
         let silent = (self.sound(frame) == Signal::Lost).then(|| Alert {
             code: AlertCode::SoundLost,
             source: None,
@@ -293,6 +299,7 @@ impl Recordings {
         not_recording
             .chain(cut)
             .chain(little)
+            .chain(old)
             .chain(silent)
             .collect()
     }
@@ -342,6 +349,7 @@ mod tests {
             with_program: Vec::new(),
             recordings: Vec::new(),
             disk: Disk::default(),
+            old_stay: false,
             sound: Signal::Ok,
             sound_counts: None,
             troubles: Vec::new(),

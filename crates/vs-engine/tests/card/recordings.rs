@@ -166,6 +166,7 @@ impl Rig {
             vswitcher: address.to_string(),
             folder: folder.path().into(),
             program_hours: 0,
+            keep_free_gb: 0,
             rate: 30.try_into().unwrap(),
             memory: None,
         };

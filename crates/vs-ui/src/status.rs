@@ -168,7 +168,11 @@ fn disk(disk: Option<Disk>) -> Line {
     } else {
         Mood::Good
     };
-    let value = format!("{} GB, na {hours} h {minutes} min", disk.free_gb);
+    let old = match disk.may_go_gb {
+        0 => String::new(),
+        gb => format!(" a {gb} GB zo starých"),
+    };
+    let value = format!("{} GB{old}, na {hours} h {minutes} min", disk.free_gb);
     Line::new(label, value, mood)
 }
 

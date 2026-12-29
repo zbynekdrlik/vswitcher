@@ -230,16 +230,139 @@ fn a_clock_set_back_keeps_the_picture_and_goes_on() {
     let mut rig = Rig::new();
     rig.good(40);
     rig.now -= 500;
-    assert_eq!(rig.slot(&[]), Some(1037), "the picture on air stays");
-    assert_eq!(
-        rig.track.counts().dropped,
-        2,
-        "those that waited by the old time"
-    );
+    assert_eq!(rig.slot(&[]), Some(1038));
     let captured = rig.now;
-    rig.good(1);
-    rig.silent(1);
+    assert_eq!(rig.slot(&[captured]), Some(1039));
+    assert_eq!(rig.slot(&[]), Some(1039), "none came for this slot");
     assert_eq!(rig.slot(&[]), Some(captured));
+    assert_eq!(rig.track.counts().dropped, 0);
+}
+
+/// `dsync` sets the clocks of the cameras and of this computer back in the same moment, by 200 ms or more.
+#[test]
+fn a_clock_set_back_loses_no_picture() {
+    const STEP: u64 = 50;
+    // Whether the picture of that slot comes after the step, and whether the program asks by the new time. It may
+    // have begun to wait before the step.
+    let moments = [(true, true), (false, true), (true, false), (false, false)];
+    for back in [6, 18, 29, 500, 108_000] {
+        for travels in 0..DELAY {
+            for (put_after, take_after) in moments {
+                let case = format!("{back} back, {travels} on the way, {put_after} {take_after}");
+                let mut track = Track::new(30);
+                for real in DELAY..200 {
+                    let clock = |is_after| {
+                        let is_new = real > STEP || (real == STEP && is_after);
+                        Slot(200_000 + real - if is_new { back } else { 0 })
+                    };
+                    let captured = real - travels;
+                    let is_new = captured > STEP;
+                    let stamp = Slot(200_000 + captured - if is_new { back } else { 0 });
+                    track.put(stamp, clock(put_after), captured);
+                    let shown = track.take(clock(take_after).back(DELAY)).copied();
+                    if real >= 2 * DELAY {
+                        assert_eq!(shown, Some(real - DELAY), "{case}");
+                    }
+                }
+                let counts = track.counts();
+                let lost = (counts.repeated, counts.dropped, counts.off_clock);
+                assert_eq!(lost, (0, 0, 0), "{case}");
+                assert_eq!(track.signal(), Signal::Ok, "{case}");
+            }
+        }
+    }
+}
+
+/// The thread of the program and that of the camera look at the clock one after the other.
+#[test]
+fn a_slot_that_is_asked_for_a_moment_too_early_is_no_clock_set_back() {
+    let mut track = Track::new(30);
+    for slot in 1000..1100 {
+        track.take(Slot(slot + 1));
+        track.put(Slot(slot), Slot(slot), slot);
+        assert_eq!(track.take(Slot(slot + 1)), Some(&slot));
+    }
+    assert_eq!(track.counts().dropped, 0);
+}
+
+/// Of the first picture with an older stamp nobody knows whether it is a straggler. With the second one what waits by
+/// the old time of the camera has no turn any more.
+#[test]
+fn a_camera_whose_own_clock_is_set_back_goes_on_with_its_newest_pictures() {
+    let mut track = Track::new(30);
+    let mut seen = Vec::new();
+    for now in 1000..1040 {
+        let captured = now - 1;
+        let back = if captured >= 1030 { 6 } else { 0 };
+        track.put(Slot(captured - back), Slot(now), captured);
+        seen.extend(track.take(Slot(now - DELAY)).copied());
+    }
+    assert_eq!(seen[25..32], [1024, 1025, 1026, 1027, 1028, 1031, 1032]);
+    assert_eq!(track.counts().dropped, 2);
+}
+
+#[test]
+fn a_clock_set_back_and_forwards_again_keeps_no_picture_for_ever() {
+    let mut track = Track::new(30);
+    let picture = Rc::new("of a time that nobody asked for");
+    track.take(Slot(1000));
+    track.put(Slot(982), Slot(982), Rc::clone(&picture));
+    assert_eq!(Rc::strong_count(&picture), 2);
+    track.put(Slot(1001), Slot(1002), Rc::new("the next one"));
+    assert_eq!(**track.take(Slot(1001)).unwrap(), "the next one");
+    assert_eq!(Rc::strong_count(&picture), 1);
+    assert_eq!(track.counts().dropped, 1);
+}
+
+/// The program stood still for longer than the step, so it never asks for a slot before its last one.
+#[test]
+fn a_page_that_paints_once_is_seen_also_after_a_clock_set_back() {
+    let mut track = Track::new(30);
+    track.take(Slot(1000));
+    track.put(Slot(998), Slot(998), "painted");
+    // It may have begun to wait before the step.
+    assert_eq!(track.take(Slot(1001)), None);
+    assert_eq!(track.take(Slot(1002)), Some(&"painted"));
+    // The next step finds nothing of this one.
+    track.put(Slot(995), Slot(995), "painted anew");
+    assert_eq!(track.take(Slot(1003)), Some(&"painted"));
+    assert_eq!(track.take(Slot(995)), Some(&"painted anew"));
+}
+
+#[test]
+fn pictures_of_the_old_and_the_new_time_come_in_any_order() {
+    let mut track = Track::new(30);
+    track.take(Slot(1000));
+    track.put(Slot(996), Slot(997), "of the new time");
+    track.put(Slot(1001), Slot(997), "of the old time");
+    assert_eq!(track.take(Slot(995)), Some(&"of the old time"));
+    assert_eq!(track.take(Slot(996)), Some(&"of the new time"));
+}
+
+#[test]
+fn after_a_clock_set_back_the_picture_on_air_is_older_than_the_next_one() {
+    let mut track = Track::new(30);
+    track.put(Slot(1000), Slot(1001), "on air");
+    track.take(Slot(1000));
+    assert_eq!(track.take(Slot(995)), Some(&"on air"));
+    track.put(Slot(996), Slot(997), "the next one");
+    assert_eq!(track.take(Slot(996)), Some(&"the next one"));
+    assert_eq!(track.counts().dropped, 0);
+}
+
+/// Only the clock of this computer was set back.
+#[test]
+fn a_camera_that_keeps_the_old_time_is_off_our_clock() {
+    let mut rig = Rig::new();
+    rig.good(40);
+    let stamps = (rig.now..).take(60);
+    rig.now -= 18;
+    for stamp in stamps {
+        rig.slot(&[stamp]);
+    }
+    let counts = rig.track.counts();
+    assert!(counts.off_clock >= 45, "{counts:?}");
+    assert_eq!(rig.track.signal(), Signal::Late);
 }
 
 #[test]

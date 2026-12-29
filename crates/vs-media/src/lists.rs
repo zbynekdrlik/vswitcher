@@ -16,7 +16,7 @@ use vs_grid::Grid;
 
 use crate::Said;
 use crate::cuts::{Cuts, Footage, List, Past};
-use crate::disk::Store;
+use crate::disk::{Store, lists};
 use crate::recording::Content;
 use crate::timeline::xmeml;
 
@@ -327,11 +327,9 @@ impl Program {
             Some(before) => at_the_end || before.news != news || before.at.elapsed() >= LONGER,
         };
         if is_due {
-            let file = &list.program.file;
-            let name = file.strip_suffix(".mkv").unwrap_or(file);
-            let json = serde_json::to_vec_pretty(&list)?;
-            folder.replace(&format!("{name} cuts.json"), &json)?;
-            folder.replace(&format!("{name} cuts.xml"), xmeml(&list).as_bytes())?;
+            let [json, xml] = lists(&list.program.file);
+            folder.replace(&json, &serde_json::to_vec_pretty(&list)?)?;
+            folder.replace(&xml, xmeml(&list).as_bytes())?;
             self.written = Some(Written {
                 news,
                 list,
