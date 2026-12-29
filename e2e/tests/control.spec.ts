@@ -145,6 +145,28 @@ test('quick presses on a slow line are all kept', async ({ page, vswitcher, pres
   await expect.poll(async () => (await vswitcher.state()).buttons).toEqual(order);
 });
 
+test('the answer to a press takes away nothing that was pressed after it', async ({ page, vswitcher, press }) => {
+  let isHeld = false;
+  const held: (() => void)[] = [];
+  await slow(page, () => new Promise((go) => void (isHeld ? held.push(go) : go())));
+  await press(page.getByRole('button', { name: 'Upraviť tlačidlá' }));
+  isHeld = true;
+  await press(page.getByRole('button', { name: 'Cam 1: neskôr' }));
+  await press(page.getByRole('button', { name: 'Cam 7: skryť' }));
+  await expect.poll(() => held.length).toBe(2);
+  held.shift()?.();
+  await expect.poll(async () => (await vswitcher.state()).buttons.indexOf('cam1')).toBe(1);
+  // It comes after the answer to the first one.
+  await vswitcher.command('preview', { source: 'cam3' });
+  await expect(page.getByLabel('Náhľad', { exact: true })).toContainText('Cam 3');
+  await expect(page.getByRole('button', { name: 'Cam 7: ukázať' })).toBeVisible();
+  await press(page.getByRole('button', { name: 'Cam 1: neskôr' }));
+  await expect.poll(() => held.length).toBe(2);
+  for (const go of held) go();
+  const order = ['cam2', 'cam3', 'cam1', 'cam4', 'cam5', 'cam6', 'moderatori'];
+  await expect.poll(async () => (await vswitcher.state()).buttons).toEqual(order);
+});
+
 test('a source is moved further by the same key', async ({ page, vswitcher }) => {
   await page.getByRole('button', { name: 'Upraviť tlačidlá' }).click();
   const later = page.getByRole('button', { name: 'Cam 1: neskôr' });
