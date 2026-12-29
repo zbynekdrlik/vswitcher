@@ -440,11 +440,11 @@ mod tests {
         old.iter().map(|it| it.name.as_str()).collect()
     }
 
-    /// The recordings in Spišská Nová Ves on 28.12.2026. Those of 23. and 24. are our own trials.
+    /// The recordings in Spišská Nová Ves on 28.12.2026, in no order, as a folder gives them.
     fn snv() -> Vec<Found> {
         vec![
-            found("2026-12-24 08-54-38.mkv", 250, 9_370),
             found("2026-12-24 13-48-10.mkv", 217, 8_160),
+            found("2026-12-24 08-54-38.mkv", 250, 9_370),
             found("2026-12-17 19-00-02.mkv", 96, 14_490),
             found("2026-12-20 10-00-00.mkv", 118, 17_770),
             found("2026-12-20 10-00-00 cam5.mkv", 118, 17_770),
@@ -487,7 +487,7 @@ mod tests {
         assert_eq!(old[1].bytes, 17_770_000_000);
     }
 
-    /// Also one of the same day, and of the same service.
+    /// After it a file may go, also while the next one of the same day is written.
     #[test]
     fn what_was_written_within_the_last_hour_stays() {
         let files = [
