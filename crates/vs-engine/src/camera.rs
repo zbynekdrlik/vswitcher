@@ -994,9 +994,8 @@ mod tests {
         // More than did not come cannot be lost.
         assert_eq!(lost_after(600, &[same, Some((904, 1))]), [0, 600]);
         // Up to ten seconds nobody has to say it. That is only waited for.
-        let said = [same; 41];
-        assert_eq!(lost_after(300, &said).last(), Some(&300));
-        assert_eq!(lost_after(301, &said).last(), Some(&0));
+        assert_eq!(lost_after(300, &[same; 41]).last(), Some(&300));
+        assert_eq!(lost_after(301, &[same; 91]).last(), Some(&0));
     }
 
     /// The pictures of these slots, with what the camera has said until then. Gives how many are lost after each, and
@@ -1042,6 +1041,44 @@ mod tests {
         assert_eq!(counted(&mut missing, &after), expected);
     }
 
+    /// So many pictures one after another that end with this one, each with the same word.
+    fn row(last: u64, pictures: u64, word: (u64, u64)) -> Vec<(u64, Option<(u64, u64)>)> {
+        let first = last + 1 - pictures;
+        (first..=last).map(|slot| (slot, Some(word))).collect()
+    }
+
+    /// A loose connector. The camera says nothing until it hears from the receiver again.
+    #[test]
+    fn a_word_that_comes_only_after_the_next_silence_is_of_both() {
+        let mut missing = Missing::default();
+        counted(&mut missing, &row(100, 1, (0, 0)));
+        counted(&mut missing, &row(740, 40, (0, 0)));
+        counted(&mut missing, &row(1430, 90, (0, 0)));
+        let after = counted(&mut missing, &row(1431, 1, (1200, 0)));
+        assert_eq!(after, [(1200, Some(0))]);
+    }
+
+    /// The camera was off for a while, and then its way was cut for less than ten seconds.
+    #[test]
+    fn a_gap_waits_as_long_as_the_silence_before_it() {
+        let mut missing = Missing::default();
+        counted(&mut missing, &row(100, 1, (0, 0)));
+        counted(&mut missing, &row(710, 10, (0, 0)));
+        counted(&mut missing, &row(1000, 80, (0, 0)));
+        let after = counted(&mut missing, &row(1001, 1, (210, 600)));
+        assert_eq!(after, [(810, Some(600))]);
+    }
+
+    #[test]
+    fn a_camera_says_nothing_of_a_silence_before_its_first_word() {
+        let mut missing = Missing::default();
+        let mut pictures = vec![(100, None), (701, Some((0, 0)))];
+        pictures.extend([(702, Some((0, 0))), (704, Some((1, 0)))]);
+        pictures.extend(row(750, 46, (1, 0)));
+        let after = counted(&mut missing, &pictures);
+        assert_eq!(after.last(), Some(&(1, Some(0))));
+    }
+
     #[test]
     fn what_was_sent_in_a_long_silence_stays_lost_for_the_next_receiver() {
         let mut missing = Missing::default();
@@ -1077,7 +1114,7 @@ mod tests {
         );
         let later = Some((9, 1));
         assert_eq!(lost_after(600, &[None, same, later]), [0; 3]);
-        for (words, lost) in [(40, 600), (41, 0)] {
+        for (words, lost) in [(90, 600), (91, 0)] {
             let mut words = vec![same; words];
             words.extend([all, all]);
             assert_eq!(

@@ -787,12 +787,13 @@ mod tests {
         };
         assert_eq!(after(11, true, 2, 0), (0, None));
         assert_eq!(after(20, false, 2, 0), (0, None));
-        // One of the second in which it came again is told with them, and the next ones are not.
-        let cut = (599, Some((599, LossKind::Lost)));
-        assert_eq!(after(1, true, 601, 598), cut);
-        assert_eq!(after(9, true, 605, 598), cut);
-        assert_eq!(after(20, false, 605, 598), cut);
-        assert_eq!(after(1, true, 610, 598), cut, "this time it was off");
+        // One of the second in which it came again is told with them, and so are the next ones: it was not off.
+        let cut = |lost| (lost, Some((lost, LossKind::Lost)));
+        assert_eq!(after(1, true, 601, 598), cut(599));
+        assert_eq!(after(9, true, 605, 598), cut(603));
+        assert_eq!(after(20, false, 605, 598), cut(603));
+        assert_eq!(after(10, true, 610, 598), cut(603), "now it was off");
+        assert_eq!(after(1, true, 611, 598), (604, Some((1, LossKind::Lost))));
     }
 
     #[test]
