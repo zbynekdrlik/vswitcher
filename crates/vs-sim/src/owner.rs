@@ -226,7 +226,12 @@ fn show_new(desk: &mut Desk, known: &mut BTreeSet<SourceId>) {
 fn tell(desk: &mut Desk, report: Report, frame: u64) {
     let (reply, _answer) = oneshot::channel();
     let command = Command::Recorder(report);
-    desk.serve(Request::Command { command, reply }, frame, pretend);
+    let request = Request::Command {
+        command,
+        client: None,
+        reply,
+    };
+    desk.serve(request, frame, pretend);
 }
 
 /// What the pages would do.

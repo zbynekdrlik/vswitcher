@@ -162,7 +162,7 @@ impl Desk {
         }
         // An answer nobody waits for any more is no failure, so the results of `send` are left.
         match request {
-            Request::Command { command, reply } => {
+            Request::Command { command, reply, .. } => {
                 // What ended by this frame is told also when the command is refused.
                 self.step(frame);
                 let applied = self.switcher.apply(command, frame);

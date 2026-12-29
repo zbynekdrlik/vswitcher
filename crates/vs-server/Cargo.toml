@@ -39,7 +39,6 @@ wstack-view = { workspace = true, features = ["serve"] }
 [dev-dependencies]
 futures-util.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["test-util"] }
 tokio-tungstenite.workspace = true
 # The tests talk to a real vswitcher. The circle is only in the tests.
 vs-sim.workspace = true

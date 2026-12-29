@@ -14,7 +14,7 @@ wstack-state = { workspace = true, features = ["link"] }
 
 [dev-dependencies]
 tempfile.workspace = true
-tokio = { workspace = true, features = ["test-util"] }
+tokio.workspace = true
 vs-desk.workspace = true
 
 [lints]
