@@ -511,9 +511,9 @@ impl Line {
         let cameras: Vec<_> = self.cameras.iter().map(Input::reception).collect();
         for (number, (input, reception)) in self.cameras.iter().zip(&cameras).enumerate() {
             let oldest = input.camera.take_oldest();
-            let volume = input.camera.traffic().volume;
+            let traffic = input.camera.traffic();
             self.pace
-                .camera(number, oldest, reception, volume, Timestamp::now());
+                .camera(number, oldest, reception, &traffic, Timestamp::now());
         }
         self.pace.stream(self.output.renewed(), self.output.bits());
         self.program.set_cameras(cameras);
@@ -624,6 +624,7 @@ mod tests {
             received: 98,
             damaged: Some(5),
             lost: Some(6),
+            cut: 3,
             unsent: Some(2),
             has_signal: Some(true),
             left_out: 4,

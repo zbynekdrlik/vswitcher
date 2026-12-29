@@ -10,7 +10,8 @@ use vs_api::{
     SourceId, Stream,
 };
 
-use crate::quality::{Grade, Measure, Volume};
+use crate::camera::Traffic;
+use crate::quality::{Grade, Measure};
 
 /// So many seconds of the program are told.
 const MINUTE: usize = 60;
@@ -18,6 +19,7 @@ const MINUTE: usize = 60;
 const HOUR: usize = 3600;
 /// The reserve of a camera is the shortest of so many seconds. After so many without a picture it is off, and
 /// what it loses in the first ones after that is no fault: vswitcher begins to listen in the middle of a picture.
+/// What it sent while its way was cut is one.
 /// What the program misses in the first seconds of vswitcher is counted apart. And losses that are not so far apart
 /// are one.
 const LATELY: usize = 10;
@@ -96,13 +98,19 @@ impl Pace {
         number: usize,
         oldest: Option<Duration>,
         reception: &Reception,
-        volume: Option<Volume>,
+        traffic: &Traffic,
         now: Timestamp,
     ) {
         if let Some(camera) = self.cameras.get_mut(number) {
-            camera.second(oldest, Counted::of(reception), now);
+            let counted = Counted {
+                cut: traffic.cut,
+                ..Counted::of(reception)
+            };
+            camera.second(oldest, counted, now);
             camera.says(reception.left_out, reception.has_signal, now);
-            let bits = volume.and_then(|volume| camera.measure.second(volume));
+            let bits = traffic
+                .volume
+                .and_then(|volume| camera.measure.second(volume));
             camera.grade.second(bits);
         }
     }
@@ -160,6 +168,8 @@ struct Counted {
     late: u64,
     damaged: u64,
     lost: u64,
+    /// Those of the lost ones that were sent while the way of the camera was cut.
+    cut: u64,
 }
 
 impl Counted {
@@ -170,6 +180,7 @@ impl Counted {
             late: reception.dropped.saturating_sub(unsaid(reception.surplus)),
             damaged: unsaid(reception.damaged),
             lost: unsaid(reception.lost).saturating_sub(unsaid(reception.left_out)),
+            cut: 0,
         }
     }
 
@@ -315,8 +326,8 @@ impl Lately {
             false => 0,
         };
         let before = std::mem::replace(&mut self.counted, counted);
-        let has_just_come = self.since <= LATELY;
-        if let Some(is_same) = self.losses.second(counted.all(), has_just_come, now) {
+        let was_off = self.since <= LATELY && counted.cut == before.cut;
+        if let Some(is_same) = self.losses.second(counted.all(), was_off, now) {
             let kind = before.worst(counted);
             self.kind = if is_same { self.kind.max(kind) } else { kind };
         }
@@ -394,6 +405,7 @@ mod tests {
     use vs_api::{Quality, Signal, Way};
 
     use super::*;
+    use crate::quality::Volume;
 
     const LATENCY: Duration = Duration::from_millis(80);
     const NOW: Timestamp = Timestamp::UNIX_EPOCH;
@@ -508,14 +520,14 @@ mod tests {
         assert_eq!(reserve(&mut pace), None);
         let whole = reception(Some(0), Some(0), 0);
         for (oldest, expected) in [(61, 19), (75, 5), (60, 5), (83, -3)] {
-            pace.camera(0, after(oldest), &whole, None, NOW);
+            pace.camera(0, after(oldest), &whole, &Traffic::default(), NOW);
             assert_eq!(reserve(&mut pace), Some(expected));
         }
         for left in (0..10).rev() {
-            pace.camera(0, None, &whole, None, NOW);
+            pace.camera(0, None, &whole, &Traffic::default(), NOW);
             assert_eq!(reserve(&mut pace).is_some(), left > 0, "{left}");
         }
-        pace.camera(2, after(1), &whole, None, NOW);
+        pace.camera(2, after(1), &whole, &Traffic::default(), NOW);
     }
 
     #[test]
@@ -530,8 +542,12 @@ mod tests {
                 pictures: second * 30,
                 pixels: 100_000,
             };
-            pace.camera(0, after(60), &whole, Some(volume), NOW);
-            pace.camera(1, after(60), &whole, None, NOW);
+            let traffic = Traffic {
+                volume: Some(volume),
+                ..Traffic::default()
+            };
+            pace.camera(0, after(60), &whole, &traffic, NOW);
+            pace.camera(1, after(60), &whole, &Traffic::default(), NOW);
             pace.stream(0, (second < 5).then_some(8));
             told = pace.told(Computer::default());
             let stream = told.stream.as_ref().unwrap();
@@ -698,7 +714,7 @@ mod tests {
                 time += 1;
                 let now = Timestamp::from_second(time).unwrap();
                 let reception = reception(Some(damaged), Some(lost), late);
-                pace.camera(0, Some(LATENCY), &reception, None, now);
+                pace.camera(0, Some(LATENCY), &reception, &Traffic::default(), now);
             }
             pace.told(Computer::default()).cameras[0].last_loss.clone()
         };
@@ -730,6 +746,7 @@ mod tests {
             late,
             damaged,
             lost,
+            ..
         } = pace.cameras[0].counted;
         (damaged, lost, late)
     }
@@ -747,6 +764,35 @@ mod tests {
         // A second without a picture is a fault.
         let short = first.chain([(false, 40), (true, 41)]);
         assert_eq!(lost(short), 31);
+    }
+
+    #[test]
+    fn what_was_lost_while_the_way_was_cut_is_not_excused() {
+        let mut pace = pace();
+        let mut time = 0;
+        let mut after = |seconds: i64, comes: bool, lost, cut| {
+            let traffic = Traffic {
+                cut,
+                ..Traffic::default()
+            };
+            for _ in 0..seconds {
+                time += 1;
+                let now = Timestamp::from_second(time).unwrap();
+                let reception = reception(Some(0), Some(lost), 0);
+                pace.camera(0, comes.then_some(LATENCY), &reception, &traffic, now);
+            }
+            let told = pace.told(Computer::default()).cameras.remove(0);
+            let last = told.last_loss.map(|it| (it.pictures, it.kind));
+            (told.lost_in_hour, last)
+        };
+        assert_eq!(after(11, true, 2, 0), (0, None));
+        assert_eq!(after(20, false, 2, 0), (0, None));
+        // One of the second in which it came again is told with them, and the next ones are not.
+        let cut = (599, Some((599, LossKind::Lost)));
+        assert_eq!(after(1, true, 601, 598), cut);
+        assert_eq!(after(9, true, 605, 598), cut);
+        assert_eq!(after(20, false, 605, 598), cut);
+        assert_eq!(after(1, true, 610, 598), cut, "this time it was off");
     }
 
     #[test]

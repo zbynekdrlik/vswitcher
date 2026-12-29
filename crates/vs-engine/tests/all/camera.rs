@@ -300,6 +300,18 @@ fn send_at_once(sender: &JxsHandoff, slot: &mut Slot, pictures: u64) {
     }
 }
 
+/// Sends more of them until the camera has said how many it has sent. It says so only when the receiver has asked for
+/// it, which is once a second.
+fn traffic_when_it_says(camera: &Camera<u8>, sender: &JxsHandoff, slot: &mut Slot) -> Traffic {
+    let begun = Instant::now();
+    while camera.traffic().unsent.is_none() || begun.elapsed() < Duration::from_secs(2) {
+        assert!(begun.elapsed().as_secs() < 20, "{:?}", camera.traffic());
+        send_at_once(sender, slot, 1);
+        thread::sleep(Duration::from_millis(20));
+    }
+    camera.traffic()
+}
+
 /// A cable is out for longer than ten seconds, and the camera goes on. Later its box is off for as long.
 #[test]
 fn what_is_lost_while_the_way_is_cut_is_counted_and_a_camera_that_is_off_loses_nothing() {
@@ -311,35 +323,45 @@ fn what_is_lost_while_the_way_is_cut_is_counted_and_a_camera_that_is_off_loses_n
         let is_cut = Arc::clone(&is_cut);
         move |_, _| is_cut.load(Ordering::Relaxed)
     });
-    let mut slot = Slot(0);
-    // It says how many it has sent only when the receiver has asked for it, which is once a second.
-    let until_it_says = |sender: &JxsHandoff, slot: &mut Slot| {
-        let unsent = camera.traffic().unsent;
-        let end = Instant::now() + Duration::from_secs(20);
-        while camera.traffic().unsent.is_none() || Instant::now() < end - Duration::from_secs(18) {
-            assert!(Instant::now() < end, "{unsent:?} {:?}", camera.traffic());
-            send_at_once(sender, slot, 1);
-            thread::sleep(Duration::from_millis(20));
-        }
-        camera.traffic().lost.unwrap()
+    let mut slot = grid().slot_at(Ticks::now());
+    let lost = |sender: &JxsHandoff, slot: &mut Slot| {
+        let traffic = traffic_when_it_says(&camera, sender, slot);
+        traffic.lost.unwrap()
     };
 
     let first = sender(way, 1);
-    slot.0 = grid().slot_at(Ticks::now()).0;
-    let before = until_it_says(&first, &mut slot);
+    let before = lost(&first, &mut slot);
     is_cut.store(true, Ordering::Relaxed);
     thread::sleep(Duration::from_millis(100));
     send_at_once(&first, &mut slot, PAUSE);
     // Longer than a receiver is kept that gets datagrams and no picture.
     thread::sleep(Duration::from_millis(2500));
     is_cut.store(false, Ordering::Relaxed);
-    let cut = until_it_says(&first, &mut slot) - before;
+    let cut = lost(&first, &mut slot) - before;
     assert!((PAUSE - 2..PAUSE + 10).contains(&cut), "{cut}");
 
     drop(first);
     slot.0 += PAUSE;
-    let off = until_it_says(&sender(way, 1), &mut slot) - before - cut;
+    let off = lost(&sender(way, 1), &mut slot) - before - cut;
     assert!(off < 10, "{off}");
+}
+
+#[test]
+fn what_is_missing_while_the_box_of_a_camera_starts_anew_was_not_sent() {
+    let port = free_port();
+    let camera = Camera::start("cam1", jxs(port), grid(), first_byte, Arc::default()).unwrap();
+    let mut slot = grid().slot_at(Ticks::now());
+    let before = traffic_when_it_says(&camera, &sender(port, 1), &mut slot);
+    slot.0 += 90;
+    thread::sleep(Duration::from_millis(2500));
+    let after = traffic_when_it_says(&camera, &sender(port, 1), &mut slot);
+    let unsent = after.unsent.unwrap() - before.unsent.unwrap();
+    assert!((88..100).contains(&unsent), "{before:?} {after:?}");
+    let lost = after.lost.unwrap() - before.lost.unwrap();
+    assert!(
+        (unsent..unsent + 10).contains(&lost),
+        "{before:?} {after:?}"
+    );
 }
 
 /// The way stands still. What it holds comes late and close together, and what it has no room for never comes.

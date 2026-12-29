@@ -29,7 +29,8 @@ const PATIENCE: Duration = Duration::from_millis(100);
 /// The shortest time between two attempts to receive.
 const AGAIN: Duration = Duration::from_secs(1);
 
-/// So many seconds without a picture are no loss: the camera was off, or its clock was set.
+/// After more seconds without a picture the camera may have been off, or its clock was set. Then only those pictures
+/// are lost that it says it has sent.
 const OFF: u64 = 10;
 
 /// When the clock moves so far at once, in 100 ns, it was set: 100 ms. dsync sets it by 200 ms or more.
@@ -77,6 +78,8 @@ pub struct Traffic {
     /// Pictures that never came or could not be read. One receiver knows only of those that the camera says were lost
     /// on the way.
     pub lost: Option<u64>,
+    /// Those of them that were lost while nothing came for longer than a camera is off at least.
+    pub cut: u64,
     /// Those of them that the camera did not send, when it says so.
     pub unsent: Option<u64>,
     /// Whether the box of the camera gets a picture from it.
@@ -114,6 +117,7 @@ impl Traffic {
             received: self.received + next.received,
             damaged,
             lost: None,
+            cut: 0,
             unsent: None,
             has_signal: next.has_signal,
             left_out: self.left_out + next.left_out,
@@ -144,8 +148,9 @@ impl Gaps {
         self.before = self.unread;
     }
 
-    /// A picture of this slot came. So many came to this receiver until now and nobody read them.
-    fn came(&mut self, slot: Slot, here: Moment, unread: u64, grid: Grid) {
+    /// A picture of this slot came. So many came to this receiver until now and nobody read them. Gives how many did
+    /// not come before it when that was for so long that they may not be lost.
+    fn came(&mut self, slot: Slot, here: Moment, unread: u64, grid: Grid) -> u64 {
         let unread = self.before + unread;
         let last = self.last.replace(slot).unwrap_or(slot);
         let between = slot.0.saturating_sub(last.0 + 1);
@@ -154,9 +159,11 @@ impl Gaps {
         // They are counted while the picture before them is kept, so they are for this gap or the next one.
         self.used = (self.used + came).max(self.unread);
         self.unread = unread;
-        if missing <= OFF * grid.rate() {
-            self.lost += missing - came;
+        if missing > OFF * grid.rate() {
+            return missing - came;
         }
+        self.lost += missing - came;
+        0
     }
 }
 
@@ -177,16 +184,21 @@ impl Missing {
     /// A picture of this slot came, and so much has its receiver counted until now.
     fn came(&mut self, slot: Slot, here: Moment, now: &Traffic, grid: Grid) {
         let before = self.gaps.lost;
-        self.gaps.came(slot, here, now.left_out, grid);
+        let silent = self.gaps.came(slot, here, now.left_out, grid);
         let word = now.lost.zip(now.unsent);
         let word = word.map(|(on_way, left_out)| Word { on_way, left_out });
+        // The camera can say something of that time only to a receiver that was there before it.
+        let is_told = word.is_some() && !self.unsent.is_first;
         self.unsent.came(self.gaps.lost - before, word);
+        if is_told {
+            self.unsent.silent += silent;
+        }
     }
 
     /// All of them, but for those that still wait for the word of the camera: nobody shall see them as lost on the
     /// way before that.
     fn lost(&self) -> u64 {
-        self.gaps.lost - self.unsent.open
+        self.gaps.lost - self.unsent.open + self.unsent.cut
     }
 }
 
@@ -197,6 +209,10 @@ impl Missing {
 struct Unsent {
     /// Lost pictures that wait for a word of the camera. It comes behind the picture that ends the gap.
     open: u64,
+    /// Those that did not come while it was silent for long. Only its word can say that they are lost.
+    silent: u64,
+    /// So many of them are lost: it has sent them.
+    cut: u64,
     /// So many pictures came since the first of them was found.
     waited: u8,
     /// What the camera has said to this receiver until now.
@@ -229,6 +245,7 @@ impl Unsent {
     fn begin(&mut self) {
         *self = Self {
             is_first: true,
+            cut: self.cut,
             count: self.count,
             ..Self::default()
         };
@@ -240,6 +257,7 @@ impl Unsent {
         let before = std::mem::replace(&mut self.word, word);
         let Some(word) = word else {
             self.open = 0;
+            self.silent = 0;
             self.loose = Word::default();
             return;
         };
@@ -256,14 +274,25 @@ impl Unsent {
         self.open -= on_way + left_out;
         *self.count.get_or_insert(0) += left_out;
 
+        let on_way = self.silent.min(self.loose.on_way);
+        let left_out = (self.silent - on_way).min(self.loose.left_out);
+        self.loose.on_way -= on_way;
+        self.loose.left_out -= left_out;
+        self.silent -= on_way + left_out;
+        self.cut += on_way;
+
         if self.unused >= EARLY {
             self.unused = 0;
             self.loose = Word::default();
         }
-        self.waited = if self.open > 0 { self.waited + 1 } else { 0 };
+        self.waited = match self.open + self.silent {
+            0 => 0,
+            _ => self.waited + 1,
+        };
         if self.waited >= WAITS {
             self.waited = 0;
             self.open = 0;
+            self.silent = 0;
         }
         if !is_first {
             self.open += lost;
@@ -529,6 +558,7 @@ impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
                 Origin::JpegXs(_) => Some(self.missing.lost()),
                 Origin::Ndi(..) => None,
             };
+            traffic.cut = self.missing.unsent.cut;
             traffic.unsent = self.missing.unsent.count;
             lock(&self.held).traffic = traffic;
         }
@@ -585,6 +615,7 @@ mod tests {
             received: n,
             damaged: Some(n + 1),
             lost: None,
+            cut: 0,
             unsent: None,
             has_signal: Some(n > 1),
             left_out: n + 2,
@@ -605,6 +636,7 @@ mod tests {
             received: 101,
             damaged: Some(103),
             lost: None,
+            cut: 0,
             unsent: None,
             has_signal: Some(true),
             left_out: 105,

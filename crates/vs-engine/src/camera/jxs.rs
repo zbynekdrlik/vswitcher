@@ -16,7 +16,11 @@ use crate::quality::Volume;
 /// How long datagrams may come without a picture before the receiver is of no use.
 const NO_USE: Duration = Duration::from_secs(2);
 
-/// It takes only the first camera it hears, so a spare one with another number needs a new receiver.
+/// When no datagram comes for so long, nothing is wrong with the receiver.
+const SILENCE: Duration = Duration::from_millis(500);
+
+/// It takes only the first camera it hears, so a spare one with another number needs a new receiver. One to which
+/// nothing comes is kept: only it knows then how many pictures the camera has sent meanwhile.
 pub(super) struct Jxs {
     /// Of the camera, for the log.
     name: String,
@@ -29,8 +33,7 @@ pub(super) struct Jxs {
     was_small: bool,
     /// How many pixels the camera sent in the last picture.
     pixels: u64,
-    /// When the last picture came, or when there was nothing to receive.
-    useful: Instant,
+    hearing: Hearing,
 }
 
 impl Jxs {
@@ -48,7 +51,7 @@ impl Jxs {
             is_small,
             was_small: false,
             pixels: 0,
-            useful: Instant::now(),
+            hearing: Hearing::new(Instant::now()),
         })
     }
 }
@@ -61,10 +64,8 @@ impl Arrivals for Jxs {
                 warn!("{}: {e}", self.name);
             }
         }
-        // Where nothing came at all, nothing is wrong with the receiver.
-        if self.receiver.totals().datagrams == 0 {
-            self.useful = Instant::now();
-        } else if self.useful.elapsed() >= NO_USE {
+        let datagrams = self.receiver.totals().datagrams;
+        if self.hearing.is_of_no_use(datagrams, Instant::now()) {
             bail!("no more pictures");
         }
         self.receiver
@@ -72,7 +73,7 @@ impl Arrivals for Jxs {
         let Some(frame) = self.receiver.poll(within)? else {
             return Ok(None);
         };
-        self.useful = Instant::now();
+        self.hearing.useful = Instant::now();
         if frame.small != self.was_small {
             self.was_small = frame.small;
             let part = if frame.small { "half" } else { "all" };
@@ -110,8 +111,12 @@ impl Arrivals for Jxs {
             damaged: Some(totals.concealed_frames),
             // It knows nothing of the time before it was opened, so all of them are counted by their times.
             lost: said.map(|said| lost_on_way(said.lost, totals.undecodable_frames)),
+            cut: 0,
             unsent: said.map(|said| said.left_out),
-            has_signal: said.and_then(|said| said.signal),
+            // What it said before is not true for ever.
+            has_signal: said
+                .filter(|_| !self.hearing.is_silent)
+                .and_then(|said| said.signal),
             left_out: totals.dropped_unread,
             resends: Some(Resends {
                 resend_hold_ms: self.hold,
@@ -129,6 +134,40 @@ impl Arrivals for Jxs {
     }
 }
 
+/// Whether something comes to a receiver, and whether it makes pictures of it.
+struct Hearing {
+    /// So many datagrams had come when more of them were seen the last time.
+    datagrams: u64,
+    heard: Instant,
+    is_silent: bool,
+    /// When the last picture came, or when there was nothing to receive.
+    useful: Instant,
+}
+
+impl Hearing {
+    fn new(now: Instant) -> Self {
+        Self {
+            datagrams: 0,
+            heard: now,
+            is_silent: false,
+            useful: now,
+        }
+    }
+
+    /// So many datagrams have come until now.
+    fn is_of_no_use(&mut self, datagrams: u64, now: Instant) -> bool {
+        if datagrams != self.datagrams {
+            self.datagrams = datagrams;
+            self.heard = now;
+        }
+        self.is_silent = now - self.heard >= SILENCE;
+        if self.is_silent {
+            self.useful = now;
+        }
+        now - self.useful >= NO_USE
+    }
+}
+
 /// The pictures that the camera sent and nobody could use. For the camera, one that came and could not be read is no
 /// lost one.
 fn lost_on_way(lost: u64, unreadable: u64) -> u64 {
@@ -138,6 +177,32 @@ fn lost_on_way(lost: u64, unreadable: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_receiver_is_given_up_when_something_comes_and_no_picture() {
+        let begun = Instant::now();
+        let mut hearing = Hearing::new(begun);
+        let mut at = |ms, datagrams| {
+            let is_of_no_use = hearing.is_of_no_use(datagrams, begun + Duration::from_millis(ms));
+            (is_of_no_use, hearing.is_silent)
+        };
+        // Nothing has come yet. That can last.
+        assert_eq!(at(499, 0), (false, false));
+        assert_eq!(at(500, 0), (false, true));
+        assert_eq!(at(60_000, 0), (false, true));
+        // Now something comes, with a short pause in it.
+        assert_eq!(at(60_100, 40), (false, false));
+        assert_eq!(at(60_599, 40), (false, false));
+        assert_eq!(at(61_000, 90), (false, false));
+        assert_eq!(at(61_999, 91), (false, false));
+        assert_eq!(at(62_000, 92), (true, false));
+        // The way is cut, and it is whole again.
+        assert_eq!(at(62_500, 92), (false, true));
+        assert_eq!(at(90_000, 92), (false, true));
+        assert_eq!(at(90_010, 93), (false, false));
+        assert_eq!(at(91_999, 200), (false, false));
+        assert_eq!(at(92_000, 201), (true, false));
+    }
 
     #[test]
     fn a_picture_that_could_not_be_read_was_sent_too() {
