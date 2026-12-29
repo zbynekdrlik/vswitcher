@@ -51,6 +51,7 @@ impl Ticks {
     fn wait_with(&mut self, sleep: impl FnOnce(Duration)) -> Tick {
         let now = || Self::now().saturating_sub(self.delay);
         let at = Instant::now();
+        // The clock first: when the thread stands still between the two, nothing of it is lost.
         let tick = self.after(now(), Instant::now());
         let left = self.until(tick.slot, now());
         sleep(left);
@@ -87,7 +88,7 @@ impl Ticks {
         let passes = (at + self.until(next, now)).duration_since(served);
         let ticks = (passes.as_nanos() + slot / 2) / slot;
         // Zero also when the clock was set back, and when the thread stood still after it looked at the clock: that
-        // is told by the next tick.
+        // is told by the next tick. Both in the same moment, a step forwards and a stall there, may be told twice.
         let leapt = next.0.saturating_sub(last.0 + 1);
         Tick {
             slot: next,
@@ -127,7 +128,7 @@ mod tests {
         assert_eq!(after(None, 100, 20), (101, 0), "the first tick");
         assert_eq!(after(Some(100), 100, 20), (101, 0));
         assert_eq!(after(Some(101), 100, 20), (102, 0), "woken a little early");
-        // 98, 99 and 100 are gone. The last one can have been served late.
+        // 98, 99 and 100 are gone.
         assert_eq!(after(Some(97), 100, 110), (101, 3));
         assert_eq!(after(Some(97), 99, 80), (100, 2));
     }
@@ -162,6 +163,9 @@ mod tests {
         // The next slot is served as long after the last one as always.
         assert_eq!(after(Some(100), 108_100, 20), (108_101, 0));
         assert_eq!(after(Some(100), 108_100, 90), (108_101, 2));
+        // It is never a whole number of slots to the last digit.
+        assert_eq!(after_with(Some(100), 108_100, 200_000, 19), (108_101, 0));
+        assert_eq!(after_with(Some(100), 108_100, 200_000, 21), (108_101, 0));
     }
 
     /// `dsync` lets it run a little faster or slower.
