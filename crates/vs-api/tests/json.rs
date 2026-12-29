@@ -546,20 +546,26 @@ fn a_client_knows_from_which_picture_on_the_state_holds() {
     assert_eq!(to_value(read).unwrap().get("atMs"), None);
 }
 
+/// The status of an answer over HTTP is a promise like the code itself.
 #[test]
-fn a_client_hears_answers_and_what_is_no_news() {
-    let mut follower = Follower::default();
-    let mut hear = |value: serde_json::Value| follower.hear(&message(value));
-    let answer = hear(json!({"type": "result", "id": "5", "ok": true, "rev": 9})).unwrap();
-    let Heard::Answer { id, outcome } = answer else {
-        panic!("{answer:?}");
-    };
-    assert!(id == "5" && matches!(outcome, Outcome::Done(_)));
-    let error = json!({"code": "bad_request", "message": "no JSON"});
-    let error = hear(json!({"type": "error", "error": error})).unwrap();
-    assert!(matches!(error, Heard::Error(e) if e.code == ErrorCode::BadRequest));
-    assert_eq!(hear(json!({"type": "newer"})).unwrap(), Heard::Nothing);
-    assert!(hear(json!({"kind": "of another API"})).is_err());
+fn every_code_of_an_error_has_its_status() {
+    for (code, status) in [
+        ("bad_request", 400),
+        ("wrong_kind", 400),
+        ("foreign_page", 403),
+        ("unknown_source", 404),
+        ("not_found", 404),
+        ("transition_active", 409),
+        ("in_use", 409),
+        ("exists", 409),
+        ("full", 409),
+        ("of_a_newer_vswitcher", 500),
+        ("not_supported", 501),
+        ("unavailable", 503),
+    ] {
+        let code: ErrorCode = from_value(json!(code)).unwrap();
+        assert_eq!(wstack_state::Code::status(code), status, "{code:?}");
+    }
 }
 
 #[test]

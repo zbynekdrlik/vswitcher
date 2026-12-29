@@ -1333,7 +1333,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3460,8 +3460,8 @@ checksum = "47091c86514c2e11452cb228dee77037334b99d92a23e4c69aa5982261f39247"
 dependencies = [
  "cfg_aliases",
  "libc",
- "socket2 0.6.7",
- "windows-sys 0.61.2",
+ "socket2 0.5.10",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3892,7 +3892,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.101.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4531,10 +4531,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix 1.1.7",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -5114,19 +5114,21 @@ dependencies = [
 
 [[package]]
 name = "vs-api"
-version = "1.12.2"
+version = "1.12.3"
 dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "wstack-state",
 ]
 
 [[package]]
 name = "vs-client"
-version = "1.12.2"
+version = "1.12.3"
 dependencies = [
  "anyhow",
  "futures-util",
+ "serde",
  "serde_json",
  "tokio",
  "tokio-tungstenite 0.30.0",
@@ -5139,7 +5141,7 @@ dependencies = [
 
 [[package]]
 name = "vs-core"
-version = "1.12.2"
+version = "1.12.3"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -5152,9 +5154,10 @@ dependencies = [
 
 [[package]]
 name = "vs-desk"
-version = "1.12.2"
+version = "1.12.3"
 dependencies = [
  "anyhow",
+ "serde",
  "serde_json",
  "tokio",
  "tracing",
@@ -5166,7 +5169,7 @@ dependencies = [
 
 [[package]]
 name = "vs-engine"
-version = "1.12.2"
+version = "1.12.3"
 dependencies = [
  "anyhow",
  "av-ndi",
@@ -5209,7 +5212,7 @@ dependencies = [
 
 [[package]]
 name = "vs-feed"
-version = "1.12.2"
+version = "1.12.3"
 dependencies = [
  "anyhow",
  "card-share 2.5.0",
@@ -5219,7 +5222,7 @@ dependencies = [
 
 [[package]]
 name = "vs-gpu"
-version = "1.12.2"
+version = "1.12.3"
 dependencies = [
  "anyhow",
  "ash",
@@ -5233,14 +5236,14 @@ dependencies = [
 
 [[package]]
 name = "vs-grid"
-version = "1.12.2"
+version = "1.12.3"
 dependencies = [
  "rig-core",
 ]
 
 [[package]]
 name = "vs-hand"
-version = "1.12.2"
+version = "1.12.3"
 dependencies = [
  "serde_json",
  "vs-api",
@@ -5251,29 +5254,27 @@ dependencies = [
 
 [[package]]
 name = "vs-level"
-version = "1.12.2"
+version = "1.12.3"
 dependencies = [
  "vs-api",
 ]
 
 [[package]]
 name = "vs-link"
-version = "1.12.2"
+version = "1.12.3"
 dependencies = [
  "serde",
- "serde_json",
  "tempfile",
  "tokio",
- "tracing",
- "tracing-subscriber",
  "vs-api",
  "vs-core",
  "vs-desk",
+ "wstack-state",
 ]
 
 [[package]]
 name = "vs-live"
-version = "1.12.2"
+version = "1.12.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -5283,7 +5284,7 @@ dependencies = [
 
 [[package]]
 name = "vs-look"
-version = "1.12.2"
+version = "1.12.3"
 dependencies = [
  "image",
  "swash",
@@ -5297,7 +5298,7 @@ dependencies = [
 
 [[package]]
 name = "vs-media"
-version = "1.12.2"
+version = "1.12.3"
 dependencies = [
  "anyhow",
  "ash",
@@ -5340,7 +5341,7 @@ dependencies = [
 
 [[package]]
 name = "vs-memory"
-version = "1.12.2"
+version = "1.12.3"
 dependencies = [
  "rustix 1.1.7",
  "thiserror 2.0.21",
@@ -5350,7 +5351,7 @@ dependencies = [
 
 [[package]]
 name = "vs-out"
-version = "1.12.2"
+version = "1.12.3"
 dependencies = [
  "anyhow",
  "ash",
@@ -5374,7 +5375,7 @@ dependencies = [
 
 [[package]]
 name = "vs-pages"
-version = "1.12.2"
+version = "1.12.3"
 dependencies = [
  "anyhow",
  "axum",
@@ -5400,7 +5401,7 @@ dependencies = [
 
 [[package]]
 name = "vs-server"
-version = "1.12.2"
+version = "1.12.3"
 dependencies = [
  "aide",
  "anyhow",
@@ -5425,12 +5426,13 @@ dependencies = [
  "vs-look",
  "vs-sim",
  "vs-words",
+ "wstack-state",
  "wstack-view",
 ]
 
 [[package]]
 name = "vs-sim"
-version = "1.12.2"
+version = "1.12.3"
 dependencies = [
  "anyhow",
  "axum",
@@ -5455,7 +5457,7 @@ dependencies = [
 
 [[package]]
 name = "vs-ui"
-version = "1.12.2"
+version = "1.12.3"
 dependencies = [
  "console_error_panic_hook",
  "futures-channel",
@@ -5479,7 +5481,7 @@ dependencies = [
 
 [[package]]
 name = "vs-view"
-version = "1.12.2"
+version = "1.12.3"
 dependencies = [
  "anyhow",
  "card-share 2.5.0",
@@ -5508,7 +5510,7 @@ dependencies = [
 
 [[package]]
 name = "vs-words"
-version = "1.12.2"
+version = "1.12.3"
 dependencies = [
  "vs-api",
  "vs-core",
@@ -5849,7 +5851,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6188,9 +6190,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
+name = "wstack-state"
+version = "0.20.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.20.0#78c89f93c0559a18125b9f78af621f43be72f313"
+dependencies = [
+ "aide",
+ "axum",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "wstack-view"
-version = "0.13.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.13.0#69850035ed9fd87f0a6421c5a44b65395ee4c73a"
+version = "0.20.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.20.0#78c89f93c0559a18125b9f78af621f43be72f313"
 dependencies = [
  "axum",
  "bytes",

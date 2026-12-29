@@ -11,9 +11,8 @@ use tokio::time::{Instant, MissedTickBehavior, interval, timeout};
 use tracing::{info, warn};
 use vs_api::{Command, StreamArgs, StreamSetting};
 use vs_core::STREAM_PATIENCE;
-use vs_link::Link;
-
-use crate::reply::OneLine;
+use vs_link::{Link, Questions};
+use wstack_state::OneLine;
 
 const EVERY: Duration = Duration::from_secs(1);
 /// The longest wait for a whole answer.

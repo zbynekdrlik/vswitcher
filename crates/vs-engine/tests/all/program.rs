@@ -10,13 +10,13 @@ use futures_util::FutureExt;
 use image::GrayImage;
 use vs_api::{
     AlertCode, ChannelLevel, Command, Level, Lut, MeasurementCodeArgs, Outcome, ProgramArgs,
-    Signal, TransitionKind,
+    Signal, Told, TransitionKind,
 };
 use vs_core::LutTable;
 use vs_desk::Desk;
 use vs_engine::{Came, Due, Mixing, Program, RUN, Shown};
 use vs_gpu::{Choice, Form, Kept, Layer, Setup, Size};
-use vs_link::Link;
+use vs_link::{Link, Questions};
 
 use crate::common::CardsRest;
 
@@ -382,7 +382,7 @@ async fn the_views_get_what_the_program_was_made_of() {
         lufs: Some(-18.0),
     };
     assert_eq!(third.level, None);
-    let mut told = pin!(link.level(level));
+    let mut told = pin!(link.tell(Told::Level(level)));
     assert!(told.as_mut().now_or_never().is_none());
     program.make(due(0), &shown, |_| ()).unwrap();
     assert_eq!(program.moment(shown).unwrap().level, Some(level));

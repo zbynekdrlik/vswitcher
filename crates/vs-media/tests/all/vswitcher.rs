@@ -10,7 +10,7 @@ use vs_api::{
 };
 use vs_desk::Desk;
 use vs_grid::{Grid, Ticks};
-use vs_link::Link;
+use vs_link::{Link, Questions};
 use vs_server::About;
 
 /// More than anything here takes on a busy computer.

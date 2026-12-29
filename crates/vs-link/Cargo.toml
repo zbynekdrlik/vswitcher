@@ -8,16 +8,13 @@ license.workspace = true
 
 [dependencies]
 serde.workspace = true
-serde_json.workspace = true
-tokio = { workspace = true, features = ["io-util"] }
-tracing.workspace = true
 vs-api.workspace = true
 vs-core.workspace = true
+wstack-state = { workspace = true, features = ["link"] }
 
 [dev-dependencies]
 tempfile.workspace = true
-tokio = { workspace = true, features = ["test-util"] }
-tracing-subscriber.workspace = true
+tokio.workspace = true
 vs-desk.workspace = true
 
 [lints]

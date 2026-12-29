@@ -13,10 +13,11 @@ use anyhow::Context;
 use tokio::sync::broadcast;
 use tracing::{error, info, warn};
 use vs_api::{
-    Change, Done, Failed, Health, Outcome, Performance, Reception, Signal, SourceId, State,
+    Change, Done, Failed, Health, Outcome, Performance, Reception, Signal, SourceId, State, Told,
+    Vswitcher,
 };
 use vs_core::{Applied, CommandError, Effect, LutFiles, Setup, StoreError, Stored, Switcher};
-use vs_link::{Kept, Request, Watch};
+use vs_link::{Ask, Kept, Reply, Request, Watch};
 
 use saves::Saves;
 
@@ -161,58 +162,11 @@ impl Desk {
         }
         // An answer nobody waits for any more is no failure, so the results of `send` are left.
         match request {
-            Request::Command { command, reply } => {
+            Request::Command { command, reply, .. } => {
                 // What ended by this frame is told also when the command is refused.
                 self.step(frame);
                 let applied = self.switcher.apply(command, frame);
-                self.finish(applied, |outcome| reply.send(outcome).is_ok(), act);
-            }
-            Request::SetView {
-                view,
-                layout,
-                reply,
-            } => {
-                let applied = self.switcher.set_view(view, layout);
-                self.finish(applied, |outcome| reply.send(outcome).is_ok(), act);
-            }
-            Request::SetLut {
-                lut,
-                table,
-                new,
-                reply,
-            } => {
-                let applied = self.switcher.set_lut(lut, table, new);
-                self.finish(applied, |outcome| reply.send(outcome).is_ok(), act);
-            }
-            Request::Settings { reply } => {
-                let _ = reply.send(self.switcher.settings());
-            }
-            Request::Replace {
-                read,
-                commands,
-                reply,
-            } => {
-                self.step(frame);
-                let now = Kept {
-                    settings: self.switcher.settings(),
-                    scenes: self.switcher.state().scenes,
-                };
-                if *read != now {
-                    let _ = reply.send(None);
-                    return;
-                }
-                let applied = self.switcher.apply_all(commands, frame);
-                self.finish(applied, |outcome| reply.send(Some(outcome)).is_ok(), act);
-            }
-            Request::Cameras { reply } => {
-                let _ = reply.send(self.cameras.clone());
-            }
-            Request::Performance { reply } => {
-                let _ = reply.send(Performance::clone(&self.performance));
-            }
-            Request::Sound { reply } => {
-                self.step(frame);
-                let _ = reply.send(self.switcher.heard());
+                self.finish(applied, |outcome| drop(reply.send(outcome)), act);
             }
             Request::Watch { reply } => {
                 let _ = reply.send(Watch {
@@ -220,13 +174,51 @@ impl Desk {
                     changes: self.changes.subscribe(),
                 });
             }
-            Request::Level { level, reply } => {
+            Request::Told {
+                told: Told::Level(level),
+                reply,
+            } => {
                 self.switcher.set_level(level);
-                let _ = reply.send(Outcome::Done(Done {
-                    ok: true,
-                    rev: self.switcher.rev(),
-                    warning: None,
-                }));
+                let _ = reply.send(Outcome::Done(Done::at(self.switcher.rev())));
+            }
+            Request::Ask { ask, reply } => self.answer(ask, reply, frame, act),
+        }
+    }
+
+    fn answer(
+        &mut self,
+        ask: Ask,
+        reply: Reply<Vswitcher<Ask>>,
+        frame: u64,
+        act: impl FnMut(Effect) -> Option<(SourceId, Signal)>,
+    ) {
+        match ask {
+            Ask::SetView { view, layout } => {
+                let applied = self.switcher.set_view(view, layout);
+                self.finish(applied, |outcome| reply.send(&outcome), act);
+            }
+            Ask::SetLut { lut, table, new } => {
+                let applied = self.switcher.set_lut(lut, table, new);
+                self.finish(applied, |outcome| reply.send(&outcome), act);
+            }
+            Ask::Settings => reply.send(&self.switcher.settings()),
+            Ask::Replace { read, commands } => {
+                self.step(frame);
+                let now = Kept {
+                    settings: self.switcher.settings(),
+                    scenes: self.switcher.state().scenes,
+                };
+                if *read != now {
+                    return reply.send(&None::<Outcome>);
+                }
+                let applied = self.switcher.apply_all(commands, frame);
+                self.finish(applied, |outcome| reply.send(&Some(outcome)), act);
+            }
+            Ask::Cameras => reply.send(&self.cameras),
+            Ask::Performance => reply.send(&*self.performance),
+            Ask::Sound => {
+                self.step(frame);
+                reply.send(&self.switcher.heard());
             }
         }
     }
@@ -234,7 +226,7 @@ impl Desk {
     fn finish(
         &mut self,
         applied: Result<Applied, CommandError>,
-        reply: impl FnOnce(Outcome) -> bool,
+        reply: impl FnOnce(Outcome),
         mut act: impl FnMut(Effect) -> Option<(SourceId, Signal)>,
     ) {
         let applied = match applied {

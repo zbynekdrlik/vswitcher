@@ -11,13 +11,13 @@ use axum::extract::ws::{Message as Word, WebSocket};
 use axum::response::{IntoResponse, Response};
 use tokio::sync::{Semaphore, watch};
 use tokio::time::{sleep, timeout};
-use vs_api::{Alert, AlertCode, ErrorCode, Failed, TroubleReason};
+use vs_api::{Alert, AlertCode, TroubleReason};
 use vs_link::{Link, Watch};
+use wstack_state::Refused;
 use wstack_view::message::{Ask, Message, State};
 use wstack_view::{Rates, Upgrade, View, unix_ns};
 
 use crate::App;
-use crate::reply::Answer;
 
 /// So many pages can have it at once. Each takes up to 60 Mbit/s of the network over which the program goes too.
 const PAGES: usize = 16;
@@ -96,7 +96,7 @@ pub(crate) async fn multiview(Shared(app): Shared<App>, page: Upgrade) -> Respon
     let page = match page {
         Ok(page) => page,
         Err(e) => {
-            return Answer::from(Failed::new(ErrorCode::BadRequest, e.body_text())).into_response();
+            return Refused::bad_request(e.body_text()).into_response();
         }
     };
     let Ok(place) = app.multiview.places.clone().try_acquire_owned() else {

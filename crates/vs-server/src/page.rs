@@ -4,12 +4,18 @@
 use std::borrow::Cow;
 
 use axum::Router;
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
-use axum::http::{Method, Uri};
+use axum::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE};
+use axum::http::{HeaderName, Method, Uri};
 use axum::response::{IntoResponse, Redirect};
+use wstack_state::Refused;
 
-use crate::http::nothing;
-use crate::{App, docs};
+use crate::App;
+
+/// The description of the API, for people.
+const DOCS: &str = "/api/v1/docs";
+
+/// A foreign page could lay ours under something else that people click on.
+const OWN_FRAMES: [(HeaderName, &str); 1] = [(CONTENT_SECURITY_POLICY, "frame-ancestors 'self'")];
 
 /// Gives a file of the page by its name, for example `icons/192.png`.
 pub type Files = fn(&str) -> Option<Cow<'static, [u8]>>;
@@ -29,9 +35,10 @@ pub(crate) fn built_in() -> Option<Files> {
 
 /// Answers what no other address did. Without a page its place leads to the description of the API.
 pub(crate) fn routes(files: Option<Files>) -> Router<App> {
+    let nothing = || Refused::not_found("nothing is at this address").into_response();
     let answer = move |method: Method, uri: Uri| async move {
         if method != Method::GET && method != Method::HEAD {
-            return nothing().await.into_response();
+            return nothing();
         }
         let name = match uri.path() {
             "/" => "index.html",
@@ -40,10 +47,10 @@ pub(crate) fn routes(files: Option<Files>) -> Router<App> {
         match files.and_then(|files| files(name)) {
             Some(file) => {
                 let headers = [(CONTENT_TYPE, kind(name)), (CACHE_CONTROL, keep(name))];
-                (docs::OWN_FRAMES, headers, file.into_owned()).into_response()
+                (OWN_FRAMES, headers, file.into_owned()).into_response()
             }
-            None if uri.path() == "/" => Redirect::temporary(docs::PAGE).into_response(),
-            None => nothing().await.into_response(),
+            None if uri.path() == "/" => Redirect::temporary(DOCS).into_response(),
+            None => nothing(),
         }
     };
     Router::new().fallback(answer)

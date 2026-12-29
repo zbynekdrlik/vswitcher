@@ -8,11 +8,10 @@
 //! know is read as `Unknown`, and a field added later needs `#[serde(default)]`.
 
 mod command;
-mod follow;
+mod door;
 mod layout;
 mod level;
 mod lut;
-mod message;
 mod performance;
 mod scene;
 mod settings;
@@ -20,11 +19,10 @@ mod state;
 mod stream;
 
 pub use command::*;
-pub use follow::*;
+pub use door::*;
 pub use layout::*;
 pub use level::*;
 pub use lut::*;
-pub use message::*;
 pub use performance::*;
 pub use scene::*;
 pub use settings::*;

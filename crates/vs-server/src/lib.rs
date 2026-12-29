@@ -1,19 +1,16 @@
 //! The door to vswitcher for everybody else: HTTP, WebSocket and the description of both.
 //!
 //! The server owns nothing of the state. It passes requests through a [`Link`] to whoever owns vswitcher: the
-//! engine in another process, or the simulator in the same one.
+//! engine in another process, or the simulator in the same one. How it does that, and which pages may ask, is the
+//! [`Door`] of `wstack-state`; what is asked for is here.
 
-mod docs;
 mod http;
 mod live;
 mod machine;
-mod origin;
 mod page;
 mod parts;
-mod reply;
 mod rig;
 mod stream;
-mod ws;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -26,7 +23,9 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::oneshot;
 use tokio::time::sleep;
 use tracing::{info, warn};
-use vs_link::Link;
+use vs_api::{Command, Vswitcher};
+use vs_link::{Ask, Link};
+use wstack_state::Door;
 
 pub use machine::{Identity, Machine};
 pub use page::Files;
@@ -62,7 +61,7 @@ impl About {
 }
 
 pub(crate) struct Shared {
-    link: Link,
+    door: Door<Vswitcher<Ask>>,
     about: About,
     multiview: live::Live,
     /// Another one with every start.
@@ -70,15 +69,26 @@ pub(crate) struct Shared {
     started: Instant,
 }
 
+impl Shared {
+    fn link(&self) -> &Link {
+        self.door.link()
+    }
+}
+
 pub(crate) type App = Arc<Shared>;
 
 /// Has to be called inside of tokio.
 pub fn router(about: About, link: Link) -> Router {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    let multiview = live::Live::new(about.multiview.as_deref(), &link);
+    let door = Door::new(link)
+        .domains(&["newlevel.media"])
+        // It comes every second. What it changes can be seen in the state.
+        .quiet(|command| matches!(command, Command::Recorder(_)));
     let app: App = Arc::new(Shared {
-        multiview: live::Live::new(about.multiview.as_deref(), &link),
+        door,
+        multiview,
         about,
-        link,
         run_id: format!("{:x}", since.unwrap_or_default().as_nanos()),
         started: Instant::now(),
     });

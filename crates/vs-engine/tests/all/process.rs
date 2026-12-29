@@ -10,7 +10,7 @@ use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
 use vs_api::{Signal, Way};
-use vs_link::Link;
+use vs_link::{Link, Questions};
 
 use crate::common::*;
 

@@ -14,21 +14,21 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
 use axum::{Json, Router};
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tracing::{info, warn};
 use url::Url;
 use vs_api::*;
 use vs_core::Look;
+use vs_link::Questions;
+use wstack_state::Who;
 
 use crate::parts::NotSwitched;
-use crate::reply::Who;
 use crate::{App, Machine};
 
 /// What runs here and how it is.
-#[derive(Debug, Serialize, JsonSchema)]
-pub(crate) struct Status {
+#[derive(Debug, Serialize)]
+struct Status {
     app: &'static str,
     version: String,
     /// Another one with every start of the server.
@@ -56,7 +56,7 @@ pub(crate) struct Status {
     uptime_s: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Health {
     Ok,
@@ -75,7 +75,7 @@ impl Health {
 }
 
 /// Whether vswitcher does its work. The server answers in both.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum OnOff {
     On,
@@ -83,7 +83,7 @@ enum OnOff {
 }
 
 /// A connection to another machine of the rig.
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize)]
 struct Link {
     id: String,
     /// The other machine. Of an NDI source the name of its stream, without the machine, and of web pages the host as
@@ -101,7 +101,7 @@ struct Link {
 }
 
 /// What a connection carries.
-#[derive(Clone, Copy, Debug, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum Kind {
     JpegXs,
@@ -313,13 +313,14 @@ fn judge(state: &State) -> (Health, Vec<String>) {
 
 pub(crate) fn routes() -> Router<App> {
     Router::new()
+        .route("/api/status", get(status))
         .route("/api/state", put(switch))
         .route("/api/config", get(config::read).put(config::write))
         .route("/api/schema", get(config::schema))
         .route("/api/sources", get(config::sources))
 }
 
-pub(crate) async fn status(Shared(app): Shared<App>) -> Json<Status> {
+async fn status(Shared(app): Shared<App>) -> Json<Status> {
     Json(look(&app).await)
 }
 
@@ -334,9 +335,9 @@ async fn look(app: &App) -> Status {
     };
     let (wanted, state, cameras, performance) = tokio::join!(
         wanted,
-        app.link.watch(),
-        app.link.cameras(),
-        app.link.performance()
+        app.link().watch(),
+        app.link().cameras(),
+        app.link().performance()
     );
     // One that answers holds the devices, whoever started it.
     let is_on = state.is_ok() || !matches!(wanted, Ok(false));
@@ -428,7 +429,7 @@ struct Wanted {
 }
 
 /// Turns vswitcher on or off and answers how it is afterwards.
-pub(crate) async fn switch(
+async fn switch(
     Shared(app): Shared<App>,
     who: Who,
     body: Bytes,

@@ -4,27 +4,11 @@ use std::time::Duration;
 
 use crate::common::{ask, listen, server};
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{Instant, sleep};
 use vs_api::{Signal, SourceId};
 use vs_link::Link;
 use vs_server::About;
-
-#[tokio::test]
-async fn a_command_changes_the_state_everybody_reads() {
-    let s = server().await;
-    let (status, before) = s.get("/state").await;
-    assert_eq!(status, 200);
-    assert_eq!(before["box"], "test-box");
-    let (status, done) = s.post("/take", json!({"kind": "cut"})).await;
-    assert_eq!(status, 200);
-    assert_eq!(done["ok"], true);
-    let (_, after) = s.get("/state").await;
-    assert_eq!(after["program"], before["preview"]);
-    assert_eq!(after["preview"], before["program"]);
-    assert_eq!(after["rev"], done["rev"]);
-}
 
 #[tokio::test]
 async fn every_command_does_its_own_work() {
@@ -185,6 +169,28 @@ async fn an_address_asked_the_wrong_way_answers_in_the_same_shape() {
         (status, &answer["error"]["code"]),
         (404, &json!("not_found"))
     );
+    // Beside the API it is the same.
+    let status = format!("http://{}/api/status", s.address);
+    let answer = reqwest::Client::new().post(status).send().await.unwrap();
+    assert_eq!(answer.status(), 405);
+    let answer: Value = answer.json().await.unwrap();
+    assert_eq!(
+        (&answer["ok"], &answer["error"]["code"]),
+        (&json!(false), &json!("bad_request"))
+    );
+}
+
+#[tokio::test]
+async fn a_body_that_is_not_json_is_refused() {
+    let s = server().await;
+    let url = format!("http://{}/api/v1/take", s.address);
+    // A form or plain text is what a foreign web page could send without asking first.
+    let plain = reqwest::Client::new().post(url).body(r#"{"kind":"cut"}"#);
+    let plain = plain.send().await.unwrap();
+    assert_eq!(plain.status(), 400);
+    let answer: Value = plain.json().await.unwrap();
+    assert_eq!(answer["error"]["code"], "bad_request");
+    assert_eq!(s.get("/state").await.1["program"], "cam1");
 }
 
 #[tokio::test]
@@ -195,20 +201,6 @@ async fn a_second_fade_gets_409() {
     let (status, answer) = s.post("/take", fade).await;
     assert_eq!(status, 409);
     assert_eq!(answer["error"]["code"], "transition_active");
-}
-
-#[tokio::test]
-async fn a_body_that_is_not_json_is_refused() {
-    let s = server().await;
-    let url = format!("http://{}/api/v1/take", s.address);
-    let client = reqwest::Client::new();
-    // A form or plain text is what a foreign web page could send without asking first.
-    let plain = client.post(&url).body(r#"{"kind":"cut"}"#).send();
-    let plain = plain.await.unwrap();
-    assert_eq!(plain.status(), 400);
-    let answer: Value = plain.json().await.unwrap();
-    assert_eq!(answer["error"]["code"], "bad_request");
-    assert_eq!(s.get("/state").await.1["program"], "cam1");
 }
 
 /// What a page opened in a browser can send without the browser asking the server first.
@@ -230,19 +222,6 @@ async fn a_web_page_from_elsewhere_changes_nothing() {
             assert_eq!(answer["error"]["code"], "foreign_page");
         }
     }
-}
-
-#[tokio::test]
-async fn a_body_that_does_not_end_is_given_up() {
-    let s = server().await;
-    let mut c = tokio::net::TcpStream::connect(s.address).await.unwrap();
-    let head = "POST /api/v1/take HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\n\
-                content-length: 50\r\n\r\n{\"kind\"";
-    c.write_all(head.as_bytes()).await.unwrap();
-    let mut answer = [0; 12];
-    let read = timeout(Duration::from_secs(8), c.read_exact(&mut answer));
-    read.await.expect("it still waits").unwrap();
-    assert_eq!(&answer, b"HTTP/1.1 400");
 }
 
 #[tokio::test]
@@ -318,18 +297,6 @@ async fn a_vswitcher_that_is_gone_gives_503() {
     }
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_vswitcher_that_hangs_is_given_up() {
-    let (link, mut requests) = Link::new();
-    let ask = |link: Link| tokio::spawn(async move { link.settings().await });
-    let failed = ask(link.clone()).await.unwrap().unwrap_err();
-    assert_eq!(failed.error.message, "vswitcher does not answer");
-    let waiting = ask(link);
-    assert!(requests.recv().await.unwrap().is_abandoned());
-    assert!(!requests.recv().await.unwrap().is_abandoned());
-    waiting.abort();
-}
-
 #[tokio::test]
 async fn it_runs_until_the_process_is_asked_to_stop() {
     let at = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -356,15 +323,6 @@ async fn it_runs_until_the_process_is_asked_to_stop() {
     assert!(asked.unwrap().success());
     running.await.unwrap().unwrap();
     assert!(status().await.is_err());
-}
-
-#[tokio::test]
-async fn the_server_knows_that_the_owner_is_gone() {
-    let (link, requests) = Link::new();
-    let waiting = timeout(Duration::from_millis(50), link.closed()).await;
-    assert!(waiting.is_err(), "the owner is still there");
-    drop(requests);
-    link.closed().await;
 }
 
 #[tokio::test]

@@ -476,25 +476,7 @@ pub struct ReloadArgs {
     pub source: SourceId,
 }
 
-/// The answer to a command.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged)]
-pub enum Outcome {
-    Done(Done),
-    Failed(Failed),
-}
-
-/// vswitcher has done it. A fade has started; its end comes as a change of state.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Done {
-    /// Always `true`.
-    pub ok: bool,
-    /// The number of the state after the command.
-    pub rev: u64,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub warning: Option<Warning>,
-}
-
+/// What the operator should know of a command that was done.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Warning {
@@ -504,32 +486,6 @@ pub enum Warning {
     #[serde(other)]
     #[schemars(skip)]
     Unknown,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Failed {
-    /// Always `false`.
-    pub ok: bool,
-    pub error: ErrorInfo,
-}
-
-impl Failed {
-    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
-        Self {
-            ok: false,
-            error: ErrorInfo {
-                code,
-                message: message.into(),
-            },
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct ErrorInfo {
-    pub code: ErrorCode,
-    /// For a person reading a log, in English.
-    pub message: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -6,11 +6,13 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use serde::de::DeserializeOwned;
+use tokio::runtime;
 use tokio::sync::oneshot::{self, Receiver};
 use vs_api::*;
 use vs_core::{Effect, LutTable, Stored};
 use vs_desk::{Desk, strih};
-use vs_link::{Kept, Request, Watch};
+use vs_link::{Ask, Kept, Link, Request, Watch};
 
 fn desk(store: Option<PathBuf>) -> Desk {
     Desk::open(strih("test", "0.0.0"), store).unwrap()
@@ -27,10 +29,22 @@ fn watch(desk: &mut Desk) -> Watch {
     answer.blocking_recv().unwrap()
 }
 
+/// The server asks on a thread of its own. Nothing of this is for others to do.
+fn ask<T: DeserializeOwned + Send + 'static>(desk: &mut Desk, ask: Ask, frame: u64) -> T {
+    let (link, mut requests) = Link::new();
+    let asked = thread::spawn(move || {
+        let runtime = runtime::Builder::new_current_thread().enable_time().build();
+        runtime.unwrap().block_on(link.ask(ask))
+    });
+    let request = requests.blocking_recv().unwrap();
+    desk.serve(request, frame, |effect| {
+        panic!("nobody else does {effect:?}")
+    });
+    asked.join().unwrap().unwrap()
+}
+
 fn settings(desk: &mut Desk) -> Settings {
-    let (reply, answer) = oneshot::channel();
-    desk.serve(Request::Settings { reply }, 0, nothing);
-    answer.blocking_recv().unwrap()
+    ask(desk, Ask::Settings, 0)
 }
 
 fn set_settings(desk: &mut Desk, settings: Settings) -> Receiver<Outcome> {
@@ -41,7 +55,12 @@ fn set_settings(desk: &mut Desk, settings: Settings) -> Receiver<Outcome> {
 
 fn command(command: Command) -> (Request, Receiver<Outcome>) {
     let (reply, answer) = oneshot::channel();
-    (Request::Command { command, reply }, answer)
+    let request = Request::Command {
+        command,
+        client: None,
+        reply,
+    };
+    (request, answer)
 }
 
 #[test]
@@ -56,8 +75,8 @@ fn the_level_of_the_sound_is_taken_and_answered() {
         lufs: None,
     };
     let (reply, answer) = oneshot::channel();
-    let request = Request::Level { level, reply };
-    desk.serve(request, 0, nothing);
+    let told = Told::Level(level);
+    desk.serve(Request::Told { told, reply }, 0, nothing);
     let Ok(Outcome::Done(done)) = answer.blocking_recv() else {
         panic!("it was not taken")
     };
@@ -66,11 +85,11 @@ fn the_level_of_the_sound_is_taken_and_answered() {
 
     // Nobody waits for this one any more.
     let (reply, _) = oneshot::channel();
-    let old = Level {
+    let told = Told::Level(Level {
         lufs: Some(-9.0),
         ..level
-    };
-    desk.serve(Request::Level { level: old, reply }, 0, nothing);
+    });
+    desk.serve(Request::Told { told, reply }, 0, nothing);
     assert_eq!(desk.switcher().level(), Some(&level));
 }
 
@@ -237,14 +256,12 @@ fn settings_and_layouts_are_there_after_a_start() {
     done(set_settings(&mut first, wanted.clone()));
     let mut layout = first.switcher().state().views[&ViewId::Multiview].clone();
     layout.areas[0].fields[0].source = Some("cam7".into());
-    let (reply, answer) = oneshot::channel();
-    let request = Request::SetView {
+    let set = Ask::SetView {
         view: ViewId::Multiview,
         layout: layout.clone(),
-        reply,
     };
-    first.serve(request, 0, |effect| panic!("nobody else does {effect:?}"));
-    done(answer);
+    let set: Outcome = ask(&mut first, set, 0);
+    assert!(matches!(set, Outcome::Done(_)), "{set:?}");
     // What waits for the disk is there at the end.
     drop(first);
 
@@ -289,14 +306,8 @@ fn kept(desk: &mut Desk) -> Kept {
 }
 
 fn replace(desk: &mut Desk, read: &Kept, commands: Vec<Command>) -> Option<Outcome> {
-    let (reply, mut answer) = oneshot::channel();
-    let request = Request::Replace {
-        read: Box::new(read.clone()),
-        commands,
-        reply,
-    };
-    desk.serve(request, 0, |effect| panic!("nobody else does {effect:?}"));
-    answer.try_recv().unwrap()
+    let read = Box::new(read.clone());
+    ask(desk, Ask::Replace { read, commands }, 0)
 }
 
 fn fades(settings: &Settings, ms: u32) -> Command {
@@ -407,21 +418,13 @@ fn table(colour: [f32; 3]) -> LutTable {
 }
 
 fn give_lut(desk: &mut Desk, id: &str, table: LutTable) -> Outcome {
-    let (reply, answer) = oneshot::channel();
     let lut = Lut {
         id: id.into(),
         name: "Look".into(),
         points: 33,
     };
     let new = true;
-    let request = Request::SetLut {
-        lut,
-        table,
-        new,
-        reply,
-    };
-    desk.serve(request, 0, |effect| panic!("nobody else does {effect:?}"));
-    answer.blocking_recv().unwrap()
+    ask(desk, Ask::SetLut { lut, table, new }, 0)
 }
 
 fn lut_ids(desk: &Desk) -> Vec<String> {
@@ -841,9 +844,8 @@ fn who_asks_for_the_cameras_hears_how_their_pictures_come() {
         resends: None,
     };
     desk.set_cameras(vec![camera.clone()]);
-    let (reply, answer) = oneshot::channel();
-    desk.serve(Request::Cameras { reply }, 0, nothing);
-    assert_eq!(answer.blocking_recv().unwrap(), [camera]);
+    let told: Vec<Reception> = ask(&mut desk, Ask::Cameras, 0);
+    assert_eq!(told, [camera]);
 }
 
 #[test]
@@ -856,22 +858,19 @@ fn who_asks_whether_it_keeps_up_hears_the_numbers() {
     };
     desk.set_performance(performance.clone());
     assert_eq!(**desk.performance(), performance);
-    let (reply, answer) = oneshot::channel();
-    desk.serve(Request::Performance { reply }, 0, nothing);
-    assert_eq!(answer.blocking_recv().unwrap(), performance);
+    let told: Performance = ask(&mut desk, Ask::Performance, 0);
+    assert_eq!(told, performance);
 }
 
 #[test]
 fn who_asks_for_the_sound_hears_what_the_recorder_counts_while_it_runs() {
     let mut desk = Desk::open(strih("test-box", "9.8.7"), None).unwrap();
-    let ask = |desk: &mut Desk, frame| {
-        let (reply, answer) = oneshot::channel();
-        desk.serve(Request::Sound { reply }, frame, nothing);
-        let heard = answer.blocking_recv().unwrap();
+    let hear = |desk: &mut Desk, frame| {
+        let heard: CountedSound = ask(desk, Ask::Sound, frame);
         (heard.sound.signal, heard.counts)
     };
     let nobody = (Signal::Off, None);
-    assert_eq!(ask(&mut desk, 0), nobody);
+    assert_eq!(hear(&mut desk, 0), nobody);
     let sound_counts = Some(SoundCounts {
         packets: 6000,
         lost: 32,
@@ -892,8 +891,8 @@ fn who_asks_for_the_sound_hears_what_the_recorder_counts_while_it_runs() {
     };
     let (request, _answer) = command(Command::Recorder(report));
     desk.serve(request, 0, nothing);
-    assert_eq!(ask(&mut desk, 1), (Signal::Ok, sound_counts));
-    assert_eq!(ask(&mut desk, 1000), nobody, "the recorder has ended");
+    assert_eq!(hear(&mut desk, 1), (Signal::Ok, sound_counts));
+    assert_eq!(hear(&mut desk, 1000), nobody, "the recorder has ended");
 }
 
 /// Starts with a stored file that somebody has changed, and stores something. Whether the changed one is kept.

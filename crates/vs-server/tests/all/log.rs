@@ -8,12 +8,9 @@ use crate::common::{listen, server};
 use crate::stream::{Answer, Computer, with_stream};
 use futures_util::StreamExt;
 use serde_json::json;
-use tokio::io::AsyncWriteExt;
-use tokio::net::TcpStream;
 use tokio::time::sleep;
 use tracing_subscriber::fmt::MakeWriter;
-use vs_api::{Done, Outcome};
-use vs_link::{Link, Request};
+use vs_link::Link;
 
 #[derive(Clone, Default)]
 struct Log(Arc<Mutex<Vec<u8>>>);
@@ -64,7 +61,7 @@ impl Log {
 }
 
 #[tokio::test]
-async fn every_command_is_there_with_its_client() {
+async fn a_command_is_there_with_its_client_but_not_what_the_recorder_says_every_second() {
     let (log, _guard) = Log::catch();
     let s = server().await;
 
@@ -79,31 +76,14 @@ async fn every_command_is_there_with_its_client() {
 
     let mut c = s.connect().await;
     c.next().await;
-    c.say(json!({"type": "hello", "client": "companion\nsnv"}))
-        .await;
-    c.command("1", "crew", json!({"cam4": true})).await;
-    c.command("2", "preview", json!({"source": "cam9\nINFO forged"}))
-        .await;
-    c.say(json!({"type": "\nINFO forged"})).await;
-    for _ in 0..4 {
-        c.next().await;
-    }
-    // This comes every second, and what it changes is in the state.
     let report = json!({"wanted": [], "recordings": [], "disk": {"freeGb": 1, "minutesLeft": 7}, "sound": "ok"});
-    c.command("3", "recorder", report).await;
-    while c.next().await["id"] != "3" {}
+    c.command("1", "recorder", report).await;
+    while c.next().await["id"] != "1" {}
     assert!(!log.text().contains("minutes_left: 7"), "{}", log.text());
 
     let line = log.line_with("cam6");
     assert!(line.contains("Preview"), "{line}");
     assert!(line.contains("client=script 127.0.0.1:"), "{line}");
-    let line = log.line_with("Crew");
-    // A client cannot write a line of its own into the log.
-    assert!(line.contains(r"client=companion\nsnv 127.0.0.1:"), "{line}");
-    let line = log.line_with("cam9");
-    assert!(line.contains("WARN"), "{line}");
-    assert!(line.contains(r"no source 'cam9\nINFO forged'"), "{line}");
-    assert!(log.line_with("unreadable").contains(r"\nINFO forged"));
 }
 
 /// Everybody comes back twice a second, and vswitcher may be off for days.
@@ -119,32 +99,6 @@ async fn those_who_ask_for_a_vswitcher_that_is_off_leave_nothing() {
         }
     }
     assert_eq!(log.text(), "");
-}
-
-#[tokio::test]
-async fn a_client_that_left_before_the_answer_is_there_too() {
-    let (log, _guard) = Log::catch();
-    let (link, mut requests) = Link::new();
-    let address = listen(link).await;
-    let mut client = TcpStream::connect(address).await.unwrap();
-    let request = "POST /api/v1/take HTTP/1.1\r\nhost: x\r\nx-client: gone\r\n\
-                   content-type: application/json\r\ncontent-length: 14\r\n\r\n{\"kind\":\"cut\"}";
-    client.write_all(request.as_bytes()).await.unwrap();
-    let Some(Request::Command { reply, .. }) = requests.recv().await else {
-        panic!("no command came");
-    };
-    drop(client);
-    sleep(Duration::from_millis(100)).await;
-    let done = Done {
-        ok: true,
-        rev: 77,
-        warning: None,
-    };
-    assert!(reply.send(Outcome::Done(done)).is_ok(), "it was given up");
-    sleep(Duration::from_millis(100)).await;
-    let line = log.line_with("Take");
-    assert!(line.contains("client=gone 127.0.0.1:"), "{line}");
-    assert!(line.contains("rev=77"), "{line}");
 }
 
 /// It is asked every second, for years.

@@ -20,6 +20,7 @@ use vs_engine::{Config, Engine, Fed, Feed, Library, Origin, cards_on_the_way};
 use vs_gpu::{Choice, Form, Layers, Size};
 use vs_grid::{Grid, Slot, Ticks};
 use vs_level::Sound;
+use vs_link::Questions;
 
 /// A test in which a card is opened again begins with one of these, so that it goes as the last: it waits until no
 /// card is opened or closed any more, and its thread is gone. A process that ends meanwhile breaks in the driver.

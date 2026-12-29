@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use tokio::net::{TcpListener, TcpSocket, TcpStream};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
@@ -21,21 +21,9 @@ pub struct Server {
 }
 
 pub async fn listen(link: Link) -> SocketAddr {
-    serve(link, TcpListener::bind("127.0.0.1:0").await.unwrap())
-}
-
-/// A server for which the network holds only a few messages, see [`Client::connect_narrow`].
-pub fn listen_narrow(link: Link) -> SocketAddr {
-    let socket = TcpSocket::new_v4().unwrap();
-    socket.set_send_buffer_size(4096).unwrap();
-    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-    serve(link, socket.listen(8).unwrap())
-}
-
-fn serve(link: Link, listener: TcpListener) -> SocketAddr {
-    let about = About::new("9.8.7", "test-box");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let router = vs_server::router(about, link);
+    let router = vs_server::router(About::new("9.8.7", "test-box"), link);
     tokio::spawn(vs_server::serve(listener, router, std::future::pending()));
     address
 }
@@ -121,43 +109,20 @@ impl Client {
         Self(tokio_tungstenite::connect_async(url).await.unwrap().0)
     }
 
-    /// A client for which the network holds only a few messages.
-    pub async fn connect_narrow(address: SocketAddr) -> Self {
-        let socket = TcpSocket::new_v4().unwrap();
-        socket.set_recv_buffer_size(4096).unwrap();
-        let stream = MaybeTlsStream::Plain(socket.connect(address).await.unwrap());
-        let url = format!("ws://{address}/api/v1/ws");
-        let connected = tokio_tungstenite::client_async(url, stream).await;
-        Self(connected.unwrap().0)
-    }
-
     pub async fn say(&mut self, message: Value) {
-        self.say_text(&message.to_string()).await;
-    }
-
-    pub async fn say_text(&mut self, text: &str) {
-        self.0.send(Message::text(text)).await.unwrap();
-    }
-
-    /// The next message, or none when the server has closed the connection.
-    pub async fn try_next(&mut self) -> Option<Value> {
-        loop {
-            let message = timeout(Duration::from_secs(5), self.0.next())
-                .await
-                .expect("nothing came for 5 seconds");
-            match message {
-                Some(Ok(Message::Text(text))) => return Some(serde_json::from_str(&text).unwrap()),
-                Some(Ok(Message::Close(_)) | Err(_)) | None => return None,
-                Some(Ok(_)) => {}
-            }
-        }
+        let message = Message::text(message.to_string());
+        self.0.send(message).await.unwrap();
     }
 
     /// The next message that is not a sign of life.
     pub async fn next(&mut self) -> Value {
         let other = async {
             loop {
-                let message = self.try_next().await.expect("the server hung up");
+                let message = self.0.next().await.expect("the server hung up").unwrap();
+                let Message::Text(text) = message else {
+                    continue;
+                };
+                let message: Value = serde_json::from_str(&text).unwrap();
                 if message["type"] != "alive" {
                     return message;
                 }
