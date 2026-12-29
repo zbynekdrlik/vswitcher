@@ -29,6 +29,11 @@ pub struct Track<P> {
     shown: Option<(Slot, P)>,
     /// The slot asked for last.
     wanted: Option<Slot>,
+    /// Pictures that came after our clock was set back, until a slot of the new time is asked for.
+    new_time: Vec<(Slot, P)>,
+    /// So many slots it was set back, and so many slots more a picture may come with a stamp from before.
+    step: u64,
+    old_time: u64,
     /// Slots since the last new picture.
     silent: u64,
     /// The last slots, one bit each, the newest lowest: whether it missed its own picture.
@@ -50,6 +55,9 @@ impl<P> Track<P> {
             waiting: VecDeque::new(),
             shown: None,
             wanted: None,
+            new_time: Vec::new(),
+            step: 0,
+            old_time: 0,
             silent: 0,
             misses: 0,
             late: false,
@@ -61,12 +69,27 @@ impl<P> Track<P> {
 
     /// Takes a picture captured in `slot`, at the time when the slot `now` lasts.
     pub fn put(&mut self, slot: Slot, now: Slot, picture: P) {
-        // Without a common clock no place on the grid is right. A picture in the wrong place is
-        // still better than none, so it goes on at the next slot.
-        let on_clock = slot <= now.next() && slot >= now.back(self.rate);
-        let slot = if on_clock {
+        let is_at = |slot: Slot| slot <= now.next() && slot >= now.back(self.rate);
+        // A slot is asked for when it has begun, or a moment before that. So our clock was set back since then.
+        let before = self.wanted.filter(|wanted| now.next() < *wanted);
+        if before.is_some() && is_at(slot) {
+            self.new_time.push((slot, picture));
+            return;
+        }
+        if before.is_none() && !self.new_time.is_empty() {
+            // It was set forwards again before anybody asked.
+            self.counts.dropped += self.new_time.len() as u64;
+            self.new_time.clear();
+        }
+        let is_waited_for = before.is_some_and(|last| slot.0.abs_diff(last.0) <= self.rate);
+        let moved = slot.back(self.step);
+        let slot = if is_at(slot) || is_waited_for {
             slot
+        } else if self.old_time > 0 && is_at(moved) {
+            moved
         } else {
+            // Without a common clock no place on the grid is right. A picture in the wrong place is
+            // still better than none, so it goes on at the next slot.
             self.counts.off_clock += 1;
             self.off_clock = true;
             self.wanted.map_or(now, Slot::next)
@@ -81,6 +104,10 @@ impl<P> Track<P> {
             // One can be a straggler. Two in a row mean that the clock of the camera was set back.
             self.set_back(slot);
         }
+        self.line_up(slot, picture);
+    }
+
+    fn line_up(&mut self, slot: Slot, picture: P) {
         let at = self.waiting.partition_point(|(s, _)| *s < slot);
         match self.waiting.get_mut(at) {
             Some(same) if same.0 == slot => {
@@ -95,8 +122,10 @@ impl<P> Track<P> {
     /// The picture for the slot `wanted`: its own, or the last one before it. None until the first
     /// picture comes.
     pub fn take(&mut self, wanted: Slot) -> Option<&P> {
-        if self.wanted.is_some_and(|last| wanted < last) {
-            self.set_back(wanted);
+        self.old_time = self.old_time.saturating_sub(1);
+        if let Some(last) = self.wanted.filter(|last| wanted < *last) {
+            // Whatever the clock says, it is the next slot.
+            self.follow(last.next().0 - wanted.0);
         }
         self.wanted = Some(wanted);
         let due = self.waiting.partition_point(|(s, _)| *s <= wanted);
@@ -153,8 +182,19 @@ impl<P> Track<P> {
         self.late = missed >= self.rate.div_ceil(10) || (self.late && missed > 0);
     }
 
-    /// A clock was set back, and the next picture belongs to `next`. The places given by the old time mean
-    /// nothing now; the picture on air stays.
+    /// Our clock was set back by so many slots, and those of the cameras with it. Every picture keeps its turn.
+    fn follow(&mut self, step: u64) {
+        let old = self.waiting.iter_mut().chain(&mut self.shown);
+        old.for_each(|(slot, _)| *slot = slot.back(step));
+        for (slot, picture) in std::mem::take(&mut self.new_time) {
+            self.line_up(slot, picture);
+        }
+        self.step = step;
+        self.old_time = self.rate.div_ceil(3);
+    }
+
+    /// The clock of the camera was set back, and the next picture belongs to `next`. The places given by the old
+    /// time mean nothing now; the picture on air stays.
     fn set_back(&mut self, next: Slot) {
         self.counts.dropped += self.waiting.len() as u64;
         self.waiting.clear();

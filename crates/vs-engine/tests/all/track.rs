@@ -273,16 +273,40 @@ fn a_clock_set_back_loses_no_picture() {
     }
 }
 
+/// The thread of the program and that of the camera look at the clock one after the other.
+#[test]
+fn a_slot_that_is_asked_for_a_moment_too_early_is_no_clock_set_back() {
+    let mut track = Track::new(30);
+    for slot in 1000..1100 {
+        track.take(Slot(slot + 1));
+        track.put(Slot(slot), Slot(slot), slot);
+        assert_eq!(track.take(Slot(slot + 1)), Some(&slot));
+    }
+    assert_eq!(track.counts().dropped, 0);
+}
+
+#[test]
+fn a_clock_set_back_and_forwards_again_keeps_no_picture_for_ever() {
+    let mut track = Track::new(30);
+    let picture = Rc::new("of a time that nobody asked for");
+    track.take(Slot(1000));
+    track.put(Slot(982), Slot(982), Rc::clone(&picture));
+    assert_eq!(Rc::strong_count(&picture), 2);
+    track.put(Slot(1001), Slot(1002), Rc::new("the next one"));
+    assert_eq!(Rc::strong_count(&picture), 1);
+    assert_eq!(track.counts().dropped, 1);
+    assert_eq!(**track.take(Slot(1001)).unwrap(), "the next one");
+}
+
 /// Only the clock of this computer was set back.
 #[test]
 fn a_camera_that_keeps_the_old_time_is_off_our_clock() {
     let mut rig = Rig::new();
     rig.good(40);
-    let mut stamp = rig.now;
+    let stamps = (rig.now..).take(60);
     rig.now -= 18;
-    for _ in 0..60 {
+    for stamp in stamps {
         rig.slot(&[stamp]);
-        stamp += 1;
     }
     let counts = rig.track.counts();
     assert!(counts.off_clock >= 45, "{counts:?}");
