@@ -2,6 +2,7 @@ mod jxs;
 mod ndi;
 mod planes;
 
+use std::num::NonZeroU64;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -570,7 +571,10 @@ impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
             };
             traffic.cut = self.missing.unsent.cut;
             traffic.unsent = self.missing.unsent.count;
-            lock(&self.held).traffic = traffic;
+            let before = std::mem::replace(&mut lock(&self.held).traffic, traffic);
+            if let Some(n) = NonZeroU64::new(traffic.cut.saturating_sub(before.cut)) {
+                warn!("{}: its way was cut, and {n} pictures were lost", self.name);
+            }
         }
         Ok(())
     }

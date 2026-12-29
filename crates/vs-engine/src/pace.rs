@@ -26,7 +26,7 @@ const LATELY: usize = 10;
 
 /// Collects it. Every slot is told, and once a second the cameras and the end of the second.
 pub(crate) struct Pace {
-    slot_ms: f64,
+    slot: Duration,
     zone: TimeZone,
     /// The one that is not over.
     second: Second,
@@ -54,7 +54,7 @@ impl Pace {
     ) -> Self {
         let lately = |(camera, latency)| Lately::new(camera, latency);
         Self {
-            slot_ms: ms(slot),
+            slot,
             zone: TimeZone::system(),
             second: Second::default(),
             seconds: VecDeque::with_capacity(MINUTE + 1),
@@ -103,7 +103,7 @@ impl Pace {
     ) {
         if let Some(camera) = self.cameras.get_mut(number) {
             let counted = Counted {
-                cut: traffic.cut,
+                cut: self.slot.mul_f64(traffic.cut as f64),
                 ..Counted::of(reception)
             };
             camera.second(oldest, counted, now);
@@ -133,7 +133,7 @@ impl Pace {
             self.seconds.pop_front();
         }
         Performance {
-            slot_ms: self.slot_ms,
+            slot_ms: ms(self.slot),
             seconds: self.seconds.iter().copied().collect(),
             missed: self.missed,
             missed_at: self.missed_at.map(|at| here(at, &self.zone)),
@@ -168,8 +168,8 @@ struct Counted {
     late: u64,
     damaged: u64,
     lost: u64,
-    /// Those of the lost ones that were sent while the way of the camera was cut.
-    cut: u64,
+    /// For so long the camera has sent while its way was cut.
+    cut: Duration,
 }
 
 impl Counted {
@@ -180,7 +180,7 @@ impl Counted {
             late: reception.dropped.saturating_sub(unsaid(reception.surplus)),
             damaged: unsaid(reception.damaged),
             lost: unsaid(reception.lost).saturating_sub(unsaid(reception.left_out)),
-            cut: 0,
+            cut: Duration::ZERO,
         }
     }
 
@@ -326,10 +326,9 @@ impl Lately {
             false => 0,
         };
         let before = std::mem::replace(&mut self.counted, counted);
-        if counted.cut > before.cut {
-            // Its way was cut, so the camera itself was there all the time.
-            self.since = self.since.max(LATELY + 1);
-        }
+        // While its way was cut the camera itself was there.
+        let cut = counted.cut.saturating_sub(before.cut);
+        self.since += cut.as_secs_f64().ceil() as usize;
         let was_off = self.since <= LATELY;
         if let Some(is_same) = self.losses.second(counted.all(), was_off, now) {
             let kind = before.worst(counted);

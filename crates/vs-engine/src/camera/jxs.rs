@@ -1,12 +1,13 @@
 //! A camera that sends JPEG XS.
 
+use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use camera_box_jxs::jxs_link::SenderSays;
-use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig, ReceiverTotals};
+use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 use tracing::{info, warn};
 use vs_api::Resends;
 use vs_gpu::{Decoded, Picture, Size};
@@ -22,6 +23,10 @@ const SILENCE: Duration = Duration::from_millis(500);
 
 /// After a silence the camera says something new in this time, or what it said before is still right.
 const SAYS: Duration = Duration::from_secs(3);
+
+/// So many pictures wait for a whole one after a silence. Then they are shown as damaged: most of the old parts are
+/// gone, and a way on which nothing comes whole is seen.
+const WITHHELD: u32 = 30;
 
 /// It takes only the first camera it hears, so a spare one with another number needs a new receiver. One to which
 /// nothing comes is kept: only it knows then how many pictures the camera has sent meanwhile.
@@ -83,6 +88,12 @@ impl Arrivals for Jxs {
         if !self.hearing.is_readable(frame.lost_slices) {
             return Ok(None);
         }
+        if let Some(n) = self.hearing.withheld() {
+            warn!(
+                "{}: {n} pictures after a silence were not shown, none was whole",
+                self.name
+            );
+        }
         if frame.small != self.was_small {
             self.was_small = frame.small;
             let part = if frame.small { "half" } else { "all" };
@@ -111,15 +122,16 @@ impl Arrivals for Jxs {
     }
 
     fn traffic(&mut self) -> Traffic {
-        let totals = without(self.receiver.totals(), self.hearing.unread);
+        let totals = self.receiver.totals();
+        let unreadable = totals.undecodable_frames + self.hearing.unread;
         // It holds nothing when it has no reserve.
         let held = self.receiver.hold_counts().unwrap_or_default();
         let said = self.receiver.take_hold_stats().sender;
         Traffic {
-            received: totals.frames,
-            damaged: Some(totals.concealed_frames),
+            received: self.hearing.read,
+            damaged: Some(self.hearing.damaged),
             // It knows nothing of the time before it was opened, so all of them are counted by their times.
-            lost: said.map(|said| lost_on_way(said.lost, totals.undecodable_frames)),
+            lost: said.map(|said| lost_on_way(said.lost, unreadable)),
             cut: 0,
             unsent: said.map(|said| said.left_out),
             has_signal: said.and_then(|said| self.hearing.signal(said, Instant::now())),
@@ -150,7 +162,12 @@ struct Hearing {
     useful: Instant,
     /// The picture before this one is from before a silence.
     is_after_silence: bool,
-    /// Pictures that were not read, because nobody has what is missing in them.
+    /// So many pictures were not shown because of that.
+    withheld: u32,
+    /// The pictures that are shown, and those of them with a part missing.
+    read: u64,
+    damaged: u64,
+    /// Those that are not shown, because nobody has what is missing in them.
     unread: u64,
     /// What the camera had said when it was silent, and until when that is not told.
     old: Option<(SenderSays, Instant)>,
@@ -166,6 +183,9 @@ impl Hearing {
             is_silent: false,
             useful: now,
             is_after_silence: false,
+            withheld: 0,
+            read: 0,
+            damaged: 0,
             unread: 0,
             old: None,
             trouble: String::new(),
@@ -191,9 +211,20 @@ impl Hearing {
     /// Whether a picture can be shown that came with so many parts missing. They were taken from the picture before
     /// it.
     fn is_readable(&mut self, missing: u32) -> bool {
-        self.is_after_silence &= missing > 0;
-        self.unread += u64::from(self.is_after_silence);
+        self.is_after_silence &= missing > 0 && self.withheld < WITHHELD;
+        if self.is_after_silence {
+            self.withheld += 1;
+            self.unread += 1;
+        } else {
+            self.read += 1;
+            self.damaged += u64::from(missing > 0);
+        }
         !self.is_after_silence
+    }
+
+    /// How many were not shown before this one, if some were.
+    fn withheld(&mut self) -> Option<NonZeroU32> {
+        NonZeroU32::new(std::mem::take(&mut self.withheld))
     }
 
     /// Whether the box of the camera gets a picture from it, by the last that it said. While it is silent, and until
@@ -211,16 +242,6 @@ impl Hearing {
         let is_known = self.is_silent && self.trouble == trouble;
         trouble.clone_into(&mut self.trouble);
         !is_known
-    }
-}
-
-/// The same when so many of the damaged pictures were not read.
-fn without(totals: ReceiverTotals, unread: u64) -> ReceiverTotals {
-    ReceiverTotals {
-        frames: totals.frames - unread,
-        concealed_frames: totals.concealed_frames - unread,
-        undecodable_frames: totals.undecodable_frames + unread,
-        ..totals
     }
 }
 
@@ -269,17 +290,27 @@ mod tests {
     }
 
     #[test]
-    fn after_a_silence_a_whole_picture_must_come_first() {
+    fn after_a_silence_a_whole_picture_is_awaited_for_a_second() {
         let begun = Instant::now();
         let mut hearing = Hearing::new(begun);
-        assert!(hearing.is_readable(2));
+        assert!(hearing.is_readable(2) && hearing.is_readable(0));
+        assert_eq!((hearing.read, hearing.damaged, hearing.unread), (2, 1, 0));
+        assert_eq!(hearing.withheld(), None);
+
         let mut hearing = silent(begun);
-        assert!(!hearing.is_of_no_use(2, begun + SILENCE));
+        let shown = [2, 1, 0, 2].map(|n| hearing.is_readable(n));
+        assert_eq!(shown, [false, false, true, true]);
+        assert_eq!((hearing.read, hearing.damaged, hearing.unread), (2, 1, 2));
+        assert_eq!(hearing.withheld(), NonZeroU32::new(2));
+        assert_eq!(hearing.withheld(), None, "it is told once");
+
+        let mut hearing = silent(begun);
+        let shown = (0..40).filter(|_| hearing.is_readable(1)).count();
+        assert_eq!(shown, 10);
         assert_eq!(
-            [2, 1, 0, 2].map(|n| hearing.is_readable(n)),
-            [false, false, true, true]
+            (hearing.read, hearing.damaged, hearing.unread),
+            (10, 10, 30)
         );
-        assert_eq!(hearing.unread, 2);
     }
 
     #[test]
@@ -331,18 +362,6 @@ mod tests {
         assert!(!hearing.is_of_no_use(2, begun + SILENCE));
         assert!(!hearing.is_of_no_use(2, begun + 2 * SILENCE));
         assert!(hearing.is_new("no buffers"), "in the next one it is news");
-    }
-
-    #[test]
-    fn a_picture_that_is_older_than_a_silence_in_part_could_not_be_read() {
-        let totals = |frames, concealed_frames, undecodable_frames| ReceiverTotals {
-            frames,
-            concealed_frames,
-            undecodable_frames,
-            datagrams: 900,
-            ..ReceiverTotals::default()
-        };
-        assert_eq!(without(totals(100, 7, 5), 3), totals(97, 4, 8));
     }
 
     #[test]
