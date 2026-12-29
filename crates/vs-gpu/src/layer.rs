@@ -5,13 +5,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ash::vk;
+use card_compute::{Access, Job, Kit, Mapped, Pass, UPLOADED};
 
-use crate::card::{Card, Mapped, Work, counted, groups};
-use crate::in_use::InUse;
-use crate::job::{Access, Job};
+use crate::card::{Card, LAST_WORK, Work, groups};
 use crate::kept::{Home, Places};
-use crate::kit::Kit;
-use crate::pass::Pass;
 use crate::{Error, Inputs, Plan, Side, Size};
 
 const LAYER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/layer.spv"));
@@ -19,11 +16,8 @@ const LAYER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/layer.spv"));
 /// The settings of the shader, in the order in which it has them.
 type Settings = [u32; 3];
 
-const WRITTEN: Access = (
-    vk::PipelineStageFlags2::ALL_TRANSFER,
-    vk::AccessFlags2::TRANSFER_WRITE,
-);
-const DRAWING: Access = (
+/// Its shader only reads what was uploaded.
+const READ_ONLY: Access = (
     vk::PipelineStageFlags2::COMPUTE_SHADER,
     vk::AccessFlags2::SHADER_STORAGE_READ,
 );
@@ -114,12 +108,15 @@ impl Inputs {
             return Err(Error::Hanging);
         }
         let bytes = pixels(places.size);
-        let mut kit = Kit::new(&home.card);
+        let mut kit = home.card.kit();
         let commands = kit.command_buffers(1)?[0];
         let pixels = kit.card_buffer(bytes, Usage::STORAGE_BUFFER | Usage::TRANSFER_DST)?;
         let (system, bytes) = kit.system_buffer(bytes, Usage::TRANSFER_SRC)?;
         let settings = size_of::<Settings>() as u32;
-        let pass = Pass::new(&mut kit, LAYER, settings, &[[pixels, home.layers]])?;
+        // SAFETY: naga checked the shader when it was built, and it has these bindings and settings. The buffers
+        // are of this card, for shaders and not too long: `Card::check` allowed the size, and `on_card` made that
+        // of the layers.
+        let pass = unsafe { Pass::new(&mut kit, LAYER, settings, &[[pixels, home.layers]])? };
         Ok(Layers {
             home: Arc::clone(home),
             places: Arc::clone(places),
@@ -169,9 +166,9 @@ impl Layers {
         }
         let whole = vk::BufferCopy::default().size(bytes.len() as u64);
         // SAFETY: both buffers have room for all pixels of a picture.
-        self.made(form, |layers, commands| unsafe {
-            let device = &layers.home.card.device;
-            device.cmd_copy_buffer(commands, layers.system, layers.pixels, &[whole]);
+        self.made(form, |layers, job| unsafe {
+            let device = job.card().device();
+            device.cmd_copy_buffer(job.commands(), layers.system, layers.pixels, &[whole]);
         })
     }
 
@@ -179,30 +176,23 @@ impl Layers {
     pub(crate) fn made(
         &mut self,
         form: Form,
-        fill: impl FnOnce(&Self, vk::CommandBuffer),
+        fill: impl FnOnce(&Self, &Job),
     ) -> Result<Layer, Error> {
         self.free()?;
         let room = Room::take(&self.places)?;
         let size = self.places.size;
-        let commands = self.commands;
         let card = &self.home.card;
-        let job = Job {
-            card,
-            commands,
-            stamps: None,
-        };
         let settings: Settings = [room.start as u32, size.bytes() as u32, form.flags()];
         let settings = settings.map(u32::to_ne_bytes);
         // SAFETY: the card is done with the last work, so the commands and the buffers are free. The room
         // belongs to nobody else, and it is inside the buffer.
         self.submission = unsafe {
-            job.begin()?;
-            fill(self, commands);
-            job.barrier(WRITTEN, DRAWING);
+            let job = card.begin(self.commands, None)?;
+            fill(self, &job);
+            job.barrier(UPLOADED, READ_ONLY);
             let groups = [groups(size), 1];
-            (self.pass).record(card, commands, 0, settings.as_flattened(), groups);
-            card.device.end_command_buffer(commands)?;
-            card.submit(Work::Layers, commands, &[], &[])?
+            (self.pass).record(&job, 0, settings.as_flattened(), groups);
+            card.submit(Work::Layers, job, &[], &[])?
         };
         self.writes = Some(room);
         card.wait_for(Work::Layers, self.submission, self.patience)?;
@@ -225,13 +215,11 @@ impl Layers {
 
 impl Drop for Layers {
     fn drop(&mut self) {
-        InUse::new(
-            Work::Layers,
-            self.kit.take(),
-            self.writes.take(),
-            &self.home,
-        )
-        .let_go();
+        let things = (self.kit.take(), self.writes.take(), Arc::clone(&self.home));
+        self.home
+            .card
+            .in_use(Work::Layers, things)
+            .let_go(LAST_WORK);
     }
 }
 
@@ -280,7 +268,7 @@ impl Plan {
 /// What a program or a view has to wait for before it reads the layers. The one who made them has waited for
 /// it already, so it takes no time; it says to the card that their bytes are to be seen.
 pub(crate) fn finished(card: &Card, submission: u64) -> vk::SemaphoreSubmitInfo<'static> {
-    counted(card.lane(Work::Layers).timeline, submission)
+    card.after(Work::Layers, submission)
 }
 
 /// What happens when the card does not get on with its work.
@@ -288,7 +276,6 @@ pub(crate) fn finished(card: &Card, submission: u64) -> vk::SemaphoreSubmitInfo<
 mod tests {
     use super::*;
     use crate::gate::Gate;
-    use crate::in_use::LAST_WORK;
     use crate::{Choice, Setup};
 
     const SIZE: Size = Size {

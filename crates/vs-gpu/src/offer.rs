@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use ash::vk;
+use card_compute::{Job, point};
 use card_share::vulkan::{CardDevice, CardPictures, CardWriter, Drawing};
 use card_share::{PixelFormat, ShareName, ShareSpec};
 
-use crate::card::counted;
 use crate::kept::Home;
 use crate::views::check;
 use crate::{Error, Form, Inputs, Layer, Layers, Size};
@@ -103,14 +103,14 @@ impl Layers {
         if (plane.extent.width, plane.extent.height) != (width, height) {
             return Err(Error::WrongPixels(self.places.size));
         }
-        let family = self.home.card.family;
         // SAFETY: the image is of this device and as big as the buffer has room for, and it is in `GENERAL`
         // after it was taken over.
-        self.made(Form::Rgba, |layers, commands| unsafe {
+        self.made(Form::Rgba, |layers, job| unsafe {
             let stage = vk::PipelineStageFlags::TRANSFER;
             let access = vk::AccessFlags::TRANSFER_READ;
-            pictures.record_acquire(commands, picture, family, stage, access);
-            layers.home.card.device.cmd_copy_image_to_buffer(
+            let (card, commands) = (job.card(), job.commands());
+            pictures.record_acquire(commands, picture, card.family(), stage, access);
+            card.device().cmd_copy_image_to_buffer(
                 commands,
                 plane.image,
                 vk::ImageLayout::GENERAL,
@@ -176,18 +176,18 @@ impl Turn<'_> {
     ///
     /// # Safety
     ///
-    /// The commands are being recorded for the card of the offer, the buffers have all pixels of the planes that
+    /// The job is being recorded for the card of the offer, the buffers have all pixels of the planes that
     /// its colours have, and what comes later in the transfer stage sees them.
-    pub(crate) unsafe fn record(&self, commands: vk::CommandBuffer, from: &[Plane]) {
-        let card = &self.offer.home.card;
+    pub(crate) unsafe fn record(&self, job: &Job, from: &[Plane]) {
+        let (card, commands) = (job.card(), job.commands());
         let writer = &self.offer.writer;
         // SAFETY: the images have the size of the offer and are in `GENERAL` between the two calls of the
-        // writer. The caller answers for the commands and the view.
+        // writer. The caller answers for the job and the view.
         unsafe {
             writer.record_begin(commands, &self.drawing);
             for (plane, (buffer, start)) in self.drawing.planes().iter().zip(from) {
                 let vk::Extent2D { width, height } = plane.extent;
-                card.device.cmd_copy_buffer_to_image(
+                card.device().cmd_copy_buffer_to_image(
                     commands,
                     *buffer,
                     plane.image,
@@ -195,13 +195,13 @@ impl Turn<'_> {
                     &[whole(Size { width, height }).buffer_offset(*start)],
                 );
             }
-            writer.record_end(commands, &self.drawing, card.family);
+            writer.record_end(commands, &self.drawing, card.family());
         }
     }
 
     /// What the card has to signal when the picture is finished.
     pub(crate) fn signal(&self) -> vk::SemaphoreSubmitInfo<'static> {
-        counted(self.offer.writer.timeline(), self.drawing.signal())
+        point(self.offer.writer.timeline(), self.drawing.signal())
     }
 
     /// Shows the picture to the programs. The card has its work already.

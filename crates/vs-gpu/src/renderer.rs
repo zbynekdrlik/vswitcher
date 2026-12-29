@@ -2,12 +2,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ash::vk;
+use card_compute::{InUse, Kit, Mapped, Stamps};
 
-use crate::card::{Card, Mapped, Purpose, Work};
-use crate::in_use::InUse;
-use crate::job::{Job, STAMPS, Stamps};
+use crate::card::{Card, LAST_WORK, Purpose, Work};
 use crate::kept::Home;
-use crate::kit::Kit;
 use crate::layer::finished;
 use crate::mix::Mixer;
 use crate::{Error, Inputs, Picture, Plan, Setup, Size};
@@ -19,7 +17,6 @@ pub struct Renderer {
     size: Size,
     places: Vec<Place>,
     mixer: Mixer,
-    stamps: Option<vk::QueryPool>,
 }
 
 /// What one slot needs on the card. The slots take turns in the places.
@@ -31,6 +28,8 @@ struct Place {
     /// Its submission.
     submission: u64,
     commands: vk::CommandBuffer,
+    /// `None` when the card has no time stamps.
+    stamps: Option<Stamps>,
     /// The program in system memory.
     result: vk::Buffer,
     bytes: Mapped,
@@ -55,12 +54,25 @@ pub struct CardTimes {
 }
 
 impl CardTimes {
-    pub(crate) fn new([upload, draw, download]: [Duration; STAMPS - 1]) -> Self {
-        Self {
+    /// How many time stamps a slot has: before the upload, and after the upload, the drawing and the download.
+    pub(crate) const STAMPS: usize = 4;
+
+    /// The times between the stamps of a slot.
+    ///
+    /// # Safety
+    ///
+    /// The stamps are of this card, their kit is there, and the card is done with the slot.
+    pub(crate) unsafe fn read(card: &Card, stamps: Option<Stamps>) -> Result<Option<Self>, Error> {
+        let Some(stamps) = stamps else {
+            return Ok(None);
+        };
+        // SAFETY: the caller answers for it.
+        let [upload, draw, download] = unsafe { card.times(stamps)? };
+        Ok(Some(Self {
             upload,
             draw,
             download,
-        }
+        }))
     }
 }
 
@@ -71,13 +83,14 @@ pub(crate) fn open(setup: &Setup) -> Result<(Inputs, Renderer), Error> {
     let card = Arc::new(Card::open(&setup.choice, Purpose::Mixing)?);
     card.check(setup.size)?;
 
-    let mut kit = Kit::new(&card);
-    let stamps = kit.stamp_pool(setup.slots * STAMPS)?;
+    let mut kit = card.kit();
+    let stamps = kit.stamps(setup.slots, CardTimes::STAMPS)?;
     let bytes = setup.size.bytes();
     let places = kit
         .command_buffers(setup.slots)?
         .into_iter()
-        .map(|commands| Place::new(&mut kit, commands, bytes))
+        .zip(stamps)
+        .map(|(commands, stamps)| Place::new(&mut kit, commands, stamps, bytes))
         .collect::<Result<Vec<_>, _>>()?;
     let (inputs, home) = Inputs::on_card(card, setup.size, setup.pictures, setup.layers)?;
     let mixer = Mixer::new(&mut kit, &home, setup.size, setup.slots)?;
@@ -87,7 +100,6 @@ pub(crate) fn open(setup: &Setup) -> Result<(Inputs, Renderer), Error> {
         size: setup.size,
         places,
         mixer,
-        stamps,
     };
     Ok((inputs, renderer))
 }
@@ -95,7 +107,7 @@ pub(crate) fn open(setup: &Setup) -> Result<(Inputs, Renderer), Error> {
 impl Renderer {
     /// The name of the card.
     pub fn card(&self) -> &str {
-        &self.home.card.name
+        self.home.card.name()
     }
 
     /// Starts the program of a slot and does not wait for it. The card holds the pictures of the plan until
@@ -111,16 +123,11 @@ impl Renderer {
 
         place.slot = None;
         let commands = place.commands;
-        let job = Job {
-            card,
-            commands,
-            stamps: self.stamps.map(|pool| Stamps::of(pool, index)),
-        };
         // SAFETY: the card is done with this place, so its commands and buffers are free. All handles are
         // of this card, and the copies stay inside the buffers. The place holds the pictures until the
         // submission is done, so nobody writes there.
         let submission = unsafe {
-            job.begin()?;
+            let job = card.begin(commands, place.stamps)?;
             self.mixer.upload(&job, &self.home, index, &recipe);
             job.stamp(1);
             self.mixer.mix(&job, index, &recipe);
@@ -136,7 +143,7 @@ impl Renderer {
                     vk::AccessFlags2::TRANSFER_READ,
                 ),
             );
-            let device = &card.device;
+            let device = card.device();
             let whole = vk::BufferCopy::default().size(self.size.bytes() as u64);
             device.cmd_copy_buffer(commands, self.mixer.mixed(index), place.result, &[whole]);
             job.barrier(
@@ -147,13 +154,8 @@ impl Renderer {
                 (vk::PipelineStageFlags2::HOST, vk::AccessFlags2::HOST_READ),
             );
             job.stamp(3);
-            device.end_command_buffer(commands)?;
-            card.submit(
-                Work::Program,
-                commands,
-                &[finished(card, recipe.layers)],
-                &[],
-            )?
+            let layers = finished(card, recipe.layers);
+            card.submit(Work::Program, job, &[layers], &[])?
         };
         place.plan = Some(plan);
         place.submission = submission;
@@ -174,10 +176,13 @@ impl Renderer {
             return Err(Error::TimedOut { slot });
         }
         // SAFETY: the card is open and done with this place. The next work for it needs `&mut self`.
-        let bytes = unsafe { place.bytes.bytes() };
+        let (bytes, times) = unsafe {
+            let times = CardTimes::read(card, place.stamps)?;
+            (place.bytes.bytes(), times)
+        };
         Ok(Program {
             picture: self.size.split(bytes)?,
-            times: self.times(index)?,
+            times,
         })
     }
 
@@ -187,25 +192,18 @@ impl Renderer {
         self.in_use().give_back();
     }
 
-    /// The times of a place whose work is done.
-    fn times(&self, index: usize) -> Result<Option<CardTimes>, Error> {
-        let Some(pool) = self.stamps else {
-            return Ok(None);
-        };
-        let times = Stamps::of(pool, index).read(&self.home.card)?;
-        Ok(times.map(CardTimes::new))
-    }
-
     /// Everything the card may still use. Nothing works after this.
-    fn in_use(&mut self) -> InUse<Vec<Plan>> {
+    fn in_use(&mut self) -> InUse<(Kit, Vec<Plan>, Arc<Home>)> {
         let plans = self.places.iter_mut().filter_map(|p| p.plan.take());
-        InUse::new(Work::Program, self.kit.take(), plans.collect(), &self.home)
+        let plans = plans.collect();
+        let things = (self.kit.take(), plans, Arc::clone(&self.home));
+        self.home.card.in_use(Work::Program, things)
     }
 }
 
 impl Drop for Renderer {
     fn drop(&mut self) {
-        self.in_use().let_go();
+        self.in_use().let_go(LAST_WORK);
     }
 }
 
@@ -215,7 +213,12 @@ pub(crate) fn place(slot: u64, places: usize) -> usize {
 }
 
 impl Place {
-    fn new(kit: &mut Kit, commands: vk::CommandBuffer, bytes: usize) -> Result<Self, Error> {
+    fn new(
+        kit: &mut Kit,
+        commands: vk::CommandBuffer,
+        stamps: Option<Stamps>,
+        bytes: usize,
+    ) -> Result<Self, Error> {
         use vk::BufferUsageFlags as Usage;
         let (result, mapped) = kit.system_buffer(bytes, Usage::TRANSFER_DST)?;
         Ok(Self {
@@ -223,6 +226,7 @@ impl Place {
             plan: None,
             submission: 0,
             commands,
+            stamps,
             result,
             bytes: mapped,
         })
@@ -237,7 +241,6 @@ mod tests {
 
     use super::*;
     use crate::gate::Gate;
-    use crate::in_use::LAST_WORK;
     use crate::{Choice, Kept, Share};
 
     const SIZE: Size = Size {

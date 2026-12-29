@@ -5,14 +5,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ash::vk;
+use card_compute::{DOWNLOADING, DRAWING, DRAWN, Job, Kit, Mapped, Pass, READING, UPLOADED};
 use card_share::vulkan::CardPictures;
 
-use crate::card::{Card, Mapped, Work, groups};
-use crate::in_use::LAST_WORK;
-use crate::job::{DOWNLOADING, DRAWING, DRAWN, Job, READING, UPLOADED};
-use crate::kit::Kit;
+use crate::card::{Card, LAST_WORK, Work, groups};
 use crate::offer::{Colours, whole};
-use crate::pass::Pass;
 use crate::{Easel, Error, Size};
 
 const PACK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pack.spv"));
@@ -20,7 +17,8 @@ const PACK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pack.spv"));
 /// Packs pictures that another program offers: U, Y, V and Y again for two pixels side by side, in BT.709 and the
 /// limited range. It belongs to one thread.
 pub struct Packer {
-    /// What the card may still use. It holds the card, too.
+    card: Arc<Card>,
+    /// What the card may still use.
     kit: ManuallyDrop<Kit>,
     size: Size,
     colours: Colours,
@@ -53,7 +51,6 @@ impl Packer {
         patience: Duration,
     ) -> Result<Self, Error> {
         use vk::BufferUsageFlags as Usage;
-        // What fits in this form fits as pixels too: every card with Vulkan binds 128 MB, and the groups allow 16.
         card.check(size)?;
         let offered = match colours {
             Colours::Screen => size.bytes() * 2,
@@ -63,14 +60,17 @@ impl Packer {
         if !card.finished(Work::Takes, patience) {
             return Err(Error::Hanging);
         }
-        let mut kit = Kit::new(card);
+        let mut kit = card.kit();
         let commands = kit.command_buffers(1)?[0];
         let picture = kit.card_buffer(offered, Usage::STORAGE_BUFFER | Usage::TRANSFER_DST)?;
         let packed = kit.card_buffer(size.bytes(), Usage::STORAGE_BUFFER | Usage::TRANSFER_SRC)?;
         let (system, bytes) = kit.system_buffer(size.bytes(), Usage::TRANSFER_DST)?;
         let settings = size_of::<u32>() as u32;
-        let pass = Pass::new(&mut kit, PACK, settings, &[[picture, packed]])?;
+        // SAFETY: naga checked the shader when it was built, and it has these bindings and settings. The buffers
+        // are of this card, for shaders and not too long, because `Card::check` allowed the size.
+        let pass = unsafe { Pass::new(&mut kit, PACK, settings, &[[picture, packed]])? };
         Ok(Self {
+            card: Arc::clone(card),
             kit: ManuallyDrop::new(kit),
             size,
             colours,
@@ -126,10 +126,11 @@ impl Packer {
         let access = vk::AccessFlags::TRANSFER_READ;
         // SAFETY: the images are of this device and in `GENERAL` after they were taken over. The buffer has room
         // for all of their pixels, one plane after the other.
-        self.pack(|card, commands, to| unsafe {
-            pictures.record_acquire(commands, picture, card.family, stage, access);
+        self.pack(|job, to| unsafe {
+            let (card, commands) = (job.card(), job.commands());
+            pictures.record_acquire(commands, picture, card.family(), stage, access);
             for (plane, (size, start)) in planes.iter().zip(&parts) {
-                card.device.cmd_copy_image_to_buffer(
+                card.device().cmd_copy_image_to_buffer(
                     commands,
                     plane.image,
                     vk::ImageLayout::GENERAL,
@@ -141,40 +142,31 @@ impl Packer {
     }
 
     /// Packs what `fill` copies into the buffer in the transfer stage. The commands are free.
-    fn pack(
-        &mut self,
-        fill: impl FnOnce(&Card, vk::CommandBuffer, vk::Buffer),
-    ) -> Result<(), Error> {
+    fn pack(&mut self, fill: impl FnOnce(&Job, vk::Buffer)) -> Result<(), Error> {
         self.is_whole = false;
-        let card = &self.kit.card;
+        let card = &self.card;
         if !card.is_done(Work::Takes, self.submission)? {
             return Err(Error::Late);
         }
         let commands = self.commands;
-        let job = Job {
-            card,
-            commands,
-            stamps: None,
-        };
         let colours = match self.colours {
             Colours::Screen => 0,
             Colours::Cameras => self.size.bytes() as u32 / 2,
         };
-        let all = vk::BufferCopy::default().size(self.bytes.len as u64);
+        let all = vk::BufferCopy::default().size(self.bytes.len() as u64);
         // SAFETY: the card is done with the last picture, so the commands and the buffers are free. They are of
         // this card, and `new` made them as large as it is needed here.
         self.submission = unsafe {
-            job.begin()?;
-            fill(card, commands, self.picture);
+            let job = card.begin(commands, None)?;
+            fill(&job, self.picture);
             job.barrier(UPLOADED, DRAWING);
             let settings = colours.to_ne_bytes();
             let groups = [groups(self.size), 1];
-            (self.pass).record(card, commands, 0, &settings, groups);
+            (self.pass).record(&job, 0, &settings, groups);
             job.barrier(DRAWN, DOWNLOADING);
-            (card.device).cmd_copy_buffer(commands, self.packed, self.system, &[all]);
+            (card.device()).cmd_copy_buffer(commands, self.packed, self.system, &[all]);
             job.barrier(UPLOADED, READING);
-            card.device.end_command_buffer(commands)?;
-            card.submit(Work::Takes, commands, &[], &[])?
+            card.submit(Work::Takes, job, &[], &[])?
         };
         card.wait_for(Work::Takes, self.submission, self.patience)?;
         self.is_whole = true;
@@ -184,12 +176,12 @@ impl Packer {
 
 impl Drop for Packer {
     fn drop(&mut self) {
-        if self.kit.card.finished(Work::Takes, LAST_WORK) {
+        if self.card.finished(Work::Takes, LAST_WORK) {
             // SAFETY: this is the only place that takes it out, and nobody sees it afterwards.
             unsafe { ManuallyDrop::drop(&mut self.kit) };
         } else {
             tracing::error!(
-                card = self.kit.card.name,
+                card = self.card.name(),
                 "the card hangs, its memory stays taken"
             );
         }
@@ -237,15 +229,16 @@ mod tests {
 
     /// Packs a picture that is in ordinary memory.
     fn packed(packer: &mut Packer, bytes: &[u8]) -> Result<Vec<u8>, Error> {
-        let mut kit = Kit::new(&packer.kit.card);
+        let mut kit = packer.card.kit();
         let usage = vk::BufferUsageFlags::TRANSFER_SRC;
         let (from, mut mapped) = kit.system_buffer(bytes.len(), usage).unwrap();
         // SAFETY: the card has nothing to do with it yet.
         unsafe { mapped.bytes_mut() }.copy_from_slice(bytes);
         let all = vk::BufferCopy::default().size(bytes.len() as u64);
         // SAFETY: both buffers have room for the whole picture.
-        packer.pack(|card, commands, to| unsafe {
-            card.device.cmd_copy_buffer(commands, from, to, &[all]);
+        packer.pack(|job, to| unsafe {
+            let device = job.card().device();
+            device.cmd_copy_buffer(job.commands(), from, to, &[all]);
         })?;
         Ok(packer.packed().unwrap().to_vec())
     }
@@ -340,7 +333,7 @@ mod tests {
 
     /// Without a buffer that would have to outlive the late card.
     fn packed_late(packer: &mut Packer) -> Result<(), Error> {
-        packer.pack(|_, _, _| {})
+        packer.pack(|_, _| {})
     }
 
     #[test]

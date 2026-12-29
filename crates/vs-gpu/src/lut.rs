@@ -3,10 +3,9 @@
 use std::sync::Arc;
 
 use ash::vk;
+use card_compute::{Kit, Mapped};
 
 use crate::Error;
-use crate::card::Mapped;
-use crate::kit::Kit;
 
 /// How many points of red, of green and of blue a LUT has, as written in the shader.
 pub const LUT_SIDE: usize = 65;
@@ -16,6 +15,11 @@ pub(crate) const BYTES: usize = LUT_SIDE.pow(3) * 4;
 /// A colour for each of [`LUT_SIDE`]³ colours, where red changes the fastest. Red, green and blue have 10 bits each, red
 /// the lowest, in quarters of a step of 8 bits, so 1020 is the most. The colours between them are mixed.
 pub type Lut = Arc<[u32]>;
+
+/// The bytes for so many of them. Without a LUT nobody looks there, but a shader has to have something.
+pub(crate) fn room(count: usize) -> usize {
+    count.max(1).saturating_mul(BYTES)
+}
 
 /// The room for the LUTs of a slot.
 pub(crate) struct Luts {
@@ -29,8 +33,7 @@ pub(crate) struct Luts {
 impl Luts {
     pub fn new(kit: &mut Kit, count: usize) -> Result<Self, Error> {
         use vk::BufferUsageFlags as Usage;
-        // As with the scales.
-        let bytes = count.max(1) * BYTES;
+        let bytes = room(count);
         let (system, mapped) = kit.system_buffer(bytes, Usage::TRANSFER_SRC)?;
         Ok(Self {
             there: There(vec![None; count]),

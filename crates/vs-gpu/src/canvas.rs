@@ -4,13 +4,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ash::vk;
+use card_compute::{Job, Kit, Mapped, point};
 use card_share::vulkan::{CardDevice, CardWriter, DmaBuf, DmaBufImage, Drawing};
 use card_share::{MIN_SLOTS, PixelFormat, ShareName, ShareSpec};
 
-use crate::card::{Card, Mapped, Purpose, Work, counted};
-use crate::in_use::LAST_WORK;
-use crate::job::Job;
-use crate::kit::Kit;
+use crate::card::{Card, LAST_WORK, Purpose, Work};
 use crate::pixels::crop;
 use crate::{Choice, Error, Size};
 
@@ -120,7 +118,7 @@ impl Easel {
             format: PixelFormat::Rgba,
             slots: MIN_SLOTS,
         };
-        let mut kit = Kit::new(&self.card);
+        let mut kit = self.card.kit();
         let commands = kit.command_buffers(1)?[0];
         let bytes = size.width as usize * size.height as usize * 4;
         let (system, bytes) = kit.system_buffer(bytes, vk::BufferUsageFlags::TRANSFER_SRC)?;
@@ -181,15 +179,16 @@ impl Canvas {
             .src_offsets([corner((x, y), 0), corner((x + width, y + height), 1)])
             .dst_subresource(COLOUR)
             .dst_offsets([corner((0, 0), 0), corner((width, height), 1)]);
-        let shown = self.show(grid_ns, |card, commands, to| {
+        let shown = self.show(grid_ns, |job, to| {
             let stage = vk::PipelineStageFlags::TRANSFER;
             let access = vk::AccessFlags::TRANSFER_READ;
             let general = vk::ImageLayout::GENERAL;
             // SAFETY: the commands are for the family of this card, whose queues can draw, and both images
             // are in `GENERAL`. The part lies inside of both.
             unsafe {
-                image.record_acquire(commands, card.family, stage, access);
-                card.device.cmd_blit_image(
+                let (card, commands) = (job.card(), job.commands());
+                image.record_acquire(commands, card.family(), stage, access);
+                card.device().cmd_blit_image(
                     commands,
                     image.plane().image,
                     general,
@@ -222,36 +221,27 @@ impl Canvas {
             });
         let system = self.system;
         // SAFETY: the buffer has all pixels of the image, which is in `GENERAL`.
-        self.show(grid_ns, |card, commands, to| unsafe {
+        self.show(grid_ns, |job, to| unsafe {
+            let (device, commands) = (job.card().device(), job.commands());
             let general = vk::ImageLayout::GENERAL;
-            (card.device).cmd_copy_buffer_to_image(commands, system, to, general, &[whole]);
+            device.cmd_copy_buffer_to_image(commands, system, to, general, &[whole]);
         })
     }
 
-    fn show(
-        &mut self,
-        grid_ns: i64,
-        draw: impl Fn(&Card, vk::CommandBuffer, vk::Image),
-    ) -> Result<(), Error> {
+    fn show(&mut self, grid_ns: i64, draw: impl Fn(&Job, vk::Image)) -> Result<(), Error> {
         let Things { writer, card, .. } = &mut *self.things;
         let drawing: Drawing = writer.begin();
-        let job = Job {
-            card,
-            commands: self.commands,
-            stamps: None,
-        };
         // SAFETY: the card is done with the last picture, so the commands are free. The image belongs to this
         // drawing until it is committed, and the value to signal is the one that belongs to it.
         self.submission = unsafe {
-            job.begin()?;
+            let job = card.begin(self.commands, None)?;
             writer.record_begin(self.commands, &drawing);
             for plane in drawing.planes() {
-                draw(card, self.commands, plane.image);
+                draw(&job, plane.image);
             }
-            writer.record_end(self.commands, &drawing, card.family);
-            card.device.end_command_buffer(self.commands)?;
-            let signal = counted(writer.timeline(), drawing.signal());
-            card.submit(Work::Program, self.commands, &[], &[signal])?
+            writer.record_end(self.commands, &drawing, job.card().family());
+            let signal = point(writer.timeline(), drawing.signal());
+            card.submit(Work::Program, job, &[], &[signal])?
         };
         card.wait_for(Work::Program, self.submission, self.patience)?;
         writer.commit(drawing, grid_ns)?;
@@ -281,7 +271,7 @@ impl Drop for Canvas {
             unsafe { ManuallyDrop::drop(&mut self.things) };
         } else {
             tracing::error!(
-                card = self.things.card.name,
+                card = self.things.card.name(),
                 "the card hangs, its memory stays taken"
             );
         }

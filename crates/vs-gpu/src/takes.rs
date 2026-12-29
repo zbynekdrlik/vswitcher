@@ -4,16 +4,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ash::vk;
+use card_compute::{DOWNLOADING, DRAWING, DRAWN, Job, Kit, Pass};
 
-use crate::card::{Work, groups_for};
-use crate::in_use::InUse;
-use crate::job::{DOWNLOADING, DRAWING, DRAWN, Job};
+use crate::card::{LAST_WORK, Work, groups_for};
 use crate::kept::Home;
-use crate::kit::Kit;
 use crate::layer::finished;
 use crate::mix::Mixer;
 use crate::offer::Plane;
-use crate::pass::Pass;
 use crate::{Error, Inputs, Offer, Plan, Size};
 
 const WEAVE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/weave.spv"));
@@ -61,7 +58,7 @@ impl Inputs {
         if !half.is_multiple_of(4) {
             return Err(Error::UnusableSize(size));
         }
-        let mut kit = Kit::new(&home.card);
+        let mut kit = home.card.kit();
         let mixer = Mixer::new(&mut kit, home, size, places)?;
         let usage = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC;
         let places = kit
@@ -81,7 +78,9 @@ impl Inputs {
             .map(|(room, place)| [mixer.mixed(room), place.woven])
             .collect();
         let settings = size_of::<[u32; 2]>() as u32;
-        let weave = Pass::new(&mut kit, WEAVE, settings, &buffers)?;
+        // SAFETY: naga checked the shader when it was built, and it has these bindings and settings. The buffers
+        // are of this card, for shaders and not too long, because `Card::check` allowed the size.
+        let weave = unsafe { Pass::new(&mut kit, WEAVE, settings, &buffers)? };
         Ok(Takes {
             home: Arc::clone(home),
             kit,
@@ -124,7 +123,7 @@ impl Takes {
         self.draw(plan, patience, &[signal], |job, planes| {
             // SAFETY: `draw` calls this while it records, with all bytes of a picture of this size, and made
             // sure that a copy sees them.
-            unsafe { turn.record(job.commands, planes) };
+            unsafe { turn.record(job, planes) };
         })?;
         turn.show()
     }
@@ -144,11 +143,6 @@ impl Takes {
         // The pictures of the last plan are not needed any more, also when this one fails.
         place.plan = None;
         let recipe = self.mixer.recipe(&self.home, &plan)?;
-        let job = Job {
-            card,
-            commands: place.commands,
-            stamps: None,
-        };
         let start = self.half as u32;
         let settings = [start, start / 2].map(u32::to_ne_bytes);
         let groups = [groups_for(self.half), 1];
@@ -157,18 +151,16 @@ impl Takes {
         // this card, and `recipe` checked the pictures. The place holds them until the submission is done. The
         // values to signal are higher than all before: `turn` answers for them.
         place.submission = unsafe {
-            job.begin()?;
+            let job = card.begin(place.commands, None)?;
             self.mixer.upload(&job, &self.home, room, &recipe);
             self.mixer.mix(&job, room, &recipe);
             job.barrier(DRAWN, DRAWING);
             let settings = settings.as_flattened();
-            self.weave
-                .record(card, place.commands, room, settings, groups);
+            self.weave.record(&job, room, settings, groups);
             job.barrier(DRAWN, DOWNLOADING);
             give(&job, &planes);
-            card.device.end_command_buffer(place.commands)?;
             let layers = finished(card, recipe.layers);
-            card.submit(Work::Takes, place.commands, &[layers], signals)?
+            card.submit(Work::Takes, job, &[layers], signals)?
         };
         place.plan = Some(plan);
         self.next = (room + 1) % self.places.len();
@@ -180,7 +172,8 @@ impl Drop for Takes {
     fn drop(&mut self) {
         let plans = self.places.iter_mut().filter_map(|p| p.plan.take());
         let plans: Vec<Plan> = plans.collect();
-        InUse::new(Work::Takes, self.kit.take(), plans, &self.home).let_go();
+        let things = (self.kit.take(), plans, Arc::clone(&self.home));
+        self.home.card.in_use(Work::Takes, things).let_go(LAST_WORK);
     }
 }
 
@@ -191,10 +184,10 @@ mod tests {
     use std::thread;
     use std::time::Instant;
 
+    use card_compute::{Mapped, READING, UPLOADED};
+
     use super::*;
-    use crate::card::Mapped;
     use crate::gate::Gate;
-    use crate::job::{READING, UPLOADED};
     use crate::{Choice, Code, Form, Kept, Layer, Renderer, Setup, Share, Side};
 
     const SIZE: Size = Size {
@@ -242,7 +235,7 @@ mod tests {
 
     impl Landing {
         fn new(inputs: &Inputs) -> Self {
-            let mut kit = Kit::new(&inputs.home().unwrap().card);
+            let mut kit = inputs.home().unwrap().card.kit();
             let bytes = inputs.size().bytes() / 2;
             let mut plane = || {
                 kit.system_buffer(bytes, vk::BufferUsageFlags::TRANSFER_DST)
@@ -254,15 +247,17 @@ mod tests {
 
         fn take(&self, takes: &mut Takes, plan: Plan, patience: Duration) -> Result<(), Error> {
             takes.draw(plan, patience, &[], |job, planes| {
+                // The take before went to the same place, and it may still be on its way.
+                // SAFETY: the commands are being recorded.
+                unsafe { job.barrier(UPLOADED, UPLOADED) };
                 for ((from, start), (to, mapped)) in planes.iter().zip(&self.planes) {
                     let whole = vk::BufferCopy::default()
                         .src_offset(*start)
-                        .size(mapped.len as u64);
+                        .size(mapped.len() as u64);
                     // SAFETY: the commands are being recorded, and both buffers have the whole plane.
                     unsafe {
-                        job.card
-                            .device
-                            .cmd_copy_buffer(job.commands, *from, *to, &[whole]);
+                        let device = job.card().device();
+                        device.cmd_copy_buffer(job.commands(), *from, *to, &[whole]);
                     }
                 }
                 // SAFETY: as above.

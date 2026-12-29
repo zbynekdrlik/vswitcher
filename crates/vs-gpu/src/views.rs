@@ -4,15 +4,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ash::vk;
+use card_compute::{DOWNLOADING, DRAWING, DRAWN, Kit, Mapped, Pass, READING, Stamps, UPLOADED};
 
-use crate::card::{Card, Mapped, SETTINGS, Work};
-use crate::in_use::InUse;
-use crate::job::{DOWNLOADING, DRAWING, DRAWN, Job, READING, STAMPS, Stamps, UPLOADED};
+use crate::card::{Card, LAST_WORK, SETTINGS, Work};
 use crate::kept::Home;
-use crate::kit::Kit;
 use crate::layer::{Over, finished};
 use crate::lut::{self, Lut, Luts};
-use crate::pass::Pass;
 use crate::renderer::place;
 use crate::{CardTimes, Error, Inputs, Kept, Offer, Plan, Size};
 
@@ -132,7 +129,6 @@ pub struct Views {
     places: Vec<Place>,
     field: Pass,
     over: Pass,
-    stamps: Option<vk::QueryPool>,
 }
 
 /// The finished views of a slot.
@@ -151,6 +147,8 @@ struct Place {
     plans: Vec<Plan>,
     submission: u64,
     commands: vk::CommandBuffer,
+    /// `None` when the card has no time stamps.
+    stamps: Option<Stamps>,
     /// Its pictures on the card, one after another.
     pictures: vk::Buffer,
     scales: vk::Buffer,
@@ -242,17 +240,24 @@ impl Views {
         let scales: Vec<u8> = (setup.scales.iter().flatten())
             .flat_map(|[red, green, blue]| [*red, *green, *blue, 255])
             .collect();
-        if scales.len() > MOST_INLINE {
+        if scales.len() > MOST_INLINE || lut::room(setup.luts) > card.can_bind() {
             return Err(Error::Full);
         }
-        let mut kit = Kit::new(card);
-        let stamps = kit.stamp_pool(setup.slots * STAMPS)?;
+        let mut kit = card.kit();
+        let stamps = kit.stamps(setup.slots, CardTimes::STAMPS)?;
         let places = kit
             .command_buffers(setup.slots)?
             .into_iter()
-            .map(|commands| {
+            .zip(stamps)
+            .map(|(commands, stamps)| {
                 let bytes = [pictures, scales.len()];
-                Place::new(&mut kit, commands, bytes, setup.luts, &setup.views)
+                Place::new(
+                    &mut kit,
+                    (commands, stamps),
+                    bytes,
+                    setup.luts,
+                    &setup.views,
+                )
             })
             .collect::<Result<Vec<_>, _>>()?;
         let mut of_fields = Vec::new();
@@ -272,10 +277,15 @@ impl Views {
             }
         }
         of_overs.append(&mut of_patches);
-        let settings = size_of::<FieldSettings>() as u32;
-        let field = Pass::new(&mut kit, FIELD, settings, &of_fields)?;
-        let settings = size_of::<OverSettings>() as u32;
-        let over = Pass::new(&mut kit, OVER, settings, &of_overs)?;
+        let settings = [size_of::<FieldSettings>(), size_of::<OverSettings>()];
+        let [of_field, of_over] = settings.map(|bytes| bytes as u32);
+        // SAFETY: naga checked the shaders when they were built, and they have these bindings and settings. The
+        // buffers are of this card and for shaders, and it was looked above that none is too long. A small picture
+        // has less than every card can bind, or a quarter of a view.
+        let (field, over) = unsafe {
+            let field = Pass::new(&mut kit, FIELD, of_field, &of_fields)?;
+            (field, Pass::new(&mut kit, OVER, of_over, &of_overs)?)
+        };
         Ok(Self {
             home: Arc::clone(home),
             kit,
@@ -287,7 +297,6 @@ impl Views {
             places,
             field,
             over,
-            stamps,
         })
     }
 
@@ -330,18 +339,13 @@ impl Views {
             }
         }
         let commands = place.commands;
-        let device = &card.device;
-        let job = Job {
-            card,
-            commands,
-            stamps: self.stamps.map(|pool| Stamps::of(pool, index)),
-        };
+        let device = card.device();
         // SAFETY: the card is done with this place, so its commands and buffers are free. All handles are of
         // this card, and `recipe` made sure that all copies and fields stay inside the buffers and the
         // offers. The place holds the pictures until the submission is done, so nobody writes there. A turn
         // has a higher value than all before it.
         let submission = unsafe {
-            job.begin()?;
+            let job = card.begin(commands, place.stamps)?;
             for (n, from) in recipe.pictures.iter().enumerate() {
                 let bytes = self.picture.bytes();
                 let copy = vk::BufferCopy::default()
@@ -378,16 +382,14 @@ impl Views {
                 let set = index * self.sizes.len() + field.view;
                 let settings = field.settings.map(u32::to_ne_bytes);
                 let settings = settings.as_flattened();
-                self.field
-                    .record(card, commands, set, settings, groups(field.size));
+                self.field.record(&job, set, settings, groups(field.size));
             }
             job.barrier(DRAWN, DRAWING);
             let over = |set, [x, y]: [u32; 2], size: Size, view: Size| {
                 let settings: OverSettings = [x, y, size.width, size.height, view.width];
                 let settings = settings.map(u32::to_ne_bytes);
                 let settings = settings.as_flattened();
-                self.over
-                    .record(card, commands, set, settings, groups(size));
+                self.over.record(&job, set, settings, groups(size));
             };
             let first = index * self.sizes.len();
             for (view, size) in self.sizes.iter().enumerate() {
@@ -417,13 +419,12 @@ impl Views {
                 }
             }
             for (view, turn) in &turns {
-                turn.record(commands, &[(place.canvases[*view].view, 0)]);
+                turn.record(&job, &[(place.canvases[*view].view, 0)]);
             }
             job.barrier(UPLOADED, READING);
             job.stamp(3);
-            device.end_command_buffer(commands)?;
             let layers = finished(card, recipe.layers);
-            card.submit(Work::Views, commands, &[layers], &signals)?
+            card.submit(Work::Views, job, &[layers], &signals)?
         };
         place.luts.there.keep(recipe.luts);
         for (canvas, scene) in place.shown(scenes) {
@@ -450,13 +451,10 @@ impl Views {
         if !card.wait(Work::Views, place.submission, timeout)? {
             return Err(Error::TimedOut { slot });
         }
-        let times = match self.stamps {
-            Some(pool) => Stamps::of(pool, index).read(card)?,
-            None => None,
-        };
         Ok(Drawn {
             views: place.canvases.iter().map(Canvas::finished).collect(),
-            times: times.map(CardTimes::new),
+            // SAFETY: the stamps lie with this card, which is done with the slot.
+            times: unsafe { CardTimes::read(card, place.stamps)? },
         })
     }
 
@@ -542,7 +540,8 @@ impl Drop for Views {
     fn drop(&mut self) {
         let plans = self.places.iter_mut().flat_map(|p| p.plans.drain(..));
         let plans: Vec<Plan> = plans.collect();
-        InUse::new(Work::Views, self.kit.take(), plans, &self.home).let_go();
+        let things = (self.kit.take(), plans, Arc::clone(&self.home));
+        self.home.card.in_use(Work::Views, things).let_go(LAST_WORK);
     }
 }
 
@@ -656,7 +655,7 @@ fn summable(picture: Size) -> bool {
 impl Place {
     fn new(
         kit: &mut Kit,
-        commands: vk::CommandBuffer,
+        (commands, stamps): (vk::CommandBuffer, Option<Stamps>),
         [pictures, scales]: [usize; 2],
         luts: usize,
         views: &[Size],
@@ -668,6 +667,7 @@ impl Place {
             plans: Vec::new(),
             submission: 0,
             commands,
+            stamps,
             pictures: kit.card_buffer(pictures, input)?,
             // Without a scale nobody looks into it, but a shader has to have one.
             scales: kit.card_buffer(scales.max(SCALE), input)?,
@@ -718,7 +718,7 @@ impl Canvas {
     }
 
     fn make_result(&self, kit: &mut Kit) -> Result<(vk::Buffer, Mapped), Error> {
-        kit.system_buffer(self.over_bytes.len, vk::BufferUsageFlags::TRANSFER_DST)
+        Ok(kit.system_buffer(self.over_bytes.len(), vk::BufferUsageFlags::TRANSFER_DST)?)
     }
 
     /// Writes the overlay for the card, unless the card has it already.
@@ -746,7 +746,7 @@ impl Canvas {
     }
 
     fn whole(&self) -> vk::BufferCopy {
-        vk::BufferCopy::default().size(self.over_bytes.len as u64)
+        vk::BufferCopy::default().size(self.over_bytes.len() as u64)
     }
 }
 
@@ -853,12 +853,12 @@ mod tests {
     fn a_view_takes_memory_for_reading_when_it_is_first_read() {
         let (inputs, _renderer, mut views) = opened(1);
         let mut scenes = scene(grey(&inputs).unwrap());
-        let empty = views.kit.count();
+        let empty = views.kit.len();
         let mut more = |slot, is_read| {
             scenes[0].as_mut().unwrap().is_read = is_read;
             views.draw(slot, &scenes, vec![]).unwrap();
             views.finish(slot, PATIENCE).unwrap();
-            views.kit.count() - empty
+            views.kit.len() - empty
         };
         assert_eq!(more(0, false), 0);
         // A buffer and its memory.

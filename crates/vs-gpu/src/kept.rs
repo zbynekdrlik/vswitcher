@@ -1,12 +1,12 @@
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
 use ash::vk;
+use card_compute::{Kit, Mapped};
 
-use crate::card::{Card, Mapped, held};
-use crate::kit::Kit;
+use crate::card::Card;
 use crate::layer;
 use crate::{Decoded, Enlarger, Error, Picture, PictureMut, Size};
 
@@ -80,10 +80,9 @@ impl Inputs {
         let layers = layers.min(fitting(card.can_bind(), size));
         let for_layers = layer::bytes(size) * layers.max(1);
         let usage = vk::BufferUsageFlags::TRANSFER_SRC | vk::BufferUsageFlags::TRANSFER_DST;
-        let mut kit = Kit::new(&card);
+        let mut kit = card.kit();
         let (buffer, mapped) = kit.system_buffer(bytes * pictures, usage)?;
-        // SAFETY: the card is open and has no work yet.
-        let pieces = unsafe { mapped.pieces(bytes) };
+        let pieces = mapped.pieces(bytes);
         let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
         let of_layers = kit.card_buffer(for_layers, usage)?;
         let home = Arc::new(Home {
@@ -257,6 +256,11 @@ impl fmt::Debug for Kept {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "Kept({} at {})", self.size(), self.place().offset)
     }
+}
+
+/// Takes a lock whose content is whole at any moment, also when somebody panicked with it.
+fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// How many layers fit into the one buffer that a card can give to a shader. The Vulkan on the processor of
