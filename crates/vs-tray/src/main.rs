@@ -1,13 +1,11 @@
-//! The icon of vswitcher in the bar of the strih: how it is, and a way to its page.
+//! The icon of vswitcher in the bar of the strih: how it is, and a way to its page. Ours is only its picture, the
+//! rest is `wstack-tray`.
 
-use std::ops::ControlFlow;
+use std::io;
 
-use anyhow::bail;
 use clap::Parser;
-use tracing::debug;
 use tracing_subscriber::EnvFilter;
-use vs_tray::{Seen, colour, picture, words};
-use wstack_tray::{Ended, Line, Shown, Tray, ask, copy, open};
+use wstack_tray::Application;
 
 /// The icon of vswitcher in the bar: how it is, and a way to its page
 #[derive(Parser)]
@@ -21,54 +19,82 @@ struct Args {
     url: Option<String>,
 }
 
-/// What a line of the menu does.
-#[derive(Clone, PartialEq)]
-enum Do {
-    Open,
-    Copy,
-    End,
-}
+/// What gives a pixel its colour, and none where the picture is clear.
+type Pixel = fn(u32, u32) -> Option<[u8; 3]>;
 
-/// The first line of the menu says how vswitcher is.
-fn shown(seen: &Seen, line: String) -> Shown<Do> {
-    let does = |text: &str, what| Line::Does(text.into(), what);
-    Shown {
-        picture: picture(colour(seen)),
-        over: line.clone(),
-        menu: vec![
-            Line::Text(line),
-            Line::Gap,
-            does("Otvoriť vswitcher", Do::Open),
-            does("Kopírovať adresu", Do::Copy),
-            Line::Gap,
-            does("Skryť ikonu (vswitcher beží ďalej)", Do::End),
-        ],
+fn icon(args: &Args) -> Application<'_, Pixel> {
+    Application {
+        name: "vswitcher",
+        program: env!("CARGO_BIN_NAME"),
+        server: &args.server,
+        page: args.url.as_deref(),
+        picture: pixel,
     }
 }
 
-fn main() -> anyhow::Result<()> {
+/// Preview and program over the buttons, as in the icon of the page.
+fn pixel(x: u32, y: u32) -> Option<[u8; 3]> {
+    const PREVIEW: [u8; 3] = [0x36, 0xd6, 0x7a];
+    const PROGRAM: [u8; 3] = [0xff, 0x3b, 0x30];
+    const BUTTONS: [u8; 3] = [0x4e, 0xcd, 0xc4];
+    match (x, y) {
+        (2..15, 5..16) => Some(PREVIEW),
+        (17..30, 5..16) => Some(PROGRAM),
+        (2..30, 19..27) => Some(BUTTONS),
+        _ => None,
+    }
+}
+
+fn main() -> io::Result<()> {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     tracing_subscriber::fmt().with_env_filter(filter).init();
-    let Args { server, url } = Args::parse();
-    let url = url.unwrap_or_else(|| format!("http://{server}/"));
-    let status = format!("http://{server}/api/status");
-    let look = move || {
-        let seen: Seen = ask(&status).inspect_err(|e| debug!("{e}")).ok();
-        shown(&seen, words(&seen))
-    };
-    let first = shown(&None, "vswitcher".into());
-    let tray = Tray::new(env!("CARGO_BIN_NAME"), first).title("vswitcher");
-    let ended = tray.run(look, move |what| {
-        match what {
-            Do::Open => open(&url),
-            Do::Copy => copy(&url),
-            Do::End => return ControlFlow::Break(()),
-        }
-        ControlFlow::Continue(())
-    });
-    match ended? {
-        Ended::ByHand | Ended::ByProgram => Ok(()),
-        // systemd tries it again, so the bar has an icon also when the other one, started by hand, has ended.
-        Ended::ThereIsOne => bail!("there is an icon already"),
+    // A second icon is a failure. systemd tries it again, so the bar has one also when the other, started by hand, has
+    // ended.
+    icon(&Args::parse()).run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_opens_the_address_that_others_can_open_too() {
+        let args = |more: &[&str]| Args::parse_from([&["vswitcher-tray"], more].concat());
+        let given = args(&["--server", "strih:1", "--url", "https://vswitcher.example/"]);
+        let icon = icon(&given);
+        assert_eq!([icon.name, icon.program], ["vswitcher", "vswitcher-tray"]);
+        assert_eq!(icon.server, "strih:1");
+        assert_eq!(icon.page, Some("https://vswitcher.example/"));
+
+        let alone = args(&[]);
+        let icon = super::icon(&alone);
+        assert_eq!((icon.server, icon.page), ("127.0.0.1:8780", None));
+    }
+
+    #[test]
+    fn the_picture_is_preview_and_program_over_the_buttons() {
+        let size = Application::<Pixel>::SIZE;
+        let rows = (0..size).map(|y| {
+            let letter = |x| match pixel(x, y) {
+                None => '.',
+                // By the strongest of red, green and blue.
+                Some([red, green, _]) if red > green => 'r',
+                Some([_, green, blue]) if green > blue + 50 => 'g',
+                Some(_) => 'b',
+            };
+            (0..size).map(letter).collect::<String>()
+        });
+        let clear = "................................";
+        let views = "..ggggggggggggg..rrrrrrrrrrrrr..";
+        let buttons = "..bbbbbbbbbbbbbbbbbbbbbbbbbbbb..";
+        let parts = [
+            (clear, 5),
+            (views, 11),
+            (clear, 3),
+            (buttons, 8),
+            (clear, 5),
+        ];
+        let expected = parts.map(|(row, times)| vec![row; times]).concat();
+        assert_eq!(rows.collect::<Vec<_>>(), expected);
     }
 }

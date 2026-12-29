@@ -6232,16 +6232,16 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "wstack-page"
-version = "0.23.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.23.0#aad5763848838c3a0702122596b71645ee13b6ff"
+version = "0.24.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.24.0#e7b415b41de3f01c917f5f4a62f9d785fc900277"
 dependencies = [
  "axum",
 ]
 
 [[package]]
 name = "wstack-state"
-version = "0.23.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.23.0#aad5763848838c3a0702122596b71645ee13b6ff"
+version = "0.24.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.24.0#e7b415b41de3f01c917f5f4a62f9d785fc900277"
 dependencies = [
  "aide",
  "axum",
@@ -6262,8 +6262,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-view"
-version = "0.23.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.23.0#aad5763848838c3a0702122596b71645ee13b6ff"
+version = "0.24.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.24.0#e7b415b41de3f01c917f5f4a62f9d785fc900277"
 dependencies = [
  "axum",
  "bytes",
