@@ -961,9 +961,10 @@ mod tests {
         );
         // More than did not come cannot be lost.
         assert_eq!(lost_after(600, &[same, Some((904, 1))]), [0, 600]);
-        // Up to ten seconds nobody has to say it.
-        assert_eq!(lost_after(300, &[same, same]), [300, 300]);
-        assert_eq!(lost_after(301, &[same, same]), [0, 0]);
+        // Up to ten seconds nobody has to say it. That is only waited for.
+        let said = [same; 41];
+        assert_eq!(lost_after(300, &said).last(), Some(&300));
+        assert_eq!(lost_after(301, &said).last(), Some(&0));
     }
 
     #[test]
