@@ -31,6 +31,8 @@ pub struct Track<P> {
     wanted: Option<Slot>,
     /// Pictures that came after our clock was set back, until a slot of the new time is asked for.
     new_time: Vec<(Slot, P)>,
+    /// One of the old time was asked for since the first of them came.
+    is_asked: bool,
     /// So many slots it was set back, and so many slots more a picture may come with a stamp from before.
     step: u64,
     old_time: u64,
@@ -56,6 +58,7 @@ impl<P> Track<P> {
             shown: None,
             wanted: None,
             new_time: Vec::new(),
+            is_asked: false,
             step: 0,
             old_time: 0,
             silent: 0,
@@ -69,17 +72,18 @@ impl<P> Track<P> {
 
     /// Takes a picture captured in `slot`, at the time when the slot `now` lasts.
     pub fn put(&mut self, slot: Slot, now: Slot, picture: P) {
-        let is_at = |slot: Slot| slot <= now.next() && slot >= now.back(self.rate);
-        // A slot is asked for when it has begun, or a moment before that. So our clock was set back since then.
+        let oldest = now.back(self.rate);
+        let is_at = |slot: Slot| slot <= now.next() && slot >= oldest;
+        // A slot is asked for when it has begun, or a moment before that. So our clock was set back since then. That is
+        // seen when it was by more slots than the program is behind it, and one: dsync's 200 ms up to 120 ms.
         let before = self.wanted.filter(|wanted| now.next() < *wanted);
         if before.is_some() && is_at(slot) {
             self.new_time.push((slot, picture));
             return;
         }
-        if before.is_none() && !self.new_time.is_empty() {
-            // It was set forwards again before anybody asked.
-            self.counts.dropped += self.new_time.len() as u64;
-            self.new_time.clear();
+        if before.is_none() {
+            // It goes on by the time that it had, or the program stood still for longer than the step.
+            self.settle();
         }
         let is_waited_for = before.is_some_and(|last| slot.0.abs_diff(last.0) <= self.rate);
         let moved = slot.back(self.step);
@@ -107,6 +111,14 @@ impl<P> Track<P> {
         self.line_up(slot, picture);
     }
 
+    /// What came by the new time gets its places as it says.
+    fn settle(&mut self) {
+        self.is_asked = false;
+        for (slot, picture) in std::mem::take(&mut self.new_time) {
+            self.line_up(slot, picture);
+        }
+    }
+
     fn line_up(&mut self, slot: Slot, picture: P) {
         let at = self.waiting.partition_point(|(s, _)| *s < slot);
         match self.waiting.get_mut(at) {
@@ -124,8 +136,11 @@ impl<P> Track<P> {
     pub fn take(&mut self, wanted: Slot) -> Option<&P> {
         self.old_time = self.old_time.saturating_sub(1);
         if let Some(last) = self.wanted.filter(|last| wanted < *last) {
-            // Whatever the clock says, it is the next slot.
+            // One slot has passed, unless the program stood still just then. Some pictures miss their turn in that case.
             self.follow(last.next().0 - wanted.0);
+        } else if std::mem::replace(&mut self.is_asked, !self.new_time.is_empty()) {
+            // Its wait may have begun by the old time, but only once.
+            self.settle();
         }
         self.wanted = Some(wanted);
         let due = self.waiting.partition_point(|(s, _)| *s <= wanted);
@@ -186,9 +201,7 @@ impl<P> Track<P> {
     fn follow(&mut self, step: u64) {
         let old = self.waiting.iter_mut().chain(&mut self.shown);
         old.for_each(|(slot, _)| *slot = slot.back(step));
-        for (slot, picture) in std::mem::take(&mut self.new_time) {
-            self.line_up(slot, picture);
-        }
+        self.settle();
         self.step = step;
         self.old_time = self.rate.div_ceil(3);
     }
