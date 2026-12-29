@@ -573,7 +573,10 @@ impl<P, K: FnMut(&Arrived) -> Result<P, Refused>> Reception<P, K> {
             traffic.unsent = self.missing.unsent.count;
             let before = std::mem::replace(&mut lock(&self.held).traffic, traffic);
             if let Some(n) = NonZeroU64::new(traffic.cut.saturating_sub(before.cut)) {
-                warn!("{}: its way was cut, and {n} pictures were lost", self.name);
+                warn!(
+                    "{}: {n} pictures that it sent were lost around a long pause",
+                    self.name
+                );
             }
         }
         Ok(())
