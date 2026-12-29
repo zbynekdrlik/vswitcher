@@ -315,7 +315,9 @@ impl Input {
         })
     }
 
-    fn reception(&self) -> Reception {
+    /// How its pictures come, and the traffic of the same moment.
+    fn reception(&self) -> (Reception, Traffic) {
+        let traffic = self.camera.traffic();
         let empty = Reception {
             camera: self.id.clone(),
             way: self.way,
@@ -334,7 +336,7 @@ impl Input {
             latency_ms: Some(self.latency),
             resends: None,
         };
-        counted(empty, self.camera.counts(), self.camera.traffic())
+        (counted(empty, self.camera.counts(), traffic), traffic)
     }
 
     /// Adds what the camera has for this slot.
@@ -508,12 +510,13 @@ impl Line {
 
     /// How the pictures of the cameras come and whether all of it keeps up, for whoever asks.
     fn tell(&mut self) {
-        let cameras: Vec<_> = self.cameras.iter().map(Input::reception).collect();
-        for (number, (input, reception)) in self.cameras.iter().zip(&cameras).enumerate() {
+        let mut cameras = Vec::new();
+        for (number, input) in self.cameras.iter().enumerate() {
+            let (reception, traffic) = input.reception();
             let oldest = input.camera.take_oldest();
-            let traffic = input.camera.traffic();
             self.pace
-                .camera(number, oldest, reception, &traffic, Timestamp::now());
+                .camera(number, oldest, &reception, &traffic, Timestamp::now());
+            cameras.push(reception);
         }
         self.pace.stream(self.output.renewed(), self.output.bits());
         self.program.set_cameras(cameras);

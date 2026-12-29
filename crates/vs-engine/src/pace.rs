@@ -326,7 +326,11 @@ impl Lately {
             false => 0,
         };
         let before = std::mem::replace(&mut self.counted, counted);
-        let was_off = self.since <= LATELY && counted.cut == before.cut;
+        if counted.cut > before.cut {
+            // Its way was cut, so the camera itself was there all the time.
+            self.since = self.since.max(LATELY + 1);
+        }
+        let was_off = self.since <= LATELY;
         if let Some(is_same) = self.losses.second(counted.all(), was_off, now) {
             let kind = before.worst(counted);
             self.kind = if is_same { self.kind.max(kind) } else { kind };

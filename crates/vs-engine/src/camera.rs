@@ -187,11 +187,12 @@ impl Missing {
         let silent = self.gaps.came(slot, here, now.left_out, grid);
         let word = now.lost.zip(now.unsent);
         let word = word.map(|(on_way, left_out)| Word { on_way, left_out });
-        // The camera can say something of that time only to a receiver that was there before it.
-        let is_told = word.is_some() && !self.unsent.is_first;
+        // Its account begins with its first word, so it says something only of the time after that.
+        let is_told = self.unsent.word.is_some() && word.is_some();
         self.unsent.came(self.gaps.lost - before, word);
-        if is_told {
+        if is_told && silent > 0 {
             self.unsent.silent += silent;
+            self.unsent.waited = 0;
         }
     }
 
@@ -213,7 +214,7 @@ struct Unsent {
     silent: u64,
     /// So many of them are lost: it has sent them.
     cut: u64,
-    /// So many pictures came since the first of them was found.
+    /// So many pictures came since the first of them was found, or since the last silence.
     waited: u8,
     /// What the camera has said to this receiver until now.
     word: Option<Word>,
@@ -236,6 +237,10 @@ struct Word {
 /// For so many pictures the lost ones wait for it. A camera that has just started says nothing until it hears from
 /// this receiver, which is once a second.
 const WAITS: u8 = 40;
+
+/// The same after a silence. The camera may say nothing more then until it hears from the receiver, which tells
+/// something once a second, and the first of that can be lost too. After so many pictures its account begins anew.
+const WAITS_LONG: u8 = 90;
 
 /// For so many pictures a word waits for its gap. It is early when the pictures wait to be read here.
 const EARLY: u8 = 4;
@@ -289,7 +294,12 @@ impl Unsent {
             0 => 0,
             _ => self.waited + 1,
         };
-        if self.waited >= WAITS {
+        // The word may be of a gap and of the silence before it.
+        let waits = match self.silent {
+            0 => WAITS,
+            _ => WAITS_LONG,
+        };
+        if self.waited >= waits {
             self.waited = 0;
             self.open = 0;
             self.silent = 0;

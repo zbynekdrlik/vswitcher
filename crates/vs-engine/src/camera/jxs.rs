@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
+use camera_box_jxs::jxs_link::SenderSays;
 use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 use tracing::{info, warn};
 use vs_api::Resends;
@@ -18,6 +19,9 @@ const NO_USE: Duration = Duration::from_secs(2);
 
 /// When no datagram comes for so long, nothing is wrong with the receiver.
 const SILENCE: Duration = Duration::from_millis(500);
+
+/// After a silence the camera says something new in this time, or what it said before is still right.
+const SAYS: Duration = Duration::from_secs(3);
 
 /// It takes only the first camera it hears, so a spare one with another number needs a new receiver. One to which
 /// nothing comes is kept: only it knows then how many pictures the camera has sent meanwhile.
@@ -33,6 +37,8 @@ pub(super) struct Jxs {
     was_small: bool,
     /// How many pixels the camera sent in the last picture.
     pixels: u64,
+    /// Pictures that were not read, because nobody has what is missing in them.
+    unread: u64,
     hearing: Hearing,
 }
 
@@ -51,6 +57,7 @@ impl Jxs {
             is_small,
             was_small: false,
             pixels: 0,
+            unread: 0,
             hearing: Hearing::new(Instant::now()),
         })
     }
@@ -58,15 +65,17 @@ impl Jxs {
 
 impl Arrivals for Jxs {
     fn next(&mut self, within: Duration) -> anyhow::Result<Option<Arrived<'_>>> {
-        if let Some(line) = self.receiver.take_window_line() {
-            info!("{}: {line}", self.name);
-            if let Some(e) = self.receiver.take_last_error() {
-                warn!("{}: {e}", self.name);
-            }
-        }
         let datagrams = self.receiver.totals().datagrams;
         if self.hearing.is_of_no_use(datagrams, Instant::now()) {
             bail!("no more pictures");
+        }
+        if let Some(line) = self.receiver.take_window_line() {
+            info!("{}: {line}", self.name);
+            if let Some(e) = self.receiver.take_last_error()
+                && self.hearing.is_new(&e)
+            {
+                warn!("{}: {e}", self.name);
+            }
         }
         self.receiver
             .set_small(self.is_small.load(Ordering::Relaxed));
@@ -74,6 +83,10 @@ impl Arrivals for Jxs {
             return Ok(None);
         };
         self.hearing.useful = Instant::now();
+        if !self.hearing.is_readable(frame.lost_slices) {
+            self.unread += 1;
+            return Ok(None);
+        }
         if frame.small != self.was_small {
             self.was_small = frame.small;
             let part = if frame.small { "half" } else { "all" };
@@ -106,17 +119,15 @@ impl Arrivals for Jxs {
         // It holds nothing when it has no reserve.
         let held = self.receiver.hold_counts().unwrap_or_default();
         let said = self.receiver.take_hold_stats().sender;
+        let unreadable = totals.undecodable_frames + self.unread;
         Traffic {
-            received: totals.frames,
-            damaged: Some(totals.concealed_frames),
+            received: totals.frames - self.unread,
+            damaged: Some(totals.concealed_frames - self.unread),
             // It knows nothing of the time before it was opened, so all of them are counted by their times.
-            lost: said.map(|said| lost_on_way(said.lost, totals.undecodable_frames)),
+            lost: said.map(|said| lost_on_way(said.lost, unreadable)),
             cut: 0,
             unsent: said.map(|said| said.left_out),
-            // What it said before is not true for ever.
-            has_signal: said
-                .filter(|_| !self.hearing.is_silent)
-                .and_then(|said| said.signal),
+            has_signal: said.and_then(|said| self.hearing.signal(said, Instant::now())),
             left_out: totals.dropped_unread,
             resends: Some(Resends {
                 resend_hold_ms: self.hold,
@@ -142,6 +153,12 @@ struct Hearing {
     is_silent: bool,
     /// When the last picture came, or when there was nothing to receive.
     useful: Instant,
+    /// The picture before this one is from before a silence.
+    is_after_silence: bool,
+    /// What the camera had said when it was silent, and until when that is not told.
+    old: Option<(SenderSays, Instant)>,
+    /// What went wrong the last time while it was silent.
+    trouble: String,
 }
 
 impl Hearing {
@@ -151,6 +168,9 @@ impl Hearing {
             heard: now,
             is_silent: false,
             useful: now,
+            is_after_silence: false,
+            old: None,
+            trouble: String::new(),
         }
     }
 
@@ -163,8 +183,35 @@ impl Hearing {
         self.is_silent = now - self.heard >= SILENCE;
         if self.is_silent {
             self.useful = now;
+            self.is_after_silence = true;
+        } else {
+            self.trouble.clear();
         }
         now - self.useful >= NO_USE
+    }
+
+    /// Whether a picture can be shown that came with so many parts missing. They were taken from the picture before
+    /// it.
+    fn is_readable(&mut self, missing: u32) -> bool {
+        self.is_after_silence &= missing > 0;
+        !self.is_after_silence
+    }
+
+    /// Whether the box of the camera gets a picture from it, by the last that it said. While it is silent, and until
+    /// it says something new, nobody knows.
+    fn signal(&mut self, said: SenderSays, now: Instant) -> Option<bool> {
+        if self.is_silent {
+            self.old = Some((said, now + SAYS));
+        }
+        self.old = self.old.filter(|(old, until)| *old == said && now < *until);
+        said.signal.filter(|_| self.old.is_none())
+    }
+
+    /// Whether this trouble is worth a line in the log. While the way is cut, the receiver goes on trying.
+    fn is_new(&mut self, trouble: &str) -> bool {
+        let is_known = self.is_silent && self.trouble == trouble;
+        trouble.clone_into(&mut self.trouble);
+        !is_known
     }
 }
 
@@ -202,6 +249,78 @@ mod tests {
         assert_eq!(at(90_010, 93), (false, false));
         assert_eq!(at(91_999, 200), (false, false));
         assert_eq!(at(92_000, 201), (true, false));
+    }
+
+    /// A receiver to which nothing has come for as long as that counts as a silence.
+    fn silent(begun: Instant) -> Hearing {
+        let mut hearing = Hearing::new(begun);
+        assert!(!hearing.is_of_no_use(1, begun));
+        assert!(!hearing.is_of_no_use(1, begun + SILENCE));
+        hearing
+    }
+
+    #[test]
+    fn after_a_silence_a_whole_picture_must_come_first() {
+        let begun = Instant::now();
+        let mut hearing = Hearing::new(begun);
+        assert!(hearing.is_readable(2));
+        let mut hearing = silent(begun);
+        assert!(!hearing.is_of_no_use(2, begun + SILENCE));
+        assert_eq!(
+            [2, 1, 0, 2].map(|n| hearing.is_readable(n)),
+            [false, false, true, true]
+        );
+    }
+
+    #[test]
+    fn what_was_said_before_a_silence_is_told_when_nothing_else_is_said_for_long() {
+        let said = |lost, signal| SenderSays {
+            left_out: 0,
+            lost,
+            signal: Some(signal),
+        };
+        let begun = Instant::now();
+        let end = begun + SILENCE;
+        let ms = Duration::from_millis;
+        let mut hearing = Hearing::new(begun);
+        assert_eq!(hearing.signal(said(0, false), begun), Some(false));
+        let after = |words: &[(u64, bool, u64)]| {
+            let mut hearing = silent(begun);
+            assert_eq!(hearing.signal(said(0, false), end), None);
+            assert!(!hearing.is_of_no_use(2, end));
+            let mut told = |(lost, signal, at): &(u64, bool, u64)| {
+                hearing.signal(said(*lost, *signal), end + ms(*at))
+            };
+            words.iter().map(&mut told).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            after(&[(0, false, 2999), (0, false, 3000)]),
+            [None, Some(false)]
+        );
+        let words = [(0, false, 40), (20, true, 41), (20, true, 42)];
+        assert_eq!(after(&words), [None, Some(true), Some(true)]);
+        // It has lost its signal again.
+        assert_eq!(
+            after(&[(20, true, 1), (20, false, 2)]),
+            [Some(true), Some(false)]
+        );
+    }
+
+    #[test]
+    fn the_same_trouble_is_told_once_in_a_silence() {
+        let begun = Instant::now();
+        let mut hearing = Hearing::new(begun);
+        assert!(hearing.is_new("no route"));
+        assert!(hearing.is_new("no route"));
+        let mut hearing = silent(begun);
+        let told = ["no route", "no route", "no buffers", "no buffers"];
+        assert_eq!(
+            told.map(|it| hearing.is_new(it)),
+            [true, false, true, false]
+        );
+        assert!(!hearing.is_of_no_use(2, begun + SILENCE));
+        assert!(!hearing.is_of_no_use(2, begun + 2 * SILENCE));
+        assert!(hearing.is_new("no buffers"), "in the next one it is news");
     }
 
     #[test]
