@@ -86,3 +86,4 @@ One line for each ticket: when it was live, the ticket, the pull request, the ve
 - 30.12.2026 #125 the control screen says which cameras begin to be recorded with the program: 1.13.0
 - 30.12.2026 #126 the first enlargement of a camera makes no picture late: what the card needs for it is there from the first picture on: 1.13.0
 - 30.12.2026 #128 the sound of the program can be heard in a page: `/api/v1/listen/program` gives it as Opus while somebody listens, first for the shading multiview (zbynekdrlik/shading#148): 1.14.0
+- 30.12.2026 #129 a view of its own for shading with one large picture, `shading-big` (1920x1080, a share of its own, nothing over it), and its camera is decoded whole while somebody takes it: 1.14.0

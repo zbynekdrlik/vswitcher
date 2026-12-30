@@ -45,6 +45,9 @@ pub enum Caption {
     Stream(Live, String),
 }
 
+/// After the name of a source whose picture stands still.
+const LOST: &str = " · bez signálu";
+
 /// What every field shows now. `fill` knows it for the ids that a layout can have.
 pub fn faces(spots: &[Spot], state: &State, fill: impl Fn(&SourceId) -> Fill) -> Vec<Face> {
     let face = |spot: &Spot| {
@@ -76,6 +79,38 @@ pub fn faces(spots: &[Spot], state: &State, fill: impl Fn(&SourceId) -> Fill) ->
         }
     };
     spots.iter().map(face).collect()
+}
+
+/// The same for a view with nothing over its pictures. Only one that stands still says so: nobody can see it on the
+/// picture, and it must not be taken for how the camera is now.
+pub fn bare(faces: Vec<Face>, state: &State) -> Vec<Face> {
+    let bare = |face: Face| {
+        let source = face.spot.source.as_ref();
+        let source = source.map(|source| behind(source, state));
+        let lost = source.filter(|source| is_lost(source, state));
+        let words = lost.map(|source| format!("{}{LOST}", name(source, state)));
+        Face {
+            mark: None,
+            caption: words.map(Caption::Lost),
+            ..face
+        }
+    };
+    faces.into_iter().map(bare).collect()
+}
+
+/// The source that is in program, in preview or chosen for shading now, or the one itself.
+fn behind<'a>(source: &'a SourceId, state: &'a State) -> &'a SourceId {
+    match source.as_str() {
+        "grading" if state.grading.source != *source => behind(&state.grading.source, state),
+        "program" => &state.program,
+        "preview" => &state.preview,
+        _ => source,
+    }
+}
+
+fn is_lost(source: &SourceId, state: &State) -> bool {
+    let is = |s: &vs_api::Source| s.id == *source && s.signal == Signal::Lost;
+    state.sources.iter().any(is)
 }
 
 fn caption(spot: &Spot, source: &SourceId, state: &State) -> Caption {
@@ -112,10 +147,9 @@ fn name_of(source: &SourceId, false_color: &FalseColor, state: &State) -> Captio
     if let Some(mark) = false_colour::mark(false_color) {
         name = format!("{name} · {mark}");
     }
-    let lost = |s: &&vs_api::Source| s.id == *source && s.signal == Signal::Lost;
-    let is_lost = state.sources.iter().any(|s| lost(&s));
+    let is_lost = is_lost(source, state);
     if is_lost {
-        name += " · bez signálu";
+        name += LOST;
     }
     match live {
         Some(live) => Caption::Stream(live, name),

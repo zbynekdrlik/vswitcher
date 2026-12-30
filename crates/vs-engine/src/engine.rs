@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::mem::replace;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -13,14 +12,16 @@ use jiff::Timestamp;
 use rig_core::slots::{Grid, Slot, Ticks};
 use sd_notify::NotifyState;
 use tracing::{info, warn};
-use vs_api::{MAX_GUESTS, MAX_LAYERS, Reception, Signal, Source, SourceId, SourceKind, State, Way};
+use vs_api::{
+    MAX_GUESTS, MAX_LAYERS, Reception, Signal, Source, SourceId, SourceKind, State, ViewId, Way,
+};
 use vs_desk::Desk;
 use vs_gpu::{Choice, Enlarger, Error, Kept, Layer, Picture, Side, Size};
 use vs_level::Hearing;
 use vs_link::Link;
 
 use crate::computer::Watch;
-use crate::detail::Detail;
+use crate::detail::{Detail, Viewers};
 use crate::gallery::{Gallery, Wall};
 use crate::guest::{Feeds, Guest};
 use crate::mixing::{Mixing, Shelf};
@@ -459,9 +460,9 @@ struct Line {
     grid: Grid,
     cameras: Vec<Input>,
     guests: Guests,
-    /// The state from which the guests have their addresses and the cameras their zoom, and which cameras somebody took
-    /// alone then.
-    known: Option<(Arc<State>, BTreeSet<SourceId>)>,
+    /// The state from which the guests have their addresses and the cameras their zoom, and who looked at something
+    /// then.
+    known: Option<(Arc<State>, Viewers)>,
     /// From the slot of the cameras to the slot of the program that shows it.
     delay: u64,
     /// Of the program.
@@ -547,9 +548,13 @@ impl Line {
     /// when something changed.
     fn follow_state(&mut self) {
         let state = self.program.state();
-        let alone = (self.takes).alone(self.cameras.iter().map(|camera| camera.id.clone()));
+        let cameras = self.cameras.iter().map(|camera| camera.id.clone());
+        let viewers = Viewers {
+            alone: self.takes.alone(cameras),
+            shading_big: self.gallery.wall().is_taken(ViewId::ShadingBig),
+        };
         let known = self.known.as_ref();
-        if known.is_some_and(|known| is_same(known, &state, &alone)) {
+        if known.is_some_and(|known| is_same(known, &state, &viewers)) {
             return;
         }
         let stream = state.stream.as_ref().map(|stream| &stream.source);
@@ -559,13 +564,13 @@ impl Line {
         }
         let over_jxs = (self.cameras.iter()).filter(|camera| camera.way == Way::JpegXs);
         let over_jxs = over_jxs.map(|camera| camera.id.clone()).collect();
-        let small = (self.detail).small(&state, over_jxs, &alone, self.size, Instant::now());
+        let small = (self.detail).small(&state, over_jxs, &viewers, self.size, Instant::now());
         for camera in &self.cameras {
             if let Some(half) = &camera.half {
                 half.set(small.contains(&camera.id));
             }
         }
-        self.known = Some((state, alone));
+        self.known = Some((state, viewers));
     }
 
     fn log(&self, report: &Report) {
@@ -588,13 +593,9 @@ impl Line {
     }
 }
 
-/// Whether it is the very same state, with the same cameras.
-fn is_same(
-    (known, before): &(Arc<State>, BTreeSet<SourceId>),
-    state: &Arc<State>,
-    alone: &BTreeSet<SourceId>,
-) -> bool {
-    Arc::ptr_eq(known, state) && before == alone
+/// Whether it is the very same state, with the same people looking.
+fn is_same((known, before): &(Arc<State>, Viewers), state: &Arc<State>, viewers: &Viewers) -> bool {
+    Arc::ptr_eq(known, state) && before == viewers
 }
 
 /// The same with what was counted on the way and on the grid.
@@ -690,7 +691,7 @@ mod tests {
     }
 
     #[test]
-    fn another_state_or_another_camera_taken_alone_is_something_new() {
+    fn another_state_or_somebody_else_who_looks_is_something_new() {
         let state = || {
             Arc::new(
                 vs_core::Switcher::new(vs_desk::strih("test", "0"))
@@ -698,11 +699,15 @@ mod tests {
                     .state(),
             )
         };
-        let cameras = |ids: &[&str]| ids.iter().copied().map(SourceId::from).collect();
-        let known = (state(), cameras(&["cam4"]));
-        assert!(is_same(&known, &known.0, &cameras(&["cam4"])));
-        assert!(!is_same(&known, &known.0, &cameras(&[])));
-        assert!(!is_same(&known, &state(), &cameras(&["cam4"])));
+        let viewers = |ids: &[&str], shading_big| Viewers {
+            alone: ids.iter().copied().map(SourceId::from).collect(),
+            shading_big,
+        };
+        let known = (state(), viewers(&["cam4"], false));
+        assert!(is_same(&known, &known.0, &viewers(&["cam4"], false)));
+        assert!(!is_same(&known, &known.0, &viewers(&[], false)));
+        assert!(!is_same(&known, &known.0, &viewers(&["cam4"], true)));
+        assert!(!is_same(&known, &state(), &viewers(&["cam4"], false)));
     }
 
     #[test]

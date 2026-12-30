@@ -7,8 +7,8 @@ use vs_api::{
 use vs_core::Switcher;
 use vs_level::Hearing;
 use vs_look::{
-    Caption, FALSE_COLOURS, Face, Fill, Mark, Meter, Plate, SmallMeter, Spot, faces, is_layer,
-    paint, scale, spots, spots_now,
+    Caption, FALSE_COLOURS, Face, Fill, Mark, Meter, Plate, SmallMeter, Spot, bare, faces,
+    is_layer, paint, scale, spots, spots_now,
 };
 
 const RED: [u8; 4] = [0xff, 0x3b, 0x30, 255];
@@ -899,6 +899,55 @@ fn a_big_field_in_false_colour_has_a_legend() {
         let painted = painted(FalseColor::Arri, Fill::Picture, width, height);
         assert!(painted.bounds(|p| p == first).is_some(), "{width} {height}");
     }
+}
+
+#[test]
+fn nothing_is_over_the_large_picture_for_shading() {
+    let mut state = state();
+    let big = |state: &State, fill: Fill| {
+        let spots = spots_now(ViewId::ShadingBig, state);
+        bare(faces(&spots, state, |_| fill), state)
+    };
+    let painted = |faces: &[Face]| Painted(paint(ViewId::ShadingBig, WIDTH, HEIGHT, faces));
+    let show = |state: &mut State, source: &str| {
+        let layout = state.views.get_mut(&ViewId::ShadingBig).unwrap();
+        let field = Field {
+            false_color: FalseColor::Arri,
+            ..Field::of(source)
+        };
+        let area = &mut layout.areas[0];
+        (area.width, area.height) = (WIDTH, HEIGHT);
+        area.fields = vec![field];
+    };
+    for source in ["grading", "program", "preview", "cam1", "cam2", "cam3"] {
+        show(&mut state, source);
+        let faces = big(&state, Fill::Picture);
+        assert_eq!((faces[0].mark, &faces[0].caption), (None, &None));
+        assert_eq!(faces[0].spot.false_color, FalseColor::Arri);
+        assert_eq!(painted(&faces).bounds(|p| p != [0; 4]), None, "{source}");
+        let faces = big(&state, Fill::Missing);
+        let words = painted(&faces).bounds(|p| p == ORANGE);
+        assert!(words.is_some(), "{source}");
+    }
+
+    // Camera 1 is in program, and shading looks at the program.
+    state.grading.source = "program".into();
+    let camera = |s: &&mut vs_api::Source| s.id.as_str() == "cam1";
+    state.sources.iter_mut().find(camera).unwrap().signal = Signal::Lost;
+    let words = Some(Caption::Lost("Cam 1 · bez signálu".into()));
+    for source in ["grading", "program", "cam1"] {
+        show(&mut state, source);
+        let faces = big(&state, Fill::Picture);
+        assert_eq!(faces[0].caption, words, "{source}");
+        assert!(painted(&faces).bounds(|p| p != [0; 4]).is_some());
+    }
+    for source in ["preview", "cam2"] {
+        show(&mut state, source);
+        assert_eq!(big(&state, Fill::Picture)[0].caption, None, "{source}");
+    }
+    let layout = state.views.get_mut(&ViewId::ShadingBig).unwrap();
+    layout.areas[0].fields = vec![Field::default()];
+    assert_eq!(big(&state, Fill::Picture)[0].caption, None);
 }
 
 #[test]

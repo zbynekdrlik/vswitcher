@@ -17,8 +17,8 @@ use vs_gpu::{
     Views, ViewsSetup,
 };
 use vs_look::{
-    Caption, FALSE_COLOURS, Face, Fill, Meter, Panel, Plate, SmallMeter, Spot, faces, paint, scale,
-    spots, spots_now,
+    Caption, FALSE_COLOURS, Face, Fill, Meter, Panel, Plate, SmallMeter, Spot, bare, faces, paint,
+    scale, spots, spots_now,
 };
 
 use crate::idle::Idle;
@@ -75,6 +75,8 @@ pub struct Wall(Arc<Shared>);
 #[derive(Default)]
 struct Shared {
     places: Mutex<BTreeMap<Subject, Place>>,
+    /// What other programs take now, from the card.
+    lent: Mutex<Vec<Subject>>,
     /// Something new is there.
     fresh: Condvar,
 }
@@ -165,9 +167,19 @@ impl Wall {
         }
     }
 
-    /// What somebody takes.
+    /// What somebody in this process takes.
     fn taken(&self) -> Vec<Subject> {
         self.places().keys().copied().collect()
+    }
+
+    /// Whether anybody takes it, here or in another program.
+    pub(crate) fn is_taken(&self, subject: impl Into<Subject>) -> bool {
+        let subject = subject.into();
+        self.lent().contains(&subject) || self.taken().contains(&subject)
+    }
+
+    fn lent(&self) -> MutexGuard<'_, Vec<Subject>> {
+        self.0.lent.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn hang(&self, subject: Subject, drawing: Drawing) {
@@ -291,12 +303,15 @@ impl Painting {
         if !moment.has_card {
             self.open = None;
             self.stand.clear();
+            self.wall.lent().clear();
             return;
         }
         let inputs = self.shelf.now();
         let program = moment.program.first.picture.size();
         self.stand.set_up(&inputs, &goods(&moment.state, program));
         let mut wanted = self.wanted(moment, program);
+        let lent = wanted.iter().filter(|wanted| wanted.is_shared);
+        *self.wall.lent() = lent.map(|wanted| wanted.subject).collect();
         if rest.is_some() {
             // A layout that the card cannot draw does not take the program from the screens.
             wanted.truncate(1);
@@ -472,6 +487,10 @@ impl Canvas {
                 None => Fill::Missing,
             }
         });
+        let faces = match view {
+            ViewId::ShadingBig => bare(faces, &moment.state),
+            _ => faces,
+        };
         let fields = faces
             .iter()
             .filter(|face| face.fill == Fill::Picture)
@@ -781,6 +800,29 @@ mod tests {
     }
 
     #[test]
+    fn it_is_known_what_somebody_takes_here_and_in_other_programs() {
+        let mut painting = painting();
+        let wall = painting.wall.clone();
+        assert!(!wall.is_taken(ViewId::ShadingBig));
+        let taker = wall.take(ViewId::ShadingBig);
+        assert!(wall.is_taken(ViewId::ShadingBig));
+        assert!(!wall.is_taken(ViewId::Shading));
+        drop(taker);
+        assert!(!wall.is_taken(ViewId::ShadingBig));
+
+        let state = Switcher::new(vs_desk::strih("test", "0.0.0")).unwrap();
+        let mut moment = moment(&painting, 1, &state.state());
+        for has_card in [true, false] {
+            *wall.lent() = vec![ViewId::ShadingBig.into()];
+            assert!(wall.is_taken(ViewId::ShadingBig));
+            moment.has_card = has_card;
+            painting.paint(&moment, None);
+            let is_taken = wall.is_taken(ViewId::ShadingBig);
+            assert!(!is_taken, "nobody takes it, {has_card}");
+        }
+    }
+
+    #[test]
     fn a_program_that_takes_longer_than_the_rest_was_still_tried_alone() {
         let mut painting = painting();
         painting.give_up("a layout is too large", None);
@@ -879,6 +921,11 @@ mod tests {
             ("vswitcher/multiview", view(ViewId::Multiview), multiview),
             ("vswitcher/crew", view(ViewId::Crew), size(1920, 1080)),
             ("vswitcher/shading", view(ViewId::Shading), multiview),
+            (
+                "vswitcher/shading-big",
+                view(ViewId::ShadingBig),
+                size(1920, 1080),
+            ),
             ("vswitcher/previews", Subject::Previews, size(3840, 1080)),
             ("vswitcher/hdmi-0", view(ViewId::Multiview), multiview),
             ("vswitcher/hdmi-1", Subject::Program, SIZE),

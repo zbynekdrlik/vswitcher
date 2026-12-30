@@ -65,7 +65,7 @@ test('an output over NDI is added, named and taken away', async ({ page, vswitch
 test('a field of a view shows something else, in false colour, and its area is divided', async ({ page, vswitcher, press }) => {
   await press(page.getByRole('link', { name: 'Nastavenia' }));
   await press(page.getByRole('link', { name: /Rozloženie obrazov/ }));
-  await press(page.getByRole('button', { name: 'Obraz pre shading' }));
+  await press(page.getByRole('button', { name: 'Obraz pre shading', exact: true }));
   const area = async (n: number) => (await vswitcher.state()).views.shading.areas[n];
   await press(page.getByRole('button', { name: 'Cam 2', exact: true }).first());
   await page.getByLabel('V poli je').selectOption('Cam 6');
@@ -78,9 +78,21 @@ test('a field of a view shows something else, in false colour, and its area is d
   await expect(page.locator('.area').nth(2).getByRole('button')).toHaveCount(6);
 });
 
+test('the large picture for shading shows what is chosen for it', async ({ page, vswitcher, press }) => {
+  await page.goto(`${vswitcher.address}/#rozlozenie`);
+  await press(page.getByRole('button', { name: 'Veľký obraz pre shading' }));
+  await expect(page.locator('.area')).toHaveCount(1);
+  await press(page.locator('.area').getByRole('button', { name: 'Grading' }));
+  await page.getByLabel('V poli je').selectOption('Cam 6');
+  const views = async () => (await vswitcher.state()).views;
+  await expect.poll(async () => (await views())['shading-big'].areas[0].fields[0].source).toBe('cam6');
+  await expect(page.locator('.area').getByRole('button', { name: 'Cam 6' })).toBeVisible();
+  expect((await views()).shading.areas[0].fields[0].source).toBe('grading');
+});
+
 test('after an area is divided the same field is picked', async ({ page, vswitcher, press }) => {
   await page.goto(`${vswitcher.address}/#rozlozenie`);
-  await press(page.getByRole('button', { name: 'Obraz pre shading' }));
+  await press(page.getByRole('button', { name: 'Obraz pre shading', exact: true }));
   const area = page.locator('.area').nth(2);
   await press(area.getByRole('button').nth(3));
   const what = page.getByLabel('V poli je');
@@ -139,7 +151,7 @@ test('nothing is written into settings that are being saved', async ({ page, pre
 test('quick changes of a layout on a slow line are all kept', async ({ page, vswitcher, press }) => {
   await page.goto(`${vswitcher.address}/#rozlozenie`);
   await slow(page, () => pause(400));
-  await press(page.getByRole('button', { name: 'Obraz pre shading' }));
+  await press(page.getByRole('button', { name: 'Obraz pre shading', exact: true }));
   await press(page.locator('.area').nth(2).getByRole('button').nth(1));
   await page.getByLabel('V poli je').selectOption('Cam 6');
   await press(page.getByRole('button', { name: 'ARRI' }));
@@ -153,7 +165,7 @@ test('quick changes of a layout on a slow line are all kept', async ({ page, vsw
 test('what is pressed right after a division is for the same field', async ({ page, vswitcher, press }) => {
   await page.goto(`${vswitcher.address}/#rozlozenie`);
   await slow(page, () => pause(400));
-  await press(page.getByRole('button', { name: 'Obraz pre shading' }));
+  await press(page.getByRole('button', { name: 'Obraz pre shading', exact: true }));
   await press(page.locator('.area').nth(2).getByRole('button').nth(2));
   const what = page.getByLabel('V poli je');
   await expect(what).toHaveValue('cam3');
@@ -176,7 +188,7 @@ test('a disk that hangs hides nothing that others change', async ({ page, vswitc
   await vswitcher.hangDisk();
   await press(page.getByRole('link', { name: 'Nastavenia' }));
   await press(page.getByRole('link', { name: /^Rozloženie obrazov/ }));
-  await press(page.getByRole('button', { name: 'Obraz pre shading' }));
+  await press(page.getByRole('button', { name: 'Obraz pre shading', exact: true }));
   const area = page.locator('.area').nth(2);
   await press(area.getByRole('button').nth(2));
   await press(page.getByRole('button', { name: 'ARRI' }));
@@ -201,7 +213,7 @@ test('after a refused division the same field is picked', async ({ page, vswitch
   });
   await page.goto(`${vswitcher.address}/#rozlozenie`);
   await page.reload();
-  await press(page.getByRole('button', { name: 'Obraz pre shading' }));
+  await press(page.getByRole('button', { name: 'Obraz pre shading', exact: true }));
   const area = page.locator('.area').nth(2);
   await press(area.getByRole('button').nth(2));
   const what = page.getByLabel('V poli je');
@@ -217,7 +229,7 @@ test('a change of one field leaves the others to everybody else', async ({ page,
   let hold = async () => {};
   await page.goto(`${vswitcher.address}/#rozlozenie`);
   await slow(page, () => hold());
-  await press(page.getByRole('button', { name: 'Obraz pre shading' }));
+  await press(page.getByRole('button', { name: 'Obraz pre shading', exact: true }));
   await press(page.locator('.area').nth(2).getByRole('button').nth(1));
   // The Stream Deck changes the false colour of another field while this change is on its way.
   hold = () => vswitcher.command('views/shading/false-color', { area: 1, field: 0, falseColor: 'spectrum' });

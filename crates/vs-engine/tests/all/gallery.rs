@@ -763,6 +763,30 @@ fn camera_4_lies_over_ableset_for_the_cameramen() {
     assert_eq!(shown(true), [[255; 3], [128; 3]]);
 }
 
+#[test]
+fn nothing_lies_over_the_large_picture_for_shading() {
+    let mixing = mixing(Choice::Software);
+    let mut gallery = Gallery::start(mixing.shelf(), LONG, None).unwrap();
+    let mut taker = gallery.wall().take(ViewId::ShadingBig);
+    let mut state = state(&["cam1"]);
+    let mut shown = |source: &str| {
+        state.views.insert(ViewId::ShadingBig, row(&[source]));
+        let state = Arc::new(state.clone());
+        let next = |frame| moment(&mixing, frame, &state);
+        until_drawn(&mut gallery, &mut taker, next)
+    };
+    for source in ["cam2", "grading", "program"] {
+        let drawing = shown(source);
+        let first = pixel(&drawing, 0, 0);
+        let pixels = drawing.pixels.as_chunks::<4>().0;
+        let is_same = pixels.iter().all(|pixel| pixel[..3] == first);
+        assert!(is_same, "something lies over {source}");
+    }
+    let without = shown("cam7");
+    let pixels = without.pixels.as_chunks::<4>().0;
+    assert!(pixels.iter().any(|pixel| pixel != &pixels[0]), "no words");
+}
+
 /// The operator hears nothing at the strih, but sees it.
 #[test]
 fn the_sound_is_seen_in_the_field_of_the_program() {

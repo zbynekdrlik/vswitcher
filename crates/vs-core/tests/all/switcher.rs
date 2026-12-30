@@ -715,6 +715,16 @@ fn layouts_start_as_agreed_with_the_owner() {
     assert_eq!(colors[..2], [FalseColor::Off, FalseColor::RedVideo]);
     assert_eq!((shading[2].cols, shading[3].cols), (2, 3));
     assert_eq!(v[&ViewId::Crew].areas.len(), 4);
+    let big = &v[&ViewId::ShadingBig];
+    assert_eq!((big.width, big.height), (1920, 1080));
+    let [area] = &big.areas[..] else {
+        panic!("{big:?}");
+    };
+    assert_eq!(
+        (area.x, area.y, area.width, area.height),
+        (0, 0, 1920, 1080)
+    );
+    assert_eq!(area.fields, [Field::of("grading")]);
 }
 
 #[test]
