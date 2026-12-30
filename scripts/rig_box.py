@@ -7,6 +7,7 @@ test that died gives the strih back while the lease of the rig is still its own 
 WHEN is the time of the last good heartbeat of the lease, in seconds since 1970: everything here counts from it.
 """
 
+import contextlib
 import fcntl
 import http.client
 import json
@@ -244,6 +245,26 @@ def installed_again() -> None:
         print("its icon in the bar did not start", flush=True)
 
 
+def switched_off() -> list[str]:
+    """The parts that are installed on this box and that its people do not want: disabled, and not started by hand."""
+    lines = subprocess.run(["systemctl", "--user", "list-unit-files", "--state=disabled", "--plain", "--no-legend",
+                            "vswitcher-*.service"], check=True, capture_output=True, text=True).stdout.splitlines()
+    parts = [line.split()[0] for line in lines if "@" not in line]
+    return [part for part in parts
+            if subprocess.run(["systemctl", "--user", "is-active", "--quiet", part], check=False).returncode]
+
+
+def left_off() -> list[str]:
+    """Those that were off at the beginning. After a restart of the box nobody knows them."""
+    return (HOME / "off").read_text().split() if (HOME / "off").exists() else []
+
+
+def leave_off() -> None:
+    """After `strih-cutter`: it may enable every part that it knows."""
+    if parts := left_off():
+        systemctl("disable", "--now", *parts)
+
+
 def fails(part: Callable[[], None]) -> Exception | None:
     try:
         return part()
@@ -272,6 +293,7 @@ def put_back() -> None:
         if on() != {before} - {"nothing"}:
             switch(before)
             print(f"{before} cuts again", flush=True)
+        leave_off()
         if trouble:
             raise RuntimeError(f"the installed vswitcher is not back: {trouble}")
         NOTE.unlink()
@@ -304,6 +326,11 @@ def begin(when: float) -> int:
         put_back()
     clear()
     (HOME / "before").write_text(cuts())
+    (HOME / "off").write_text("\n".join(switched_off()))
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        if STREAM and not holds():
+            (HOME / "no-spare").touch()
+            print("stream-snv does not take the program as its spare picture now, so nobody waits for it at the end", flush=True)
     wound(when)
     subprocess.run(["systemd-run", "--user", "--quiet", "--collect", f"--unit={GUARD}", f"--property=CPUAffinity={CORES}",
                     sys.executable, "-I", str(Path(__file__).resolve()), "guard"], check=True)
@@ -340,18 +367,25 @@ def guard() -> None:
     print("not put back, and the strih may be somebody else's now", flush=True)
 
 
+def holds() -> bool:
+    """Whether stream-snv takes the program of the strih as its spare picture now."""
+    stream = socket.gethostbyname(STREAM)
+    lines = subprocess.run(["ss", "-Htn", "state", "established", f"sport = :{SPARE}"], check=True,
+                           capture_output=True, text=True).stdout.splitlines()
+    return any(line.split()[-1].startswith((f"{stream}:", f"[::ffff:{stream}]:")) for line in lines)
+
+
 def spare() -> bool:
     """Whether stream-snv has the program of the strih as its spare picture again (camera-box, vswitcher#39). When that
-    cannot be read it is not so, but what cut before is back."""
-    if not STREAM:
+    cannot be read it is not so, but what cut before is back. Nobody waits for it when it was not so at the beginning:
+    streamer, in the place of OBS there, takes none."""
+    if not STREAM or (HOME / "no-spare").exists():
         return True
     until, why = time.monotonic() + SPARE_S, ""
     while time.monotonic() < until:
         try:
-            stream, why = socket.gethostbyname(STREAM), ""
-            lines = subprocess.run(["ss", "-Htn", "state", "established", f"sport = :{SPARE}"], check=True,
-                                   capture_output=True, text=True).stdout.splitlines()
-            if any(line.split()[-1].startswith((f"{stream}:", f"[::ffff:{stream}]:")) for line in lines):
+            why = ""
+            if holds():
                 return True
         except (OSError, subprocess.SubprocessError) as error:
             why = f" ({error})"

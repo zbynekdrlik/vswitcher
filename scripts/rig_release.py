@@ -26,7 +26,19 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from rig_box import HOME, NOTE, STATUS, ask, cuts, switch, takes_over, units, use
+from rig_box import (
+    HOME,
+    NOTE,
+    STATUS,
+    ask,
+    cuts,
+    leave_off,
+    left_off,
+    switch,
+    takes_over,
+    units,
+    use,
+)
 
 AT = STATUS["vswitcher"]
 PARTS = ("vswitcher-live", "vswitcher-media", "vswitcher-pages", "vswitcher-view", "vswitcher-server", "vswitcher-engine")
@@ -333,7 +345,8 @@ def over(archive: Path) -> None:
     if (now := cuts()) != (before := (HOME / "before").read_text()):
         raise RuntimeError(f"somebody else has switched meanwhile: {before} cut, and now {now}")
     takes_over()
-    for part in (*PARTS, "vswitcher-output@"):
+    wanted = [part for part in PARTS if f"{part}.service" not in left_off()]
+    for part in (*wanted, "vswitcher-output@"):
         (units() / f"{part}.service").write_text(moved((release / f"systemd/{part}.service").read_text()))
     subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
     # When the installed vswitcher cuts, its programs would go on under the units of the release.
@@ -343,8 +356,9 @@ def over(archive: Path) -> None:
     if bad := wait(lambda: [] if ask(f"{AT}/api/status") else ["nothing"]):
         raise RuntimeError(bad[0])
     switch("vswitcher")
+    leave_off()
     # The target begins only what is installed and enabled on the box, and a part can be new in the release.
-    subprocess.run(["systemctl", "--user", "start", *parts], check=True)
+    subprocess.run(["systemctl", "--user", "start", *(f"{part}.service" for part in wanted)], check=True)
 
 
 def look() -> int:
@@ -446,7 +460,8 @@ def look() -> int:
         now = state()
         return everything() + [f"{key} is {now[key]}" for key in shown if now[key] != shown[key]]
 
-    for part in (*outputs(), *(f"{part}.service" for part in PARTS)):
+    off = left_off()
+    for part in (*outputs(), *(part for one in PARTS if (part := f"{one}.service") not in off)):
         start = time.monotonic()
         report(f"{part} was killed and everything is there again", kill(part, as_before))
         # Also what was nearly a slot without a program is to be seen.
