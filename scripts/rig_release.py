@@ -21,6 +21,7 @@ import sys
 import threading
 import time
 import urllib.request
+from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -41,6 +42,8 @@ BY_PROCESSOR = ("is made by the processor", "the processor makes the program")
 SLOT_S = 1 / 30
 # So many live pictures at least come to a page in its first 2 s, of 60: the card has to begin with them first.
 SEEN = 30
+# So many different cameras the server gives at once.
+AT_ONCE = 3
 # Bits a second of a line that carries the smallest stream and no other.
 NARROW = 8_000_000
 PIXELS = 1920 * 1080
@@ -229,6 +232,12 @@ def unseen(*pictures: str) -> list[str]:
     return [f"only {count} pictures of {picture} in 2 s" for picture, count in came.items() if count < SEEN]
 
 
+def turns(cameras: list[str]) -> list[list[str]]:
+    """The live pictures of all cameras, as many of them together as the server gives."""
+    pictures = [f"cameras/{camera}" for camera in cameras]
+    return [pictures[n:n + AT_ONCE] for n in range(0, len(pictures), AT_ONCE)]
+
+
 def pid(unit: str) -> str:
     """The number of its program, 0 when it does not run."""
     return subprocess.run(["systemctl", "--user", "show", "--property=MainPID", "--value", unit], check=True,
@@ -358,8 +367,7 @@ def look() -> int:
     before, start = counts(), time.monotonic()
     # Somebody looks at as many cameras as the server gives when the recording begins. A card has only so many encoders,
     # and the recording goes first.
-    seen_alone = [f"cameras/{one}" for one in cameras[:3]]
-    every = {picture: Page(AT, picture=picture) for picture in ("views/multiview", *seen_alone)}
+    every = {picture: Page(AT, picture=picture) for picture in ("views/multiview", *turns(cameras)[0])}
     time.sleep(3)
     print(f"before a recording they got {[page.lately() for page in every.values()]} of 60 pictures in 2 s, and the "
           f"longest picture since they came took {longest(time.monotonic() - start)} ms", flush=True)
@@ -445,7 +453,7 @@ def look() -> int:
         print(f"       the longest picture meanwhile took {longest(time.monotonic() - start)} ms", flush=True)
 
     report("the live multiview and each camera are there again",
-           wait(lambda: unseen("views/multiview", *(f"cameras/{camera}" for camera in cameras))))
+           [bad for pictures in turns(cameras) for bad in wait(partial(unseen, "views/multiview", *pictures))])
 
     engine, pages = journal("vswitcher-engine", began), journal("vswitcher-pages", began)
     report("the card made every picture", [line for line in engine.splitlines() if any(one in line for one in BY_PROCESSOR)])

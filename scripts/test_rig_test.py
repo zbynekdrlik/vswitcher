@@ -808,6 +808,12 @@ class Looks(unittest.TestCase):
         for line in rig_release.BY_PROCESSOR:
             self.assertIn(line, engine)
 
+    def test_every_camera_is_looked_at_and_no_more_at_once_than_the_server_gives(self):
+        server = (HERE.parent / "crates/vs-server/src/live.rs").read_text()
+        self.assertIn(f"const CAMERAS: usize = {rig_release.AT_ONCE};", server)
+        self.assertEqual(rig_release.turns(["cam1", "cam4", "cam6", "cam7"]),
+                         [["cameras/cam1", "cameras/cam4", "cameras/cam6"], ["cameras/cam7"]])
+
     def test_a_page_takes_a_live_picture_as_a_browser_does(self):
         def picture(number: int, size: int) -> bytes:
             word = bytes([1, 1, 0, 1]) + bytes(4) + number.to_bytes(8, "little") + bytes(size - 16)
