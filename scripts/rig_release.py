@@ -87,7 +87,8 @@ def lost(before: dict, after: dict, seconds: float) -> list[str]:
 
 def untold(told: dict, cameras: list[str], missed: int) -> list[str]:
     """What the operator does not get to know about how vswitcher keeps up, though it can be read on a strih."""
-    bad = [f"no {key}" for key in ("clockLocked", "cardPercent", "processorPercent") if key not in told["computer"]]
+    known = ("clockLocked", "cardPercent", "processorPercent", "memoryPercent")
+    bad = [f"no {key}" for key in known if key not in told["computer"]]
     reserves = {one["camera"]: one.get("reserveMs") for one in told["cameras"]}
     bad += [f"no reserve of {camera}" for camera in cameras if reserves.get(camera) is None]
     if not any(one["longestMs"] > 0 for one in told["seconds"]):
