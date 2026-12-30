@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use tempfile::tempdir;
-use vs_media::{RATE, Tape, give, place};
+use vs_media::{RATE, Tape, Voice, place};
 
 use crate::sound::{hum, value};
 use crate::vswitcher::LIMIT;
@@ -41,7 +41,8 @@ fn who_listens_gets_every_sample_from_then_on() {
     std::fs::write(&socket, "").unwrap();
     let ends = Arc::new(AtomicBool::new(false));
     let tape = hum(&ends, EVERY);
-    give(&socket, Arc::clone(&tape)).unwrap();
+    let voice = Voice::at(&socket, Arc::clone(&tape)).unwrap();
+    voice.sounds(true);
     let now = || i64::try_from(jiff::Timestamp::now().as_nanosecond()).unwrap();
     for _ in 0..2 {
         let from = place(now());
@@ -69,7 +70,8 @@ fn who_takes_nothing_is_let_go() {
     let socket = folder.path().join("sound.sock");
     let ends = Arc::new(AtomicBool::new(false));
     let tape = hum(&ends, EVERY);
-    give(&socket, Arc::clone(&tape)).unwrap();
+    let voice = Voice::at(&socket, Arc::clone(&tape)).unwrap();
+    voice.sounds(true);
     let mut lazy = UnixStream::connect(&socket).unwrap();
     hear(&mut lazy, 1);
     // With the one who writes it.
@@ -85,14 +87,17 @@ fn who_takes_nothing_is_let_go() {
 fn who_goes_while_no_sound_comes_is_gone() {
     let folder = tempdir().unwrap();
     let socket = folder.path().join("sound.sock");
-    let tape = Arc::new(Tape::default());
-    give(&socket, Arc::clone(&tape)).unwrap();
+    let ends = Arc::new(AtomicBool::new(false));
+    let tape = hum(&ends, EVERY);
+    // Nobody says that sound comes.
+    let _voice = Voice::at(&socket, Arc::clone(&tape)).unwrap();
     let listener = UnixStream::connect(&socket).unwrap();
     let end = Instant::now() + LIMIT;
-    while Arc::strong_count(&tape) < 3 {
+    while Arc::strong_count(&tape) < 4 {
         assert!(Instant::now() < end, "nobody gives it anything");
         thread::sleep(EVERY);
     }
     drop(listener);
-    wait_until_gone(&tape, 2);
+    wait_until_gone(&tape, 3);
+    ends.store(true, Ordering::Relaxed);
 }

@@ -127,7 +127,8 @@ impl Inner {
         self.packets.receiver_count() > 0
     }
 
-    fn say(&self, why: Option<&'static str>) {
+    /// Whether that is new.
+    fn say(&self, why: Option<&'static str>) -> bool {
         let is_new = self.why.send_if_modified(|now| {
             let is_new = *now != why;
             *now = why;
@@ -136,6 +137,7 @@ impl Inner {
         if is_new {
             info!("the sound for the pages: {}", why.unwrap_or("it comes"));
         }
+        is_new
     }
 }
 
@@ -144,8 +146,9 @@ async fn work(sound: Sound, inner: Arc<Inner>) {
         inner.came.notified().await;
         while inner.is_wanted() {
             if let Err(why) = listen(&sound, &inner).await {
-                inner.say(Some(NOBODY));
-                warn!("no sound for the pages: {why}");
+                if inner.say(Some(NOBODY)) {
+                    warn!("no sound for the pages: {why}");
+                }
                 sleep(AGAIN).await;
             }
         }
@@ -165,7 +168,9 @@ async fn listen(sound: &Sound, inner: &Inner) -> Result<()> {
             Ok(Ok(0)) => return Err(Error::other("who gave it is gone")),
             Ok(Ok(_)) => {}
             Ok(Err(why)) => return Err(why),
-            Err(_) => inner.say(Some(NOTHING)),
+            Err(_) => {
+                inner.say(Some(NOTHING));
+            }
         }
         let whole = heard.len() / PACKET * PACKET;
         for packet in heard[..whole].chunks(PACKET) {

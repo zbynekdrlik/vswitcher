@@ -39,8 +39,8 @@ use std::time::{Duration, Instant};
 
 use recording_file::Folder;
 use sd_notify::NotifyState;
-use tracing::info;
-use vs_api::{Command, Report};
+use tracing::{error, info};
+use vs_api::{Command, Report, Signal};
 use vs_client::{News, Remote};
 
 pub use card::{CardFeeds, GraphicsCard};
@@ -48,7 +48,7 @@ pub use dlink::tape::{RATE, Tape, place};
 pub use ears::{Deaf, Ears, SoundSetup, listen};
 pub use ndi::Feeds;
 pub use recording::{Card, Colour, Encoding, Next, Packet, Packets, Quality, Reel, Refused};
-pub use voice::give;
+pub use voice::Voice;
 
 use disk::Store;
 use lists::Lists;
@@ -78,6 +78,8 @@ pub struct Setup {
     pub keep_free_gb: u32,
     /// Pictures a second, as the engine makes them.
     pub rate: NonZeroU32,
+    /// The socket at which the server takes the sound for the pages.
+    pub sound: Option<PathBuf>,
 }
 
 /// What the outputs over NDI are made of.
@@ -118,6 +120,12 @@ impl Media {
             let remote = remote.clone();
             move |level| remote.send_level(level)
         })?;
+        let voice = (setup.sound).map(|socket| Voice::at(&socket, Arc::clone(&tape)));
+        let voice = voice.transpose().unwrap_or_else(|why| {
+            // Nothing that is recorded needs it.
+            error!("no sound for the pages: {why}");
+            None
+        });
         let Air { feeds, network } = air;
         let outputs = Outputs::new(feeds, network, Arc::clone(&tape), setup.rate);
         let folder: Arc<dyn Store> = Arc::new(Folder::new(&setup.folder));
@@ -139,7 +147,7 @@ impl Media {
         }
         let thread = thread::Builder::new()
             .name("recorder".into())
-            .spawn(move || run(recorder, outputs, &remote, ears, &waiting))?;
+            .spawn(move || run(recorder, outputs, &remote, ears, voice, &waiting))?;
         Ok(Self {
             wakes,
             thread,
@@ -160,6 +168,7 @@ fn run(
     mut outputs: Outputs,
     remote: &Remote,
     mut ears: impl Ears,
+    voice: Option<Voice>,
     wakes: &Receiver<Wake>,
 ) {
     let _ = sd_notify::notify(&[NotifyState::Ready]);
@@ -190,10 +199,14 @@ fn run(
                 let _ = sd_notify::notify(&[NotifyState::Watchdog]);
             }
         }
+        let signal = ears.signal();
+        if let Some(voice) = &voice {
+            voice.sounds(signal == Signal::Ok);
+        }
         let report = Report {
             ndi: outputs.report(),
             sound_counts: ears.counts(),
-            ..recorder.report(ears.signal())
+            ..recorder.report(signal)
         };
         remote.send(Command::Recorder(report));
     }

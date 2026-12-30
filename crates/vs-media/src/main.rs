@@ -14,12 +14,9 @@ use ndi_output::Ndi;
 use signal_hook::consts::{SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 use signal_hook::low_level;
-use tracing::error;
 use tracing_subscriber::EnvFilter;
 use vs_api::Disk;
-use vs_media::{
-    Air, CardFeeds, Deaf, Ears, GraphicsCard, Media, Setup, SoundSetup, Tape, give, listen,
-};
+use vs_media::{Air, CardFeeds, Deaf, Ears, GraphicsCard, Media, Setup, SoundSetup, Tape, listen};
 
 /// Records the program and single cameras of vswitcher and sends pictures over NDI. What it is to do, it learns from
 /// vswitcher.
@@ -150,12 +147,6 @@ fn start(args: Args, ndi: Ndi) -> anyhow::Result<Media> {
             Box::new(listen(setup, Arc::clone(&tape)).context("the Dante device")?)
         }
     };
-    if let Some(socket) = args.sound
-        && let Err(why) = give(&socket, Arc::clone(&tape))
-    {
-        // Nothing that is recorded needs it.
-        error!("no sound for the pages at {}: {why}", socket.display());
-    }
     let setup = Setup {
         vswitcher: args.vswitcher,
         folder: args.folder,
@@ -163,6 +154,7 @@ fn start(args: Args, ndi: Ndi) -> anyhow::Result<Media> {
         program_hours: args.program_hours,
         keep_free_gb: args.keep_free_gb,
         rate: args.rate,
+        sound: args.sound,
     };
     let air = Air {
         feeds: Arc::new(CardFeeds::new(args.card.clone(), args.share.clone())),
