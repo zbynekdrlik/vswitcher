@@ -1,7 +1,9 @@
 //! Draws the page.
 
+mod camera;
 mod control;
 mod layouts;
+mod live;
 mod luts;
 mod multiview;
 mod parts;
@@ -15,9 +17,11 @@ use leptos::wasm_bindgen::JsCast;
 use web_sys::HtmlButtonElement;
 
 use crate::away;
+use crate::camera::SCREEN as CAMERA;
 use crate::changes::Changes;
 use crate::remote::{self, Remote};
 
+use camera::Large;
 use control::Control;
 use layouts::Layouts;
 use scenes::ScenesAndSources;
@@ -27,6 +31,7 @@ use status::Status;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Screen {
     Control,
+    Camera,
     Status,
     Settings,
     Scenes,
@@ -35,8 +40,9 @@ enum Screen {
 
 impl Screen {
     /// Those without a label are opened from the settings.
-    const ALL: [(Self, &str, &str); 5] = [
+    const ALL: [(Self, &str, &str); 6] = [
         (Self::Control, "ovladanie", "Ovládanie"),
+        (Self::Camera, CAMERA, "Kamera"),
         (Self::Status, "stav", "Stav"),
         (Self::Settings, "nastavenia", "Nastavenia"),
         (Self::Scenes, "sceny", ""),
@@ -45,8 +51,10 @@ impl Screen {
 
     /// The one that the address of the page asks for, so that it stays after the page is loaded again.
     fn asked() -> Self {
-        let hash = window().location().hash().unwrap_or_default();
-        let asked = |(_, name, _): &&(Self, &str, &str)| hash.strip_prefix('#') == Some(name);
+        let hash = hash();
+        // What follows is for the screen itself.
+        let name = hash.trim_start_matches('#').split('/').next();
+        let asked = |screen: &&(Self, &str, &str)| name == Some(screen.1);
         Self::ALL
             .iter()
             .find(asked)
@@ -60,6 +68,11 @@ impl Screen {
             other => other,
         }
     }
+}
+
+/// The part of the address of the page that says what it shows.
+fn hash() -> String {
+    window().location().hash().unwrap_or_default()
 }
 
 #[component]
@@ -85,6 +98,7 @@ pub fn App() -> impl IntoView {
         <div
             class="page"
             class:cuts=move || screen.get() == Screen::Control
+            class:looks=move || screen.get() == Screen::Camera
             class:away=move || remote.is_away.get()
         >
             <header>
@@ -106,6 +120,7 @@ pub fn App() -> impl IntoView {
                 <main>
                     {move || match screen.get() {
                         Screen::Control => view! { <Control/> }.into_any(),
+                        Screen::Camera => view! { <Large/> }.into_any(),
                         Screen::Status => view! { <Status/> }.into_any(),
                         Screen::Settings => view! { <Settings/> }.into_any(),
                         Screen::Scenes => view! { <ScenesAndSources/> }.into_any(),

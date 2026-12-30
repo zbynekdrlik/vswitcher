@@ -41,14 +41,14 @@ export class Vswitcher {
     await this.ask('PUT', `/sim/sources/${source}/signal`, { signal });
   }
 
-  /** Begins to give the live picture of the multiview. */
-  async card(): Promise<Card> {
-    return Card.at(this.folder);
+  /** Begins to give a live picture: that of the multiview, or of a camera. */
+  async card(picture = 'multiview'): Promise<Card> {
+    return Card.at(this.folder, picture);
   }
 
   /** The same, but no picture ever comes. */
   async deadCard(): Promise<Card> {
-    return Card.at(this.folder, false);
+    return Card.at(this.folder, 'multiview', false);
   }
 
   /** From now on nothing gets to its disk. */
@@ -210,9 +210,9 @@ export class Card {
     this.servers = [createServer(serve), createServer(serve)];
   }
 
-  static async at(folder: string, gives = true): Promise<Card> {
+  static async at(folder: string, picture: string, gives = true): Promise<Card> {
     const card = new Card(await readFile(path.join(import.meta.dirname, 'live-picture.h264')), gives);
-    for (const [n, name] of ['multiview.sock', 'multiview-small.sock'].entries()) {
+    for (const [n, name] of [`${picture}.sock`, `${picture}-small.sock`].entries()) {
       await new Promise<void>((resolve) => card.servers[n]!.listen(path.join(folder, name), resolve));
     }
     return card;
@@ -262,7 +262,7 @@ export const test = base.extend<{ givesPicture: boolean; vswitcher: Vswitcher; p
   /** With a finger where the device has a touch screen, else with the mouse. */
   press: async ({ hasTouch }, use) => use((what) => (hasTouch ? what.tap() : what.click())),
 
-  /** Whether the multiview has a live picture. Its program is `vswitcher.card`, and it does not run yet. */
+  /** Whether there are live pictures. Their program is `vswitcher.card`, and it does not run yet. */
   givesPicture: [false, { option: true }],
 
   vswitcher: async ({ givesPicture }, use) => {

@@ -2,8 +2,10 @@
 //! (`e2e`).
 
 mod away;
+mod camera;
 mod control;
 mod layouts;
+mod live;
 mod luts;
 mod multiview;
 mod scenes;

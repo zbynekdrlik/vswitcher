@@ -37,6 +37,8 @@ header {
 nav { display: flex; gap: 4px; }
 nav a { color: var(--muted); text-decoration: none; padding: 10px 8px; border-bottom: 3px solid transparent; }
 nav a[aria-current] { color: var(--text); border-color: var(--accent); }
+/* Four of them and the version beside each other, on the narrowest phones too. */
+@media (max-width: 420px) { header { gap: 6px; } nav { gap: 2px; } header nav a { padding: 10px 5px; font-size: 14px; } }
 .who { text-align: right; font-size: 13px; line-height: 1.25; }
 .who span { display: block; color: var(--muted); }
 .wait { padding: 48px 0; text-align: center; color: var(--muted); }
@@ -80,6 +82,33 @@ nav a[aria-current] { color: var(--text); border-color: var(--accent); }
 .multiview > .program { box-shadow: inset 0 0 0 3px var(--pgm); color: var(--text); }
 /* What stands out of the multiview is cut off. */
 .multiview > :focus-visible { outline-offset: -5px; }
+
+/* One camera, as large as the window allows. The header has what it needs, and the picture the rest. */
+.page.looks { max-width: none; height: calc(100dvh - env(safe-area-inset-bottom)); padding-bottom: 6px; display: flex; flex-direction: column; }
+.looks header, .looks > .alerts { flex: none; }
+.looks main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.cameras { flex: none; flex-wrap: wrap; gap: 6px; }
+.cameras a {
+    min-width: 72px; min-height: 40px; padding: 4px 12px; border: 3px solid var(--hi); border-radius: 8px; background: var(--hi);
+    color: var(--text); display: grid; place-content: center; text-align: center; line-height: 1.1;
+}
+.cameras small { color: var(--warn); }
+.cameras a[aria-current] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.cameras a[aria-current] small { color: var(--bg); }
+.cameras a.preview { border-color: var(--pvw); }
+.cameras a.program { border-color: var(--pgm); }
+.stage { flex: 1; min-height: 0; container-type: size; display: grid; place-items: center; }
+.large { position: relative; width: min(100cqw, 100cqh * 16 / 9); aspect-ratio: 16 / 9; background: var(--bg); overflow: hidden; }
+.large canvas { width: 100%; height: 100%; object-fit: contain; }
+.large:not(.live) canvas { visibility: hidden; }
+/* Over the picture, so that it takes nothing from its size. */
+.large::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 1px var(--line); pointer-events: none; }
+.large.preview::after { box-shadow: inset 0 0 0 4px var(--pvw); }
+.large.program::after { box-shadow: inset 0 0 0 4px var(--pgm); }
+.large .why {
+    position: absolute; inset: 0; display: grid; place-content: center; padding: 16px; text-align: center;
+    font-size: clamp(16px, 3cqw, 32px); color: var(--warn);
+}
 
 .onair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px; }
 .onair p {
@@ -216,16 +245,16 @@ details[open] { padding-bottom: 16px; }
    that lies has the bar beside it. */
 @media (min-width: 900px) and (orientation: landscape), (min-width: 560px) and (max-height: 500px) and (orientation: landscape) {
     .page.cuts { max-width: none; }
-    .cuts header { min-height: 44px; }
+    :is(.cuts, .looks) header { min-height: 44px; }
     .cuts .onair.said { display: none; }
     /* Beside the menu, where they cover nothing that is pressed and move nothing. There is room for one. */
-    .cuts .alerts {
-        position: fixed; z-index: 2; top: calc(6px + env(safe-area-inset-top)); left: 280px; right: 120px; pointer-events: none;
+    :is(.cuts, .looks) .alerts {
+        position: fixed; z-index: 2; top: calc(6px + env(safe-area-inset-top)); left: 360px; right: 120px; pointer-events: none;
         display: flex; justify-content: flex-end; gap: 6px;
     }
-    .cuts .alerts li { min-width: 0; margin: 0; padding: 7px 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-    .cuts .alerts li:not(:first-child) { display: none; }
-    .cuts .alerts .others.others { display: block; flex: none; }
+    :is(.cuts, .looks) .alerts li { min-width: 0; margin: 0; padding: 7px 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    :is(.cuts, .looks) .alerts li:not(:first-child) { display: none; }
+    :is(.cuts, .looks) .alerts .others.others { display: block; flex: none; }
 }
 @media (min-width: 900px) and (min-height: 501px) and (orientation: landscape) {
     .cuts main { display: flex; flex-direction: column; }

@@ -1,14 +1,16 @@
 //! The page of vswitcher in a browser, on a phone, a tablet and a computer. A client of API v1 like any other.
 //!
 //! What the screens show and what they ask for are plain rules with tests of their own ([`control`], [`status`],
-//! [`settings`], [`luts`], [`scenes`], [`layouts`], [`multiview`]). `app` only draws them, `remote` is the connection, and
-//! `changes` has what was changed here and vswitcher does not have yet.
+//! [`settings`], [`luts`], [`scenes`], [`layouts`], [`multiview`], [`camera`], [`live`]). `app` only draws them, `remote` is
+//! the connection, and `changes` has what was changed here and vswitcher does not have yet.
 
 mod app;
 pub mod away;
+pub mod camera;
 mod changes;
 pub mod control;
 pub mod layouts;
+pub mod live;
 pub mod luts;
 pub mod multiview;
 mod remote;
