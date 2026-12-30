@@ -54,6 +54,10 @@ SLOT_S = 1 / 30
 SEEN = 30
 # So many different cameras the server gives at once.
 AT_ONCE = 3
+# So many outputs without a screen and so many sources that are off are tried, for so long. With 1.13.1 each pair of them
+# met in the driver of the card every one to four minutes, and a picture was left out (#132).
+OFF = 3
+OFF_S = 60
 # Bits a second of a line that carries the smallest stream and no other.
 NARROW = 8_000_000
 PIXELS = 1920 * 1080
@@ -296,6 +300,37 @@ def kill(part: str, as_before) -> list[str]:
     return bad
 
 
+def unused(xrandr: str, units: list[str]) -> list[str]:
+    """The connectors without a screen, by what `xrandr` says. It says so of one that vswitcher has taken too."""
+    taken = {unit.removeprefix("vswitcher-output@").removesuffix(".service") for unit in units}
+    found = [line.split()[0] for line in xrandr.splitlines() if " disconnected" in line]
+    return [connector for connector in found if connector not in taken]
+
+
+def beside_nothing() -> list[str]:
+    """What is bad while outputs without a screen and sources that are off go on trying: the program must not wait for them."""
+    sources = [f"nobody-{number}" for number in range(OFF)]
+    desktop = subprocess.run(["xrandr", "--current"], check=True, capture_output=True, text=True,
+                             env={**os.environ, "DISPLAY": ":0"}).stdout
+    screens = [f"vswitcher-output@{connector}.service" for connector in unused(desktop, outputs())[:OFF]]
+    if not screens:
+        return ["there is no connector without a screen"]
+    before = missed()
+    try:
+        for source in sources:
+            post(f"sources/{source}", {"kind": "ndi", "name": source, "address": source}, "PUT")
+        subprocess.run(["systemctl", "--user", "start", *screens], check=True)
+        time.sleep(OFF_S)
+        after = missed()
+        print(f"beside {len(screens)} outputs without a screen and {len(sources)} sources that are off the longest picture took "
+              f"{longest(OFF_S)} ms", flush=True)
+    finally:
+        subprocess.run(["systemctl", "--user", "stop", *screens], check=True)
+        for source in sources:
+            post(f"sources/{source}", {}, "DELETE")
+    return [] if after == before else [f"slots without a program: {before} before, {after} after"]
+
+
 def packets(file: Path, stream: str) -> list[float]:
     text = subprocess.run(["ffprobe", "-v", "error", "-select_streams", stream, "-show_entries", "packet=pts_time", "-of",
                            "csv=p=0", str(file)], check=True, capture_output=True, text=True).stdout
@@ -374,6 +409,8 @@ def look() -> int:
 
     bad = wait(everything)
     report("cameras, pages, NDI, the sound and the outputs are there", bad)
+    # In a dark house too: it needs nothing that is on.
+    report("what has nothing to show costs the program nothing", beside_nothing())
     if bad:
         print("The rest needs all of them: switch on what is missing, or take it out of the settings.", flush=True)
         return 1
