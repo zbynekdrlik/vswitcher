@@ -58,7 +58,7 @@ Vulkan (`ash`) mixes the pictures in the engine, `wgpu` with `winit` draws the o
 - What the strih's OBS does today: `docs/HANDOVER.md` and `.claude/rules/` in zbynekdrlik/obs, and its open tickets.
 - The strih boxes, their install and the release E2E: zbynekdrlik/camera-box.
 - The rig test, the lease and the map: zbynekdrlik/dcontroller.
-- Shared video code (JPEG XS, the genlock grid and a source on it, capture, compute work on the card, the file of a recording, the outputs over NDI, web pages with Chromium): zbynekdrlik/vstack. The engine, the recordings and the screens keep their memory in the memory of the box, whatever other programs take, with its `rig-memory`. Dante code: zbynekdrlik/dstack. The door to the state, how the page is given and loaded, the live picture for browsers and the icon in the bar: zbynekdrlik/wstack. A need or a bug in them goes there as a ticket.
+- Shared video code (JPEG XS, the genlock grid and a source on it, capture, compute work on the card, the file of a recording, the outputs over NDI, web pages with Chromium, how busy the computer is): zbynekdrlik/vstack. The engine, the recordings and the screens keep their memory in the memory of the box, whatever other programs take, with its `rig-memory`. Dante code: zbynekdrlik/dstack. The door to the state, how the page is given and loaded, the live picture for browsers and the icon in the bar: zbynekdrlik/wstack. A need or a bug in them goes there as a ticket.
 
 Ask the linked projects with `peer_send`; `peers` lists them with the topic of each link.
 
