@@ -162,7 +162,7 @@ impl Inputs {
     ) -> Result<Kept, Error> {
         let picture = picture.into();
         if percent <= 100 {
-            enlarger.rest();
+            enlarger.prepare(self);
             return self.keep(picture);
         }
         if let Some(kept) = enlarger.keep_by_card(self, picture, percent)? {

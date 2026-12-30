@@ -13,8 +13,18 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+tracing.workspace = true
 tracing-subscriber.workspace = true
+vs-api.workspace = true
+vs-client.workspace = true
+vs-feed.workspace = true
+vs-link.workspace = true
 wstack-view = { workspace = true, features = ["card"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+vs-core.workspace = true
+vs-desk.workspace = true
 
 [lints]
 workspace = true

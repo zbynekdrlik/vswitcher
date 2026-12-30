@@ -1,4 +1,6 @@
 use std::fs;
+use std::io::Read;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -101,6 +103,7 @@ impl Studio {
             program_hours: 0,
             keep_free_gb: self.keep_free_gb,
             rate: 30.try_into().unwrap(),
+            sound: Some(self.folder.path().join("sound.sock")),
         };
         let ears = Hears(Arc::clone(&self.signal));
         let _ = fs::create_dir(&setup.folder);
@@ -779,4 +782,26 @@ fn a_sound_that_is_lost_is_told() {
     let studio = Studio::open();
     *studio.signal.lock().unwrap() = Signal::Lost;
     studio.vswitcher.alert("Neprichádza zvuk programu");
+}
+
+/// What was silent goes on in silence on the tape, and a page is to be told why it hears nothing.
+#[test]
+fn the_pages_get_the_sound_only_while_it_comes() {
+    let studio = Studio::open();
+    let mut page = UnixStream::connect(studio.folder.path().join("sound.sock")).unwrap();
+    // Whether anything comes within so many milliseconds.
+    let mut comes = |within| {
+        page.set_read_timeout(Some(Duration::from_millis(within)))
+            .unwrap();
+        page.read(&mut [0; 65_536]).is_ok_and(|bytes| bytes > 0)
+    };
+    for _ in 0..2 {
+        assert!(comes(20_000), "there is no sound");
+        *studio.signal.lock().unwrap() = Signal::Lost;
+        let end = Instant::now() + LIMIT;
+        while comes(300) {
+            assert!(Instant::now() < end, "it goes on");
+        }
+        *studio.signal.lock().unwrap() = Signal::Ok;
+    }
 }

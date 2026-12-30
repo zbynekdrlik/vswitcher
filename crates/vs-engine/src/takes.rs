@@ -1,9 +1,11 @@
-//! The pictures for the recorder and for the outputs over NDI: the program and single sources, every slot of them.
+//! The pictures for the recorder, for the outputs over NDI and for the pages that show one camera: the program and
+//! single sources, every slot of them.
 //! The views leave out what comes too fast; here a slot waits for its turn instead.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -12,7 +14,6 @@ use vs_api::{SourceId, ViewId};
 use vs_gpu::{Colours, Error, Plan};
 
 use crate::gallery::is_ahead;
-use crate::idle::Idle;
 use crate::mixing::Shelf;
 use crate::moment::Moment;
 use crate::stand::{Goods, Sharing, Stand};
@@ -31,38 +32,65 @@ pub(crate) struct Takes {
     cuts: Option<SyncSender<Cut>>,
     thread: Option<JoinHandle<()>>,
     left_out: u64,
+    taken: Taken,
 }
+
+/// The names of what other programs take now.
+type Taken = Arc<Mutex<BTreeSet<String>>>;
 
 /// All that is taken of a slot.
 struct Cut {
     grid_ns: i64,
     has_card: bool,
-    /// By the names under which others find them.
-    plans: Vec<(String, Plan)>,
+    /// The program is the first: when the card fails with another one, it has got its picture already.
+    wares: Vec<Ware>,
+}
+
+/// What others can take.
+struct Ware {
+    /// Under which they find it.
+    name: String,
+    plan: Plan,
+    /// Whether they get a new picture of it now.
+    is_new: bool,
 }
 
 impl Cut {
     fn of(moment: &Moment) -> Self {
-        // The recorder tells when a camera has no picture, so nothing takes its place.
-        let recorded = moment.state.camera_recordings.keys();
-        let recorded =
-            recorded.filter_map(|id| Some((vs_feed::recorded(id.as_str()), moment.camera(id)?)));
+        // The recorder and the page tell when a camera has no picture, so nothing takes its place. When one does not
+        // come any more, only a recording gets its last picture again. It is still offered: a camera that is silent for
+        // a moment would cost the card its memory and new one each time, and the program can wait for that (#46).
+        let alone = moment.shown.cameras.iter().filter_map(|came| {
+            let is_recorded = moment.state.camera_recordings.contains_key(&came.source);
+            Some(Ware {
+                name: vs_feed::recorded(came.source.as_str()),
+                plan: moment.camera(&came.source)?,
+                is_new: came.is_live() || is_recorded,
+            })
+        });
         // The views are there for all who want them.
         let outputs = moment.state.ndi.values().filter(|output| output.on);
         let shown = outputs.map(|output| &output.show);
         let shown = shown.filter(|id| ViewId::named(id.as_str()).is_none());
         let black = || Plan::cut(moment.black.clone());
-        let shown = shown.map(|id| {
-            let picture = moment.picture(id);
-            (vs_feed::take(id.as_str()), picture.unwrap_or_else(black))
+        // Two outputs can show the same, and one the program.
+        let shown: BTreeSet<_> = shown
+            .filter(|id| id.as_str() != SourceId::PROGRAM)
+            .collect();
+        let shown = shown.into_iter().map(|id| Ware {
+            name: vs_feed::take(id.as_str()),
+            plan: moment.picture(id).unwrap_or_else(black),
+            is_new: true,
         });
-        let program = (vs_feed::take(SourceId::PROGRAM), moment.program.clone());
-        // Two outputs can show the same.
-        let plans: BTreeMap<_, _> = [program].into_iter().chain(shown).chain(recorded).collect();
+        let program = Ware {
+            name: vs_feed::take(SourceId::PROGRAM),
+            plan: moment.program.clone(),
+            is_new: true,
+        };
         Self {
             grid_ns: moment.grid_ns,
             has_card: moment.has_card,
-            plans: plans.into_iter().collect(),
+            wares: [program].into_iter().chain(shown).chain(alone).collect(),
         }
     }
 }
@@ -70,11 +98,12 @@ impl Cut {
 impl Takes {
     pub(crate) fn start(shelf: Shelf, sharing: Option<Sharing>) -> std::io::Result<Self> {
         let (cuts, waiting) = sync_channel(WAITING);
+        let taken = Taken::default();
         let taking = Taking {
+            taken: Arc::clone(&taken),
             shelf,
             stand: Stand::new(sharing, Colours::Cameras),
             open: None,
-            idle: Idle::default(),
             rest: None,
         };
         let thread = thread::Builder::new()
@@ -84,6 +113,7 @@ impl Takes {
             cuts: Some(cuts),
             thread: Some(thread),
             left_out: 0,
+            taken,
         })
     }
 
@@ -98,6 +128,18 @@ impl Takes {
     pub(crate) fn left_out(&self) -> u64 {
         self.left_out
     }
+
+    /// Those of `cameras` whose picture alone somebody takes: a recording, or people who have it large before them.
+    pub(crate) fn alone(&self, cameras: impl Iterator<Item = SourceId>) -> BTreeSet<SourceId> {
+        let taken = lock(&self.taken);
+        cameras
+            .filter(|camera| taken.contains(&vs_feed::recorded(camera.as_str())))
+            .collect()
+    }
+}
+
+fn lock(taken: &Taken) -> MutexGuard<'_, BTreeSet<String>> {
+    taken.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Drop for Takes {
@@ -112,11 +154,13 @@ impl Drop for Takes {
 
 /// The thread.
 struct Taking {
+    taken: Taken,
     shelf: Shelf,
-    /// What is offered, by its place among the plans of a slot.
+    /// What is offered, by its place among the wares of a slot.
     stand: Stand<usize>,
+    /// It stays while there is a card, whether somebody takes anything or not. Whoever comes first or goes last has work
+    /// for the driver just then, and what is made or let go here meanwhile waits for that, together with the program.
     open: Option<vs_gpu::Takes>,
-    idle: Idle,
     /// Until when nothing is tried after a failure.
     rest: Option<Instant>,
 }
@@ -137,24 +181,25 @@ impl Taking {
         if !cut.has_card {
             self.open = None;
             self.stand.clear();
+            lock(&self.taken).clear();
             return Ok(());
         }
         let inputs = self.shelf.now();
-        let goods = cut.plans.iter().enumerate();
-        let goods = goods.map(|(number, (name, plan))| Goods {
-            name: name.clone(),
+        let goods = cut.wares.iter().enumerate();
+        let goods = goods.map(|(number, ware)| Goods {
+            name: ware.name.clone(),
             what: number,
-            size: plan.first.picture.size(),
+            size: ware.plan.first.picture.size(),
         });
         self.stand.set_up(&inputs, &goods.collect::<Vec<_>>());
-        let mut taken = self.stand.taken().peekable();
-        if taken.peek().is_none() {
-            if self.idle.is_long(Instant::now()) {
-                self.open = None;
-            }
-            return Ok(());
-        }
-        self.idle.ends();
+        let taken = self.stand.taken();
+        let mut taken: Vec<_> = taken
+            .map(|(number, offer)| (number, &cut.wares[number], offer))
+            .collect();
+        taken.sort_by_key(|(number, ..)| *number);
+        *lock(&self.taken) = (taken.iter())
+            .map(|(_, ware, _)| ware.name.clone())
+            .collect();
         if self.rest.is_some_and(is_ahead) {
             return Ok(());
         }
@@ -162,9 +207,11 @@ impl Taking {
             Some(open) if open.are_of(&inputs) => self.open.insert(open),
             _ => self.open.insert(inputs.takes(PLACES)?),
         };
-        for (number, offer) in taken {
-            let plan = inputs.with_own(&cut.plans[number].1)?;
-            takes.make(plan, offer, cut.grid_ns, PATIENCE)?;
+        for (_, ware, offer) in taken {
+            if ware.is_new {
+                let plan = inputs.with_own(&ware.plan)?;
+                takes.make(plan, offer, cut.grid_ns, PATIENCE)?;
+            }
         }
         if self.rest.take().is_some() {
             info!("the recorder and NDI get their pictures again");
@@ -181,6 +228,7 @@ impl Taking {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -241,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn the_program_and_what_is_wanted_are_taken() {
+    fn the_program_the_cameras_and_what_is_wanted_are_taken() {
         let inputs = Inputs::without_card(SIZE, 10).unwrap();
         let taken = |recorded: &[&str], ndi: &[&str]| {
             let one = |show: &&str| NdiOutput {
@@ -257,30 +305,78 @@ mod tests {
             }
             let cut = Cut::of(&moment(&inputs, state));
             assert_eq!((cut.grid_ns, cut.has_card), (7, true));
-            let told = |(name, plan): &(String, Plan)| {
-                let level = plan.first.picture.picture().y[0];
-                (name.clone(), level, plan.fade.is_some())
+            let told = |ware: &Ware| {
+                let level = ware.plan.first.picture.picture().y[0];
+                assert!(ware.is_new, "{}", ware.name);
+                (ware.name.clone(), level, ware.plan.fade.is_some())
             };
-            cut.plans.iter().map(told).collect::<Vec<_>>()
+            cut.wares.iter().map(told).collect::<Vec<_>>()
         };
         let take = |id: &str, level, is_fade| (format!("vswitcher/take-{id}"), level, is_fade);
         let alone = |id: &str, level| (format!("vswitcher/camera-{id}"), level, false);
-        let program = || take("program", 1, true);
-        // The outputs over NDI are there, but off.
-        assert_eq!(taken(&[], &[]), [program()]);
-        // The third camera has no picture, and nobody knows the last one.
+        // The program is the first, and then every camera that comes. The third one has no picture. The outputs over
+        // NDI are there, but off.
+        let with = |others: &[_]| {
+            let cameras = [alone("cam1", 1), alone("cam2", 2)];
+            [&[take("program", 1, true)], others, &cameras].concat()
+        };
+        assert_eq!(taken(&[], &[]), with(&[]));
+        // A recording takes the same picture, and nobody knows the last one.
+        let recorded = ["cam2", "cam3", "cam9"];
+        assert_eq!(taken(&recorded, &[]), with(&[]));
         let camera = || take("cam2", 2, false);
-        let cameras = ["cam2", "cam3", "cam9"];
-        assert_eq!(taken(&cameras, &[]), [alone("cam2", 2), program()]);
         let shown = ["program", "multiview", "crew", "shading", "cam2", "cam3"];
         // An output shows black where there is nothing.
         let black = || take("cam3", 16, false);
-        assert_eq!(taken(&[], &shown), [camera(), black(), program()]);
-        // An output has its own picture of a camera that is recorded too.
-        let both = [alone("cam2", 2), camera(), black(), program()];
-        assert_eq!(taken(&["cam2", "cam3"], &shown), both);
+        assert_eq!(taken(&[], &shown), with(&[camera(), black()]));
         let grading = take("grading", 1, false);
-        assert_eq!(taken(&[], &["grading"]), [grading, program()]);
+        assert_eq!(taken(&[], &["grading"]), with(&[grading]));
+    }
+
+    #[test]
+    fn a_camera_that_is_gone_stays_offered_and_only_its_recording_gets_the_last_picture_again() {
+        let inputs = Inputs::without_card(SIZE, 10).unwrap();
+        let is_new = |signal, recorded: &[&str]| {
+            let mut moment = moment(&inputs, state(recorded));
+            moment.shown.cameras[1].signal = signal;
+            let wares = Cut::of(&moment).wares;
+            let name = "vswitcher/camera-cam2";
+            let ware = wares.iter().find(|ware| ware.name == name);
+            ware.expect("it is offered").is_new
+        };
+        assert!(is_new(Signal::Ok, &[]));
+        assert!(is_new(Signal::Late, &[]));
+        assert!(!is_new(Signal::Lost, &[]));
+        assert!(!is_new(Signal::Lost, &["cam1"]));
+        assert!(is_new(Signal::Lost, &["cam2"]));
+    }
+
+    #[test]
+    fn it_is_known_which_cameras_somebody_takes_alone() {
+        let mixing = mixing();
+        let takes = Takes::start(mixing.shelf(), None).unwrap();
+        let names = ["vswitcher/camera-cam2", "vswitcher/take-cam1"];
+        *lock(&takes.taken) = names.map(str::to_owned).into();
+        let cameras = ["cam1", "cam2", "cam3"].map(SourceId::from);
+        assert_eq!(
+            takes.alone(cameras.clone().into_iter()),
+            ["cam2".into()].into()
+        );
+        assert_eq!(takes.alone([].into_iter()), [].into());
+    }
+
+    #[test]
+    fn nobody_takes_them_any_more_when_the_last_one_goes_or_the_card_is_gone() {
+        let shelf = mixing().shelf();
+        let inputs = shelf.now();
+        let mut taking = taking(shelf);
+        for has_card in [true, false] {
+            *lock(&taking.taken) = ["vswitcher/camera-cam2".to_owned()].into();
+            let mut moment = moment(&inputs, state(&[]));
+            moment.has_card = has_card;
+            taking.take(&Cut::of(&moment)).unwrap();
+            assert_eq!(*lock(&taking.taken), [].into(), "{has_card}");
+        }
     }
 
     /// People can put another camera, or a page, over a camera in its scene.
@@ -300,8 +396,8 @@ mod tests {
         state.ndi.insert("clean".into(), output);
         let cut = Cut::of(&moment(&inputs, state));
         let level = |name: &str| {
-            let (_, plan) = cut.plans.iter().find(|(it, _)| it == name).unwrap();
-            plan.first.picture.picture().y[0]
+            let ware = cut.wares.iter().find(|ware| ware.name == name).unwrap();
+            ware.plan.first.picture.picture().y[0]
         };
         assert_eq!(level("vswitcher/camera-cam2"), 2);
         assert_eq!(level("vswitcher/take-cam2"), 1, "the output has the scene");
@@ -315,6 +411,7 @@ mod tests {
             cuts: Some(cuts),
             thread: None,
             left_out: 0,
+            taken: Taken::default(),
         };
         let moment = moment(&inputs, state(&[]));
         for _ in 0..WAITING {
@@ -344,6 +441,7 @@ mod tests {
             cuts: Some(cuts),
             thread: Some(thread),
             left_out: 0,
+            taken: Taken::default(),
         });
         assert!(over.load(Ordering::Relaxed));
     }
@@ -359,24 +457,29 @@ mod tests {
         Mixing::start(setup, LONG, LONG).unwrap()
     }
 
-    /// One who was killed is still being cleared away by the driver, and whoever lets go of memory of the card
-    /// waits for that, together with the program (#46).
-    #[test]
-    fn the_memory_of_the_card_outlasts_the_last_one_who_took_it() {
-        let shelf = mixing().shelf();
-        let inputs = shelf.now();
-        let mut taking = Taking {
-            open: Some(inputs.takes(PLACES).unwrap()),
+    fn taking(shelf: Shelf) -> Taking {
+        Taking {
+            taken: Taken::default(),
+            open: None,
             stand: Stand::new(None, Colours::Cameras),
-            idle: Idle::default(),
             rest: None,
             shelf,
-        };
-        let cut = Cut::of(&moment(&inputs, state(&[])));
-        taking.take(&cut).unwrap();
-        assert!(taking.open.is_some());
-        taking.idle = Idle::over();
-        taking.take(&cut).unwrap();
+        }
+    }
+
+    /// The driver is busy with whoever comes first, and also with one who was killed (#46). Whoever wants memory of the
+    /// card or lets go of it meanwhile waits for that, together with the program.
+    #[test]
+    fn what_the_pictures_need_on_the_card_is_there_before_anybody_takes_them() {
+        let shelf = mixing().shelf();
+        let inputs = shelf.now();
+        let mut taking = taking(shelf);
+        let mut moment = moment(&inputs, state(&[]));
+        taking.take(&Cut::of(&moment)).unwrap();
+        assert!(taking.open.as_ref().is_some_and(|it| it.are_of(&inputs)));
+        assert_eq!(*lock(&taking.taken), [].into(), "nobody takes them");
+        moment.has_card = false;
+        taking.take(&Cut::of(&moment)).unwrap();
         assert!(taking.open.is_none());
     }
 

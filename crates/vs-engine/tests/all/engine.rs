@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -13,10 +13,10 @@ use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 use image::GrayImage;
 use rig_core::slots::{Slot, Ticks};
 use vs_api::{
-    AlertCode, Area, CgArgs, Command, DeleteSourceArgs, Field, Layout, MeasurementCodeArgs,
-    Outcome, PreviewArgs, ProgramArgs, Quality, SceneArgs, SceneItem, SceneItemArgs, Signal,
-    SourceAddress, SourceArgs, SourceChange, SourceId, SourceKind, State, StreamSetting, Switch,
-    TakeArgs, TransitionKind, ViewId,
+    AlertCode, Area, CgArgs, Command, DeleteSourceArgs, Field, FieldArgs, Layout,
+    MeasurementCodeArgs, Outcome, PreviewArgs, ProgramArgs, Quality, SceneArgs, SceneItem,
+    SceneItemArgs, Signal, SourceAddress, SourceArgs, SourceChange, SourceId, SourceKind, State,
+    StreamSetting, Switch, TakeArgs, TransitionKind, ViewId,
 };
 use vs_engine::{Engine, Fed, Feed, RUN, Subject};
 use vs_gpu::{Choice, Form, Layers, Size};
@@ -309,66 +309,36 @@ fn a_camera_is_made_larger_while_it_is_on_air() {
     });
 }
 
-/// Six cameras in full size, whose columns tell how much of them was decoded.
 #[test]
 fn a_camera_that_is_seen_small_comes_in_half_when_there_are_many() {
     let ports = [(); 6].map(|()| free_port());
     let mut config = config(&ports, free_port(), Choice::Software);
     config.size = Size::FULL_HD;
     let engine = Engine::start(config).unwrap();
-    let (sending, is_over) = (AtomicUsize::new(5), AtomicBool::new(false));
-    thread::scope(|threads| {
-        threads.spawn(|| {
-            let cameras = ports.map(|port| sender(port, 1));
-            // One light column and three dark ones.
-            let row = (0..1920).map(|x| if x % 4 == 0 { 200 } else { 40 });
-            let columns = row.collect::<Vec<u8>>().repeat(1080);
-            let colour = vec![128; columns.len() / 2];
-            let mut ticks = Ticks::new(grid());
-            while !is_over.load(Ordering::Relaxed) {
-                let slot = ticks.wait().slot;
-                // Each of them a few times in a second.
-                let now = (slot.0 % 6) as usize;
-                if now < sending.load(Ordering::Relaxed) {
-                    let planes = [&columns[..], &colour, &colour];
-                    send_planes(&cameras[now], slot, 1920, 1080, planes);
-                }
-            }
-        });
-        let mut previews = engine.wall.take(Subject::Previews);
-        // Which cameras are not whole. Every field has half of the width: two columns of a camera are one of its.
-        // The codec leaves other levels in the half that it decodes than two columns have together.
-        let mut until = |wanted: &[usize]| {
-            let end = Instant::now() + LONG;
-            loop {
-                let seen = previews.next(LONG).expect("no previews");
-                let apart = |camera: &usize| {
-                    let (x, y) = ((camera - 1) % 4 * 960, (camera - 1) / 4 * 540);
-                    let at = ((y + 270) * seen.width as usize + x + 480) * 4;
-                    seen.pixels[at].abs_diff(seen.pixels[at + 4])
-                };
-                let apart: Vec<_> = (1..=6).map(|camera| (camera, apart(&camera))).collect();
-                let small = apart.iter().filter(|(_, apart)| *apart > 135);
-                let whole = apart.iter().filter(|(_, apart)| (60..125).contains(apart));
-                let small: Vec<_> = small.map(|(camera, _)| *camera).collect();
-                if small == wanted && small.len() + whole.count() >= sending.load(Ordering::Relaxed)
-                {
-                    return;
-                }
-                assert!(Instant::now() < end, "not {wanted:?}: {apart:?}");
-            }
-        };
-        until(&[]);
-        sending.store(6, Ordering::Relaxed);
-        until(&[3, 4, 5, 6]);
-        let command = Command::Preview(PreviewArgs {
-            source: "cam6".into(),
-        });
-        let outcome = block_on(engine.link.command(command));
-        assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
-        until(&[2, 3, 4, 5]);
-        is_over.store(true, Ordering::Relaxed);
+    let cameras = Columns::start(ports, 5);
+    let mut previews = engine.wall.take(Subject::Previews);
+    cameras.until_small(&mut previews, &[]);
+    cameras.send(6);
+    cameras.until_small(&mut previews, &[3, 4, 5, 6]);
+    let command = Command::Preview(PreviewArgs {
+        source: "cam6".into(),
     });
+    let outcome = block_on(engine.link.command(command));
+    assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
+    cameras.until_small(&mut previews, &[2, 3, 4, 5]);
+    // The one that shading wants to see large, for as long as somebody has that picture before them.
+    let command = Command::Field(FieldArgs {
+        view: ViewId::ShadingBig,
+        area: 0,
+        field: 0,
+        source: Some("cam4".into()),
+    });
+    let outcome = block_on(engine.link.command(command));
+    assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
+    let shader = engine.wall.take(ViewId::ShadingBig);
+    cameras.until_small(&mut previews, &[2, 3, 5]);
+    drop(shader);
+    cameras.until_small(&mut previews, &[2, 3, 4, 5]);
 }
 
 /// As the release test reads it on the box that gets the program.

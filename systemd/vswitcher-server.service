@@ -5,6 +5,8 @@ Description=vswitcher: the API and the page
 StartLimitIntervalSec=0
 
 [Service]
+# Where the sound for the pages is taken. Not an option, as in vswitcher-media.service.
+Environment=VSWITCHER_SOUND=%t/vswitcher-media/sound.sock
 ExecStart=%h/.local/lib/vswitcher/bin/vswitcher-server --link %t/vswitcher/engine.sock --parts vswitcher.target --multiview %t/vswitcher-live/multiview.sock
 TimeoutStopSec=5
 Restart=always

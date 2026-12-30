@@ -18,12 +18,6 @@ impl Idle {
     pub(crate) fn ends(&mut self) {
         self.0 = None;
     }
-
-    /// Nobody has taken anything for very long.
-    #[cfg(test)]
-    pub(crate) fn over() -> Self {
-        Self(Instant::now().checked_sub(CLEARED))
-    }
 }
 
 #[cfg(test)]

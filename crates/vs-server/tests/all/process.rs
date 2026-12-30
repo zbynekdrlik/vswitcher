@@ -8,11 +8,13 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use tokio::time::sleep;
+use tokio::net::UnixListener;
+use tokio::time::{sleep, timeout};
 use vs_api::StreamSetting;
 use vs_link::Questions;
 use wstack_view::message::State;
 
+use crate::listen::{Page, play};
 use crate::stream::{Answer, Computer};
 
 struct Process {
@@ -37,6 +39,8 @@ impl Process {
             .args(["--parts", "vswitcher.target"])
             .arg("--multiview")
             .arg(folder.join("live.sock"))
+            // As the unit says it.
+            .env("VSWITCHER_SOUND", folder.join("sound.sock"))
             // For the program that stands for `systemctl`.
             .env("PATH", folder)
             .stdout(Stdio::piped())
@@ -102,6 +106,21 @@ async fn the_server_runs_without_the_engine_and_finds_it_when_it_comes() {
         engine.abort();
         let _ = engine.await;
         assert_eq!(server.get("/api/status").await["health"], "bad");
+    }
+}
+
+#[tokio::test]
+async fn the_server_takes_the_sound_where_its_unit_says() {
+    let folder = tempfile::tempdir().unwrap();
+    let media = UnixListener::bind(folder.path().join("sound.sock")).unwrap();
+    let server = Process::start(folder.path());
+    let address = server.url.replace("http://", "");
+    let mut page = Page::open(&format!("{address}/api/v1/listen/program")).await;
+    let taken = timeout(Duration::from_secs(10), media.accept()).await;
+    let (mut listener, _) = taken.expect("nobody takes it").unwrap();
+    tokio::select! {
+        [left, right] = page.hears(10) => assert!(left > 0.4 && right > 0.2, "{left} {right}"),
+        ended = play(&mut listener) => panic!("{ended:?}"),
     }
 }
 

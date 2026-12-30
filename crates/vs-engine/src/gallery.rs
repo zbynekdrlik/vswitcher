@@ -17,8 +17,8 @@ use vs_gpu::{
     Views, ViewsSetup,
 };
 use vs_look::{
-    Caption, FALSE_COLOURS, Face, Fill, Meter, Panel, Plate, SmallMeter, Spot, faces, paint, scale,
-    spots, spots_now,
+    Caption, FALSE_COLOURS, Face, Fill, Meter, Panel, Plate, SmallMeter, Spot, bare, faces, paint,
+    scale, spots, spots_now,
 };
 
 use crate::idle::Idle;
@@ -75,6 +75,8 @@ pub struct Wall(Arc<Shared>);
 #[derive(Default)]
 struct Shared {
     places: Mutex<BTreeMap<Subject, Place>>,
+    /// What other programs take now, from the card.
+    lent: Mutex<Vec<Subject>>,
     /// Something new is there.
     fresh: Condvar,
 }
@@ -165,9 +167,19 @@ impl Wall {
         }
     }
 
-    /// What somebody takes.
+    /// What somebody in this process takes.
     fn taken(&self) -> Vec<Subject> {
         self.places().keys().copied().collect()
+    }
+
+    /// Whether anybody takes it, here or in another program.
+    pub(crate) fn is_taken(&self, subject: impl Into<Subject>) -> bool {
+        let subject = subject.into();
+        self.lent().contains(&subject) || self.taken().contains(&subject)
+    }
+
+    fn lent(&self) -> MutexGuard<'_, Vec<Subject>> {
+        self.0.lent.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn hang(&self, subject: Subject, drawing: Drawing) {
@@ -291,12 +303,14 @@ impl Painting {
         if !moment.has_card {
             self.open = None;
             self.stand.clear();
+            self.wall.lent().clear();
             return;
         }
         let inputs = self.shelf.now();
         let program = moment.program.first.picture.size();
         self.stand.set_up(&inputs, &goods(&moment.state, program));
         let mut wanted = self.wanted(moment, program);
+        *self.wall.lent() = shared(&wanted);
         if rest.is_some() {
             // A layout that the card cannot draw does not take the program from the screens.
             wanted.truncate(1);
@@ -423,6 +437,12 @@ fn is_turn(last: Option<u64>, frame: u64) -> bool {
     last.is_none_or(|last| frame.saturating_sub(last) >= PREVIEWS_EVERY)
 }
 
+/// What other programs take.
+fn shared(wanted: &[Wanted]) -> Vec<Subject> {
+    let shared = wanted.iter().filter(|wanted| wanted.is_shared);
+    shared.map(|wanted| wanted.subject).collect()
+}
+
 /// Where something is among the views, if it is drawn now.
 fn place_of(wanted: &[Wanted], subject: Subject) -> Option<usize> {
     (wanted.iter()).position(|wanted| wanted.subject == subject && wanted.is_drawn())
@@ -472,6 +492,10 @@ impl Canvas {
                 None => Fill::Missing,
             }
         });
+        let faces = match view {
+            ViewId::ShadingBig => bare(faces, &moment.state, |source| moment.seen(source)),
+            _ => faces,
+        };
         let fields = faces
             .iter()
             .filter(|face| face.fill == Fill::Picture)
@@ -781,6 +805,57 @@ mod tests {
     }
 
     #[test]
+    fn a_page_is_seen_where_no_camera_is() {
+        let state = Switcher::new(vs_desk::strih("test", "0.0.0")).unwrap();
+        let mut state = state.state();
+        state.preview = "bible".into();
+        let moment = moment(&painting(), 1, &state);
+        for source in ["bible", "preview"] {
+            assert_eq!(moment.seen(&source.into()), Some("bible".into()));
+        }
+        assert_eq!(moment.seen(&"status".into()), None);
+    }
+
+    #[test]
+    fn what_is_shared_is_what_other_programs_take() {
+        let wanted = |view: ViewId, is_shared| Wanted {
+            subject: view.into(),
+            size: SIZE,
+            is_read: !is_shared,
+            is_shared,
+            is_due: false,
+        };
+        let all = [
+            wanted(ViewId::Crew, false),
+            wanted(ViewId::ShadingBig, true),
+        ];
+        assert_eq!(shared(&all), [ViewId::ShadingBig.into()]);
+    }
+
+    #[test]
+    fn it_is_known_what_somebody_takes_here_and_in_other_programs() {
+        let mut painting = painting();
+        let wall = painting.wall.clone();
+        assert!(!wall.is_taken(ViewId::ShadingBig));
+        let taker = wall.take(ViewId::ShadingBig);
+        assert!(wall.is_taken(ViewId::ShadingBig));
+        assert!(!wall.is_taken(ViewId::Shading));
+        drop(taker);
+        assert!(!wall.is_taken(ViewId::ShadingBig));
+
+        let state = Switcher::new(vs_desk::strih("test", "0.0.0")).unwrap();
+        let mut moment = moment(&painting, 1, &state.state());
+        for has_card in [true, false] {
+            *wall.lent() = vec![ViewId::ShadingBig.into()];
+            assert!(wall.is_taken(ViewId::ShadingBig));
+            moment.has_card = has_card;
+            painting.paint(&moment, None);
+            let is_taken = wall.is_taken(ViewId::ShadingBig);
+            assert!(!is_taken, "nobody takes it, {has_card}");
+        }
+    }
+
+    #[test]
     fn a_program_that_takes_longer_than_the_rest_was_still_tried_alone() {
         let mut painting = painting();
         painting.give_up("a layout is too large", None);
@@ -879,6 +954,11 @@ mod tests {
             ("vswitcher/multiview", view(ViewId::Multiview), multiview),
             ("vswitcher/crew", view(ViewId::Crew), size(1920, 1080)),
             ("vswitcher/shading", view(ViewId::Shading), multiview),
+            (
+                "vswitcher/shading-big",
+                view(ViewId::ShadingBig),
+                size(1920, 1080),
+            ),
             ("vswitcher/previews", Subject::Previews, size(3840, 1080)),
             ("vswitcher/hdmi-0", view(ViewId::Multiview), multiview),
             ("vswitcher/hdmi-1", Subject::Program, SIZE),

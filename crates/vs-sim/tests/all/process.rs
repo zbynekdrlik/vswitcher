@@ -67,6 +67,23 @@ impl Drop for Process {
     }
 }
 
+/// The page of shading is made with it.
+#[tokio::test]
+async fn the_sound_of_the_program_is_there_to_hear() {
+    let store = Store::new("sound");
+    let p = Process::start(&store.0);
+    let url = p.url.replace("http", "ws") + "/api/v1/listen/program";
+    let mut page = connect_async(url).await.unwrap().0;
+    let packets = async {
+        let mut came = 0;
+        while came < 10 {
+            came += usize::from(page.next().await.unwrap().unwrap().is_binary());
+        }
+    };
+    let came = tokio::time::timeout(Duration::from_secs(20), packets).await;
+    came.expect("there is no sound");
+}
+
 struct Store(PathBuf);
 
 impl Store {

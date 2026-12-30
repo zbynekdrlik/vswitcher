@@ -33,12 +33,14 @@ vs-core.workspace = true
 vs-link.workspace = true
 vs-look.workspace = true
 vs-words.workspace = true
+wstack-listen = { workspace = true, features = ["encode", "send"] }
 wstack-page.workspace = true
 wstack-state = { workspace = true, features = ["serve"] }
 wstack-view = { workspace = true, features = ["serve"] }
 
 [dev-dependencies]
 futures-util.workspace = true
+opus.workspace = true
 tempfile.workspace = true
 tokio-tungstenite.workspace = true
 # The tests talk to a real vswitcher. The circle is only in the tests.

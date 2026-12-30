@@ -6,7 +6,7 @@ use std::time::Duration;
 use clap::Parser;
 use tokio::runtime::Runtime;
 use tracing_subscriber::EnvFilter;
-use vs_server::About;
+use vs_server::{About, Sound};
 
 /// vswitcher without pictures: its real API and mixing logic, for making clients.
 #[derive(Parser)]
@@ -21,7 +21,7 @@ struct Args {
     /// The file for settings and layouts. Without it they are gone after a stop.
     #[arg(long)]
     store: Option<PathBuf>,
-    /// The socket at which something gives a live picture for the multiview of the page.
+    /// The socket at which something gives a live picture for the multiview of the page, and beside it the cameras.
     #[arg(long)]
     multiview: Option<PathBuf>,
 }
@@ -45,6 +45,7 @@ async fn serve() -> anyhow::Result<()> {
     let setup = vs_sim::strih(&args.box_name);
     let about = About {
         multiview: args.multiview,
+        sound: Some(Sound::From(vs_sim::tone)),
         ..About::new(&setup.version, &setup.box_name)
     };
     let simulator = vs_sim::start(setup, args.store).await?;

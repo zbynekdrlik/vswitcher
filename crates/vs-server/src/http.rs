@@ -14,7 +14,7 @@ use vs_link::Questions;
 use vs_look::{Cube, CubeError};
 use wstack_state::{Body, Place, Who, to_the_end};
 
-use crate::{App, live, page, rig};
+use crate::{App, ears, live, page, rig};
 
 #[derive(Deserialize, JsonSchema)]
 struct LayerPlace {
@@ -23,8 +23,8 @@ struct LayerPlace {
 }
 
 #[derive(Deserialize, JsonSchema)]
-struct SourcePlace {
-    id: SourceId,
+pub(crate) struct SourcePlace {
+    pub(crate) id: SourceId,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -73,7 +73,9 @@ struct OnBody {
 const LONGEST_LUT: usize = 16 << 20;
 
 const LIVE: &str = "For the page of vswitcher itself. The messages are those of `wstack-view` and change with it; a \
-    program takes the multiview over NDI.";
+    program takes the multiview or a camera over NDI.";
+const HEARD: &str = "Each binary message is 20 ms of it, a packet of Opus, stereo at 48 kHz. A text says in Slovak why \
+    there is no sound, and an empty one only that the server is there. A page takes the player of `wstack-listen`.";
 
 type Op<'a> = TransformOperation<'a>;
 
@@ -100,12 +102,24 @@ pub(crate) fn routes(app: App) -> Router {
             ),
         )
         .api_route(
+            "/cameras/{id}/live",
+            get_with(live::camera, |op| {
+                about("State", "WebSocket: the live picture of a camera")(op).description(LIVE)
+            }),
+        )
+        .api_route(
             "/performance",
             get_with(performance, about("State", "Whether vswitcher keeps up")),
         )
         .api_route(
             "/sound",
             get_with(sound, about("State", "How the sound of the program comes")),
+        )
+        .api_route(
+            "/listen/program",
+            get_with(ears::program, |op| {
+                about("State", "WebSocket: the sound of the program")(op).description(HEARD)
+            }),
         )
         .api_route(
             "/preview",

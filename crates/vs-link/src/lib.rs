@@ -5,6 +5,7 @@
 //! state and the commands is vswitcher's own ([`Ask`]).
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use vs_api::*;
@@ -18,6 +19,11 @@ pub type Link = wstack_state::Link<Vswitcher<Ask>>;
 pub type Request = wstack_state::Request<Vswitcher<Ask>>;
 /// The state and every change after it.
 pub type Watch = wstack_state::Watch<Vswitcher<Ask>>;
+
+/// Where `vswitcher-live` gives the server the live picture of a camera: beside the socket of the multiview.
+pub fn camera_socket(multiview: &Path, camera: &SourceId) -> PathBuf {
+    multiview.with_file_name(format!("camera-{camera}.sock"))
+}
 
 /// What the server asks for beside the state and the commands. [`Questions`] has what comes back.
 #[derive(Clone, Debug, Serialize, Deserialize)]

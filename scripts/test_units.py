@@ -44,6 +44,12 @@ class Units(unittest.TestCase):
         self.assertEqual(asked[asked.index("--multiview") + 1], socket)
         self.assertTrue(socket.startswith(f"%t/{given['RuntimeDirectory']}/"), socket)
 
+    def test_the_sound_for_the_pages_is_taken_where_it_is_given(self):
+        given = service("vswitcher-media.service")
+        # A unit can have several of these lines, and `service` tells the last.
+        self.assertEqual(service("vswitcher-server.service")["Environment"], given["Environment"])
+        self.assertTrue(given["Environment"].startswith(f"VSWITCHER_SOUND=%t/{given['RuntimeDirectory']}/"), given)
+
     def test_the_live_picture_does_not_run_in_an_older_version(self):
         program = service("vswitcher-live.service")["ExecStart"].split()[0]
         self.assertEqual(section("vswitcher-live.service", "Unit")["ConditionPathExists"], program)

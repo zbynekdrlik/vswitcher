@@ -4,14 +4,12 @@ use leptos::ev::{MouseEvent, PointerEvent};
 use leptos::prelude::*;
 use vs_hand::Hand;
 
-use wstack_view::page::{Player, Shown};
-
-use crate::multiview::{Field, comes, delay_ms, is_live, multiview, without_picture};
+use super::live::{Live, Picture};
+use crate::live::without_picture;
+use crate::multiview::{Field, multiview};
 use crate::remote::Remote;
 
 const PICTURE: &str = "/api/v1/views/multiview/live";
-/// The picture usually comes sooner. After this it is said that it does not.
-const LONG: Duration = Duration::from_secs(6);
 
 /// The multiview as on the strih: a click on a field is preview, a double click is program.
 #[component]
@@ -59,39 +57,21 @@ pub fn Multiview() -> impl IntoView {
         };
         view! { <Pane field press/> }
     };
-    let shown = RwSignal::new(Shown::default());
-    let is_live = Memo::new(move |_| shown.with(is_live));
-    let delay = Memo::new(move |_| shown.with(delay_ms));
-    let comes = Memo::new(move |_| shown.with(|shown| comes(shown.why)));
-    let is_long = RwSignal::new(false);
-    Effect::new(move |before: Option<Option<TimeoutHandle>>| {
-        if let Some(before) = before.flatten() {
-            before.clear();
-        }
-        is_long.set(false);
-        // The page may show something else by then.
-        let late = move || {
-            let _ = is_long.try_set(true);
-        };
-        let wait = comes.get().then(|| set_timeout_with_handle(late, LONG));
-        wait.and_then(Result::ok)
-    });
-    let why = Memo::new(move |_| {
-        let shown = shown.read();
-        without_picture(shown.why?, &shown.detail, is_long.get())
-    });
+    let live = Live::new();
+    let why =
+        live.without(|why, detail, is_long| without_picture(why, detail, is_long, "multiview"));
     view! {
         <Show when=move || now.read().is_some()>
             <section
                 class="multiview"
-                class:live=is_live
+                class:live=live.is_live
                 aria-label="Multiview"
                 style:aspect-ratio=ratio
                 style=("--ratio", width_to_height)
-                data-delay-ms=move || delay.get()
+                data-delay-ms=move || live.delay.get()
                 on:pointerdown=down
             >
-                <Picture shown/>
+                <Picture address=PICTURE live/>
                 <For each=numbers key=|number| *number children=field/>
                 {move || why.get().map(|why| view! { <p class="why" role="note">{why}</p> })}
             </section>
@@ -101,21 +81,6 @@ pub fn Multiview() -> impl IntoView {
 
 fn ms(time: f64) -> Duration {
     Duration::from_secs_f64(time.max(0.0) / 1000.0)
-}
-
-/// The live picture. It is taken from the strih as long as this is on the screen.
-#[component]
-fn Picture(shown: RwSignal<Shown>) -> impl IntoView {
-    let canvas = NodeRef::new();
-    let player = StoredValue::new_local(None);
-    Effect::new(move || {
-        if let Some(canvas) = canvas.get() {
-            let tell = move |now: &Shown| shown.set(now.clone());
-            player.set_value(Some(Player::new(canvas, PICTURE, tell)));
-        }
-    });
-    on_cleanup(move || shown.set(Shown::default()));
-    view! { <canvas node_ref=canvas aria-hidden="true"></canvas> }
 }
 
 /// One field. It says what is in it while there is no live picture, where that is written too.

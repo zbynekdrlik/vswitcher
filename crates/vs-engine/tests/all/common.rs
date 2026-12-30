@@ -6,8 +6,8 @@ use std::net::{SocketAddr, TcpListener, UdpSocket};
 use std::num::NonZeroU32;
 use std::process;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread::{panicking, sleep};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::thread::{self, JoinHandle, panicking, sleep};
 use std::time::{Duration, Instant};
 
 use av_ndi::library::NdiLibrary;
@@ -17,7 +17,7 @@ use camera_box_jxs::jxs_send::{
 };
 use rig_core::slots::{Grid, Slot, Ticks};
 use vs_api::{Outcome, StreamSetting};
-use vs_engine::{Config, Engine, Fed, Feed, Library, Origin, cards_on_the_way};
+use vs_engine::{Config, Engine, Fed, Feed, Library, Origin, Taker, cards_on_the_way};
 use vs_gpu::{Choice, Form, Layers, Size};
 use vs_level::Sound;
 use vs_link::Questions;
@@ -138,6 +138,82 @@ pub fn send_planes(
         timecode_100ns: grid().start_of(slot) as i64,
         emit_fps: 30,
     })
+}
+
+/// Six cameras in full size, whose columns tell how much of them was decoded. They send until this is dropped.
+pub struct Columns {
+    sending: Arc<AtomicUsize>,
+    is_over: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Columns {
+    /// Only the first `sending` of them send at the beginning.
+    pub fn start(ports: [SocketAddr; 6], sending: usize) -> Self {
+        let sending = Arc::new(AtomicUsize::new(sending));
+        let is_over = Arc::<AtomicBool>::default();
+        let (now, ends) = (Arc::clone(&sending), Arc::clone(&is_over));
+        let thread = thread::spawn(move || {
+            let cameras = ports.map(|port| sender(port, 1));
+            // One light column and three dark ones.
+            let row = (0..1920).map(|x| if x % 4 == 0 { 200 } else { 40 });
+            let columns = row.collect::<Vec<u8>>().repeat(1080);
+            let colour = vec![128; columns.len() / 2];
+            let mut ticks = Ticks::new(grid());
+            while !ends.load(Ordering::Relaxed) {
+                let slot = ticks.wait().slot;
+                // Each of them a few times in a second.
+                let camera = (slot.0 % 6) as usize;
+                if camera < now.load(Ordering::Relaxed) {
+                    let planes = [&columns[..], &colour, &colour];
+                    send_planes(&cameras[camera], slot, 1920, 1080, planes);
+                }
+            }
+        });
+        Self {
+            sending,
+            is_over,
+            thread: Some(thread),
+        }
+    }
+
+    pub fn send(&self, cameras: usize) {
+        self.sending.store(cameras, Ordering::Relaxed);
+    }
+
+    /// Waits until only these are decoded in half of their size. In the previews every field has half of the width: two
+    /// columns of a camera are one of its. The codec leaves other levels in the half that it decodes than two columns
+    /// have together.
+    pub fn until_small(&self, previews: &mut Taker, wanted: &[usize]) {
+        const LONG: Duration = Duration::from_secs(20);
+        let end = Instant::now() + LONG;
+        loop {
+            let seen = previews.next(LONG).expect("no previews");
+            let apart = |camera: &usize| {
+                let (x, y) = ((camera - 1) % 4 * 960, (camera - 1) / 4 * 540);
+                let at = ((y + 270) * seen.width as usize + x + 480) * 4;
+                seen.pixels[at].abs_diff(seen.pixels[at + 4])
+            };
+            let apart: Vec<_> = (1..=6).map(|camera| (camera, apart(&camera))).collect();
+            let small = apart.iter().filter(|(_, apart)| *apart > 135);
+            let whole = apart.iter().filter(|(_, apart)| (60..125).contains(apart));
+            let small: Vec<_> = small.map(|(camera, _)| *camera).collect();
+            let sending = self.sending.load(Ordering::Relaxed);
+            if small == wanted && small.len() + whole.count() >= sending {
+                return;
+            }
+            assert!(Instant::now() < end, "not {wanted:?}: {apart:?}");
+        }
+    }
+}
+
+impl Drop for Columns {
+    fn drop(&mut self) {
+        self.is_over.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
 }
 
 /// The closed library takes NDI. It leaves no mark.

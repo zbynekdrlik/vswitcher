@@ -67,6 +67,7 @@ pub fn Control() -> impl IntoView {
                 label="Nahrávať samotnú kameru"
                 many=true
                 choices=remote.show(control::recorded)
+                later=remote.show(control::begins)
                 choose=move |choice: Choice| {
                     remote.send(Command::CameraRecording(CameraRecordingArgs {
                         source: choice.id,
@@ -230,6 +231,9 @@ fn Choose(
     #[prop(optional)]
     many: bool,
     choices: Memo<Option<Vec<Choice>>>,
+    /// What is to come, said after those that are chosen.
+    #[prop(optional)]
+    later: Option<Memo<Option<String>>>,
     #[prop(into)] choose: Callback<Choice>,
 ) -> impl IntoView {
     let is_open = RwSignal::new(false);
@@ -242,14 +246,8 @@ fn Choose(
     on_cleanup(stay);
     let row = NodeRef::<Button>::new();
     let chosen = move || {
-        let all = choices.get().unwrap_or_default();
-        let names = all.into_iter().filter(|c| c.is_chosen).map(|c| c.name);
-        let names = names.collect::<Vec<_>>();
-        if names.is_empty() {
-            "žiadnu".into()
-        } else {
-            names.join(", ")
-        }
+        let later = later.and_then(|later| later.get()).unwrap_or_default();
+        control::says(&choices.get().unwrap_or_default(), &later)
     };
     let one = move |choice: Choice| {
         let class = if choice.is_chosen { "tile on" } else { "tile" };

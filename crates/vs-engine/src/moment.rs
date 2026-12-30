@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use vs_api::{Level, Performance, Signal, SourceId, State};
+use vs_api::{Level, Performance, SourceId, State};
 use vs_core::{Look, LutTables};
 use vs_gpu::{Error, Inputs, Kept, Plan};
 
@@ -32,16 +32,36 @@ impl Moment {
     /// What a source looks like, or one of the names that a field of a view can have. `None` when it has no
     /// picture.
     pub(crate) fn picture(&self, source: &SourceId) -> Option<Plan> {
+        if self.is_program(source) {
+            return Some(self.program.clone());
+        }
+        self.cut(&self.look(source)?)
+    }
+
+    /// The camera that is seen there, or what lies lowest where none is. Of a fade in the program the one that comes.
+    pub(crate) fn seen(&self, source: &SourceId) -> Option<SourceId> {
+        let look = self.look(source)?;
+        let lowest = look.over.first().map(|over| over.source.clone());
+        look.camera.or(lowest)
+    }
+
+    fn is_program(&self, source: &SourceId) -> bool {
+        let shown = match source.as_str() {
+            "grading" => &self.state.grading.source,
+            _ => source,
+        };
+        shown.as_str() == SourceId::PROGRAM
+    }
+
+    fn look(&self, source: &SourceId) -> Option<Look> {
+        let state = &self.state;
         match source.as_str() {
-            "program" => Some(self.program.clone()),
-            "preview" => self.look(&self.state.preview),
-            "grading" if self.state.grading.source.as_str() == "program" => {
-                Some(self.program.clone())
-            }
+            _ if self.is_program(source) => Look::of(&state.program, state),
+            "preview" => Look::of(&state.preview, state),
             // Shading sets the camera itself, whatever lies over it in its scene.
-            "grading" => self.camera(&self.state.grading.source),
-            "cg" => self.cut(&Look::cg(&self.state)),
-            _ => self.look(source),
+            "grading" => Some(Look::camera(state.grading.source.clone())),
+            "cg" => Some(Look::cg(state)),
+            _ => Look::of(source, state),
         }
     }
 
@@ -54,16 +74,12 @@ impl Moment {
     /// that nobody takes a picture that stands for a live one.
     pub(crate) fn uncut(&self, camera: &SourceId) -> Option<Plan> {
         let came = (self.shown.cameras.iter()).find(|came| came.source == *camera)?;
-        if !matches!(came.signal, Signal::Ok | Signal::Late) {
+        if !came.is_live() {
             return None;
         }
         let as_it_came = self.shown.uncut.get(camera).unwrap_or(&came.picture);
         let picture = as_it_came.as_ref()?;
         Some(Plan::cut(picture.clone()))
-    }
-
-    fn look(&self, id: &SourceId) -> Option<Plan> {
-        self.cut(&Look::of(id, &self.state)?)
     }
 
     fn cut(&self, look: &Look) -> Option<Plan> {

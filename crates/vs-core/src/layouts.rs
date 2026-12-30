@@ -92,10 +92,17 @@ pub(crate) fn defaults() -> BTreeMap<ViewId, Layout> {
             ),
         ],
     };
+    let full_hd = (1920, 1080);
+    let shading_big = Layout {
+        width: full_hd.0,
+        height: full_hd.1,
+        areas: vec![area(0, 0, full_hd, (1, 1), &["grading"])],
+    };
     BTreeMap::from([
         (ViewId::Multiview, multiview),
         (ViewId::Crew, crew),
         (ViewId::Shading, shading),
+        (ViewId::ShadingBig, shading_big),
     ])
 }
 

@@ -58,6 +58,9 @@ struct Args {
     /// Pictures a second, as the engine makes them.
     #[arg(long, default_value = "30")]
     rate: NonZeroU32,
+    /// The socket at which the server of vswitcher takes the sound of the program for the pages, its `--sound`.
+    #[arg(long, env = "VSWITCHER_SOUND")]
+    sound: Option<PathBuf>,
     /// The name of the Dante device that receives the sound of the program. Without it there is no sound.
     #[arg(long, requires_all = ["dante_interface", "dante_state"])]
     dante: Option<String>,
@@ -151,6 +154,7 @@ fn start(args: Args, ndi: Ndi) -> anyhow::Result<Media> {
         program_hours: args.program_hours,
         keep_free_gb: args.keep_free_gb,
         rate: args.rate,
+        sound: args.sound,
     };
     let air = Air {
         feeds: Arc::new(CardFeeds::new(args.card.clone(), args.share.clone())),
