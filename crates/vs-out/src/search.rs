@@ -3,24 +3,47 @@
 use std::fs;
 use std::path::Path;
 
+/// So many attempts follow each other at the start, and when something was connected or taken away: a screen may be
+/// only on its way, and at first it does not say all that it can.
+const CLOSE: u32 = 5;
+/// Then only every so many looks, in case the kernel does not see a screen.
+const SELDOM: u32 = 15;
+
 /// Each attempt needs a new instance of Vulkan. While it is made, NVIDIA's driver lets nobody else in for some 50 ms:
 /// not the pages, and not whoever needs memory of the card in the engine, with whom the program waits (#132). So there
 /// are few attempts while nothing is connected.
 pub(crate) struct Search {
     /// What was connected at the last look.
     connected: String,
+    /// The attempts that may still follow at the next look.
+    close: u32,
+    /// The looks since the last attempt.
+    looks: u32,
 }
 
 impl Search {
     /// The first attempt is made at once.
     pub fn new(connected: String) -> Self {
-        Self { connected }
+        Self {
+            connected,
+            close: CLOSE - 1,
+            looks: 0,
+        }
     }
 
     /// Whether another attempt is due, at the next look after one that failed.
     pub fn is_due(&mut self, connected: String) -> bool {
-        self.connected = connected;
-        true
+        if self.connected != connected {
+            self.connected = connected;
+            self.close = CLOSE;
+        }
+        self.looks += 1;
+        let is_due = self.close > 0 || self.looks == SELDOM;
+        if is_due {
+            self.close = self.close.saturating_sub(1);
+            self.looks = 0;
+        }
+        is_due
     }
 }
 

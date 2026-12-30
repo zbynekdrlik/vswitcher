@@ -10,7 +10,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use anyhow::anyhow;
 use grid_source::{Ending, Track};
 use rig_core::slots::{Grid, Slot, Ticks};
 use tracing::{info, warn};
@@ -282,16 +281,23 @@ impl Reception {
     }
 
     /// Takes the next picture. When that fails, it says why, lets go of the source and rests.
+    ///
+    /// The place on the card stays. To make a new one is to call the driver, and when another program is in it just
+    /// then, the program of vswitcher waits too. For a source that is off that would be at every attempt (#132).
     fn go_on(&mut self, address: &str, layers: &mut Option<Layers>) {
         let turn = AssertUnwindSafe(|| self.turn(address, layers));
-        // The panic itself is in the log already.
-        let done = catch_unwind(turn).unwrap_or_else(|_| Err(anyhow!("it broke")));
-        if let Err(why) = done {
-            self.tell(format!("{why:#}"));
-            self.feed.leave();
-            *layers = None;
-            self.rest(address);
-        }
+        let why = match catch_unwind(turn) {
+            Ok(Ok(())) => return,
+            Ok(Err(why)) => format!("{why:#}"),
+            // The panic itself is in the log already.
+            Err(_) => {
+                *layers = None;
+                "it broke".into()
+            }
+        };
+        self.tell(why);
+        self.feed.leave();
+        self.rest(address);
     }
 
     fn turn(&mut self, address: &str, layers: &mut Option<Layers>) -> anyhow::Result<()> {

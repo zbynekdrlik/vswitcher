@@ -37,7 +37,7 @@ use stage::Stage;
 
 /// The time between two looks whether to try to take the connector.
 const AGAIN: Duration = Duration::from_secs(2);
-/// Then a new process goes on. NVIDIA's driver loses about 2 kB with each instance of Vulkan that ends (#8), and an
+/// Then a new process goes on, after some three days without a screen. NVIDIA's driver loses about 2 kB with each instance of Vulkan that ends (#8), and an
 /// attempt needs a new one.
 const ATTEMPTS: usize = 10_000;
 /// Where the kernel says what is connected to the cards.
