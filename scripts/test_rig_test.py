@@ -887,11 +887,11 @@ class Looks(unittest.TestCase):
     def test_what_the_operator_does_not_get_to_know_is_bad(self) -> None:
         told = {"seconds": [{"longestMs": 0.0, "missed": 0}, {"longestMs": 6.5, "missed": 0}], "missed": 2,
                 "cameras": [{"camera": "cam2", "reserveMs": 0, "lostInHour": 0}, {"camera": "cam3", "lostInHour": 0}],
-                "computer": {"clockLocked": False, "cardPercent": 0, "processorPercent": 20}}
+                "computer": {"clockLocked": False, "cardPercent": 0, "processorPercent": 20, "memoryPercent": 35}}
         self.assertEqual(rig_release.untold(told, ["cam2"], 2), [])
         bad = {**told, "seconds": told["seconds"][:1], "computer": {"processorPercent": 20}}
         self.assertEqual(rig_release.untold(bad, ["cam2", "cam3", "cam5"], 3),
-                         ["no clockLocked", "no cardPercent", "no reserve of cam3", "no reserve of cam5", "no time of a picture",
+                         ["no clockLocked", "no cardPercent", "no memoryPercent", "no reserve of cam3", "no reserve of cam5", "no time of a picture",
                           "2 missed slots, and the state says 3"])
 
     def test_a_quality_that_is_not_the_one_in_the_journal_is_named(self) -> None:

@@ -11,7 +11,6 @@ mod idle;
 mod mixing;
 mod moment;
 mod ndi;
-mod nvidia;
 mod origin;
 mod output;
 mod pace;

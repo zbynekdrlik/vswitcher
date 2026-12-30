@@ -5,7 +5,7 @@ members = ["crates/*"]
 exclude = ["crates/vs-tray"]
 
 [workspace.package]
-version = "1.12.10"
+version = "1.12.11"
 edition = "2024"
 publish = false
 license = "LicenseRef-Proprietary"
@@ -29,13 +29,13 @@ vs-words = { path = "crates/vs-words" }
 aide = { version = "0.15.1", features = ["axum", "axum-json", "axum-ws"] }
 anyhow = "1"
 ash = "0.38"
-av-ndi = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.11.0" }
+av-ndi = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.12.0" }
 axum = { version = "0.8.9", features = ["ws"] }
 base64 = "0.23.1"
-burn-geom = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.11.0", features = ["code"] }
-card-compute = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.11.0" }
-card-encode = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.11.0", features = ["vulkan"] }
-card-share = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.11.0", features = ["vulkan"] }
+burn-geom = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.12.0", features = ["code"] }
+card-compute = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.12.0" }
+card-encode = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.12.0", features = ["vulkan"] }
+card-share = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.12.0", features = ["vulkan"] }
 clap = { version = "4.6", features = ["derive", "env"] }
 # The Dante device of our own programs.
 dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.6.0" }
@@ -50,16 +50,16 @@ js-sys = "0.3"
 libc = "0.2"
 leptos = { version = "0.8", features = ["csr"] }
 # All crates of vstack move together, by its tag.
-camera-box-jxs = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.11.0", features = ["jxs"] }
-grid-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.11.0" }
-ndi-output = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.11.0" }
-recording-file = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.11.0" }
-rig-core = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.11.0" }
-rig-memory = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.11.0" }
+camera-box-jxs = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.12.0", features = ["jxs"] }
+grid-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.12.0" }
+ndi-output = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.12.0" }
+recording-file = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.12.0" }
+rig-computer = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.12.0" }
+rig-core = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.12.0" }
+rig-memory = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.12.0" }
 swash = "0.2"
 naga = { version = "31", features = ["spv-out", "wgsl-in"] }
 nix = { version = "0.32", default-features = false, features = ["user"] }
-nvml-wrapper = "0.13"
 pollster = "0.4"
 quinn-udp = { version = "0.6.3", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
@@ -84,8 +84,8 @@ url = "2.5"
 wgpu = { version = "31", default-features = false, features = ["std", "vulkan", "wgsl"] }
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11"] }
 wasm-bindgen = "0.2"
-web-chromium = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.11.0" }
-web-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.11.0" }
+web-chromium = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.12.0" }
+web-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.12.0" }
 web-sys = { version = "0.3", features = ["Blob", "Document", "File", "FileList", "HtmlButtonElement", "HtmlElement", "HtmlInputElement", "HtmlSelectElement", "Location", "Window"] }
 # All crates of wstack move together, by its tag, and that of `vs-tray` with them.
 wstack-page = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.0" }

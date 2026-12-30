@@ -2,14 +2,12 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
-use std::{fs, io, thread};
+use std::{io, thread};
 
 use serde::Deserialize;
 use tracing::{info, warn};
 use ureq::Agent;
 use vs_api::Computer;
-
-use crate::nvidia::Card;
 
 const EVERY: Duration = Duration::from_secs(1);
 /// How long the program that keeps the clock may think.
@@ -63,8 +61,7 @@ fn tell(now: Computer) {
 struct Asked {
     clock: String,
     agent: Agent,
-    cores: Option<Cores>,
-    card: Card,
+    computer: rig_computer::Computer,
 }
 
 impl Asked {
@@ -73,21 +70,21 @@ impl Asked {
         Self {
             clock,
             agent: patient.build().into(),
-            cores: None,
-            card: Card::default(),
+            computer: rig_computer::Computer::new(),
         }
     }
 
     fn now(&mut self) -> Computer {
-        let cores = read("/proc/stat").as_deref().and_then(Cores::read);
-        let before = std::mem::replace(&mut self.cores, cores);
+        let rig_computer::Now {
+            processor,
+            card,
+            memory_percent,
+        } = self.computer.now();
         Computer {
             clock_locked: self.is_locked(),
-            card_percent: self.card.percent(),
-            processor_percent: cores
-                .zip(before)
-                .and_then(|(now, before)| now.since(before)),
-            memory_percent: read("/proc/meminfo").and_then(|text| taken(&text)),
+            card_percent: card.percent,
+            processor_percent: processor.percent,
+            memory_percent,
             memory_locked: Some(rig_memory::is_kept()),
         }
     }
@@ -104,56 +101,6 @@ impl Asked {
     }
 }
 
-fn read(file: &str) -> Option<String> {
-    fs::read_to_string(file).ok()
-}
-
-/// The number at a name in one of the lists of the kernel, as `MemTotal:  15126068 kB`.
-fn number(text: &str, name: &str) -> Option<u64> {
-    let mut lines = text.lines().filter_map(|line| line.split_once(':'));
-    let (_, value) = lines.find(|(at, _)| *at == name)?;
-    value.split_whitespace().next()?.parse().ok()
-}
-
-/// How much of the memory is taken, in percent, from `/proc/meminfo`. What the kernel gives back when somebody needs it
-/// is not.
-fn taken(text: &str) -> Option<u32> {
-    let all = number(text, "MemTotal").filter(|all| *all > 0)?;
-    let free = number(text, "MemAvailable")?.min(all);
-    u32::try_from((all - free) * 100 / all).ok()
-}
-
-/// What the cores have done since the box started, together.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Cores {
-    all: u64,
-    idle: u64,
-}
-
-impl Cores {
-    /// From the first line of `/proc/stat`: user, nice, system, idle, iowait, irq, softirq, steal, and twice what is in
-    /// the first two already.
-    fn read(text: &str) -> Option<Self> {
-        let numbers = text.lines().next()?.strip_prefix("cpu ")?;
-        let numbers = numbers.split_whitespace().take(8);
-        let numbers: Vec<u64> = numbers.map(str::parse).collect::<Result<_, _>>().ok()?;
-        let [_, _, _, idle, waits, ..] = numbers[..] else {
-            return None;
-        };
-        Some(Self {
-            all: numbers.iter().sum(),
-            idle: idle + waits,
-        })
-    }
-
-    /// How busy they were, in percent.
-    fn since(self, before: Self) -> Option<u32> {
-        let all = self.all.checked_sub(before.all).filter(|all| *all > 0)?;
-        let idle = self.idle.saturating_sub(before.idle).min(all);
-        u32::try_from((all - idle) * 100 / all).ok()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::io::{Read, Write};
@@ -161,53 +108,6 @@ mod tests {
     use std::time::Instant;
 
     use super::*;
-
-    const START: &str = "cpu  100 20 30 800 50 4 6 0 90 10\ncpu0 1 2 3 4 5 6 7 8 9 10\n";
-
-    #[test]
-    fn the_cores_are_busy_when_they_are_not_idle() {
-        let before = Cores::read(START).unwrap();
-        assert_eq!(
-            before,
-            Cores {
-                all: 1010,
-                idle: 850
-            }
-        );
-        let after = |busy, idle, waits| {
-            let text = format!(
-                "cpu  {} 20 30 {} {} 4 6 0 0 0",
-                100 + busy,
-                800 + idle,
-                50 + waits
-            );
-            Cores::read(&text).unwrap().since(before)
-        };
-        assert_eq!(after(24, 70, 6), Some(24));
-        assert_eq!(after(100, 0, 0), Some(100));
-        assert_eq!(after(0, 0, 0), None, "no time passed");
-        assert_eq!(before.since(Cores { all: 2000, idle: 0 }), None);
-        for wrong in ["", "cpu0 1 2 3 4 5", "cpu  1 2 3 4", "cpu  1 2 x 4 5"] {
-            assert_eq!(Cores::read(wrong), None, "{wrong}");
-        }
-    }
-
-    #[test]
-    fn the_memory_is_taken_when_nobody_else_can_have_it() {
-        let text =
-            |free| format!("MemTotal: 15000 kB\nMemFree: 10 kB\nMemAvailable:   {free} kB\n");
-        assert_eq!(taken(&text("3000")), Some(80));
-        assert_eq!(taken(&text("0")), Some(100));
-        assert_eq!(taken(&text("16000")), Some(0));
-        for wrong in [
-            "",
-            "MemTotal: 0 kB\nMemAvailable: 0 kB",
-            "MemTotal: 5 kB",
-            &text("x"),
-        ] {
-            assert_eq!(taken(wrong), None, "{wrong}");
-        }
-    }
 
     #[test]
     fn that_too_little_memory_is_left_is_told_once() {
