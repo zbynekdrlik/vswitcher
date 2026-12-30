@@ -10,7 +10,7 @@ use reqwest::StatusCode;
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{self, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
@@ -36,16 +36,23 @@ async fn server(sound: Option<PathBuf>) -> String {
     format!("{address}/api/v1/listen/program")
 }
 
-struct Page(WebSocketStream<MaybeTlsStream<TcpStream>>);
+struct Page {
+    socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    /// How many came.
+    texts: usize,
+}
 
 impl Page {
     async fn open(path: &str) -> Self {
-        Self(connect_async(format!("ws://{path}")).await.unwrap().0)
+        let (socket, _) = connect_async(format!("ws://{path}")).await.unwrap();
+        Self { socket, texts: 0 }
     }
 
     async fn next(&mut self) -> Message {
-        let next = timeout(LIMIT, self.0.next()).await;
-        next.expect("nothing comes").unwrap().unwrap()
+        let next = timeout(LIMIT, self.socket.next()).await;
+        let next = next.expect("nothing comes").unwrap().unwrap();
+        self.texts += usize::from(next.is_text());
+        next
     }
 
     /// Until this text comes, and no sound before it.
@@ -64,8 +71,13 @@ impl Page {
         let mut decoder = Decoder::new(48_000, Channels::Stereo).unwrap();
         let (mut peaks, mut came) = ([0.0f32; 2], 0);
         while came < packets {
-            let Message::Binary(packet) = self.next().await else {
-                continue;
+            let packet = match self.next().await {
+                Message::Binary(packet) => packet,
+                Message::Text(text) if came > 5 => {
+                    assert_eq!(text.as_str(), "", "there is sound");
+                    continue;
+                }
+                _ => continue,
             };
             let mut sound = [[0.0; 2]; 2 * PART];
             let samples = decoder.decode_float(&packet, sound.as_flattened_mut(), false);
@@ -131,6 +143,29 @@ async fn all_pages_hear_the_program_and_it_is_taken_once_while_somebody_listens(
         // Nobody listens any more.
         let ended = timeout(LIMIT, play(&mut listener)).await;
         assert!(ended.expect("it is still taken").is_err());
+    }
+}
+
+/// Pages say that they are there by answering pings, and one that does not gets nothing after a while.
+#[tokio::test]
+async fn a_page_that_answers_hears_the_program_for_as_long_as_it_wants() {
+    let folder = TempDir::new().unwrap();
+    let socket = folder.path().join("sound.sock");
+    let media = UnixListener::bind(&socket).unwrap();
+    let mut page = Page::open(&server(Some(socket)).await).await;
+    let (mut listener, _) = timeout(LIMIT, media.accept()).await.unwrap().unwrap();
+    let start = Instant::now();
+    let hears = async {
+        while start.elapsed() < Duration::from_secs(8) {
+            page.hears(20).await;
+        }
+        // One a second, and those of the beginning.
+        let most = start.elapsed().as_secs() as usize + 4;
+        assert!(page.texts <= most, "{} texts beside the sound", page.texts);
+    };
+    tokio::select! {
+        ended = play(&mut listener) => panic!("{ended:?}"),
+        () = hears => {}
     }
 }
 

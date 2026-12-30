@@ -1,7 +1,7 @@
 //! The sound of the program to hear: the server of vswitcher takes it at a socket and gives it to the pages.
 
 use std::fs::remove_file;
-use std::io::{ErrorKind, Read, Result, Write};
+use std::io::{Read, Result, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::Arc;
@@ -38,11 +38,8 @@ impl Voice {
 }
 
 fn give(socket: &Path, tape: Arc<Tape>, comes: Arc<AtomicBool>) -> Result<()> {
-    // The one of the program before.
-    match remove_file(socket) {
-        Err(why) if why.kind() != ErrorKind::NotFound => return Err(why),
-        _ => {}
-    }
+    // The one of the program before. When it is there and stays, the next line says so.
+    let _ = remove_file(socket);
     let listener = UnixListener::bind(socket)?;
     let accept = move || {
         loop {
@@ -74,12 +71,8 @@ fn tell(mut listener: UnixStream, tape: &Tape, comes: &AtomicBool) -> Result<()>
     let (_, mut at) = tape.since(0);
     loop {
         // It says nothing, but this ends when it is gone, also while no sound comes.
-        match listener.read(&mut [0]) {
-            Ok(0) => return Ok(()),
-            Err(why) if !matches!(why.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {
-                return Err(why);
-            }
-            _ => {}
+        if let Ok(0) = listener.read(&mut [0]) {
+            return Ok(());
         }
         let (frames, next) = tape.since(at);
         at = next;

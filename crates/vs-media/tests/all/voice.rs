@@ -1,5 +1,6 @@
 //! The sound of the program for the server, which gives it to the pages.
 
+use std::f32::consts::TAU;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
@@ -7,11 +8,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use futures_util::StreamExt;
+use opus::{Channels, Decoder};
 use tempfile::tempdir;
+use tokio::runtime::Runtime;
+use tokio::time::timeout;
+use tokio_tungstenite::connect_async;
+use tokio_tungstenite::tungstenite::Message;
 use vs_media::{RATE, Tape, Voice, place};
 
-use crate::sound::{hum, value};
-use crate::vswitcher::LIMIT;
+use crate::sound::{hum, play, value};
+use crate::vswitcher::{LIMIT, Vswitcher};
 
 const EVERY: Duration = Duration::from_millis(5);
 
@@ -80,6 +87,53 @@ fn who_takes_nothing_is_let_go() {
     let mut rest = Vec::new();
     lazy.read_to_end(&mut rest).unwrap();
     assert!(lazy.write_all(&[0]).is_err());
+}
+
+/// The whole way, with the server that vswitcher has.
+#[test]
+fn a_page_hears_what_is_on_the_tape_and_is_told_when_nothing_comes() {
+    let folder = tempdir().unwrap();
+    let socket = folder.path().join("sound.sock");
+    let ends = Arc::new(AtomicBool::new(false));
+    // 1 kHz, half as loud on the right.
+    let tape = play(&ends, EVERY, |at| {
+        let wave = 0.5 * (TAU * (at % 48) as f32 / 48.0).sin();
+        [wave, wave / 2.0]
+    });
+    let voice = Voice::at(&socket, tape).unwrap();
+    voice.sounds(true);
+    let vswitcher = Vswitcher::with_sound(socket);
+    let page = async {
+        let at = format!("ws://{}/api/v1/listen/program", vswitcher.address);
+        let mut page = connect_async(at).await.unwrap().0;
+        let mut decoder = Decoder::new(RATE, Channels::Stereo).unwrap();
+        let (mut peaks, mut came) = ([0.0f32; 2], 0);
+        while came < 50 {
+            let Message::Binary(packet) = page.next().await.unwrap().unwrap() else {
+                continue;
+            };
+            let mut sound = [[0.0; 2]; 960];
+            let count = decoder.decode_float(&packet, sound.as_flattened_mut(), false);
+            assert_eq!(count.unwrap(), sound.len());
+            came += 1;
+            // A decoder begins softly.
+            for sample in sound.iter().filter(|_| came > 5) {
+                peaks = [0, 1].map(|side| peaks[side].max(sample[side].abs()));
+            }
+        }
+        let is_near = |side: usize, wanted: f32| (peaks[side] - wanted).abs() < 0.03;
+        assert!(is_near(0, 0.5) && is_near(1, 0.25), "{peaks:?}");
+
+        voice.sounds(false);
+        let words = "zvuk z pultu neprichádza";
+        while page.next().await.unwrap().unwrap() != Message::text(words) {}
+        voice.sounds(true);
+        while !page.next().await.unwrap().unwrap().is_binary() {}
+    };
+    let runtime = Runtime::new().unwrap();
+    let ended = runtime.block_on(async { timeout(LIMIT, page).await });
+    ended.expect("it does not come");
+    ends.store(true, Ordering::Relaxed);
 }
 
 /// A server that is started anew while the console is silent leaves nobody behind.

@@ -4,14 +4,16 @@ use std::time::Duration;
 
 use tokio::io::AsyncWriteExt;
 use tokio::net::UnixStream;
-use tokio::time::{Instant, MissedTickBehavior, interval};
+use tokio::time::interval;
 
-const RATE: u64 = 48_000;
+const RATE: f64 = 48_000.0;
 /// In Hz.
 const PITCH: f64 = 440.0;
 /// How loud it is on the left, about -20 dB, and on the right.
 const PEAKS: [f64; 2] = [0.1, 0.05];
 const EVERY: Duration = Duration::from_millis(10);
+/// So many samples are in that time.
+const PART: u64 = 480;
 
 /// What the simulator has as the sound of the program, from now on: a tone, on the right quieter than on the left. Has to
 /// be called inside of tokio.
@@ -23,25 +25,22 @@ pub fn tone() -> Result<UnixStream> {
 
 /// Until nobody takes it any more.
 async fn hum(mut listener: UnixStream) {
-    let start = Instant::now();
+    // What was late is made up for.
     let mut clock = interval(EVERY);
-    clock.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut at = 0;
     loop {
         clock.tick().await;
-        let to = start.elapsed().as_millis() as u64 * RATE / 1000;
-        let bytes: Vec<_> = (at..to).flat_map(sample).collect();
+        let bytes: Vec<_> = (at..at + PART).flat_map(sample).collect();
         if listener.write_all(&bytes).await.is_err() {
             return;
         }
-        at = to;
+        at += PART;
     }
 }
 
 /// Left and right of a sample.
 fn sample(at: u64) -> impl Iterator<Item = u8> {
-    // In each second it is the same.
-    let wave = (TAU * PITCH * (at % RATE) as f64 / RATE as f64).sin();
+    let wave = (TAU * PITCH * at as f64 / RATE).sin();
     PEAKS
         .into_iter()
         .flat_map(move |peak| ((peak * wave) as f32).to_le_bytes())
@@ -50,7 +49,7 @@ fn sample(at: u64) -> impl Iterator<Item = u8> {
 #[cfg(test)]
 mod tests {
     use tokio::io::AsyncReadExt;
-    use tokio::time::timeout;
+    use tokio::time::{Instant, timeout};
 
     use super::*;
 
@@ -59,7 +58,7 @@ mod tests {
         let mut heard = tone().unwrap();
         let start = Instant::now();
         // Half a second.
-        let mut bytes = vec![0; RATE as usize / 2 * 8];
+        let mut bytes = vec![0; 24_000 * 8];
         let came = timeout(Duration::from_secs(20), heard.read_exact(&mut bytes)).await;
         came.expect("it does not come").unwrap();
         assert!(start.elapsed() >= Duration::from_millis(480), "it is early");
