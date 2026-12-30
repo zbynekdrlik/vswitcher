@@ -32,7 +32,7 @@ fn main() -> anyhow::Result<()> {
         .with_ansi(std::io::stdout().is_terminal())
         .init();
     let args = Args::parse();
-    vs_memory::keep();
+    rig_memory::keep();
     let own = || vs_feed::screen(&args.connector);
     let picture = args.picture.clone().unwrap_or_else(own);
     vs_out::run(&Setup {

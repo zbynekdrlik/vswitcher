@@ -10,14 +10,13 @@ use anyhow::Context;
 use av_ndi::library::NdiLibrary;
 use av_ndi::start_mark;
 use clap::Parser;
+use ndi_output::Ndi;
 use signal_hook::consts::{SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 use signal_hook::low_level;
 use tracing_subscriber::EnvFilter;
 use vs_api::Disk;
-use vs_media::{
-    Air, CardFeeds, Deaf, Ears, GraphicsCard, Media, Ndi, Setup, SoundSetup, Tape, listen,
-};
+use vs_media::{Air, CardFeeds, Deaf, Ears, GraphicsCard, Media, Setup, SoundSetup, Tape, listen};
 
 /// Records the program and single cameras of vswitcher and sends pictures over NDI. What it is to do, it learns from
 /// vswitcher.
@@ -115,13 +114,13 @@ fn main() -> anyhow::Result<()> {
         .with_ansi(std::io::stdout().is_terminal())
         .init();
     let args = Args::parse();
-    vs_memory::keep();
+    rig_memory::keep();
     let runs = Arc::new(AtomicBool::new(false));
     let stopped = when_stopped(Arc::clone(&runs))?;
     let memory = args.memory.clone().unwrap_or_default();
     let ndi = Ndi::open(args.ndi, memory.with_file_name("ndi-output-library"));
-    // What ends the process from here on is not the fault of a library that is on trial.
-    let media = start(args, ndi).inspect_err(|_| start_mark::take_back())?;
+    // When this fails, `ndi` goes with it, and that is not the fault of a library that is on trial.
+    let media = start(args, ndi)?;
     runs.store(true, Ordering::SeqCst);
     // An error is a stop too: nobody could tell of one any more.
     let _ = stopped.recv();

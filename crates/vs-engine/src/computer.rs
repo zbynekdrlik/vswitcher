@@ -88,7 +88,7 @@ impl Asked {
                 .zip(before)
                 .and_then(|(now, before)| now.since(before)),
             memory_percent: read("/proc/meminfo").and_then(|text| taken(&text)),
-            memory_locked: Some(vs_memory::is_kept()),
+            memory_locked: Some(rig_memory::is_kept()),
         }
     }
 

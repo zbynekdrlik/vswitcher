@@ -89,7 +89,7 @@ impl Output {
         };
         // Whether it stays in place depends on the computer. The tests are about what comes after that.
         let line = output.line();
-        assert!(line.contains("vs_memory: the memory "), "{line}");
+        assert!(line.contains("rig_memory: the memory "), "{line}");
         output
     }
 

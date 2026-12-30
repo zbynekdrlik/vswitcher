@@ -25,7 +25,7 @@ fn the_program_says_what_it_cannot_do_and_ends_when_it_is_asked() {
     // Whether its memory stays in place depends on the computer.
     let mut said = BufReader::new(media.stdout.take().unwrap()).lines();
     let first = said.next().unwrap().unwrap();
-    assert!(first.contains("vs_memory: the memory "), "{first}");
+    assert!(first.contains("rig_memory: the memory "), "{first}");
     thread::spawn(move || said.for_each(drop));
     let disk = vswitcher.wait("the recorder", |state| state.recorder.disk);
     assert!(disk.free_gb > 0);

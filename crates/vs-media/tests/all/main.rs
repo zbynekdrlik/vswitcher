@@ -4,7 +4,6 @@ mod air;
 mod cuts;
 mod files;
 mod library;
-mod log;
 mod ndi;
 mod pretend;
 mod process;

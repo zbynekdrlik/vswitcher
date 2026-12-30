@@ -13,7 +13,6 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 ash.workspace = true
-av-capture.workspace = true
 av-ndi.workspace = true
 card-encode.workspace = true
 card-share.workspace = true
@@ -22,8 +21,10 @@ dlink.workspace = true
 ebur128.workspace = true
 jiff.workspace = true
 libc.workspace = true
+ndi-output.workspace = true
 recording-file.workspace = true
 rig-core.workspace = true
+rig-memory.workspace = true
 sd-notify.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -31,14 +32,12 @@ signal-hook.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-v4l.workspace = true
 vs-api.workspace = true
 vs-client.workspace = true
 vs-core.workspace = true
 vs-feed.workspace = true
 vs-gpu.workspace = true
 vs-level.workspace = true
-vs-memory.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
