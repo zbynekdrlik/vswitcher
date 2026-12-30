@@ -168,6 +168,31 @@ test('a camera is made larger, and what cannot be is said', async ({ page, vswit
   expect((await source(vswitcher, 'cam1'))?.zoom).toBe(105);
 });
 
+test('what is being typed stays when the answer to the one before comes', async ({ page, vswitcher, press }) => {
+  await page.goto(`${vswitcher.address}/#sceny`);
+  await slow(page, () => pause(400));
+  await press(page.getByRole('button', { name: /^Cam 1 kamera/ }));
+  const zoom = page.getByLabel('Zväčšenie v %');
+  await zoom.fill('105');
+  await zoom.press('Enter');
+  await zoom.fill('110');
+  await expect.poll(async () => (await source(vswitcher, 'cam1'))?.zoom).toBe(105);
+  // The page learns it so much later.
+  await pause(800);
+  await expect(zoom).toHaveValue('110');
+  await zoom.press('Enter');
+  await expect.poll(async () => (await source(vswitcher, 'cam1'))?.zoom).toBe(110);
+  await expect(zoom).toHaveValue('110');
+  // Typed and taken back, it is as vswitcher has it.
+  await zoom.pressSequentially('5');
+  await zoom.press('Backspace');
+  await vswitcher.command('sources/cam1', { zoom: 120 }, 'PUT');
+  await pause(800);
+  await expect(zoom).toHaveValue('110');
+  await zoom.blur();
+  await expect(zoom).toHaveValue('120');
+});
+
 test('the keyboard of a phone changes nothing in an address', async ({ page, vswitcher, press }) => {
   await page.goto(`${vswitcher.address}/#sceny`);
   await press(page.getByRole('button', { name: 'Všetky zdroje' }));
