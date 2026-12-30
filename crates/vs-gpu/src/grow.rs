@@ -314,10 +314,30 @@ mod tests {
         assert!(!is_closed(&first), "the camera may still go on with it");
         let (inputs, second) = open(&mut enlarger);
         assert!(is_closed(&first), "it uses the next card");
-        let grey = vec![9; SIZE.bytes()];
-        let picture = SIZE.split(&grey).unwrap();
-        drop(inputs.keep_enlarged(&picture, 100, &mut enlarger).unwrap());
         drop(inputs);
-        assert!(is_closed(&second), "at 100 % it needs none");
+        let without = Inputs::without_card(SIZE, 1).unwrap();
+        drop(keep(&without, &mut enlarger).unwrap());
+        assert!(is_closed(&second), "there is no card any more");
+    }
+
+    /// The driver takes longer for a new shader than a picture has to spare.
+    #[test]
+    fn a_camera_has_on_the_card_what_it_needs_before_it_is_made_larger() {
+        let inputs = opened(1);
+        let mut enlarger = Enlarger::new(PATIENCE);
+        let grey = vec![9; SIZE.bytes()];
+        let as_it_came = |inputs: &Inputs, enlarger: &mut Enlarger| {
+            let picture = SIZE.split(&grey).unwrap();
+            let kept = inputs.keep_enlarged(&picture, 100, enlarger).unwrap();
+            assert_eq!(bytes(&kept), grey);
+        };
+        as_it_came(&inputs, &mut enlarger);
+        assert_eq!(asked(&inputs), 0, "there is no work for the card yet");
+        let of = Arc::downgrade(home(&inputs));
+        drop(inputs);
+        assert_eq!(of.strong_count(), 1, "it is not ready for the next picture");
+        let without = Inputs::without_card(SIZE, 1).unwrap();
+        as_it_came(&without, &mut enlarger);
+        assert_eq!(of.strong_count(), 0, "there is no card any more");
     }
 }
