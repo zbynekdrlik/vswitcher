@@ -220,8 +220,10 @@ def take_away() -> None:
     else it would start with the box."""
     if not (HOME / "gone").exists():
         systemctl("disable", "--now", "vswitcher.target")
-        systemctl("stop", "vswitcher-*.service")
-        for file in units().glob("vswitcher-*.service"):
+        # By name: the window with the page in Poprad has such a name too, and it is not ours (mediabox).
+        if files := sorted(units().glob("vswitcher-*.service")):
+            systemctl("stop", *(file.name.replace("@.", "@*.") for file in files))
+        for file in files:
             file.unlink()
         systemctl("daemon-reload")
         (HOME / "gone").touch()
@@ -246,23 +248,16 @@ def installed_again() -> None:
 
 
 def switched_off() -> list[str]:
-    """The parts that are installed on this box and that its people do not want: disabled, and not started by hand."""
-    lines = subprocess.run(["systemctl", "--user", "list-unit-files", "--state=disabled", "--plain", "--no-legend",
-                            "vswitcher-*.service"], check=True, capture_output=True, text=True).stdout.splitlines()
-    parts = [line.split()[0] for line in lines if "@" not in line]
+    """The parts that are installed on this box and that its people do not want: disabled, and not started by hand. Only
+    while vswitcher cuts, because with OBS all of them are disabled."""
+    asked = subprocess.run(["systemctl", "--user", "list-unit-files", "--state=disabled", "--plain", "--no-legend",
+                            "vswitcher-*.service"], check=False, capture_output=True, text=True)
+    # Without a single one it says nothing and gives 1.
+    if asked.returncode and (asked.stdout or asked.stderr):
+        raise RuntimeError(f"systemd does not say what is disabled: {asked.stderr.strip()}")
+    parts = [line.split()[0] for line in asked.stdout.splitlines() if "@" not in line]
     return [part for part in parts
             if subprocess.run(["systemctl", "--user", "is-active", "--quiet", part], check=False).returncode]
-
-
-def left_off() -> list[str]:
-    """Those that were off at the beginning. After a restart of the box nobody knows them."""
-    return (HOME / "off").read_text().split() if (HOME / "off").exists() else []
-
-
-def leave_off() -> None:
-    """After `strih-cutter`: it may enable every part that it knows."""
-    if parts := left_off():
-        systemctl("disable", "--now", *parts)
 
 
 def fails(part: Callable[[], None]) -> Exception | None:
@@ -293,7 +288,6 @@ def put_back() -> None:
         if on() != {before} - {"nothing"}:
             switch(before)
             print(f"{before} cuts again", flush=True)
-        leave_off()
         if trouble:
             raise RuntimeError(f"the installed vswitcher is not back: {trouble}")
         NOTE.unlink()
@@ -325,8 +319,8 @@ def begin(when: float) -> int:
         wound(when)
         put_back()
     clear()
-    (HOME / "before").write_text(cuts())
-    (HOME / "off").write_text("\n".join(switched_off()))
+    (HOME / "before").write_text(before := cuts())
+    (HOME / "off").write_text("\n".join(switched_off() if before == "vswitcher" else []))
     with contextlib.suppress(OSError, subprocess.SubprocessError):
         if STREAM and not holds():
             (HOME / "no-spare").touch()
@@ -334,7 +328,7 @@ def begin(when: float) -> int:
     wound(when)
     subprocess.run(["systemd-run", "--user", "--quiet", "--collect", f"--unit={GUARD}", f"--property=CPUAffinity={CORES}",
                     sys.executable, "-I", str(Path(__file__).resolve()), "guard"], check=True)
-    print(f"{(HOME / 'before').read_text()} cuts, the guard runs", flush=True)
+    print(f"{before} cuts, the guard runs", flush=True)
     return 0
 
 
