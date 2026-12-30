@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from functools import partial
 from pathlib import Path
@@ -58,6 +59,8 @@ AT_ONCE = 3
 # met in the driver of the card every one to four minutes, and a picture was left out (#132).
 OFF = 3
 OFF_S = 60
+# The longest picture of a whole service in Poprad took 20 ms.
+SLOW_MS = 25
 # Bits a second of a line that carries the smallest stream and no other.
 NARROW = 8_000_000
 PIXELS = 1920 * 1080
@@ -301,9 +304,10 @@ def kill(part: str, as_before) -> list[str]:
 
 
 def unused(xrandr: str, units: list[str]) -> list[str]:
-    """The connectors without a screen, by what `xrandr` says. It says so of one that vswitcher has taken too."""
+    """The connectors without a screen, by what `xrandr` says. It says so of one that vswitcher has taken too. One that has a
+    place on the desktop is the operator's: its screen is only off, and whoever takes it does not give the place back."""
     taken = {unit.removeprefix("vswitcher-output@").removesuffix(".service") for unit in units}
-    found = [line.split()[0] for line in xrandr.splitlines() if " disconnected" in line]
+    found = [line.split()[0] for line in xrandr.splitlines() if " disconnected" in line and not re.search(r"\d+x\d+\+", line)]
     return [connector for connector in found if connector not in taken]
 
 
@@ -315,20 +319,24 @@ def beside_nothing() -> list[str]:
     screens = [f"vswitcher-output@{connector}.service" for connector in unused(desktop, outputs())[:OFF]]
     if not screens:
         return ["there is no connector without a screen"]
-    before = missed()
+    before, made = missed(), []
     try:
         for source in sources:
             post(f"sources/{source}", {"kind": "ndi", "name": source, "address": source}, "PUT")
+            made.append(source)
         subprocess.run(["systemctl", "--user", "start", *screens], check=True)
         time.sleep(OFF_S)
-        after = missed()
-        print(f"beside {len(screens)} outputs without a screen and {len(sources)} sources that are off the longest picture took "
-              f"{longest(OFF_S)} ms", flush=True)
+        after, took = missed(), longest(OFF_S)
+    except urllib.error.HTTPError as error:
+        return [f"a source that is off is refused: {error}"]
     finally:
         subprocess.run(["systemctl", "--user", "stop", *screens], check=True)
-        for source in sources:
+        for source in made:
             post(f"sources/{source}", {}, "DELETE")
-    return [] if after == before else [f"slots without a program: {before} before, {after} after"]
+    print(f"beside {len(screens)} outputs without a screen and {len(sources)} sources that are off the longest picture took "
+          f"{took} ms", flush=True)
+    bad = [] if before is not None and after == before else [f"slots without a program: {before} before, {after} after"]
+    return bad + ([] if took is not None and took <= SLOW_MS else [f"the longest picture took {took} ms"])
 
 
 def packets(file: Path, stream: str) -> list[float]:

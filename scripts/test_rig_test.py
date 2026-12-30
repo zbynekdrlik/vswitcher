@@ -900,17 +900,20 @@ class Looks(unittest.TestCase):
 
     def test_a_program_that_waits_for_what_has_nothing_to_show_is_named(self):
         desktop = ("Screen 0: minimum 8 x 8\nHDMI-0 disconnected (normal)\nDP-0 disconnected (normal)\nHDMI-1 disconnected\n"
-                   "DP-2 connected primary 1920x1080+0+0\nDP-3 disconnected (normal)\n")
+                   "DP-2 connected primary 1920x1080+0+0\nDP-1 disconnected 1920x1080+1920+0\nDP-3 disconnected (normal)\n")
         runs, posts = [], []
 
         def run(command, **_):
             runs.append(" ".join(command[2:]))
             return mock.Mock(stdout=desktop)
 
-        for missed, bad in (((2, 2), []), ((2, 4), ["slots without a program: 2 before, 4 after"])):
+        slow, nobody = "the longest picture took 26.0 ms", "the longest picture took None ms"
+        for missed, took, bad in (((2, 2), 25.0, []), ((2, 4), 4.0, ["slots without a program: 2 before, 4 after"]),
+                                  ((2, 2), 26.0, [slow]),
+                                  ((None, None), None, ["slots without a program: None before, None after", nobody])):
             runs.clear(), posts.clear()
             with (mock.patch.object(rig_release.subprocess, "run", run), mock.patch.object(rig_release.time, "sleep") as sleep,
-                  mock.patch.multiple(rig_release, outputs=lambda: ["vswitcher-output@HDMI-0.service"], longest=lambda _: 4.0,
+                  mock.patch.multiple(rig_release, outputs=lambda: ["vswitcher-output@HDMI-0.service"], longest=lambda _, took=took: took,
                                       missed=mock.Mock(side_effect=missed), post=lambda *asked: posts.append(asked))):
                 self.assertEqual(rig_release.beside_nothing(), bad)
             sleep.assert_called_once_with(rig_release.OFF_S)
@@ -920,6 +923,13 @@ class Looks(unittest.TestCase):
             names = [f"sources/nobody-{number}" for number in range(3)]
             self.assertEqual([asked[0] for asked in posts], names * 2)
             self.assertEqual([asked[2] for asked in posts], ["PUT"] * 3 + ["DELETE"] * 3)
+        runs.clear()
+        refused = [None, rig_release.urllib.error.HTTPError("", 409, "full", {}, None), None]
+        with (mock.patch.object(rig_release.subprocess, "run", run), mock.patch.object(rig_release, "outputs", list),
+              mock.patch.object(rig_release, "missed", return_value=2), mock.patch.object(rig_release, "post", side_effect=refused) as post):
+            self.assertEqual(rig_release.beside_nothing(), ["a source that is off is refused: HTTP Error 409: full"])
+        self.assertEqual([asked.args[2] for asked in post.mock_calls], ["PUT", "PUT", "DELETE"])
+        self.assertNotIn("start", " ".join(runs))
         with (mock.patch.object(rig_release.subprocess, "run", return_value=mock.Mock(stdout="DP-2 connected\n")),
               mock.patch.object(rig_release, "outputs", list)):
             self.assertEqual(rig_release.beside_nothing(), ["there is no connector without a screen"])

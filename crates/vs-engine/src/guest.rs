@@ -285,18 +285,19 @@ impl Reception {
     /// The place on the card stays. To make a new one is to call the driver, and when another program is in it just
     /// then, the program of vswitcher waits too. For a source that is off that would be at every attempt (#132).
     fn go_on(&mut self, address: &str, layers: &mut Option<Layers>) {
-        let turn = AssertUnwindSafe(|| self.turn(address, layers));
-        let why = match catch_unwind(turn) {
+        let done = catch_unwind(AssertUnwindSafe(|| self.turn(address, layers)));
+        let why = match &done {
             Ok(Ok(())) => return,
             Ok(Err(why)) => format!("{why:#}"),
             // The panic itself is in the log already.
-            Err(_) => {
-                *layers = None;
-                "it broke".into()
-            }
+            Err(_) => "it broke".into(),
         };
         self.tell(why);
         self.feed.leave();
+        if done.is_err() {
+            // Nobody knows in what state it is.
+            *layers = None;
+        }
         self.rest(address);
     }
 
@@ -422,7 +423,6 @@ mod tests {
         reception.go_on("RESOLUME", &mut layers);
         assert_eq!(reception.trouble, "nobody is there");
         assert!(layers.is_some());
-        // Nobody knows what is left of it after this.
         reception.go_on("broken", &mut layers);
         assert_eq!(reception.trouble, "it broke");
         assert!(layers.is_none());

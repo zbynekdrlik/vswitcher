@@ -7,8 +7,8 @@ use ash::vk;
 use tracing::info;
 use x11_dl::xlib::{self, Xlib};
 
+use crate::Mode;
 use crate::vulkan::Vulkan;
-use crate::{Mode, connector};
 
 /// Shows nobody else's pictures for as long as it lives.
 pub(crate) struct Screen {
@@ -21,9 +21,8 @@ pub(crate) struct Screen {
 }
 
 impl Screen {
-    /// Takes the connector with this name and sets its mode.
-    pub(crate) fn take(name: &str, wanted: Option<Mode>) -> anyhow::Result<Self> {
-        let output = connector::free(name)?;
+    /// Takes the connector with this name, which has the number `output` in X, and sets its mode.
+    pub(crate) fn take(name: &str, output: u32, wanted: Option<Mode>) -> anyhow::Result<Self> {
         let vulkan = Vulkan::load(&[
             ash::khr::surface::NAME,
             ash::khr::display::NAME,
