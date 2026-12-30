@@ -363,6 +363,7 @@ def look() -> int:
     time.sleep(3)
     print(f"before a recording they got {[page.lately() for page in every.values()]} of 60 pictures in 2 s, and the "
           f"longest picture since they came took {longest(time.monotonic() - start)} ms", flush=True)
+    begun = time.monotonic()
     post("recording", {"active": True})
     post(f"recording/{cameras[0]}", {"active": True})
     time.sleep(5)
@@ -404,7 +405,7 @@ def look() -> int:
         time.sleep(1.5)
     others += [page.lately() for page in watching[1:]]
     came += [page.close() for page in watching]
-    length = time.monotonic() - start
+    length, recorded = time.monotonic() - start, time.monotonic() - begun
     files = [state()["recording"]["file"], state()["cameraRecordings"][cameras[0]]["file"]]
     post("recording", {"active": False})
     post(f"recording/{cameras[0]}", {"active": False})
@@ -427,7 +428,7 @@ def look() -> int:
     time.sleep(3)
     for name in files:
         file = HOME / "recordings" / name
-        report(f"the recording {name}", holes(packets(file, "v:0"), packets(file, "a:0"), length))
+        report(f"the recording {name}", holes(packets(file, "v:0"), packets(file, "a:0"), recorded))
 
     post("program", {"source": cameras[-1], "kind": "cut"})
     time.sleep(1)
