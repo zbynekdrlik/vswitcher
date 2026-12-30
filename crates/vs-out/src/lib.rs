@@ -11,12 +11,14 @@ mod connector;
 mod mode;
 #[allow(unsafe_code)]
 mod screen;
+mod search;
 #[allow(unsafe_code)]
 mod stage;
 #[allow(unsafe_code)]
 mod vulkan;
 
 use std::convert::Infallible;
+use std::path::Path;
 use std::process::exit;
 use std::thread::sleep;
 use std::time::{Duration, SystemTime};
@@ -30,13 +32,16 @@ use vs_feed::{Ages, Follower, Turn};
 
 pub use mode::Mode;
 use screen::Screen;
+use search::{Search, connected};
 use stage::Stage;
 
-/// The time between two attempts to take the connector.
+/// The time between two looks whether to try to take the connector.
 const AGAIN: Duration = Duration::from_secs(2);
-/// Then a new process goes on, after about six hours. NVIDIA's driver loses about 2 kB with each instance of Vulkan
-/// that ends (#8), and an attempt needs a new one.
+/// Then a new process goes on. NVIDIA's driver loses about 2 kB with each instance of Vulkan that ends (#8), and an
+/// attempt needs a new one.
 const ATTEMPTS: usize = 10_000;
+/// Where the kernel says what is connected to the cards.
+const CONNECTORS: &str = "/sys/class/drm";
 /// How long one wait for a picture is.
 const TURN: Duration = Duration::from_millis(500);
 
@@ -53,21 +58,30 @@ pub struct Setup {
 /// When X ends while the connector is ours, its library ends the process, and systemd starts the next one.
 pub fn run(setup: &Setup) {
     let _ = sd_notify::notify(&[NotifyState::Ready]);
-    attempts(setup, AGAIN);
+    attempts(setup, Path::new(CONNECTORS), AGAIN);
 }
 
-fn attempts(setup: &Setup, again: Duration) {
+fn attempts(setup: &Setup, connectors: &Path, again: Duration) {
     // What went wrong, as it was said last.
     let mut trouble = String::new();
+    let mut search = Search::new(connected(connectors));
     for _ in 0..ATTEMPTS {
-        let Err(why) = show(setup, || trouble.clear());
+        let Err(why) = show(setup, || {
+            trouble.clear();
+            search = Search::new(connected(connectors));
+        });
         let why = format!("{why:#}");
         if trouble != why {
             warn!("{} shows nothing: {why}", setup.connector);
             trouble = why;
         }
-        is_alive();
-        sleep(again);
+        loop {
+            is_alive();
+            sleep(again);
+            if search.is_due(connected(connectors)) {
+                break;
+            }
+        }
     }
 }
 
@@ -152,6 +166,6 @@ mod tests {
             mode: None,
             picture: ShareName::under(Path::new("/nowhere"), "vswitcher/program").unwrap(),
         };
-        attempts(&setup, Duration::ZERO);
+        attempts(&setup, Path::new("/nowhere"), Duration::ZERO);
     }
 }
