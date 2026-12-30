@@ -24,7 +24,7 @@ pub struct Enlarger {
 struct OnCard {
     /// The card.
     of: Weak<Home>,
-    /// Nothing before the first picture, and when the card did not give it.
+    /// Not here when the card did not give it.
     grower: Option<Grower>,
     /// When it last did not do it in time.
     missed: Option<Instant>,
@@ -53,11 +53,34 @@ impl Enlarger {
         picture: Decoded,
         percent: u32,
     ) -> Result<Option<Kept>, Error> {
-        let Some(home) = inputs.home() else {
+        let patience = self.patience;
+        let Some(card) = self.on_card(inputs) else {
             return Ok(None);
         };
+        let Some(grower) = &mut card.grower else {
+            return Ok(None);
+        };
+        let kept = grower.keep(inputs, picture, percent, patience)?;
+        if kept.is_none() {
+            card.missed = Some(Instant::now());
+        }
+        Ok(kept)
+    }
+
+    /// Makes ready what it needs on the card, so that the first picture that is made larger does not wait for it: the
+    /// driver takes longer for a new shader than a picture has to spare.
+    pub(crate) fn prepare(&mut self, inputs: &Inputs) {
+        self.on_card(inputs);
+    }
+
+    /// What it has on the card of these places. `None` without a card, and while it is left alone. What there was on a
+    /// card that is not used any more is given back.
+    fn on_card(&mut self, inputs: &Inputs) -> Option<&mut OnCard> {
+        let Some(home) = inputs.home() else {
+            self.card = None;
+            return None;
+        };
         let is_of = |card: &OnCard| ptr::eq(card.of.as_ptr(), Arc::as_ptr(home));
-        // What there was on a card that was open before is given back.
         let card = match self.card.take().filter(is_of) {
             Some(card) => self.card.insert(card),
             None => self.card.insert(OnCard {
@@ -68,26 +91,18 @@ impl Enlarger {
         };
         let is_resting = |missed: Instant| REST.checked_sub(missed.elapsed()).is_some();
         if card.missed.is_some_and(is_resting) {
-            return Ok(None);
+            return None;
         }
         if card.grower.is_none() {
-            let made = Grower::new(home, inputs.size());
-            let made = made.inspect_err(|e| tracing::error!("nothing on the card enlarges: {e}"));
-            card.grower = made.ok();
+            match Grower::new(home, inputs.size()) {
+                Ok(grower) => card.grower = Some(grower),
+                Err(e) => {
+                    tracing::error!("nothing on the card enlarges: {e}");
+                    card.missed = Some(Instant::now());
+                }
+            }
         }
-        let kept = match &mut card.grower {
-            Some(grower) => grower.keep(inputs, picture, percent, self.patience)?,
-            None => None,
-        };
-        if kept.is_none() {
-            card.missed = Some(Instant::now());
-        }
-        Ok(kept)
-    }
-
-    /// Gives back what it has on the card.
-    pub(crate) fn rest(&mut self) {
-        self.card = None;
+        Some(card)
     }
 
     /// Writes the picture so many percent large, at least 100, on the processor. It grows from its middle.
