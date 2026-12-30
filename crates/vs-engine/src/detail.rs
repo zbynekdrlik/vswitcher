@@ -29,7 +29,8 @@ impl Detail {
     /// Those of `cameras` that can be decoded in half of the size of the program. Each of them comes over JPEG XS.
     ///
     /// One that is taken to the program without having been in the preview has a few pictures in half size there:
-    /// those that were decoded before. The same holds for one that somebody begins to look at `alone`.
+    /// those that were decoded before. The same holds for one that somebody begins to look at `alone`: these are whole
+    /// only as long as no more than can be are whole with them. Anybody can open them, and the program must not suffer.
     pub fn small(
         &mut self,
         state: &State,
@@ -42,14 +43,18 @@ impl Detail {
             let source = state.sources.iter().find(|one| one.id == *source);
             source.is_some_and(|source| matches!(source.signal, Signal::Ok | Signal::Late))
         };
-        let coming = cameras.iter().filter(|camera| comes(camera)).count();
-        if !self.are_many(coming, now) || program.half().is_none() {
+        let coming = |cameras: &BTreeSet<_>| cameras.iter().filter(|camera| comes(camera)).count();
+        let all = coming(&cameras);
+        if !self.are_many(all, now) || program.half().is_none() {
             return BTreeSet::new();
         }
         for camera in whole(state, program) {
             cameras.remove(&camera);
         }
-        cameras.retain(|camera| !alone.contains(camera));
+        let room = ALL_WHOLE.saturating_sub(all - coming(&cameras));
+        for camera in alone.iter().filter(|camera| comes(camera)).take(room) {
+            cameras.remove(camera);
+        }
         cameras
     }
 
@@ -246,7 +251,49 @@ mod tests {
             said(&detail.small(&strih(7), all(), &alone, Size::FULL_HD, Instant::now()))
         };
         assert_eq!(small(&["cam4"]), "3 5 6 7");
-        assert_eq!(small(&["cam1", "cam6", "cam7"]), "3 4 5");
+        assert_eq!(small(&["cam4", "cam6", "cam7"]), "3 5");
+    }
+
+    #[test]
+    fn those_who_look_at_cameras_alone_cannot_make_too_many_of_them_whole() {
+        let small = |state: &State, alone: &[&str]| {
+            let alone = alone.iter().map(|id| SourceId::from(*id)).collect();
+            let mut detail = Detail::default();
+            said(&detail.small(state, all(), &alone, Size::FULL_HD, Instant::now()))
+        };
+        let mut state = strih(7);
+        assert_eq!(small(&state, &["cam3", "cam4", "cam5", "cam6"]), "6 7");
+        // What is recorded is whole in any case.
+        for camera in ["cam5", "cam6"] {
+            let recording = Recording::default();
+            state.camera_recordings.insert(camera.into(), recording);
+        }
+        assert_eq!(small(&state, &["cam3", "cam4", "cam5"]), "4 7");
+        state
+            .camera_recordings
+            .insert("cam7".into(), Recording::default());
+        assert_eq!(small(&state, &["cam3", "cam4"]), "3 4");
+        state
+            .camera_recordings
+            .insert("cam4".into(), Recording::default());
+        assert_eq!(small(&state, &["cam3"]), "3", "more than can be already");
+    }
+
+    #[test]
+    fn a_camera_that_does_not_come_takes_no_place_among_the_whole_ones() {
+        let mut state = strih(7);
+        for id in ["cam2", "cam3"] {
+            let mut sources = state.sources.iter_mut();
+            let source = sources.find(|one| one.id.as_str() == id).unwrap();
+            source.signal = Signal::Lost;
+        }
+        let start = Instant::now();
+        let alone = ["cam3", "cam4", "cam5", "cam6", "cam7"].map(SourceId::from);
+        let mut detail = Detail::default();
+        detail.small(&strih(7), all(), &[].into(), Size::FULL_HD, start);
+        // Camera 1 is in the program, and camera 2 is lost in the preview.
+        let small = detail.small(&state, all(), &alone.into(), Size::FULL_HD, start);
+        assert_eq!(said(&small), "3");
     }
 
     #[test]

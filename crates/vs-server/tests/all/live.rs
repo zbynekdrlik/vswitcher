@@ -187,6 +187,40 @@ async fn only_so_many_pages_get_it_and_the_next_one_when_one_of_them_goes() {
     assert_eq!(first(&mut page).await, State::Off);
 }
 
+/// The card encodes only so many pictures at once, and the recordings need some of them.
+#[tokio::test]
+async fn only_so_many_different_cameras_are_seen_and_the_next_one_when_one_of_them_goes() {
+    let address = server(None).await;
+    let look = async |path: String| {
+        let mut page = connect_async(format!("ws://{path}")).await.unwrap().0;
+        let state = first(&mut page).await;
+        (page, state)
+    };
+    let mut pages = Vec::new();
+    for id in ["cam1", "cam4", "cam5", "cam4"] {
+        let (page, state) = look(camera(address, id)).await;
+        assert_eq!(state, State::Off, "{id}");
+        pages.push(page);
+    }
+    let (_, state) = look(path(address)).await;
+    assert_eq!(state, State::Off, "the multiview is always there");
+    let (mut more, state) = look(camera(address, "cam6")).await;
+    assert_eq!(state, State::Refused);
+    // Somebody else still looks at camera 4.
+    drop(pages.pop());
+    let (page, state) = look(camera(address, "cam4")).await;
+    assert_eq!(state, State::Off);
+    drop(page);
+    let (_, state) = look(camera(address, "cam7")).await;
+    assert_eq!(state, State::Refused);
+    // Nobody looks at camera 5 any more. The page that waits comes again by itself.
+    drop(pages.pop());
+    let ended = async { while more.next().await.is_some_and(|word| word.is_ok()) {} };
+    timeout(Duration::from_secs(20), ended).await.unwrap();
+    let (_, state) = look(camera(address, "cam6")).await;
+    assert_eq!(state, State::Off);
+}
+
 /// The card encodes only so many pictures at once.
 #[tokio::test]
 async fn a_recording_that_the_card_refuses_goes_before_the_pages() {

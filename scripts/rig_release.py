@@ -131,9 +131,9 @@ def holes(pictures: list[float], sound: list[float], seconds: float) -> list[str
     return bad
 
 
-def post(command: str, body: dict) -> None:
+def post(command: str, body: dict, method: str = "POST") -> None:
     urllib.request.urlopen(urllib.request.Request(f"{AT}/api/v1/{command}", json.dumps(body).encode(),
-                                                  {"Content-Type": "application/json"}), timeout=5).close()
+                                                  {"Content-Type": "application/json"}, method=method), timeout=5).close()
 
 
 def state() -> dict:
@@ -356,11 +356,13 @@ def look() -> int:
 
     time.sleep(3)
     before, start = counts(), time.monotonic()
-    # Somebody looks at every camera when the recording begins. A card has only so many encoders, and the recording goes
-    # first.
-    every = {picture: Page(AT, picture=picture) for picture in ("views/multiview", *(f"cameras/{one}" for one in cameras))}
+    # Somebody looks at as many cameras as the server gives when the recording begins. A card has only so many encoders,
+    # and the recording goes first.
+    seen_alone = [f"cameras/{one}" for one in cameras[:3]]
+    every = {picture: Page(AT, picture=picture) for picture in ("views/multiview", *seen_alone)}
     time.sleep(3)
-    print(f"before a recording they got {[page.lately() for page in every.values()]} of 60 pictures in 2 s", flush=True)
+    print(f"before a recording they got {[page.lately() for page in every.values()]} of 60 pictures in 2 s, and the "
+          f"longest picture since they came took {longest(time.monotonic() - start)} ms", flush=True)
     post("recording", {"active": True})
     post(f"recording/{cameras[0]}", {"active": True})
     time.sleep(5)
@@ -369,6 +371,7 @@ def look() -> int:
            [f"only {count} of {picture}" for picture, count in seen.items() if count < 55])
     for page in every.values():
         page.close()
+    zooms = {one["id"]: one.get("zoom", 100) for one in state()["sources"]}
     watching: list[Page] = []
     came: list[int] = []
     narrow: list[int] = []
@@ -391,6 +394,10 @@ def look() -> int:
         post("program", {"source": camera, "kind": "cut"})
         post("cg/presenter", {"on": True})
         time.sleep(1.5)
+        # On air it becomes larger, from the size as it came, and the second time as large as before.
+        post(f"sources/{camera}", {"zoom": 100}, "PUT")
+        time.sleep(0.5)
+        post(f"sources/{camera}", {"zoom": 105 if n < len(cameras) else zooms[camera]}, "PUT")
         post("preview", {"source": "moderatori"})
         post("take", {"kind": "fade", "durationMs": 500})
         post("cg/presenter", {"on": False})

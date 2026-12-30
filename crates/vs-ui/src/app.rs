@@ -13,7 +13,7 @@ mod status;
 
 use leptos::ev::KeyboardEvent;
 use leptos::prelude::*;
-use leptos::wasm_bindgen::JsCast;
+use leptos::wasm_bindgen::{JsCast, JsValue};
 use web_sys::HtmlButtonElement;
 
 use crate::away;
@@ -73,6 +73,13 @@ impl Screen {
 /// The part of the address of the page that says what it shows.
 fn hash() -> String {
     window().location().hash().unwrap_or_default()
+}
+
+/// Says it more exactly there, without a step for the button that goes back.
+fn put_hash(hash: &str) {
+    let history = window().history();
+    // The page does without it.
+    let _ = history.and_then(|it| it.replace_state_with_url(&JsValue::NULL, "", Some(hash)));
 }
 
 #[component]

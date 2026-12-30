@@ -1,7 +1,9 @@
 //! The screen that shows one camera large.
 
 use vs_api::*;
-use vs_ui::camera::{address, asked, cameras, chosen, of, picture, without_picture};
+use vs_ui::camera::{
+    address, asked, cameras, chosen, is_any, nothing_comes, of, picture, without_picture,
+};
 use vs_ui::control::Look;
 use wstack_view::rules::Why;
 
@@ -75,36 +77,39 @@ fn the_address_of_the_page_has_the_camera() {
     for none in ["", "#", "#kamera", "#kamera/", "#stav/cam4", "kamera/cam4"] {
         assert_eq!(asked(none), None, "{none}");
     }
+    assert!(is_any("#kamera") && is_any("#kamera/"));
+    for not in ["", "#", "#stav", "#kamera/cam4", "kamera"] {
+        assert!(!is_any(not), "{not}");
+    }
     assert_eq!(picture(&cam4), "/api/v1/cameras/cam4/live");
 }
 
 #[test]
-fn a_camera_without_a_picture_is_named_before_anything_else() {
+fn a_camera_that_gives_nothing_is_named() {
     let mut state = state();
-    let told = |state: &State, why, is_long| {
-        let camera = of(state, &"cam4".into()).unwrap();
-        without_picture(&camera, why, "no key", is_long)
+    let mut told = |signal| {
+        set(&mut state, "cam4", signal);
+        nothing_comes(&of(&state, &"cam4".into()).unwrap())
     };
-    assert_eq!(told(&state, Why::Starting, false), None, "it comes");
-    assert!(told(&state, Why::Starting, true).is_some());
-    let words = told(&state, Why::NoWriter, false).unwrap();
+    for comes in [Signal::Ok, Signal::Late] {
+        assert_eq!(told(comes), None);
+    }
+    for gone in [Signal::Lost, Signal::Off] {
+        assert_eq!(told(gone).unwrap(), "Cam 4 nedáva obraz.");
+    }
+}
+
+#[test]
+fn it_is_said_why_there_is_no_picture() {
+    let told = |why, is_long| without_picture(why, "no key", is_long);
+    assert_eq!(told(Why::Starting, false), None, "it comes");
+    assert!(told(Why::Starting, true).is_some());
+    let words = told(Why::NoWriter, false).unwrap();
     assert_eq!(words, "vswitcher teraz túto kameru nedáva.");
-    assert!(
-        told(&state, Why::Refused, false)
-            .unwrap()
-            .ends_with(": no key")
-    );
+    assert!(told(Why::Refused, false).unwrap().ends_with(": no key"));
     // There is nothing else on this screen that would say it.
     for off in [Why::Off, Why::NotThere] {
-        let words = told(&state, off, false).unwrap();
+        let words = told(off, false).unwrap();
         assert_eq!(words, "Živý obraz je teraz vypnutý.");
-    }
-    set(&mut state, "cam4", Signal::Late);
-    assert_eq!(told(&state, Why::Starting, false), None);
-    for signal in [Signal::Lost, Signal::Off] {
-        set(&mut state, "cam4", signal);
-        for why in [Why::Starting, Why::NoWriter, Why::Off] {
-            assert_eq!(told(&state, why, false).unwrap(), "Cam 4 nedáva obraz.");
-        }
     }
 }

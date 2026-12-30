@@ -97,7 +97,10 @@ impl Enlarger {
             match Grower::new(home, inputs.size()) {
                 Ok(grower) => card.grower = Some(grower),
                 Err(e) => {
-                    tracing::error!("nothing on the card enlarges: {e}");
+                    // It is tried again every second.
+                    if card.missed.is_none() {
+                        tracing::error!("nothing on the card enlarges: {e}");
+                    }
                     card.missed = Some(Instant::now());
                 }
             }

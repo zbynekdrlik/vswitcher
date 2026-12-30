@@ -24,6 +24,11 @@ pub fn Large() -> impl IntoView {
     let chosen = Memo::new(move |_| chosen.get().flatten());
     Effect::new(move || {
         let Some(id) = chosen.get() else { return };
+        if camera::is_any(&hash.read()) {
+            // Another window of this browser can choose another camera, and this one keeps its own.
+            super::put_hash(&camera::address(&id));
+            hash.set(super::hash());
+        }
         if let Some(storage) = storage() {
             // A browser that keeps nothing begins with the first camera again.
             let _ = storage.set_item(LAST, id.as_str());
@@ -80,20 +85,21 @@ fn Link(id: SourceId, chosen: Memo<Option<SourceId>>) -> impl IntoView {
 fn One(id: SourceId) -> impl IntoView {
     let camera = known(expect_context::<Remote>(), &id);
     let live = Live::new();
-    let why = live.without(move |why, detail, is_long| {
-        camera::without_picture(camera.get().as_ref()?, why, detail, is_long)
-    });
+    let lost = Memo::new(move |_| camera.get().as_ref().and_then(camera::nothing_comes));
+    let without = live.without(camera::without_picture);
+    let why = move || lost.get().or_else(|| without.get());
+    let is_live = move || live.is_live.get() && lost.read().is_none();
     let look = move || camera.get().map(|it| it.look).unwrap_or_default();
     view! {
         <section
             class=move || format!("large {}", look().class())
-            class:live=live.is_live
+            class:live=is_live
             aria-label=move || camera.get().map(|it| it.name)
             aria-description=move || look().words()
             data-delay-ms=move || live.delay.get()
         >
             <Picture address=camera::picture(&id) live/>
-            {move || why.get().map(|why| view! { <p class="why" role="note">{why}</p> })}
+            {move || why().map(|why| view! { <p class="why" role="note">{why}</p> })}
         </section>
     }
 }

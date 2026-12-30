@@ -34,6 +34,25 @@ test('a camera is chosen, and the choice stays when the page is loaded again', a
   await expect(large(page, 'Cam 6')).toBeVisible();
 });
 
+test('a window keeps its camera when another one chooses a different one', async ({ page, context, press, vswitcher }) => {
+  await press(page.getByRole('link', { name: 'Kamera', exact: true }));
+  await expect(large(page, 'Cam 1')).toBeVisible();
+  // The address says it now, without a step for the button that goes back.
+  await expect(page).toHaveURL(/#kamera\/cam1$/);
+  const other = await context.newPage();
+  await other.goto(`${vswitcher.address}/#kamera/cam5`);
+  await expect(large(other, 'Cam 5')).toBeVisible();
+  await page.reload();
+  await expect(large(page, 'Cam 1')).toBeVisible();
+  // The button of the screen that is open changes nothing.
+  await press(page.getByRole('link', { name: 'Kamera', exact: true }));
+  await expect(page).toHaveURL(/#kamera\/cam1$/);
+  await expect(large(page, 'Cam 1')).toBeVisible();
+  await press(page.getByRole('link', { name: 'Stav', exact: true }));
+  await expect(page.locator('.large')).toHaveCount(0);
+  await expect(page).toHaveURL(/#stav$/);
+});
+
 test('nothing on this screen cuts, and its frame says what is on air', async ({ page, press, vswitcher }) => {
   await page.goto(`${vswitcher.address}/#kamera/cam4`);
   const camera = large(page, 'Cam 4');
@@ -109,6 +128,22 @@ test.describe('with live pictures', () => {
     await expect.poll(() => cam5.takers).toBe(0);
     cam4.close();
     cam5.close();
+  });
+
+  test('the last picture of a camera that is gone does not stand for a live one', async ({ page, vswitcher }) => {
+    // A camera that is recorded goes on giving its last picture.
+    const card = await vswitcher.card('camera-cam4');
+    await page.goto(`${vswitcher.address}/#kamera/cam4`);
+    const picture = large(page, 'Cam 4');
+    await expect(picture).toHaveClass(/live/, { timeout: 15_000 });
+    await vswitcher.signal('cam4', 'lost');
+    await expect(picture.getByRole('note')).toHaveText('Cam 4 nedáva obraz.');
+    await expect(picture).not.toHaveClass(/live/);
+    await expect(picture.locator('canvas')).toBeHidden();
+    await vswitcher.signal('cam4', 'ok');
+    await expect(picture).toHaveClass(/live/);
+    await expect(picture.getByRole('note')).toHaveCount(0);
+    card.close();
   });
 
   test('two browsers look at different cameras', async ({ page, context, vswitcher }) => {

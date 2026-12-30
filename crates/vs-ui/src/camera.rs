@@ -74,6 +74,11 @@ pub fn asked(hash: &str) -> Option<&str> {
     (screen == SCREEN && !camera.is_empty()).then_some(camera)
 }
 
+/// Whether the address opens this screen and does not say with which camera.
+pub fn is_any(hash: &str) -> bool {
+    hash.trim_end_matches('/').strip_prefix('#') == Some(SCREEN)
+}
+
 /// The part of the page's address that opens this camera.
 pub fn address(camera: &SourceId) -> String {
     format!("#{SCREEN}/{camera}")
@@ -84,11 +89,15 @@ pub fn picture(camera: &SourceId) -> String {
     format!("/api/v1/cameras/{camera}/live")
 }
 
+/// What people are told in the place of the picture while nothing comes from the camera itself. While it is recorded, its
+/// last picture goes on coming to the page, and nobody may take that for a live one.
+pub fn nothing_comes(camera: &Camera) -> Option<String> {
+    matches!(camera.signal, Signal::Lost | Signal::Off)
+        .then(|| format!("{} nedáva obraz.", camera.name))
+}
+
 /// What people are told while there is no live picture. `None` when it comes in a moment.
-pub fn without_picture(camera: &Camera, why: Why, detail: &str, is_long: bool) -> Option<String> {
-    if matches!(camera.signal, Signal::Lost | Signal::Off) {
-        return Some(format!("{} nedáva obraz.", camera.name));
-    }
+pub fn without_picture(why: Why, detail: &str, is_long: bool) -> Option<String> {
     match why {
         Why::NotThere | Why::Off => Some("Živý obraz je teraz vypnutý.".into()),
         why => live::without_picture(why, detail, is_long, "túto kameru"),

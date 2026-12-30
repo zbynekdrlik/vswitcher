@@ -17,6 +17,10 @@ WatchdogSec=30
 TimeoutStopSec=5
 Restart=always
 RestartSec=1
+# When it ends again and again, it waits longer each time: it opens the card for every camera, and a recording that runs
+# loses pictures then.
+RestartSteps=5
+RestartMaxDelaySec=15
 
 [Install]
 WantedBy=vswitcher.target
