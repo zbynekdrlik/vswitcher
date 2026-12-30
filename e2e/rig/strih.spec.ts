@@ -117,15 +117,14 @@ test('the sound of the program is there to hear', async ({ page, network, browse
         }
         sound.close();
       },
-      error: (why) => words.push(`${why}`),
+      error: (why) => console.log(`the sound is not decoded: ${why}`),
     });
     const opus = { codec: 'opus', sampleRate: 48_000, numberOfChannels: 2 };
-    const { supported } = await AudioDecoder.isConfigSupported(opus);
-    if (supported) decoder.configure(opus);
+    decoder.configure(opus);
     const first = new Promise<void>((come, never) => {
       program.onmessage = ({ data }) => {
         if (typeof data === 'string') return void words.push(data);
-        if (supported) decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: packets * 20_000, data }));
+        if (decoder.state === 'configured') decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: packets * 20_000, data }));
         packets += 1;
         come();
       };
@@ -134,14 +133,14 @@ test('the sound of the program is there to hear', async ({ page, network, browse
     await first;
     await new Promise((resolve) => setTimeout(resolve, 4000));
     program.close();
-    if (supported) await decoder.flush();
+    if (decoder.state === 'configured') await decoder.flush();
     return { packets, words: words.filter(Boolean), form: [...form], loudest };
   });
   // How loud it is depends on who plays there just now.
   const level = loudest > 0 ? `${(20 * Math.log10(loudest)).toFixed(1)} dB at most` : 'all of it silent';
-  console.log(`${packets} packets of sound came in 4 s, ${level}`);
+  console.log(`${packets} packets of sound came in 4 s, ${form.length > 0 ? level : 'not decoded here'}`);
   expect(words).toEqual([]);
-  // The WebKit of Playwright has no decoder for Opus on Linux, so there only the packets are counted.
+  // The WebKit of Playwright says that it decodes Opus and gives up at the first packet, so there they are only counted.
   expect(form).toEqual(browserName === 'webkit' ? [] : ['48000 Hz, 2 sides']);
   expect(loudest).toBeLessThan(1.5);
   // Fifty a second.
