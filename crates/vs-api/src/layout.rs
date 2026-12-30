@@ -18,7 +18,7 @@ pub enum ViewId {
     Crew,
     /// The picture for the shading operator.
     Shading,
-    /// One large picture for the shading operator, with nothing over it. It came in 1.14.0.
+    /// One large picture for the shading operator, with nothing over it. It came in 1.13.0.
     #[serde(rename = "shading-big")]
     ShadingBig,
     /// Something a newer vswitcher knows and this version of the types does not.

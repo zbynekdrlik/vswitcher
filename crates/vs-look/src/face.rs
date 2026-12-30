@@ -82,13 +82,16 @@ pub fn faces(spots: &[Spot], state: &State, fill: impl Fn(&SourceId) -> Fill) ->
 }
 
 /// The same for a view with nothing over its pictures. Only one that stands still says so: nobody can see it on the
-/// picture, and it must not be taken for how the camera is now.
-pub fn bare(faces: Vec<Face>, state: &State) -> Vec<Face> {
+/// picture, and it must not be taken for how the camera is now. `seen` knows which source is behind the id of a field.
+pub fn bare(
+    faces: Vec<Face>,
+    state: &State,
+    seen: impl Fn(&SourceId) -> Option<SourceId>,
+) -> Vec<Face> {
     let bare = |face: Face| {
-        let source = face.spot.source.as_ref();
-        let source = source.map(|source| behind(source, state));
+        let source = face.spot.source.as_ref().and_then(&seen);
         let lost = source.filter(|source| is_lost(source, state));
-        let words = lost.map(|source| format!("{}{LOST}", name(source, state)));
+        let words = lost.map(|source| format!("{}{LOST}", name(&source, state)));
         Face {
             mark: None,
             caption: words.map(Caption::Lost),
@@ -96,16 +99,6 @@ pub fn bare(faces: Vec<Face>, state: &State) -> Vec<Face> {
         }
     };
     faces.into_iter().map(bare).collect()
-}
-
-/// The source that is in program, in preview or chosen for shading now, or the one itself.
-fn behind<'a>(source: &'a SourceId, state: &'a State) -> &'a SourceId {
-    match source.as_str() {
-        "grading" if state.grading.source != *source => behind(&state.grading.source, state),
-        "program" => &state.program,
-        "preview" => &state.preview,
-        _ => source,
-    }
 }
 
 fn is_lost(source: &SourceId, state: &State) -> bool {

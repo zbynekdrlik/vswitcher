@@ -906,7 +906,14 @@ fn nothing_is_over_the_large_picture_for_shading() {
     let mut state = state();
     let big = |state: &State, fill: Fill| {
         let spots = spots_now(ViewId::ShadingBig, state);
-        bare(faces(&spots, state, |_| fill), state)
+        // Camera 1 is in program, and shading looks at the program.
+        let seen = |id: &SourceId| match id.as_str() {
+            "grading" | "program" => Some("cam1".into()),
+            "preview" => Some("cam2".into()),
+            "nothing" => None,
+            _ => Some(id.clone()),
+        };
+        bare(faces(&spots, state, |_| fill), state, seen)
     };
     let painted = |faces: &[Face]| Painted(paint(ViewId::ShadingBig, WIDTH, HEIGHT, faces));
     let show = |state: &mut State, source: &str| {
@@ -930,8 +937,6 @@ fn nothing_is_over_the_large_picture_for_shading() {
         assert!(words.is_some(), "{source}");
     }
 
-    // Camera 1 is in program, and shading looks at the program.
-    state.grading.source = "program".into();
     let camera = |s: &&mut vs_api::Source| s.id.as_str() == "cam1";
     state.sources.iter_mut().find(camera).unwrap().signal = Signal::Lost;
     let words = Some(Caption::Lost("Cam 1 · bez signálu".into()));
@@ -941,7 +946,7 @@ fn nothing_is_over_the_large_picture_for_shading() {
         assert_eq!(faces[0].caption, words, "{source}");
         assert!(painted(&faces).bounds(|p| p != [0; 4]).is_some());
     }
-    for source in ["preview", "cam2"] {
+    for source in ["preview", "cam2", "nothing"] {
         show(&mut state, source);
         assert_eq!(big(&state, Fill::Picture)[0].caption, None, "{source}");
     }

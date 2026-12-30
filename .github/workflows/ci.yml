@@ -122,6 +122,10 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: e2e/package-lock.json
+      - name: What the sound for the pages is built with
+        uses: ./.github/actions/packages
+        with:
+          names: cmake
       - name: Clippy
         run: cargo clippy --locked -p vs-ui --target wasm32-unknown-unknown -- -D warnings
       - name: The page

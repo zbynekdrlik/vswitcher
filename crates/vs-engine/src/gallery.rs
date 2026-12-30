@@ -310,8 +310,7 @@ impl Painting {
         let program = moment.program.first.picture.size();
         self.stand.set_up(&inputs, &goods(&moment.state, program));
         let mut wanted = self.wanted(moment, program);
-        let lent = wanted.iter().filter(|wanted| wanted.is_shared);
-        *self.wall.lent() = lent.map(|wanted| wanted.subject).collect();
+        *self.wall.lent() = shared(&wanted);
         if rest.is_some() {
             // A layout that the card cannot draw does not take the program from the screens.
             wanted.truncate(1);
@@ -439,6 +438,12 @@ fn is_turn(last: Option<u64>, frame: u64) -> bool {
 }
 
 /// Where something is among the views, if it is drawn now.
+/// What other programs take.
+fn shared(wanted: &[Wanted]) -> Vec<Subject> {
+    let shared = wanted.iter().filter(|wanted| wanted.is_shared);
+    shared.map(|wanted| wanted.subject).collect()
+}
+
 fn place_of(wanted: &[Wanted], subject: Subject) -> Option<usize> {
     (wanted.iter()).position(|wanted| wanted.subject == subject && wanted.is_drawn())
 }
@@ -488,7 +493,7 @@ impl Canvas {
             }
         });
         let faces = match view {
-            ViewId::ShadingBig => bare(faces, &moment.state),
+            ViewId::ShadingBig => bare(faces, &moment.state, |source| moment.seen(source)),
             _ => faces,
         };
         let fields = faces
@@ -797,6 +802,34 @@ mod tests {
         drop(taker);
         painting.paint(&moment, None);
         assert!(painting.open.is_some());
+    }
+
+    #[test]
+    fn a_page_is_seen_where_no_camera_is() {
+        let state = Switcher::new(vs_desk::strih("test", "0.0.0")).unwrap();
+        let mut state = state.state();
+        state.preview = "bible".into();
+        let moment = moment(&painting(), 1, &state);
+        for source in ["bible", "preview"] {
+            assert_eq!(moment.seen(&source.into()), Some("bible".into()));
+        }
+        assert_eq!(moment.seen(&"status".into()), None);
+    }
+
+    #[test]
+    fn what_is_shared_is_what_other_programs_take() {
+        let wanted = |view: ViewId, is_shared| Wanted {
+            subject: view.into(),
+            size: SIZE,
+            is_read: !is_shared,
+            is_shared,
+            is_due: false,
+        };
+        let all = [
+            wanted(ViewId::Crew, false),
+            wanted(ViewId::ShadingBig, true),
+        ];
+        assert_eq!(shared(&all), [ViewId::ShadingBig.into()]);
     }
 
     #[test]

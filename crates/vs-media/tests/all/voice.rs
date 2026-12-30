@@ -89,6 +89,32 @@ fn who_takes_nothing_is_let_go() {
     assert!(lazy.write_all(&[0]).is_err());
 }
 
+/// Nobody hears late what was on the tape while no sound came.
+#[test]
+fn after_a_silence_it_goes_on_with_what_is_now() {
+    let folder = tempdir().unwrap();
+    let socket = folder.path().join("sound.sock");
+    let ends = Arc::new(AtomicBool::new(false));
+    let tape = hum(&ends, EVERY);
+    let voice = Voice::at(&socket, Arc::clone(&tape)).unwrap();
+    voice.sounds(true);
+    let mut listener = UnixStream::connect(&socket).unwrap();
+    hear(&mut listener, 1);
+    voice.sounds(false);
+    // What was on its way.
+    let within = Some(Duration::from_millis(300));
+    listener.set_read_timeout(within).unwrap();
+    while listener.read(&mut [0; 65_536]).is_ok() {}
+    let now = || place(i64::try_from(jiff::Timestamp::now().as_nanosecond()).unwrap());
+    let from = now();
+    voice.sounds(true);
+    let first = hear(&mut listener, 1)[0][0];
+    // It waits for 10 ms at most, and the tape is written every 5.
+    let heard = (from - 4_800..now()).any(|at| value(at) == first);
+    assert!(heard, "it is from before");
+    ends.store(true, Ordering::Relaxed);
+}
+
 /// The whole way, with the server that vswitcher has.
 #[test]
 fn a_page_hears_what_is_on_the_tape_and_is_told_when_nothing_comes() {
