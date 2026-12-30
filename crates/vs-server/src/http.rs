@@ -23,8 +23,8 @@ struct LayerPlace {
 }
 
 #[derive(Deserialize, JsonSchema)]
-struct SourcePlace {
-    id: SourceId,
+pub(crate) struct SourcePlace {
+    pub(crate) id: SourceId,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -73,7 +73,7 @@ struct OnBody {
 const LONGEST_LUT: usize = 16 << 20;
 
 const LIVE: &str = "For the page of vswitcher itself. The messages are those of `wstack-view` and change with it; a \
-    program takes the multiview over NDI.";
+    program takes the multiview or a camera over NDI.";
 
 type Op<'a> = TransformOperation<'a>;
 
@@ -98,6 +98,12 @@ pub(crate) fn routes(app: App) -> Router {
                 cameras,
                 about("State", "How the pictures of the cameras come"),
             ),
+        )
+        .api_route(
+            "/cameras/{id}/live",
+            get_with(live::camera, |op| {
+                about("State", "WebSocket: the live picture of a camera")(op).description(LIVE)
+            }),
         )
         .api_route(
             "/performance",

@@ -40,7 +40,8 @@ pub struct About {
     pub parts: Option<Parts>,
     /// The page for a browser.
     pub page: Option<Files>,
-    /// The socket at which `vswitcher-live` gives the multiview for the page. `None` when nobody does.
+    /// The socket at which `vswitcher-live` gives the multiview for the page, with the cameras beside it. `None` when
+    /// nobody does.
     pub multiview: Option<PathBuf>,
 }
 
@@ -63,7 +64,7 @@ impl About {
 pub(crate) struct Shared {
     door: Door<Vswitcher<Ask>>,
     about: About,
-    multiview: live::Live,
+    live: live::Live,
     /// Another one with every start.
     run_id: String,
     started: Instant,
@@ -80,14 +81,14 @@ pub(crate) type App = Arc<Shared>;
 /// Has to be called inside of tokio.
 pub fn router(about: About, link: Link) -> Router {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    let multiview = live::Live::new(about.multiview.as_deref(), &link);
+    let live = live::Live::new(about.multiview.as_deref(), &link);
     let door = Door::new(link)
         .domains(&["newlevel.media"])
         // It comes every second. What it changes can be seen in the state.
         .quiet(|command| matches!(command, Command::Recorder(_)));
     let app: App = Arc::new(Shared {
         door,
-        multiview,
+        live,
         about,
         run_id: format!("{:x}", since.unwrap_or_default().as_nanos()),
         started: Instant::now(),

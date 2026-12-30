@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::mem::replace;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -458,8 +459,9 @@ struct Line {
     grid: Grid,
     cameras: Vec<Input>,
     guests: Guests,
-    /// The state from which the guests have their addresses and the cameras their zoom.
-    known: Option<Arc<State>>,
+    /// The state from which the guests have their addresses and the cameras their zoom, and which cameras somebody took
+    /// alone then.
+    known: Option<(Arc<State>, BTreeSet<SourceId>)>,
     /// From the slot of the cameras to the slot of the program that shows it.
     delay: u64,
     /// Of the program.
@@ -545,7 +547,9 @@ impl Line {
     /// when something changed.
     fn follow_state(&mut self) {
         let state = self.program.state();
-        if (self.known.as_ref()).is_some_and(|known| Arc::ptr_eq(known, &state)) {
+        let alone = (self.takes).alone(self.cameras.iter().map(|camera| camera.id.clone()));
+        let known = self.known.as_ref();
+        if known.is_some_and(|known| is_same(known, &state, &alone)) {
             return;
         }
         let stream = state.stream.as_ref().map(|stream| &stream.source);
@@ -555,13 +559,13 @@ impl Line {
         }
         let over_jxs = (self.cameras.iter()).filter(|camera| camera.way == Way::JpegXs);
         let over_jxs = over_jxs.map(|camera| camera.id.clone()).collect();
-        let small = (self.detail).small(&state, over_jxs, self.size, Instant::now());
+        let small = (self.detail).small(&state, over_jxs, &alone, self.size, Instant::now());
         for camera in &self.cameras {
             if let Some(half) = &camera.half {
                 half.set(small.contains(&camera.id));
             }
         }
-        self.known = Some(state);
+        self.known = Some((state, alone));
     }
 
     fn log(&self, report: &Report) {
@@ -582,6 +586,15 @@ impl Line {
             );
         }
     }
+}
+
+/// Whether it is the very same state, with the same cameras.
+fn is_same(
+    (known, before): &(Arc<State>, BTreeSet<SourceId>),
+    state: &Arc<State>,
+    alone: &BTreeSet<SourceId>,
+) -> bool {
+    Arc::ptr_eq(known, state) && before == alone
 }
 
 /// The same with what was counted on the way and on the grid.
@@ -674,6 +687,22 @@ mod tests {
             ..reception.clone()
         };
         assert_eq!(counted(reception, counts, traffic), expected);
+    }
+
+    #[test]
+    fn another_state_or_another_camera_taken_alone_is_something_new() {
+        let state = || {
+            Arc::new(
+                vs_core::Switcher::new(vs_desk::strih("test", "0"))
+                    .unwrap()
+                    .state(),
+            )
+        };
+        let cameras = |ids: &[&str]| ids.iter().copied().map(SourceId::from).collect();
+        let known = (state(), cameras(&["cam4"]));
+        assert!(is_same(&known, &known.0, &cameras(&["cam4"])));
+        assert!(!is_same(&known, &known.0, &cameras(&[])));
+        assert!(!is_same(&known, &state(), &cameras(&["cam4"])));
     }
 
     #[test]

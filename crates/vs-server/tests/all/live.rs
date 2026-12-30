@@ -1,7 +1,7 @@
-//! The live picture of the multiview: from the program at the card to a page.
+//! The live pictures of the multiview and of the cameras: from the program at the card to a page.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -40,9 +40,13 @@ fn path(address: SocketAddr) -> String {
     format!("{address}/api/v1/views/multiview/live")
 }
 
+fn camera(address: SocketAddr, id: &str) -> String {
+    format!("{address}/api/v1/cameras/{id}/live")
+}
+
 /// Waits until a page gets a message that is wanted.
-async fn until(address: SocketAddr, mut is_wanted: impl FnMut(&Message) -> bool) {
-    let page = connect_async(format!("ws://{}", path(address))).await;
+async fn until(path: String, mut is_wanted: impl FnMut(&Message) -> bool) {
+    let page = connect_async(format!("ws://{path}")).await;
     let mut page = page.unwrap().0;
     let wanted = async {
         while let Some(message) = page.next().await {
@@ -73,25 +77,27 @@ pub async fn first(page: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> Sta
 #[tokio::test]
 async fn a_page_is_told_that_there_is_no_live_picture() {
     let address = server(None).await;
-    until(address, |m| matches!(m, Message::Status(State::Off, _))).await;
+    for path in [path(address), camera(address, "cam4")] {
+        until(path, |m| matches!(m, Message::Status(State::Off, _))).await;
+    }
     let folder = TempDir::new().unwrap();
     let address = server(Some(folder.path().join("nobody.sock"))).await;
-    let is_told = |m: &Message| matches!(m, Message::Status(State::NoProgram, _));
-    until(address, is_told).await;
+    for path in [path(address), camera(address, "cam4")] {
+        let is_told = |m: &Message| matches!(m, Message::Status(State::NoProgram, _));
+        until(path, is_told).await;
+    }
 }
 
-#[tokio::test]
-async fn a_page_gets_what_the_program_at_the_card_gives() {
-    let folder = TempDir::new().unwrap();
-    let socket = folder.path().join("multiview.sock");
-    let card = Server::bind(&socket, None).unwrap();
+/// Gives pictures of this width at a socket, as `vswitcher-live` does.
+fn give(socket: &Path, width: u16) {
+    let card = Server::bind(socket, None).unwrap();
     std::thread::spawn(move || {
         let server = card.accept().unwrap();
         let head = PictureHead {
             number: 7,
             codec: Codec::H264,
             key: true,
-            width: 2560,
+            width,
             height: 1440,
             grid_ns: 1,
             encoded_ns: 2,
@@ -101,9 +107,43 @@ async fn a_page_gets_what_the_program_at_the_card_gives() {
             std::thread::sleep(Duration::from_millis(5));
         }
     });
+}
+
+#[tokio::test]
+async fn a_page_gets_what_the_program_at_the_card_gives() {
+    let folder = TempDir::new().unwrap();
+    let socket = folder.path().join("multiview.sock");
+    // The multiview, and two cameras beside it.
+    let pictures = [
+        ("multiview", 2560),
+        ("camera-cam1", 1280),
+        ("camera-cam4", 1920),
+    ];
+    for (name, width) in pictures {
+        give(&folder.path().join(format!("{name}.sock")), width);
+    }
     let address = server(Some(socket)).await;
-    let is_it = |m: &Message| matches!(m, Message::Picture(head, b"picture") if head.width == 2560);
-    until(address, is_it).await;
+    let is = |width: u16| move |m: &Message| matches!(m, Message::Picture(head, b"picture") if head.width == width);
+    until(path(address), is(2560)).await;
+    until(camera(address, "cam4"), is(1920)).await;
+    until(camera(address, "cam1"), is(1280)).await;
+}
+
+#[tokio::test]
+async fn only_a_camera_has_a_live_picture_of_its_own() {
+    let address = server(None).await;
+    for id in ["bible", "moderatori", "cam99", "program"] {
+        let path = camera(address, id);
+        let Err(tungstenite::Error::Http(refused)) = connect_async(format!("ws://{path}")).await
+        else {
+            panic!("{id} was let in");
+        };
+        assert_eq!(
+            refused.status().as_u16(),
+            StatusCode::NOT_FOUND.as_u16(),
+            "{id}"
+        );
+    }
 }
 
 /// Each takes a part of the network that the cameras need.
@@ -112,10 +152,16 @@ async fn only_so_many_pages_get_it_and_the_next_one_when_one_of_them_goes() {
     let address = server(None).await;
     let url = format!("ws://{}", path(address));
     let mut pages = Vec::new();
-    for _ in 0..16 {
-        let mut page = connect_async(&url).await.unwrap().0;
+    // Those who look at a camera take the places too.
+    let of_camera = format!("ws://{}", camera(address, "cam4"));
+    for url in [&url, &of_camera].into_iter().cycle().take(16) {
+        let mut page = connect_async(url).await.unwrap().0;
         assert_eq!(first(&mut page).await, State::Off);
         pages.push(page);
+    }
+    for url in [&url, &of_camera] {
+        let mut more = connect_async(url).await.unwrap().0;
+        assert_eq!(first(&mut more).await, State::Refused);
     }
     let mut more = connect_async(&url).await.unwrap().0;
     assert_eq!(first(&mut more).await, State::Refused);
@@ -165,11 +211,15 @@ async fn a_recording_that_the_card_refuses_goes_before_the_pages() {
         ..About::new("9.8.7", "test-box")
     };
     let address = listen(about, link).await;
-    let url = format!("ws://{}", path(address));
-    let mut page = connect_async(&url).await.unwrap().0;
+    let mut pages = Vec::new();
+    for path in [path(address), camera(address, "cam4")] {
+        pages.push(connect_async(format!("ws://{path}")).await.unwrap().0);
+    }
     let mut until = async |wanted: State| {
-        let come = async { while first(&mut page).await != wanted {} };
-        timeout(Duration::from_secs(20), come).await.unwrap();
+        for page in &mut pages {
+            let come = async { while first(page).await != wanted {} };
+            timeout(Duration::from_secs(20), come).await.unwrap();
+        }
     };
     until(State::NoProgram).await;
     let alert = |reason: &str| {
@@ -193,19 +243,22 @@ async fn a_recording_that_the_card_refuses_goes_before_the_pages() {
 #[tokio::test]
 async fn a_web_page_from_elsewhere_does_not_get_it() {
     let address = server(None).await;
-    let url = format!("ws://{}", path(address));
-    let mut request = url.into_client_request().unwrap();
-    let origin = "https://example.com".parse().unwrap();
-    request.headers_mut().insert("origin", origin);
-    let Err(tungstenite::Error::Http(refused)) = connect_async(request).await else {
-        panic!("it was let in");
-    };
-    assert_eq!(refused.status().as_u16(), StatusCode::FORBIDDEN.as_u16());
+    for path in [path(address), camera(address, "cam4")] {
+        let mut request = format!("ws://{path}").into_client_request().unwrap();
+        let origin = "https://example.com".parse().unwrap();
+        request.headers_mut().insert("origin", origin);
+        let Err(tungstenite::Error::Http(refused)) = connect_async(request).await else {
+            panic!("it was let in");
+        };
+        assert_eq!(refused.status().as_u16(), StatusCode::FORBIDDEN.as_u16());
+    }
 }
 
 #[tokio::test]
 async fn who_asks_without_a_websocket_is_told_so() {
     let address = server(None).await;
-    let answer = reqwest::get(format!("http://{}", path(address))).await;
-    assert_eq!(answer.unwrap().status(), StatusCode::BAD_REQUEST);
+    for path in [path(address), camera(address, "cam4")] {
+        let answer = reqwest::get(format!("http://{path}")).await;
+        assert_eq!(answer.unwrap().status(), StatusCode::BAD_REQUEST);
+    }
 }

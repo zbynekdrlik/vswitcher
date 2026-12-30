@@ -50,6 +50,13 @@ pub struct Came<P> {
     pub signal: Signal,
 }
 
+impl<P> Came<P> {
+    /// Whether it is a picture of now, and not the last one that is left of a source.
+    pub(crate) fn is_live(&self) -> bool {
+        matches!(self.signal, Signal::Ok | Signal::Late)
+    }
+}
+
 impl Shown {
     /// What it looks like now, over `black` when there is no camera. What has no picture is left out;
     /// `None` when that is all of it.

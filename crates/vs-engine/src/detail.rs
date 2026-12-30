@@ -29,11 +29,12 @@ impl Detail {
     /// Those of `cameras` that can be decoded in half of the size of the program. Each of them comes over JPEG XS.
     ///
     /// One that is taken to the program without having been in the preview has a few pictures in half size there:
-    /// those that were decoded before.
+    /// those that were decoded before. The same holds for one that somebody begins to look at `alone`.
     pub fn small(
         &mut self,
         state: &State,
         mut cameras: BTreeSet<SourceId>,
+        alone: &BTreeSet<SourceId>,
         program: Size,
         now: Instant,
     ) -> BTreeSet<SourceId> {
@@ -48,6 +49,7 @@ impl Detail {
         for camera in whole(state, program) {
             cameras.remove(&camera);
         }
+        cameras.retain(|camera| !alone.contains(camera));
         cameras
     }
 
@@ -121,7 +123,13 @@ mod tests {
     }
 
     fn small_of(state: &State) -> String {
-        said(&Detail::default().small(state, all(), Size::FULL_HD, Instant::now()))
+        said(&Detail::default().small(
+            state,
+            all(),
+            &BTreeSet::new(),
+            Size::FULL_HD,
+            Instant::now(),
+        ))
     }
 
     fn all() -> BTreeSet<SourceId> {
@@ -178,7 +186,7 @@ mod tests {
         let (mut detail, mut state, begin) = (Detail::default(), strih(6), Instant::now());
         let mut small = |state: &State, seconds: u64| {
             let now = begin + Duration::from_secs(seconds);
-            said(&detail.small(state, all(), Size::FULL_HD, now))
+            said(&detail.small(state, all(), &BTreeSet::new(), Size::FULL_HD, now))
         };
         assert_eq!(small(&state, 0), "3 4 5 6 7");
         signal(&mut state, "cam6", Signal::Lost);
@@ -228,6 +236,17 @@ mod tests {
         };
         assert_eq!(changed(&output(true)), "3 4 5 6");
         assert_eq!(changed(&output(false)), "3 4 5 6 7");
+    }
+
+    #[test]
+    fn a_camera_that_somebody_takes_alone_is_whole() {
+        let small = |alone: &[&str]| {
+            let alone = alone.iter().map(|id| SourceId::from(*id)).collect();
+            let mut detail = Detail::default();
+            said(&detail.small(&strih(7), all(), &alone, Size::FULL_HD, Instant::now()))
+        };
+        assert_eq!(small(&["cam4"]), "3 5 6 7");
+        assert_eq!(small(&["cam1", "cam6", "cam7"]), "3 4 5");
     }
 
     #[test]
@@ -297,7 +316,8 @@ mod tests {
             width: 1282,
             height: 720,
         };
-        let small = Detail::default().small(&strih(7), all(), odd, Instant::now());
+        let small =
+            Detail::default().small(&strih(7), all(), &BTreeSet::new(), odd, Instant::now());
         assert!(small.is_empty());
     }
 }

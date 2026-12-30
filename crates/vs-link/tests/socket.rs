@@ -7,7 +7,7 @@ use tokio::time::timeout;
 use vs_api::*;
 use vs_core::LutTable;
 use vs_desk::{Desk, strih};
-use vs_link::{Kept, Link, Questions, bind, serve};
+use vs_link::{Kept, Link, Questions, bind, camera_socket, serve};
 
 const SOON: Duration = Duration::from_secs(5);
 
@@ -176,4 +176,10 @@ async fn every_question_says_that_vswitcher_is_not_there() {
     for answer in answers {
         assert_eq!(code(answer), ErrorCode::Unavailable);
     }
+}
+
+#[test]
+fn the_live_picture_of_a_camera_is_beside_the_multiview() {
+    let socket = camera_socket(Path::new("/run/live/multiview.sock"), &"cam4".into());
+    assert_eq!(socket, Path::new("/run/live/camera-cam4.sock"));
 }

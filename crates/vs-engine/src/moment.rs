@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use vs_api::{Level, Performance, Signal, SourceId, State};
+use vs_api::{Level, Performance, SourceId, State};
 use vs_core::{Look, LutTables};
 use vs_gpu::{Error, Inputs, Kept, Plan};
 
@@ -54,7 +54,7 @@ impl Moment {
     /// that nobody takes a picture that stands for a live one.
     pub(crate) fn uncut(&self, camera: &SourceId) -> Option<Plan> {
         let came = (self.shown.cameras.iter()).find(|came| came.source == *camera)?;
-        if !matches!(came.signal, Signal::Ok | Signal::Late) {
+        if !came.is_live() {
             return None;
         }
         let as_it_came = self.shown.uncut.get(camera).unwrap_or(&came.picture);

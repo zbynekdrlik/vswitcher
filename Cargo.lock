@@ -5337,7 +5337,15 @@ version = "1.13.0"
 dependencies = [
  "anyhow",
  "clap",
+ "tempfile",
+ "tracing",
  "tracing-subscriber",
+ "vs-api",
+ "vs-client",
+ "vs-core",
+ "vs-desk",
+ "vs-feed",
+ "vs-link",
  "wstack-view",
 ]
 
