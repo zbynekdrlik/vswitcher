@@ -35,7 +35,7 @@ jobs:
       - name: What JPEG XS is built with
         uses: ./.github/actions/packages
         with:
-          names: nasm libvulkan1
+          names: nasm cmake libvulkan1
       - name: The archive, with the program that runs it
         run: |
           set -euo pipefail
