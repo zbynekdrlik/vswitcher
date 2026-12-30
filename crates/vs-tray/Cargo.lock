@@ -1755,7 +1755,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vs-tray"
-version = "1.13.0"
+version = "1.13.1"
 dependencies = [
  "clap",
  "tempfile",
@@ -1924,8 +1924,8 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "wstack-tray"
-version = "0.24.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.24.0#e7b415b41de3f01c917f5f4a62f9d785fc900277"
+version = "0.28.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.28.0#65c8f64749ac02bca8707898e3e923130d68f4c0"
 dependencies = [
  "arboard",
  "gtk",

@@ -130,6 +130,28 @@ test.describe('with live pictures', () => {
     cam5.close();
   });
 
+  test('the screen of the computer stays on for whoever only watches', async ({ page, vswitcher }) => {
+    // Whether a computer without a screen gives the lock is its own thing. What counts is that the page asks, and lets go.
+    await page.evaluate(() => {
+      const held = { screens: 0 };
+      const request = async (what: string) => {
+        held.screens += Number(what === 'screen');
+        const lock = { released: false, release: async () => void ((lock.released = true), (held.screens -= 1)) };
+        return lock;
+      };
+      Object.defineProperty(navigator, 'wakeLock', { value: { request } });
+      Object.assign(window, { held });
+    });
+    const held = () => page.evaluate(() => (window as unknown as { held: { screens: number } }).held.screens);
+    const card = await vswitcher.card('camera-cam4');
+    await page.goto(`${vswitcher.address}/#kamera/cam4`);
+    await expect(large(page, 'Cam 4')).toHaveClass(/live/, { timeout: 15_000 });
+    await expect.poll(held).toBe(1);
+    await page.getByRole('link', { name: 'Stav', exact: true }).click();
+    await expect.poll(held).toBe(0);
+    card.close();
+  });
+
   test('the last picture of a camera that is gone does not stand for a live one', async ({ page, vswitcher }) => {
     // A camera that is recorded goes on giving its last picture.
     const card = await vswitcher.card('camera-cam4');
