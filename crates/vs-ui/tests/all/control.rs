@@ -181,6 +181,28 @@ fn only_cameras_can_be_chosen_for_moderatori_shading_and_a_recording() {
 }
 
 #[test]
+fn it_is_said_which_cameras_begin_with_the_program() {
+    let mut state = state();
+    let row = |state: &State| says(&recorded(state), &begins(state));
+    assert_eq!(row(&state), "žiadnu");
+    state.recorder.with_program = vec!["cam7".into()];
+    assert_eq!(row(&state), "začne s programom: Cam 7");
+    state.recorder.with_program.push("cam6".into());
+    assert_eq!(row(&state), "začnú s programom: Cam 6, Cam 7");
+    let recording = Recording {
+        active: true,
+        ..state.recording.clone()
+    };
+    let recordings = &mut state.camera_recordings;
+    recordings.insert("cam2".into(), recording.clone());
+    recordings.insert("cam6".into(), recording);
+    assert_eq!(row(&state), "Cam 2, Cam 6, začne s programom: Cam 7");
+    // One that does not run while the program is recorded was stopped by somebody.
+    state.recording.active = true;
+    assert_eq!(row(&state), "Cam 2, Cam 6");
+}
+
+#[test]
 fn the_button_of_the_recording_says_when_the_program_is_not_recorded() {
     let mut state = state();
     assert_eq!(recording(&state), ("Nahrávať program", "nie"));

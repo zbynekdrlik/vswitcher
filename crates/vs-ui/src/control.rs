@@ -197,6 +197,42 @@ pub fn recorded(state: &State) -> Vec<Choice> {
     })
 }
 
+/// The cameras that begin with the recording of the program, as long as it does not run. One that is recorded already does
+/// not begin.
+pub fn begins(state: &State) -> String {
+    let is_waiting = |id: &SourceId| {
+        let is_recorded = state.camera_recordings.get(id).is_some_and(|r| r.active);
+        !is_recorded && state.recorder.with_program.contains(id)
+    };
+    let all = match state.recording.active {
+        true => Vec::new(),
+        false => cameras(state, is_waiting),
+    };
+    let names = names(&all);
+    match names.len() {
+        0 => String::new(),
+        1 => format!("začne s programom: {}", names[0]),
+        _ => format!("začnú s programom: {}", names.join(", ")),
+    }
+}
+
+fn names(choices: &[Choice]) -> Vec<&str> {
+    let chosen = choices.iter().filter(|choice| choice.is_chosen);
+    chosen.map(|choice| choice.name.as_str()).collect()
+}
+
+/// What stands in the row of a choice: those that are chosen, and what is to come.
+pub fn says(choices: &[Choice], later: &str) -> String {
+    let mut all = names(choices);
+    if !later.is_empty() {
+        all.push(later);
+    }
+    match all.is_empty() {
+        true => "žiadnu".into(),
+        false => all.join(", "),
+    }
+}
+
 /// What the button of the recording says of the program, and beside it as long as there is no file to count the time of.
 pub fn recording(state: &State) -> (&'static str, &'static str) {
     match state.recording.active {
