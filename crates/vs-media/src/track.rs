@@ -21,7 +21,6 @@ pub(crate) fn now_ns() -> i64 {
 }
 
 /// The sound of the program beside its pictures.
-#[derive(Clone)]
 pub(crate) struct Track {
     pub tape: Arc<Tape>,
     pub grid: Grid,

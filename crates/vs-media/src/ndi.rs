@@ -98,7 +98,8 @@ impl Outputs {
         }
     }
 
-    /// Takes over what vswitcher wants.
+    /// Takes over what vswitcher wants. Every state has to come here, also the same one: an output that broke begins
+    /// anew by it.
     pub fn follow(&mut self, state: &State) {
         self.delay_ms.store(state.sound.delay_ms, Ordering::Relaxed);
         let wanted = state.ndi.iter().map(|(id, output)| {
@@ -146,12 +147,7 @@ fn to_tell(told: &Told) -> NdiTold {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicBool;
-    use std::thread;
-    use std::time::Duration;
-
     use super::*;
-    use crate::track::now_ns;
 
     #[test]
     fn an_output_that_stands_still_is_as_lost_as_one_that_failed() {
@@ -165,53 +161,18 @@ mod tests {
         assert_eq!(tell(How::Still), told(Signal::Lost));
     }
 
-    fn heard() -> Heard {
-        Heard {
+    #[test]
+    fn sound_is_awaited_by_the_delay_that_is_set_now() {
+        let heard = Heard {
             tape: Arc::default(),
             grid: Grid::new(30.try_into().unwrap()),
             delay_ms: Arc::default(),
-        }
-    }
-
-    #[test]
-    fn sound_is_awaited_by_the_delay_that_is_set_now() {
-        let heard = heard();
+        };
         let slot = Slot(30 * 100);
         let end = heard.grid.start_ns(slot.next());
         for (delay, after) in [(0, 50), (64, -14), (-100, 150)] {
             heard.delay_ms.store(delay, Ordering::Relaxed);
             assert_eq!(heard.due_ns(slot) - end, after * 1_000_000, "{delay}");
         }
-    }
-
-    /// On a busy computer the tape is filled later than usual.
-    #[test]
-    fn sound_that_comes_late_goes_out_whole() {
-        let mut heard = heard();
-        let place = || dlink::tape::place(now_ns() - 100_000_000);
-        let tape = Arc::clone(&heard.tape);
-        let is_over = AtomicBool::new(false);
-        thread::scope(|scope| {
-            scope.spawn(|| {
-                let mut next = place() - 48_000;
-                while !is_over.load(Ordering::Relaxed) {
-                    let until = place();
-                    tape.write(next, &vec![[0.5; 2]; (until - next) as usize]);
-                    next = until;
-                    thread::sleep(Duration::from_millis(5));
-                }
-            });
-            let mut slot = heard.grid.slot_at(rig_core::slots::Ticks::now());
-            let mut whole = 0;
-            for _ in 0..20 {
-                let left = heard.due_ns(slot) - now_ns();
-                thread::sleep(Duration::from_nanos(left.max(0) as u64));
-                let sound = heard.of(slot).unwrap();
-                whole += usize::from(sound.len() == 1600 && sound.iter().all(|it| *it == [0.5; 2]));
-                slot = slot.next();
-            }
-            is_over.store(true, Ordering::Relaxed);
-            assert_eq!(whole, 20);
-        });
     }
 }

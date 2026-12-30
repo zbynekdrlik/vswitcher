@@ -28,6 +28,8 @@ pub struct Sky {
     pub is_dark: bool,
     /// The next picture takes so long and then fails, as on a card that hangs.
     pub hangs: Option<Duration>,
+    /// The next sender that is asked for something panics.
+    pub panics: bool,
     /// The one with this name takes so long to leave. Nothing when it begins to.
     pub is_slow: Option<(&'static str, Duration)>,
     /// Who is in the network now, and on which port.
@@ -179,6 +181,9 @@ impl Sender for PretendSender {
     }
 
     fn receivers(&self) -> u32 {
+        let mut panics = false;
+        self.air.set(|sky| panics = std::mem::take(&mut sky.panics));
+        assert!(!panics, "it was told to");
         self.air.sky().receivers
     }
 

@@ -31,10 +31,11 @@ struct Studio {
 
 impl Studio {
     fn open() -> Self {
-        Self::open_with(Vswitcher::start())
+        Self::open_with(Vswitcher::start(), Duration::from_millis(2))
     }
 
-    fn open_with(vswitcher: Vswitcher) -> Self {
+    /// The sound comes to the tape `every` so often.
+    fn open_with(vswitcher: Vswitcher, every: Duration) -> Self {
         let (ends, folder) = (Arc::default(), tempdir().unwrap());
         let setup = Setup {
             memory: None,
@@ -49,7 +50,7 @@ impl Studio {
             setup,
             Arc::new(card.clone()),
             air.air(),
-            hum(&ends, Duration::from_millis(2)),
+            hum(&ends, every),
             Deaf,
         );
         let media = media.unwrap();
@@ -130,6 +131,11 @@ fn is_whole(sent: &Sent) -> bool {
     sent.sounds.len() > 30 && sent.sounds.windows(2).all(is_next)
 }
 
+/// Whether all of it is the sound that came as much before its pictures as on a strih that begins.
+fn has_its_delay(sent: &Sent) -> bool {
+    sent.sounds.iter().all(|sound| is_delayed(sound, DELAY_MS))
+}
+
 /// Whether it is the sound that came so many ms before the picture of its slot.
 fn is_delayed((slot, planes): &(Slot, Vec<f32>), ms: i64) -> bool {
     let from = place(grid().start_ns(*slot)).strict_add_signed(-ms * 48);
@@ -183,7 +189,7 @@ fn every_output_is_on_the_port_that_the_receivers_know() {
         on: true,
     });
     vswitcher.set(settings);
-    let studio = Studio::open_with(vswitcher);
+    let studio = Studio::open_with(vswitcher, Duration::from_millis(2));
     let sky = (studio.air).wait("all of them", |sky| sky.ports.len() == 6);
     let known = [
         ("2ME PGM", 5961),
@@ -205,15 +211,37 @@ fn the_program_has_its_sound_with_it() {
     studio.air.set(|sky| sky.receivers = 1);
     studio.turn("program", true);
     let sent = studio.shows("2ME PGM", Some("program"), 40);
-    assert!(is_whole(&sent));
-    for sound in &sent.sounds {
-        assert!(is_delayed(sound, DELAY_MS), "{:?}", sound.0);
-    }
+    assert!(is_whole(&sent) && has_its_delay(&sent));
     studio.media.take().unwrap().stop();
     assert!(
         studio.air.sky().ports.is_empty(),
         "it ends with the program"
     );
+}
+
+/// On a busy computer the tape is filled later than usual.
+#[test]
+fn sound_that_comes_late_goes_out_whole() {
+    let studio = Studio::open_with(Vswitcher::start(), Duration::from_millis(100));
+    studio.air.set(|sky| sky.receivers = 1);
+    studio.turn("program", true);
+    let sent = studio.shows("2ME PGM", Some("program"), 60);
+    assert!(is_whole(&sent) && has_its_delay(&sent));
+}
+
+/// Nothing changes in the settings meanwhile.
+#[test]
+fn an_output_that_broke_comes_back_by_itself() {
+    let studio = Studio::open();
+    studio.turn("multiview", true);
+    studio.told("multiview", Signal::Ok, 0);
+    studio
+        .air
+        .set(|sky| (sky.panics, sky.receivers) = (true, 1));
+    studio.told("multiview", Signal::Ok, 1);
+    let sky = studio.air.sky();
+    assert!(!sky.panics, "it did not break");
+    assert!(sky.ports.keys().eq(["MULTIVIEW"]));
 }
 
 #[test]

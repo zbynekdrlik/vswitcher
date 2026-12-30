@@ -119,8 +119,8 @@ fn main() -> anyhow::Result<()> {
     let stopped = when_stopped(Arc::clone(&runs))?;
     let memory = args.memory.clone().unwrap_or_default();
     let ndi = Ndi::open(args.ndi, memory.with_file_name("ndi-output-library"));
-    // What ends the process from here on is not the fault of a library that is on trial.
-    let media = start(args, ndi).inspect_err(|_| start_mark::take_back())?;
+    // When this fails, `ndi` goes with it, and that is not the fault of a library that is on trial.
+    let media = start(args, ndi)?;
     runs.store(true, Ordering::SeqCst);
     // An error is a stop too: nobody could tell of one any more.
     let _ = stopped.recv();
