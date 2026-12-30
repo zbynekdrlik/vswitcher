@@ -21,7 +21,7 @@ struct Args {
     /// The file for settings and layouts. Without it they are gone after a stop.
     #[arg(long)]
     store: Option<PathBuf>,
-    /// The socket at which something gives a live picture for the multiview of the page.
+    /// The socket at which something gives a live picture for the multiview of the page, and beside it the cameras.
     #[arg(long)]
     multiview: Option<PathBuf>,
 }

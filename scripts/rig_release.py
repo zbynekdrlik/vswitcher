@@ -39,8 +39,8 @@ COMES_S = 30
 # What the engine writes for a slot that the card did not make, and when it has no card at all.
 BY_PROCESSOR = ("is made by the processor", "the processor makes the program")
 SLOT_S = 1 / 30
-# More bytes than the words about the live multiview have. Its smallest stream gives this many in half a second.
-SEEN = 300_000
+# So many live pictures at least come to a page in its first 2 s, of 60: the card has to begin with them first.
+SEEN = 30
 # Bits a second of a line that carries the smallest stream and no other.
 NARROW = 8_000_000
 PIXELS = 1920 * 1080
@@ -159,18 +159,17 @@ def wait(what, seconds: float = COMES_S) -> list[str]:
 
 
 class Page:
-    """Takes the live multiview as a browser does, and counts what comes. With `line` it reads only so many bits a second,
-    as a phone far away does, and soon gets the stream in fewer bits."""
+    """Takes a live picture as a browser does, the multiview or a camera, and counts what comes. With `line` it reads only
+    so many bits a second, as a phone far away does, and soon gets the stream in fewer bits."""
 
-    def __init__(self, at: str, line: int | None = None) -> None:
-        self.came = 0
+    def __init__(self, at: str, line: int | None = None, picture: str = "views/multiview") -> None:
         self.rate = line
         # When each picture was there.
         self.pictures: list[float] = []
         host = urlsplit(at)
         self.line = socket.create_connection((host.hostname, host.port), timeout=5)
         key = base64.b64encode(os.urandom(16)).decode()
-        self.line.sendall((f"GET /api/v1/views/multiview/live HTTP/1.1\r\nHost: {host.netloc}\r\nConnection: Upgrade\r\n"
+        self.line.sendall((f"GET /api/v1/{picture}/live HTTP/1.1\r\nHost: {host.netloc}\r\nConnection: Upgrade\r\n"
                            f"Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\n\r\n").encode())
         # Without a word at the beginning the server takes it for a page that never answers, and spares it nothing.
         self.seen(0)
@@ -190,7 +189,6 @@ class Page:
             if not some:
                 raise ConnectionError("it is closed")
             count -= len(some)
-            self.came += len(some)
             parts.append(some)
             if self.rate:
                 time.sleep(len(some) * 8 / self.rate)
@@ -215,20 +213,20 @@ class Page:
         return sum(at > time.monotonic() - 2 for at in self.pictures)
 
     def close(self) -> int:
-        """The bytes that came."""
+        """How many pictures came."""
         with contextlib.suppress(OSError):
             self.line.shutdown(socket.SHUT_RDWR)
         self.reader.join(5)
         self.line.close()
-        return self.came
+        return len(self.pictures)
 
 
-def unseen() -> list[str]:
-    """What is bad when somebody opens the page: nothing when pictures come."""
-    page = Page(AT)
+def unseen(*pictures: str) -> list[str]:
+    """What is bad when somebody opens the page: nothing when each of these pictures comes."""
+    pages = {picture: Page(AT, picture=picture) for picture in pictures}
     time.sleep(2)
-    came = page.close()
-    return [] if came > SEEN else [f"only {came} bytes of the live multiview in 2 s"]
+    came = {picture: page.close() for picture, page in pages.items()}
+    return [f"only {count} pictures of {picture} in 2 s" for picture, count in came.items() if count < SEEN]
 
 
 def pid(unit: str) -> str:
@@ -358,17 +356,33 @@ def look() -> int:
 
     time.sleep(3)
     before, start = counts(), time.monotonic()
+    # Somebody looks at every camera when the recording begins. A card has only so many encoders, and the recording goes
+    # first.
+    every = {picture: Page(AT, picture=picture) for picture in ("views/multiview", *(f"cameras/{one}" for one in cameras))}
+    time.sleep(3)
+    print(f"before a recording they got {[page.lately() for page in every.values()]} of 60 pictures in 2 s", flush=True)
     post("recording", {"active": True})
     post(f"recording/{cameras[0]}", {"active": True})
+    time.sleep(5)
+    seen = {picture: page.lately() for picture, page in every.items()}
+    report(f"{len(seen)} pages with a picture each got {list(seen.values())} of 60 during a recording",
+           [f"only {count} of {picture}" for picture, count in seen.items() if count < 55])
+    for page in every.values():
+        page.close()
     watching: list[Page] = []
     came: list[int] = []
     narrow: list[int] = []
     others: list[int] = []
     for n, camera in enumerate(cameras * 2):
-        # Three pages with the live multiview come, one after another, and go together. Then the card has nothing to encode
-        # for them, and begins anew. The first of them has a narrow line, for which the card encodes a second time.
-        if n % 4 < 3:
-            watching.append(Page(AT, None if watching else NARROW))
+        # Three pages with a live picture come, one after another, and go together. Then the card has nothing to encode
+        # for them, and begins anew. The first of them has a narrow line, for which the card encodes a second time. The
+        # third shows a camera, another one each time.
+        if n % 4 == 0:
+            watching.append(Page(AT, NARROW))
+        elif n % 4 == 1:
+            watching.append(Page(AT))
+        elif n % 4 == 2:
+            watching.append(Page(AT, picture=f"cameras/{cameras[n // 4 % len(cameras)]}"))
         else:
             narrow.append(watching[0].lately())
             others += [page.lately() for page in watching[1:]]
@@ -388,7 +402,7 @@ def look() -> int:
     post("recording", {"active": False})
     post(f"recording/{cameras[0]}", {"active": False})
     report(f"nothing is lost in {length:.0f} s of cuts, fades and CG", lost(before, counts(), length))
-    report(f"the live multiview came to each of {len(came)} pages meanwhile", [f"{one} bytes" for one in came if one < SEEN])
+    report(f"a live picture came to each of {len(came)} pages meanwhile", [f"only {one}" for one in came if one < SEEN])
     report(f"{len(others)} of them got {others} of 60 pictures in their last 2 s",
            [f"only {one} pictures" for one in others if one < 55])
     # The picture itself is as large as before, so the journal is asked which stream it is.
@@ -422,7 +436,8 @@ def look() -> int:
         # Also what was nearly a slot without a program is to be seen.
         print(f"       the longest picture meanwhile took {longest(time.monotonic() - start)} ms", flush=True)
 
-    report("the live multiview is there again", wait(unseen))
+    report("the live multiview and each camera are there again",
+           wait(lambda: unseen("views/multiview", *(f"cameras/{camera}" for camera in cameras))))
 
     engine, pages = journal("vswitcher-engine", began), journal("vswitcher-pages", began)
     report("the card made every picture", [line for line in engine.splitlines() if any(one in line for one in BY_PROCESSOR)])

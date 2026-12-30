@@ -1,7 +1,8 @@
-# The multiview for the page in browsers (vswitcher#55). How it is installed: docs/INSTALL.md.
-# The server takes it at the socket. The card has work with it only while somebody has the page open.
+# The multiview and each camera for the page in browsers (vswitcher#55, vswitcher#124). How it is installed:
+# docs/INSTALL.md. The server takes the multiview at the socket, and the cameras at others beside it. The card has work
+# with each of them only while somebody has it open.
 [Unit]
-Description=vswitcher: the live picture for the page
+Description=vswitcher: the live pictures for the page
 PartOf=vswitcher.target
 StartLimitIntervalSec=0
 # This unit stays when an older version is put back, which has no such program.

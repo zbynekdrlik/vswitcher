@@ -82,3 +82,6 @@ One line for each ticket: when it was live, the ticket, the pull request, the ve
 - 30.12.2026 #117 the words, the colours and the menu of the icon in the bar are `Application` of `wstack-tray` 0.24.0 (zbynekdrlik/wstack#65), our copy is deleted: 1.12.9; nothing is different at the icon
 - 30.12.2026 #119 the outputs over NDI and the memory that stays in place are `ndi-output` and `rig-memory` of vstack 2.11.0 (zbynekdrlik/vstack#200, zbynekdrlik/vstack#202), our copies are deleted: 1.12.10; black goes out as often as pictures do
 - 30.12.2026 #121 how busy the processor and the card are and how full the memory is come from `rig-computer` of vstack 2.12.0 (zbynekdrlik/vstack#203), our copy is deleted: 1.12.11; the look at a release on a strih asks for the memory too
+- 30.12.2026 #124 the page has a screen `Kamera` with one chosen camera as large as the window allows, live, for the operator of the cable camera; the address says which one (`#kamera/cam4`), and nothing there cuts: 1.13.0
+- 30.12.2026 #125 the control screen says which cameras begin to be recorded with the program: 1.13.0
+- 30.12.2026 #126 the first enlargement of a camera makes no picture late: what the card needs for it is there from the first picture on: 1.13.0

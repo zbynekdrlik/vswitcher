@@ -1,6 +1,31 @@
+import type { Locator } from '@playwright/test';
+
 import { expect, test } from '../vswitcher.ts';
 
 type Source = { id: string; name: string; kind: string; signal: string };
+
+/** Waits until this many different pictures were seen in it. The noise of real cameras makes every picture another one. */
+const moves = async (picture: Locator, wanted = 20) => {
+  const [different, seconds] = await picture.locator('canvas').evaluate(async (canvas: HTMLCanvasElement, wanted) => {
+    const copy = new OffscreenCanvas(320, 180).getContext('2d', { willReadFrequently: true })!;
+    const seen = new Set<number>();
+    const begin = performance.now();
+    while (seen.size < wanted && performance.now() < begin + 10_000) {
+      await new Promise(requestAnimationFrame);
+      copy.drawImage(canvas, 0, 0, 320, 180);
+      const pixels = new Uint32Array(copy.getImageData(0, 0, 320, 180).data.buffer);
+      seen.add(pixels.reduce((sum, pixel) => (sum * 31 + pixel) | 0, 0));
+    }
+    return [seen.size, (performance.now() - begin) / 1000] as const;
+  }, wanted);
+  expect(different).toBe(wanted);
+  // For a moment it is not known, when the page got another stream. A decoder that is behind leaves pictures out, so none
+  // waits for long; at four pictures a second that is 3.5 s, as in the tests of wstack-view.
+  let delay = 0;
+  await expect.poll(async () => (delay = Number(await picture.getAttribute('data-delay-ms')))).toBeGreaterThan(0);
+  console.log(`${different} pictures were seen in ${seconds.toFixed(1)} s, ${delay} ms old`);
+  expect(delay).toBeLessThan(3500);
+};
 
 test('the page cuts the real cameras', async ({ page, vswitcher, press }) => {
   const sources: Source[] = (await vswitcher.state()).sources;
@@ -81,28 +106,9 @@ test('the live multiview is seen and moves, a click in it is preview and a doubl
   const { views, sources } = await vswitcher.state();
   const size = await canvas.evaluate((canvas: HTMLCanvasElement) => [canvas.width, canvas.height]);
   expect(size).toEqual([views.multiview.width, views.multiview.height]);
-  // The noise of real cameras makes every picture another one. How many of them this computer shows says nothing of the
-  // strih: it has no decoder but its processor, and of 60 in 2 s it managed 11 to 31, also of a stream made here.
-  // `rig_release.py` counts what the strih gives.
-  const [different, seconds] = await canvas.evaluate(async (canvas: HTMLCanvasElement) => {
-    const copy = new OffscreenCanvas(320, 180).getContext('2d', { willReadFrequently: true })!;
-    const seen = new Set<number>();
-    const begin = performance.now();
-    while (seen.size < 20 && performance.now() < begin + 10_000) {
-      await new Promise(requestAnimationFrame);
-      copy.drawImage(canvas, 0, 0, 320, 180);
-      const pixels = new Uint32Array(copy.getImageData(0, 0, 320, 180).data.buffer);
-      seen.add(pixels.reduce((sum, pixel) => (sum * 31 + pixel) | 0, 0));
-    }
-    return [seen.size, (performance.now() - begin) / 1000] as const;
-  });
-  expect(different).toBe(20);
-  // For a moment it is not known, when the page got another stream. A decoder that is behind leaves pictures out, so none
-  // waits for long; at four pictures a second that is 3.5 s, as in the tests of wstack-view.
-  let delay = 0;
-  await expect.poll(async () => (delay = Number(await multiview.getAttribute('data-delay-ms')))).toBeGreaterThan(0);
-  console.log(`${different} pictures were seen in ${seconds.toFixed(1)} s, ${delay} ms old`);
-  expect(delay).toBeLessThan(3500);
+  // How many pictures this computer shows says nothing of the strih: it has no decoder but its processor, and of 60 in
+  // 2 s it managed 11 to 31, also of a stream made here. `rig_release.py` counts what the strih gives.
+  await moves(multiview);
   const field = (camera: Source) => multiview.getByRole('button', { name: `Obraz ${camera.name}`, exact: true });
   const cameras: Source[] = sources.filter((one: Source) => one.kind === 'camera' && one.signal === 'ok');
   const { program, preview } = await vswitcher.state();
@@ -114,4 +120,22 @@ test('the live multiview is seen and moves, a click in it is preview and a doubl
   expect((await vswitcher.state()).program).toBe(program);
   await field(second!).dblclick();
   await expect.poll(async () => (await vswitcher.state()).program).toBe(second!.id);
+});
+
+test('each camera is seen large and moves, and nothing there cuts', async ({ page, network, vswitcher, press }) => {
+  const { sources, program, preview } = await vswitcher.state();
+  const cameras: Source[] = sources.filter((one: Source) => one.kind === 'camera' && one.signal === 'ok');
+  await page.goto(`${network.address}/#kamera/${cameras[0]!.id}`);
+  for (const camera of cameras) {
+    await press(page.getByRole('navigation', { name: 'Kamery' }).getByRole('link', { name: camera.name, exact: true }));
+    const large = page.getByRole('region', { name: camera.name, exact: true });
+    await expect(large, camera.name).toHaveClass(/live/, { timeout: 15_000 });
+    const size = await large.locator('canvas').evaluate((canvas: HTMLCanvasElement) => [canvas.width, canvas.height]);
+    expect(size, camera.name).toEqual([1920, 1080]);
+    await moves(large);
+    await press(large);
+    await large.dblclick();
+  }
+  const after = await vswitcher.state();
+  expect([after.program, after.preview]).toEqual([program, preview]);
 });

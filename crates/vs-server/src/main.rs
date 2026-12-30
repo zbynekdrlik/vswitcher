@@ -27,7 +27,8 @@ struct Args {
     /// cannot be switched off from here.
     #[arg(long)]
     parts: Option<String>,
-    /// The socket at which `vswitcher-live` gives the multiview. Without it the page shows only what is in its fields.
+    /// The socket at which `vswitcher-live` gives the multiview, and beside it the cameras. Without it the page shows only
+    /// what is in the fields.
     #[arg(long)]
     multiview: Option<PathBuf>,
 }

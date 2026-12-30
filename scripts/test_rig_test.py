@@ -808,7 +808,7 @@ class Looks(unittest.TestCase):
         for line in rig_release.BY_PROCESSOR:
             self.assertIn(line, engine)
 
-    def test_a_page_takes_the_live_multiview_as_a_browser_does(self):
+    def test_a_page_takes_a_live_picture_as_a_browser_does(self):
         def picture(number: int, size: int) -> bytes:
             word = bytes([1, 1, 0, 1]) + bytes(4) + number.to_bytes(8, "little") + bytes(size - 16)
             count = len(word)
@@ -818,11 +818,12 @@ class Looks(unittest.TestCase):
         words = [b"\x82\x03\x02\x01\x05", picture(1, 100), picture(2, 60_000), picture(3, 100_000)]
         heard = b""
         with socket.create_server(("127.0.0.1", 0)) as server:
-            page = rig_release.Page(f"http://127.0.0.1:{server.getsockname()[1]}", 8_000_000)
+            page = rig_release.Page(f"http://127.0.0.1:{server.getsockname()[1]}", 8_000_000, "cameras/cam4")
             begun = time.monotonic()
             line = server.accept()[0]
             line.settimeout(10)
             with line, line.makefile("rb") as asked:
+                self.assertEqual(asked.readline(), b"GET /api/v1/cameras/cam4/live HTTP/1.1\r\n")
                 while asked.readline() != b"\r\n":
                     pass
                 line.sendall(b"HTTP/1.1 101 Switching Protocols\r\n\r\n" + b"".join(words))
@@ -832,7 +833,7 @@ class Looks(unittest.TestCase):
                 came = page.close()
         # It has seen 0, which says that it answers, and then each picture.
         self.assertEqual(heard, b"".join(b"\x82\x89\0\0\0\0S" + bytes([number]) + bytes(7) for number in range(4)))
-        self.assertGreater(came, sum(map(len, words)))
+        self.assertEqual(came, 3)
         # 160 KB at 8 Mbit/s.
         self.assertGreater(took, 0.15)
 
@@ -924,23 +925,26 @@ class Looks(unittest.TestCase):
         self.assertEqual(rig_release.holes(pictures, [], 10), ["it has no sound"])
         self.assertEqual(rig_release.holes([], [0], 10), ["it has no picture"])
 
-    def test_a_page_with_the_live_multiview_counts_what_comes(self):
+    def test_the_pictures_that_come_to_a_page_are_counted(self):
         asked: list[bytes] = []
+        word = b"\x82\x10\1" + bytes(15)
 
         class Live(socketserver.StreamRequestHandler):
             def handle(self):
                 asked.extend(iter(self.rfile.readline, b"\r\n"))
                 self.wfile.write(b"HTTP/1.1 101 Switching Protocols\r\n\r\n")
-                self.wfile.write(b"\x82\x7f" + (400_000).to_bytes(8, "big") + bytes(400_000) if gives else b"\x82\x03\2\1\4")
+                self.wfile.write(word * (40 if gives else 4))
                 self.rfile.read()
 
         with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Live) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             for gives in (True, False):
                 with mock.patch.object(rig_release, "AT", f"http://127.0.0.1:{server.server_address[1]}"):
-                    self.assertEqual(rig_release.unseen(), [] if gives else ["only 41 bytes of the live multiview in 2 s"])
+                    self.assertEqual(rig_release.unseen("views/multiview", "cameras/cam4"), [] if gives else
+                                     ["only 4 pictures of views/multiview in 2 s", "only 4 pictures of cameras/cam4 in 2 s"])
             server.shutdown()
-        self.assertEqual(asked[0], b"GET /api/v1/views/multiview/live HTTP/1.1\r\n")
+        self.assertIn(b"GET /api/v1/views/multiview/live HTTP/1.1\r\n", asked)
+        self.assertIn(b"GET /api/v1/cameras/cam4/live HTTP/1.1\r\n", asked)
         self.assertIn(b"Upgrade: websocket\r\n", asked)
 
     def test_the_journal_says_who_draws_the_pages(self):
