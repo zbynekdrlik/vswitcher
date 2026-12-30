@@ -122,6 +122,16 @@ test('more cameras are recorded alone', async ({ page, vswitcher, press }) => {
   await expect(program).toContainText(/00:00:0\d \+ Cam 4$/);
 });
 
+test('it is said which cameras begin with the program', async ({ page, vswitcher, press }) => {
+  const row = page.getByRole('button', { name: /^Nahrávať samotnú kameru/ });
+  await expect(row).toContainText(/žiadnu$/);
+  await vswitcher.setSettings({ ...(await vswitcher.settings()), recordWithProgram: ['cam6', 'cam7'] });
+  await expect(row).toContainText(/začnú s programom: Cam 6, Cam 7$/);
+  await expect(row).not.toContainText('žiadnu');
+  await press(page.getByRole('button', { name: /^Nahrávať program/ }));
+  await expect(row).toContainText(/kameru\s*Cam 6, Cam 7$/);
+});
+
 test('the buttons are arranged for everybody', async ({ page, vswitcher, press }) => {
   await press(page.getByRole('button', { name: 'Upraviť tlačidlá' }));
   await press(page.getByRole('button', { name: 'Bible: ukázať' }));
