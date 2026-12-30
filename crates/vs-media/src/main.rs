@@ -14,9 +14,12 @@ use ndi_output::Ndi;
 use signal_hook::consts::{SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 use signal_hook::low_level;
+use tracing::error;
 use tracing_subscriber::EnvFilter;
 use vs_api::Disk;
-use vs_media::{Air, CardFeeds, Deaf, Ears, GraphicsCard, Media, Setup, SoundSetup, Tape, listen};
+use vs_media::{
+    Air, CardFeeds, Deaf, Ears, GraphicsCard, Media, Setup, SoundSetup, Tape, give, listen,
+};
 
 /// Records the program and single cameras of vswitcher and sends pictures over NDI. What it is to do, it learns from
 /// vswitcher.
@@ -58,6 +61,9 @@ struct Args {
     /// Pictures a second, as the engine makes them.
     #[arg(long, default_value = "30")]
     rate: NonZeroU32,
+    /// The socket at which the server of vswitcher takes the sound of the program for the pages, its `--sound`.
+    #[arg(long, env = "VSWITCHER_SOUND")]
+    sound: Option<PathBuf>,
     /// The name of the Dante device that receives the sound of the program. Without it there is no sound.
     #[arg(long, requires_all = ["dante_interface", "dante_state"])]
     dante: Option<String>,
@@ -144,6 +150,12 @@ fn start(args: Args, ndi: Ndi) -> anyhow::Result<Media> {
             Box::new(listen(setup, Arc::clone(&tape)).context("the Dante device")?)
         }
     };
+    if let Some(socket) = args.sound
+        && let Err(why) = give(&socket, Arc::clone(&tape))
+    {
+        // Nothing that is recorded needs it.
+        error!("no sound for the pages at {}: {why}", socket.display());
+    }
     let setup = Setup {
         vswitcher: args.vswitcher,
         folder: args.folder,

@@ -97,6 +97,33 @@ test('a scene with a new page over a camera is made, cut and deleted while the p
   await expect.poll(async () => await find('Nová stránka')).toBeUndefined();
 });
 
+test('the sound of the program is there to hear', async ({ page, vswitcher }) => {
+  const at = `${vswitcher.address.replace('http', 'ws')}/api/v1/listen/program`;
+  const [packets, words] = await page.evaluate(async (at) => {
+    const program = new WebSocket(at);
+    program.binaryType = 'arraybuffer';
+    const heard: number[] = [];
+    const words: string[] = [];
+    const first = new Promise<void>((come, never) => {
+      program.onmessage = ({ data }) => {
+        if (typeof data === 'string') return void words.push(data);
+        heard.push(performance.now());
+        come();
+      };
+      setTimeout(() => never(new Error(`no sound in 10 s, only: ${words}`)), 10_000);
+    });
+    await first;
+    await new Promise((resolve) => setTimeout(resolve, 4000));
+    program.close();
+    return [heard.length, words.filter(Boolean)] as const;
+  }, at);
+  console.log(`${packets} packets of sound came in 4 s`);
+  expect(words).toEqual([]);
+  // Fifty a second.
+  expect(packets).toBeGreaterThan(180);
+  expect(packets).toBeLessThan(220);
+});
+
 /** Browsers decode only on https:// or on their own computer, so the page goes through `network`, which is here. */
 test('the live multiview is seen and moves, a click in it is preview and a double click program', async ({ page, network, vswitcher, press }) => {
   await page.goto(network.address);

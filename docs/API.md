@@ -141,6 +141,15 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - `gaps` are the breaks between the packets, and one more each time the Dante device of the recorder went away while it had sound.
 - `underruns` says how often the sound did not go on where it ended: vswitcher took it from the device too late, the clock of the strih was set, or the latency of the device was set anew.
 
+### Listening
+
+`GET /api/v1/listen/program` is a WebSocket with the sound of the program, for a page that lets people hear it. It came in 1.14.0.
+
+- Each binary message is 20 ms of it: a packet of Opus, stereo at 48 kHz, about 128 kbit/s. A page takes the player of `wstack-listen`, whose form this is, and a browser plays only after somebody pressed a key.
+- A text says in Slovak why there is no sound, and holds until the next packet. An empty one says only that the server is there. Something comes at least every second, so a page can take three seconds of silence for a dead connection.
+- It is encoded only while somebody listens, once for all of them. Whoever is too slow misses packets and goes on with the newest, so nobody hears it later and later.
+- It is the sound as it comes from the console, without `delayMs`, which only the recordings and NDI have. The simulator gives a tone of 440 Hz, on the right quieter than on the left.
+
 ## Whether vswitcher keeps up
 
 `GET /api/v1/performance` says how much room there is before a picture is lost. It is counted anew once a second.

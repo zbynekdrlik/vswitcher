@@ -9,4 +9,5 @@ mod pretend;
 mod process;
 mod recordings;
 mod sound;
+mod voice;
 mod vswitcher;

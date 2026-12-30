@@ -5,6 +5,7 @@ mod control;
 mod owner;
 mod recorder;
 mod strih;
+mod tone;
 
 use vs_api::{Show, SourceKind};
 use vs_core::Setup;
@@ -12,6 +13,7 @@ use vs_core::Setup;
 pub use control::{Control, SetSignal, router as control_router};
 pub use owner::{Simulator, start};
 pub use strih::Strih;
+pub use tone::tone;
 
 /// The simulator's own set-up: the sources of a strih under the simulator's version, and one output.
 pub fn strih(box_name: &str) -> Setup {

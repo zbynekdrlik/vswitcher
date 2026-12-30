@@ -28,6 +28,7 @@ mod slots;
 mod time_code;
 mod timeline;
 mod track;
+mod voice;
 
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -47,6 +48,7 @@ pub use dlink::tape::{RATE, Tape, place};
 pub use ears::{Deaf, Ears, SoundSetup, listen};
 pub use ndi::Feeds;
 pub use recording::{Card, Colour, Encoding, Next, Packet, Packets, Quality, Reel, Refused};
+pub use voice::give;
 
 use disk::Store;
 use lists::Lists;
