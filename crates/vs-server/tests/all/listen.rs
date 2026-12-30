@@ -36,14 +36,14 @@ async fn server(sound: Option<PathBuf>) -> String {
     format!("{address}/api/v1/listen/program")
 }
 
-struct Page {
+pub struct Page {
     socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
     /// How many came.
     texts: usize,
 }
 
 impl Page {
-    async fn open(path: &str) -> Self {
+    pub async fn open(path: &str) -> Self {
         let (socket, _) = connect_async(format!("ws://{path}")).await.unwrap();
         Self { socket, texts: 0 }
     }
@@ -67,7 +67,7 @@ impl Page {
     }
 
     /// How loud left and right are in the next so many packets, without the first ones: a decoder begins softly.
-    async fn hears(&mut self, packets: usize) -> [f32; 2] {
+    pub async fn hears(&mut self, packets: usize) -> [f32; 2] {
         let mut decoder = Decoder::new(48_000, Channels::Stereo).unwrap();
         let (mut peaks, mut came) = ([0.0f32; 2], 0);
         while came < packets {
@@ -94,7 +94,7 @@ impl Page {
 }
 
 /// A tone, half as loud on the right, until the other side is gone.
-async fn play(listener: &mut UnixStream) -> std::io::Result<()> {
+pub async fn play(listener: &mut UnixStream) -> std::io::Result<()> {
     loop {
         let wave = |n: usize| 0.5 * (TAU * (n % 48) as f32 / 48.0).sin();
         let sound = (0..PART).flat_map(|n| [wave(n), wave(n) / 2.0]);
