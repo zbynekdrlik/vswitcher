@@ -98,7 +98,7 @@ test('a scene with a new page over a camera is made, cut and deleted while the p
 });
 
 /** Browsers decode only on https:// or on their own computer, so the page goes through `network`, which is here. */
-test('the sound of the program is there to hear', async ({ page, network }) => {
+test('the sound of the program is there to hear', async ({ page, network, browserName }) => {
   await page.goto(network.address);
   const { packets, words, form, loudest } = await page.evaluate(async () => {
     const program = new WebSocket(`${location.origin.replace('http', 'ws')}/api/v1/listen/program`);
@@ -119,11 +119,13 @@ test('the sound of the program is there to hear', async ({ page, network }) => {
       },
       error: (why) => words.push(`${why}`),
     });
-    decoder.configure({ codec: 'opus', sampleRate: 48_000, numberOfChannels: 2 });
+    const opus = { codec: 'opus', sampleRate: 48_000, numberOfChannels: 2 };
+    const { supported } = await AudioDecoder.isConfigSupported(opus);
+    if (supported) decoder.configure(opus);
     const first = new Promise<void>((come, never) => {
       program.onmessage = ({ data }) => {
         if (typeof data === 'string') return void words.push(data);
-        decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: packets * 20_000, data }));
+        if (supported) decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: packets * 20_000, data }));
         packets += 1;
         come();
       };
@@ -132,14 +134,15 @@ test('the sound of the program is there to hear', async ({ page, network }) => {
     await first;
     await new Promise((resolve) => setTimeout(resolve, 4000));
     program.close();
-    await decoder.flush();
+    if (supported) await decoder.flush();
     return { packets, words: words.filter(Boolean), form: [...form], loudest };
   });
   // How loud it is depends on who plays there just now.
   const level = loudest > 0 ? `${(20 * Math.log10(loudest)).toFixed(1)} dB at most` : 'all of it silent';
   console.log(`${packets} packets of sound came in 4 s, ${level}`);
   expect(words).toEqual([]);
-  expect(form).toEqual(['48000 Hz, 2 sides']);
+  // The WebKit of Playwright has no decoder for Opus on Linux, so there only the packets are counted.
+  expect(form).toEqual(browserName === 'webkit' ? [] : ['48000 Hz, 2 sides']);
   expect(loudest).toBeLessThan(1.5);
   // Fifty a second.
   expect(packets).toBeGreaterThan(180);
