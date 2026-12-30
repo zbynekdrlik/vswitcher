@@ -437,13 +437,13 @@ fn is_turn(last: Option<u64>, frame: u64) -> bool {
     last.is_none_or(|last| frame.saturating_sub(last) >= PREVIEWS_EVERY)
 }
 
-/// Where something is among the views, if it is drawn now.
 /// What other programs take.
 fn shared(wanted: &[Wanted]) -> Vec<Subject> {
     let shared = wanted.iter().filter(|wanted| wanted.is_shared);
     shared.map(|wanted| wanted.subject).collect()
 }
 
+/// Where something is among the views, if it is drawn now.
 fn place_of(wanted: &[Wanted], subject: Subject) -> Option<usize> {
     (wanted.iter()).position(|wanted| wanted.subject == subject && wanted.is_drawn())
 }
