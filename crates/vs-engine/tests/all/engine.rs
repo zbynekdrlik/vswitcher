@@ -13,10 +13,10 @@ use camera_box_jxs::jxs_recv::{JxsReceiver, ReceiverConfig};
 use image::GrayImage;
 use rig_core::slots::{Slot, Ticks};
 use vs_api::{
-    AlertCode, Area, CgArgs, Command, DeleteSourceArgs, Field, Layout, MeasurementCodeArgs,
-    Outcome, PreviewArgs, ProgramArgs, Quality, SceneArgs, SceneItem, SceneItemArgs, Signal,
-    SourceAddress, SourceArgs, SourceChange, SourceId, SourceKind, State, StreamSetting, Switch,
-    TakeArgs, TransitionKind, ViewId,
+    AlertCode, Area, CgArgs, Command, DeleteSourceArgs, Field, FieldArgs, Layout,
+    MeasurementCodeArgs, Outcome, PreviewArgs, ProgramArgs, Quality, SceneArgs, SceneItem,
+    SceneItemArgs, Signal, SourceAddress, SourceArgs, SourceChange, SourceId, SourceKind, State,
+    StreamSetting, Switch, TakeArgs, TransitionKind, ViewId,
 };
 use vs_engine::{Engine, Fed, Feed, RUN, Subject};
 use vs_gpu::{Choice, Form, Layers, Size};
@@ -325,6 +325,19 @@ fn a_camera_that_is_seen_small_comes_in_half_when_there_are_many() {
     });
     let outcome = block_on(engine.link.command(command));
     assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
+    cameras.until_small(&mut previews, &[2, 3, 4, 5]);
+    // The one that shading wants to see large, for as long as somebody has that picture before them.
+    let command = Command::Field(FieldArgs {
+        view: ViewId::ShadingBig,
+        area: 0,
+        field: 0,
+        source: Some("cam4".into()),
+    });
+    let outcome = block_on(engine.link.command(command));
+    assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
+    let shader = engine.wall.take(ViewId::ShadingBig);
+    cameras.until_small(&mut previews, &[2, 3, 5]);
+    drop(shader);
     cameras.until_small(&mut previews, &[2, 3, 4, 5]);
 }
 

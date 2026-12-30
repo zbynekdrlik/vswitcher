@@ -763,6 +763,81 @@ fn camera_4_lies_over_ableset_for_the_cameramen() {
     assert_eq!(shown(true), [[255; 3], [128; 3]]);
 }
 
+#[test]
+fn nothing_lies_over_the_large_picture_for_shading() {
+    let mixing = mixing(Choice::Software);
+    let mut gallery = Gallery::start(mixing.shelf(), LONG, None).unwrap();
+    let mut taker = gallery.wall().take(ViewId::ShadingBig);
+    let mut state = state(&["cam1"]);
+    let mut shown = |source: &str| {
+        state.views.insert(ViewId::ShadingBig, row(&[source]));
+        let state = Arc::new(state.clone());
+        let next = |frame| moment(&mixing, frame, &state);
+        until_drawn(&mut gallery, &mut taker, next)
+    };
+    for source in ["cam2", "grading", "program"] {
+        let drawing = shown(source);
+        let first = pixel(&drawing, 0, 0);
+        let pixels = drawing.pixels.as_chunks::<4>().0;
+        let is_same = pixels.iter().all(|pixel| pixel[..3] == first);
+        assert!(is_same, "something lies over {source}");
+    }
+    let has_words = |drawing: &Drawing| {
+        let pixels = drawing.pixels.as_chunks::<4>().0;
+        pixels.iter().any(|pixel| pixel != &pixels[0])
+    };
+    assert!(has_words(&shown("cam7")), "there is no picture");
+}
+
+/// The words are about the camera that is seen, which can be another one than that of the scene.
+#[test]
+fn the_large_picture_for_shading_says_that_it_stands_still() {
+    let mixing = mixing(Choice::Software);
+    let mut gallery = Gallery::start(mixing.shelf(), LONG, None).unwrap();
+    let mut taker = gallery.wall().take(ViewId::ShadingBig);
+    let mut has_words = |state: &State, source: &str| {
+        let mut state = state.clone();
+        state.views.insert(ViewId::ShadingBig, row(&[source]));
+        let state = Arc::new(state);
+        let next = |frame| moment(&mixing, frame, &state);
+        let drawing = until_drawn(&mut gallery, &mut taker, next);
+        let pixels = drawing.pixels.as_chunks::<4>().0;
+        pixels.iter().any(|pixel| pixel != &pixels[0])
+    };
+    let mut state = state(&["cam1"]);
+    state.program = "cam1".into();
+    state.preview = "cam3".into();
+    let of_cam1 = ["cam1", "cam2"].map(SceneItem::on).into();
+    state.scenes.insert("cam1".into(), of_cam1);
+    let of_cam3 = ["cam3", "cam1"].map(SceneItem::on).into();
+    state.scenes.insert("cam3".into(), of_cam3);
+    let lost = |id: &str| {
+        let mut state = state.clone();
+        let source = state.sources.iter_mut().find(|s| s.id.as_str() == id);
+        source.unwrap().signal = Signal::Lost;
+        state
+    };
+    let expected = [
+        ("program", [false, true]),
+        ("preview", [true, false]),
+        ("cam1", [false, true]),
+        ("cam2", [false, true]),
+    ];
+    for (source, words) in expected {
+        let is = ["cam1", "cam2"].map(|id| has_words(&lost(id), source));
+        assert_eq!(is, words, "{source}");
+    }
+    // Shading looks at the camera itself, or at the program.
+    for (looks_at, words) in [("cam1", [true, false]), ("program", [false, true])] {
+        let is = ["cam1", "cam2"].map(|id| {
+            let mut state = lost(id);
+            state.grading.source = looks_at.into();
+            has_words(&state, "grading")
+        });
+        assert_eq!(is, words, "{looks_at}");
+    }
+}
+
 /// The operator hears nothing at the strih, but sees it.
 #[test]
 fn the_sound_is_seen_in_the_field_of_the_program() {

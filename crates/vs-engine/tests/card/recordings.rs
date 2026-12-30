@@ -175,6 +175,7 @@ impl Rig {
             keep_free_gb: 0,
             rate: 30.try_into().unwrap(),
             memory: None,
+            sound: None,
         };
         let card = Arc::new(GraphicsCard::new(None, share.path().into()));
         let network = Network::default();

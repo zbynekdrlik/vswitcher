@@ -3150,6 +3150,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
+name = "opus"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "33718946cc77d4032911d4efe03a66dbcbfbd2bb16c3da06aaeadcc637c32216"
+dependencies = [
+ "opusic-sys",
+]
+
+[[package]]
+name = "opusic-sys"
+version = "0.7.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7c7b752cb64088a92cecccb3de3a6f23db8c237faa3ed2191f3ba4479af91532"
+dependencies = [
+ "cmake",
+ "pkg-config",
+]
+
+[[package]]
 name = "or_poisoned"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5376,9 +5395,11 @@ dependencies = [
  "clap",
  "dlink",
  "ebur128",
+ "futures-util",
  "jiff",
  "libc",
  "ndi-output",
+ "opus",
  "recording-file",
  "rig-core",
  "rig-memory",
@@ -5389,6 +5410,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-tungstenite 0.30.0",
  "tracing",
  "tracing-subscriber",
  "vs-api",
@@ -5456,6 +5478,7 @@ dependencies = [
  "axum",
  "clap",
  "futures-util",
+ "opus",
  "reqwest",
  "rust-embed",
  "schemars",
@@ -5474,6 +5497,7 @@ dependencies = [
  "vs-look",
  "vs-sim",
  "vs-words",
+ "wstack-listen",
  "wstack-page",
  "wstack-state",
  "wstack-view",
@@ -6258,6 +6282,16 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+
+[[package]]
+name = "wstack-listen"
+version = "0.24.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.24.0#e7b415b41de3f01c917f5f4a62f9d785fc900277"
+dependencies = [
+ "opus",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "wstack-page"

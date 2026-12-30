@@ -39,6 +39,7 @@ pub fn paint(view: ViewId, width: u32, height: u32, faces: &[Face]) -> Vec<u8> {
     let line = width as f32 / 100.0;
     let times = if view == ViewId::Crew { FOR_CREW } else { 1.0 };
     let letter = line * times;
+    let is_bare = view == ViewId::ShadingBig;
     for each in faces {
         let source = each.spot.source.as_ref();
         let has_meter = view == ViewId::Multiview
@@ -49,12 +50,13 @@ pub fn paint(view: ViewId, width: u32, height: u32, faces: &[Face]) -> Vec<u8> {
         } else {
             0
         };
-        face(&mut canvas, Units { line, letter }, each, room);
+        face(&mut canvas, Units { line, letter }, each, room, is_bare);
     }
     canvas.into_pixels()
 }
 
-fn face(canvas: &mut Canvas, unit: Units, face: &Face, room: u32) {
+/// `room` is what its meter takes, and `is_bare` says that it has no frame.
+fn face(canvas: &mut Canvas, unit: Units, face: &Face, room: u32, is_bare: bool) {
     let spot = Rect {
         x: face.spot.x,
         y: face.spot.y,
@@ -82,7 +84,9 @@ fn face(canvas: &mut Canvas, unit: Units, face: &Face, room: u32) {
         (Some(Caption::Tag(_)), Some(mark)) => (THIN, of(mark).0),
         (_, Some(mark)) => (THICK, of(mark).0),
     };
-    canvas.frame(spot, pixels(thickness * unit.line), colour);
+    if !is_bare {
+        canvas.frame(spot, pixels(thickness * unit.line), colour);
+    }
     match &face.caption {
         None => {}
         Some(Caption::Tag(text)) => {

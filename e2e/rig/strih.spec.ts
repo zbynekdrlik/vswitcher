@@ -98,6 +98,57 @@ test('a scene with a new page over a camera is made, cut and deleted while the p
 });
 
 /** Browsers decode only on https:// or on their own computer, so the page goes through `network`, which is here. */
+test('the sound of the program is there to hear', async ({ page, network, browserName }) => {
+  await page.goto(network.address);
+  const { packets, words, form, loudest } = await page.evaluate(async () => {
+    const program = new WebSocket(`${location.origin.replace('http', 'ws')}/api/v1/listen/program`);
+    program.binaryType = 'arraybuffer';
+    const words: string[] = [];
+    let packets = 0;
+    let loudest = 0;
+    const form = new Set<string>();
+    const decoder = new AudioDecoder({
+      output: (sound) => {
+        form.add(`${sound.sampleRate} Hz, ${sound.numberOfChannels} sides`);
+        const side = new Float32Array(sound.numberOfFrames);
+        for (let planeIndex = 0; planeIndex < sound.numberOfChannels; planeIndex += 1) {
+          sound.copyTo(side, { planeIndex, format: 'f32-planar' });
+          loudest = side.reduce((most, x) => Math.max(most, Math.abs(x)), loudest);
+        }
+        sound.close();
+      },
+      error: (why) => console.log(`the sound is not decoded: ${why}`),
+    });
+    const opus = { codec: 'opus', sampleRate: 48_000, numberOfChannels: 2 };
+    decoder.configure(opus);
+    const first = new Promise<void>((come, never) => {
+      program.onmessage = ({ data }) => {
+        if (typeof data === 'string') return void words.push(data);
+        if (decoder.state === 'configured') decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: packets * 20_000, data }));
+        packets += 1;
+        come();
+      };
+      setTimeout(() => never(new Error(`no sound in 10 s, only: ${words}`)), 10_000);
+    });
+    await first;
+    await new Promise((resolve) => setTimeout(resolve, 4000));
+    program.close();
+    if (decoder.state === 'configured') await decoder.flush();
+    return { packets, words: words.filter(Boolean), form: [...form], loudest };
+  });
+  // How loud it is depends on who plays there just now.
+  const level = loudest > 0 ? `${(20 * Math.log10(loudest)).toFixed(1)} dB at most` : 'all of it silent';
+  console.log(`${packets} packets of sound came in 4 s, ${form.length > 0 ? level : 'not decoded here'}`);
+  expect(words).toEqual([]);
+  // The WebKit of Playwright says that it decodes Opus and gives up at the first packet, so there they are only counted.
+  expect(form).toEqual(browserName === 'webkit' ? [] : ['48000 Hz, 2 sides']);
+  expect(loudest).toBeLessThan(1.5);
+  // Fifty a second.
+  expect(packets).toBeGreaterThan(180);
+  expect(packets).toBeLessThan(220);
+});
+
+/** Browsers decode only on https:// or on their own computer, so the page goes through `network`, which is here. */
 test('the live multiview is seen and moves, a click in it is preview and a double click program', async ({ page, network, vswitcher, press }) => {
   await page.goto(network.address);
   const multiview = page.getByRole('region', { name: 'Multiview' });

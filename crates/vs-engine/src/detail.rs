@@ -17,6 +17,15 @@ const ALL_WHOLE: usize = 5;
 /// others each time, and whole ones cost more just when the box may have trouble.
 const CALM: Duration = Duration::from_secs(60);
 
+/// Who has a picture before them that is made only for as long as somebody has.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Viewers {
+    /// The cameras that somebody takes alone.
+    pub alone: BTreeSet<SourceId>,
+    /// Whether somebody takes the one large picture for shading.
+    pub shading_big: bool,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Detail {
     /// Whether more cameras came than can be whole.
@@ -29,13 +38,14 @@ impl Detail {
     /// Those of `cameras` that can be decoded in half of the size of the program. Each of them comes over JPEG XS.
     ///
     /// One that is taken to the program without having been in the preview has a few pictures in half size there:
-    /// those that were decoded before. The same holds for one that somebody begins to look at `alone`: these are whole
-    /// only as long as no more than can be are whole with them. Anybody can open them, and the program must not suffer.
+    /// those that were decoded before. The same holds for one that somebody of `viewers` begins to look at. One that
+    /// is taken alone is whole only as long as no more than can be are whole with it. Anybody can open it, and the
+    /// program must not suffer.
     pub fn small(
         &mut self,
         state: &State,
         mut cameras: BTreeSet<SourceId>,
-        alone: &BTreeSet<SourceId>,
+        viewers: &Viewers,
         program: Size,
         now: Instant,
     ) -> BTreeSet<SourceId> {
@@ -48,11 +58,16 @@ impl Detail {
         if !self.are_many(all, now) || program.half().is_none() {
             return BTreeSet::new();
         }
-        for camera in whole(state, program) {
+        for camera in whole(state, viewers, program) {
             cameras.remove(&camera);
         }
         let room = ALL_WHOLE.saturating_sub(all - coming(&cameras));
-        for camera in alone.iter().filter(|camera| comes(camera)).take(room) {
+        for camera in viewers
+            .alone
+            .iter()
+            .filter(|camera| comes(camera))
+            .take(room)
+        {
             cameras.remove(camera);
         }
         cameras
@@ -70,7 +85,7 @@ impl Detail {
 }
 
 /// The cameras that are seen large, or go to somebody who wants every pixel of them.
-fn whole(state: &State, program: Size) -> impl Iterator<Item = SourceId> {
+fn whole(state: &State, viewers: &Viewers, program: Size) -> impl Iterator<Item = SourceId> {
     let camera = |shown: &SourceId| Look::of(shown, state)?.camera;
     let outputs = state.ndi.values().filter(|output| output.on);
     let wanted = [&state.program, &state.preview]
@@ -81,7 +96,9 @@ fn whole(state: &State, program: Size) -> impl Iterator<Item = SourceId> {
     // These get the camera itself, and not its scene.
     let alone = [&state.grading.source].into_iter();
     let alone = alone.chain(state.camera_recordings.keys()).cloned();
-    let views = ViewId::ALL.iter().flat_map(|view| spots_now(*view, state));
+    let is_seen = |view: &ViewId| *view != ViewId::ShadingBig || viewers.shading_big;
+    let views = ViewId::ALL.into_iter().filter(is_seen);
+    let views = views.flat_map(|view| spots_now(view, state));
     let in_views = views.filter_map(move |spot| {
         let camera = camera(spot.source.as_ref()?)?;
         is_large(&spot, zoom(&state.sources, &camera), program).then_some(camera)
@@ -127,11 +144,19 @@ mod tests {
         state
     }
 
+    /// Somebody takes these cameras alone.
+    fn taking(cameras: &[&str]) -> Viewers {
+        Viewers {
+            alone: cameras.iter().copied().map(SourceId::from).collect(),
+            shading_big: false,
+        }
+    }
+
     fn small_of(state: &State) -> String {
         said(&Detail::default().small(
             state,
             all(),
-            &BTreeSet::new(),
+            &Viewers::default(),
             Size::FULL_HD,
             Instant::now(),
         ))
@@ -191,7 +216,7 @@ mod tests {
         let (mut detail, mut state, begin) = (Detail::default(), strih(6), Instant::now());
         let mut small = |state: &State, seconds: u64| {
             let now = begin + Duration::from_secs(seconds);
-            said(&detail.small(state, all(), &BTreeSet::new(), Size::FULL_HD, now))
+            said(&detail.small(state, all(), &Viewers::default(), Size::FULL_HD, now))
         };
         assert_eq!(small(&state, 0), "3 4 5 6 7");
         signal(&mut state, "cam6", Signal::Lost);
@@ -246,9 +271,9 @@ mod tests {
     #[test]
     fn a_camera_that_somebody_takes_alone_is_whole() {
         let small = |alone: &[&str]| {
-            let alone = alone.iter().map(|id| SourceId::from(*id)).collect();
+            let viewers = taking(alone);
             let mut detail = Detail::default();
-            said(&detail.small(&strih(7), all(), &alone, Size::FULL_HD, Instant::now()))
+            said(&detail.small(&strih(7), all(), &viewers, Size::FULL_HD, Instant::now()))
         };
         assert_eq!(small(&["cam4"]), "3 5 6 7");
         assert_eq!(small(&["cam4", "cam6", "cam7"]), "3 5");
@@ -257,9 +282,9 @@ mod tests {
     #[test]
     fn those_who_look_at_cameras_alone_cannot_make_too_many_of_them_whole() {
         let small = |state: &State, alone: &[&str]| {
-            let alone = alone.iter().map(|id| SourceId::from(*id)).collect();
+            let viewers = taking(alone);
             let mut detail = Detail::default();
-            said(&detail.small(state, all(), &alone, Size::FULL_HD, Instant::now()))
+            said(&detail.small(state, all(), &viewers, Size::FULL_HD, Instant::now()))
         };
         let mut state = strih(7);
         assert_eq!(small(&state, &["cam3", "cam4", "cam5", "cam6"]), "6 7");
@@ -288,11 +313,11 @@ mod tests {
             source.signal = Signal::Lost;
         }
         let start = Instant::now();
-        let alone = ["cam3", "cam4", "cam5", "cam6", "cam7"].map(SourceId::from);
+        let viewers = taking(&["cam3", "cam4", "cam5", "cam6", "cam7"]);
         let mut detail = Detail::default();
-        detail.small(&strih(7), all(), &[].into(), Size::FULL_HD, start);
+        detail.small(&strih(7), all(), &Viewers::default(), Size::FULL_HD, start);
         // Camera 1 is in the program, and camera 2 is lost in the preview.
-        let small = detail.small(&state, all(), &alone.into(), Size::FULL_HD, start);
+        let small = detail.small(&state, all(), &viewers, Size::FULL_HD, start);
         assert_eq!(said(&small), "3");
     }
 
@@ -331,6 +356,27 @@ mod tests {
     }
 
     #[test]
+    fn a_camera_in_the_large_picture_for_shading_is_whole_while_somebody_takes_it() {
+        let small = |state: &State, viewers: &Viewers| {
+            let mut detail = Detail::default();
+            said(&detail.small(state, all(), viewers, Size::FULL_HD, Instant::now()))
+        };
+        let mut state = strih(7);
+        let big = state.views.get_mut(&ViewId::ShadingBig).unwrap();
+        big.areas[0].fields[0].source = Some("cam6".into());
+        assert_eq!(small(&state, &Viewers::default()), "3 4 5 6 7");
+        let shader = Viewers {
+            shading_big: true,
+            ..Viewers::default()
+        };
+        assert_eq!(small(&state, &shader), "3 4 5 7");
+        // Others who look at cameras have the places that are left.
+        let mut all_of_them = taking(&["cam3", "cam4", "cam5"]);
+        all_of_them.shading_big = true;
+        assert_eq!(small(&state, &all_of_them), "5 7");
+    }
+
+    #[test]
     fn of_a_camera_that_is_made_larger_less_is_left_for_the_field() {
         let small_at = |zoom| {
             let mut state = strih(7);
@@ -364,7 +410,7 @@ mod tests {
             height: 720,
         };
         let small =
-            Detail::default().small(&strih(7), all(), &BTreeSet::new(), odd, Instant::now());
+            Detail::default().small(&strih(7), all(), &Viewers::default(), odd, Instant::now());
         assert!(small.is_empty());
     }
 }

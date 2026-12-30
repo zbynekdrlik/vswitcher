@@ -24,7 +24,7 @@ test('an own LUT is added from a file, chosen for a field and deleted', async ({
   expect(await luts(vswitcher)).toEqual([{ id: 'lut-1', name: 'Look 709', points: 2 }]);
 
   await press(page.getByRole('link', { name: /^Rozloženie obrazov/ }));
-  await press(page.getByRole('button', { name: 'Obraz pre shading' }));
+  await press(page.getByRole('button', { name: 'Obraz pre shading', exact: true }));
   const field = page.locator('.area').nth(2).getByRole('button').nth(1);
   await press(field);
   const types = page.getByRole('group', { name: 'False color' }).getByRole('button');

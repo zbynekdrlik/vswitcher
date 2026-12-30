@@ -75,6 +75,7 @@ pub fn view(view: ViewId) -> &'static str {
         ViewId::Multiview => "Multiview",
         ViewId::Crew => "Obraz pre kameramanov",
         ViewId::Shading => "Obraz pre shading",
+        ViewId::ShadingBig => "Veľký obraz pre shading",
         ViewId::Unknown => "Neznámy obraz",
     }
 }
@@ -247,7 +248,12 @@ mod tests {
             .iter()
             .map(|it| it.1.as_str())
             .collect();
-        let expected = ["Multiview", "Obraz pre kameramanov", "Obraz pre shading"];
+        let expected = [
+            "Multiview",
+            "Obraz pre kameramanov",
+            "Obraz pre shading",
+            "Veľký obraz pre shading",
+        ];
         assert_eq!(views, expected);
     }
 
@@ -279,6 +285,7 @@ mod tests {
             ("cam2", "Cam 2"),
             ("moderatori-page", "Moderatori – stránka"),
             ("shading", "Obraz pre shading"),
+            ("shading-big", "Veľký obraz pre shading"),
             ("cam99", "cam99"),
         ] {
             assert_eq!(picture(&state, &id.into()), name);

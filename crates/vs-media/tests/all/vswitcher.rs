@@ -1,6 +1,7 @@
 //! The server and the logic of vswitcher, without anything else.
 
 use std::net::{SocketAddr, TcpListener};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -11,7 +12,7 @@ use vs_api::{
 };
 use vs_desk::Desk;
 use vs_link::{Link, Questions};
-use vs_server::About;
+use vs_server::{About, Sound};
 
 /// More than anything here takes on a busy computer.
 pub const LIMIT: Duration = Duration::from_secs(20);
@@ -22,11 +23,17 @@ pub struct Vswitcher {
     level: Arc<Mutex<Option<Level>>>,
     link: Link,
     runtime: Runtime,
+    /// Where the server takes the sound for the pages.
+    sound: Option<PathBuf>,
 }
 
 impl Vswitcher {
     pub fn start() -> Self {
-        Self::start_at(([127, 0, 0, 1], 0).into())
+        Self::start_at(([127, 0, 0, 1], 0).into(), None)
+    }
+
+    pub fn with_sound(at: PathBuf) -> Self {
+        Self::start_at(([127, 0, 0, 1], 0).into(), Some(at))
     }
 
     /// Ends it and leaves nobody at its address.
@@ -39,10 +46,10 @@ impl Vswitcher {
     pub fn restart(&mut self) {
         // The old one has to be gone before the new one can take its address.
         self.end();
-        *self = Self::start_at(self.address);
+        *self = Self::start_at(self.address, self.sound.take());
     }
 
-    fn start_at(address: SocketAddr) -> Self {
+    fn start_at(address: SocketAddr, sound: Option<PathBuf>) -> Self {
         let runtime = Runtime::new().unwrap();
         let mut desk = Desk::open(vs_desk::strih("test", "0.0.0"), None).unwrap();
         let (link, mut requests) = Link::new();
@@ -75,7 +82,10 @@ impl Vswitcher {
                 }
             }
         });
-        let about = About::new("0.0.0", "test");
+        let about = About {
+            sound: sound.clone().map(Sound::At),
+            ..About::new("0.0.0", "test")
+        };
         let inside = runtime.enter();
         let router = vs_server::router(about, link.clone());
         drop(inside);
@@ -98,6 +108,7 @@ impl Vswitcher {
             level,
             link,
             runtime,
+            sound,
         }
     }
 

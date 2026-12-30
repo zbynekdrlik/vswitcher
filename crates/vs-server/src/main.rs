@@ -7,7 +7,7 @@ use tokio::runtime::Runtime;
 use tracing::error;
 use tracing_subscriber::EnvFilter;
 use vs_link::Link;
-use vs_server::{About, Identity, Machine, Parts};
+use vs_server::{About, Identity, Machine, Parts, Sound};
 
 /// The API of vswitcher and its page for a browser. The engine makes the pictures in a process of its own, so a new
 /// start of either does not stop the other.
@@ -31,6 +31,9 @@ struct Args {
     /// what is in the fields.
     #[arg(long)]
     multiview: Option<PathBuf>,
+    /// The socket at which `vswitcher-media` gives the sound of the program. Without it no page can hear it.
+    #[arg(long, env = "VSWITCHER_SOUND")]
+    sound: Option<PathBuf>,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -57,6 +60,7 @@ async fn serve() -> anyhow::Result<()> {
         machine: Identity::In(args.machine),
         parts: args.parts.map(Parts::new),
         multiview: args.multiview,
+        sound: args.sound.map(Sound::At),
         ..About::new(env!("CARGO_PKG_VERSION"), "")
     };
     let link = Link::to(args.link);

@@ -18,6 +18,9 @@ pub enum ViewId {
     Crew,
     /// The picture for the shading operator.
     Shading,
+    /// One large picture for the shading operator, with nothing over it. It came in 1.13.0.
+    #[serde(rename = "shading-big")]
+    ShadingBig,
     /// Something a newer vswitcher knows and this version of the types does not.
     #[serde(other)]
     #[schemars(skip)]
@@ -26,7 +29,7 @@ pub enum ViewId {
 
 impl ViewId {
     /// Those that this version knows.
-    pub const ALL: [Self; 3] = [Self::Multiview, Self::Crew, Self::Shading];
+    pub const ALL: [Self; 4] = [Self::Multiview, Self::Crew, Self::Shading, Self::ShadingBig];
 
     /// Its name, as in the JSON.
     pub fn as_str(self) -> &'static str {
@@ -34,6 +37,7 @@ impl ViewId {
             Self::Multiview => "multiview",
             Self::Crew => "crew",
             Self::Shading => "shading",
+            Self::ShadingBig => "shading-big",
             Self::Unknown => "unknown",
         }
     }

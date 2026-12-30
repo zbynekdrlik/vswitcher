@@ -4,6 +4,7 @@
 //! engine in another process, or the simulator in the same one. How it does that, and which pages may ask, is the
 //! [`Door`] of `wstack-state`; what is asked for is here.
 
+mod ears;
 mod http;
 mod live;
 mod machine;
@@ -27,6 +28,7 @@ use vs_api::{Command, Vswitcher};
 use vs_link::{Ask, Link};
 use wstack_state::Door;
 
+pub use ears::Sound;
 pub use machine::{Identity, Machine};
 pub use page::Files;
 pub use parts::Parts;
@@ -43,6 +45,8 @@ pub struct About {
     /// The socket at which `vswitcher-live` gives the multiview for the page, with the cameras beside it. `None` when
     /// nobody does.
     pub multiview: Option<PathBuf>,
+    /// Whom the sound of the program comes from, for the pages that want to hear it. `None` when nobody has it.
+    pub sound: Option<Sound>,
 }
 
 impl About {
@@ -57,6 +61,7 @@ impl About {
             parts: None,
             page: page::built_in(),
             multiview: None,
+            sound: None,
         }
     }
 }
@@ -64,6 +69,7 @@ impl About {
 pub(crate) struct Shared {
     door: Door<Vswitcher<Ask>>,
     about: About,
+    ears: ears::Ears,
     live: live::Live,
     /// Another one with every start.
     run_id: String,
@@ -82,12 +88,14 @@ pub(crate) type App = Arc<Shared>;
 pub fn router(about: About, link: Link) -> Router {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     let live = live::Live::new(about.multiview.as_deref(), &link);
+    let ears = ears::Ears::new(about.sound.clone());
     let door = Door::new(link)
         .domains(&["newlevel.media"])
         // It comes every second. What it changes can be seen in the state.
         .quiet(|command| matches!(command, Command::Recorder(_)));
     let app: App = Arc::new(Shared {
         door,
+        ears,
         live,
         about,
         run_id: format!("{:x}", since.unwrap_or_default().as_nanos()),

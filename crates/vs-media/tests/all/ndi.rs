@@ -44,6 +44,7 @@ impl Studio {
             program_hours: 0,
             keep_free_gb: 0,
             rate: 30.try_into().unwrap(),
+            sound: None,
         };
         let (card, air) = (pretend::Pretend::default(), Pretend::default());
         let media = Media::start(

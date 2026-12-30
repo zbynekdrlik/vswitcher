@@ -31,6 +31,8 @@ exceptions = [
     # Only while the program for the pages is built: they download and unpack Chromium. Nothing of them is in it.
     { crate = "libbz2-rs-sys", allow = ["bzip2-1.0.6"] },
     { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+    # The encoder of Opus itself, for listening, inside of `wstack-listen`.
+    { crate = "opusic-sys", allow = ["BSD-3-Clause"] },
     # Of Leptos; both licenses ask for nothing in a program that is not given out as source.
     { crate = "base16", allow = ["CC0-1.0"] },
     { crate = "xxhash-rust", allow = ["BSL-1.0"] },
