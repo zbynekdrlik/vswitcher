@@ -7,6 +7,7 @@ test that died gives the strih back while the lease of the rig is still its own 
 WHEN is the time of the last good heartbeat of the lease, in seconds since 1970: everything here counts from it.
 """
 
+import contextlib
 import fcntl
 import http.client
 import json
@@ -219,8 +220,10 @@ def take_away() -> None:
     else it would start with the box."""
     if not (HOME / "gone").exists():
         systemctl("disable", "--now", "vswitcher.target")
-        systemctl("stop", "vswitcher-*.service")
-        for file in units().glob("vswitcher-*.service"):
+        # By name: the window with the page in Poprad has such a name too, and it is not ours (mediabox).
+        if files := sorted(units().glob("vswitcher-*.service")):
+            systemctl("stop", *(file.name.replace("@.", "@*.") for file in files))
+        for file in files:
             file.unlink()
         systemctl("daemon-reload")
         (HOME / "gone").touch()
@@ -242,6 +245,19 @@ def installed_again() -> None:
     print("the installed vswitcher is back", flush=True)
     if subprocess.run(["systemctl", "--user", "start", "vswitcher-tray.service"], check=False, timeout=SWITCH_S).returncode:
         print("its icon in the bar did not start", flush=True)
+
+
+def switched_off() -> list[str]:
+    """The parts that are installed on this box and that its people do not want: disabled, and not started by hand. Only
+    while vswitcher cuts, because with OBS all of them are disabled."""
+    asked = subprocess.run(["systemctl", "--user", "list-unit-files", "--state=disabled", "--plain", "--no-legend",
+                            "vswitcher-*.service"], check=False, capture_output=True, text=True)
+    # Without a single one it says nothing and gives 1.
+    if asked.returncode and (asked.stdout or asked.stderr):
+        raise RuntimeError(f"systemd does not say what is disabled: {asked.stderr.strip()}")
+    parts = [line.split()[0] for line in asked.stdout.splitlines() if "@" not in line]
+    return [part for part in parts
+            if subprocess.run(["systemctl", "--user", "is-active", "--quiet", part], check=False).returncode]
 
 
 def fails(part: Callable[[], None]) -> Exception | None:
@@ -303,11 +319,16 @@ def begin(when: float) -> int:
         wound(when)
         put_back()
     clear()
-    (HOME / "before").write_text(cuts())
+    (HOME / "before").write_text(before := cuts())
+    (HOME / "off").write_text("\n".join(switched_off() if before == "vswitcher" else []))
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        if STREAM and not holds():
+            (HOME / "no-spare").touch()
+            print("stream-snv does not take the program as its spare picture now, so nobody waits for it at the end", flush=True)
     wound(when)
     subprocess.run(["systemd-run", "--user", "--quiet", "--collect", f"--unit={GUARD}", f"--property=CPUAffinity={CORES}",
                     sys.executable, "-I", str(Path(__file__).resolve()), "guard"], check=True)
-    print(f"{(HOME / 'before').read_text()} cuts, the guard runs", flush=True)
+    print(f"{before} cuts, the guard runs", flush=True)
     return 0
 
 
@@ -340,18 +361,25 @@ def guard() -> None:
     print("not put back, and the strih may be somebody else's now", flush=True)
 
 
+def holds() -> bool:
+    """Whether stream-snv takes the program of the strih as its spare picture now."""
+    stream = socket.gethostbyname(STREAM)
+    lines = subprocess.run(["ss", "-Htn", "state", "established", f"sport = :{SPARE}"], check=True,
+                           capture_output=True, text=True).stdout.splitlines()
+    return any(line.split()[-1].startswith((f"{stream}:", f"[::ffff:{stream}]:")) for line in lines)
+
+
 def spare() -> bool:
     """Whether stream-snv has the program of the strih as its spare picture again (camera-box, vswitcher#39). When that
-    cannot be read it is not so, but what cut before is back."""
-    if not STREAM:
+    cannot be read it is not so, but what cut before is back. Nobody waits for it when it was not so at the beginning:
+    streamer, in the place of OBS there, takes none."""
+    if not STREAM or (HOME / "no-spare").exists():
         return True
     until, why = time.monotonic() + SPARE_S, ""
     while time.monotonic() < until:
         try:
-            stream, why = socket.gethostbyname(STREAM), ""
-            lines = subprocess.run(["ss", "-Htn", "state", "established", f"sport = :{SPARE}"], check=True,
-                                   capture_output=True, text=True).stdout.splitlines()
-            if any(line.split()[-1].startswith((f"{stream}:", f"[::ffff:{stream}]:")) for line in lines):
+            why = ""
+            if holds():
                 return True
         except (OSError, subprocess.SubprocessError) as error:
             why = f" ({error})"

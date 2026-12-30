@@ -338,25 +338,37 @@ fn Written(id: SourceId, part: Part, label: &'static str) -> impl IntoView {
         let id = id.clone();
         remote.show(move |state| scenes::text(state, &id, part))
     };
+    let line = NodeRef::<leptos::html::Input>::new();
+    // What is being written there is not in use yet, and nothing that comes meanwhile takes its place.
+    let is_typed = StoredValue::new(false);
+    let show = move |text: Option<String>| {
+        // The screen may be gone by now.
+        if is_typed.try_get_value() == Some(false)
+            && let Some(line) = line.try_get_untracked().flatten()
+        {
+            line.set_value(&text.unwrap_or_default());
+        }
+    };
+    let back = move || show(text.try_get_untracked().flatten());
+    Effect::new(move |_| {
+        line.track();
+        show(text.get());
+    });
     let write = move |event| {
+        is_typed.set_value(false);
         let input: HtmlInputElement = event_target(&event);
         let Some(state) = remote.state.get_untracked() else {
             return;
         };
-        let back = move |input: HtmlInputElement| {
-            // The screen may be gone by now.
-            let old = text.try_get_untracked().flatten();
-            input.set_value(&old.unwrap_or_default());
-        };
         match scenes::written(&state, &id, part, &input.value()) {
             Ok(new) => spawn_local(async move {
                 if !is_done(&remote.ask(Command::Source(new)).await) {
-                    back(input);
+                    back();
                 }
             }),
             Err(why) => {
                 remote.tell(why);
-                back(input);
+                back();
             }
         }
     };
@@ -372,8 +384,16 @@ fn Written(id: SourceId, part: Part, label: &'static str) -> impl IntoView {
                 autocomplete="off"
                 autocapitalize=is_exact.then_some("none")
                 spellcheck=is_exact.then_some("false")
+                node_ref=line
+                on:input=move |_| is_typed.set_value(true)
                 on:change=write
-                prop:value=move || text.get().unwrap_or_default()
+                on:blur=move |_| {
+                    // Written and taken back, so nothing changed for the browser.
+                    if is_typed.get_value() {
+                        is_typed.set_value(false);
+                        back();
+                    }
+                }
                 {..correct}
             />
         </label>

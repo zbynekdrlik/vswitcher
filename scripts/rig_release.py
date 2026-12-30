@@ -26,7 +26,17 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from rig_box import HOME, NOTE, STATUS, ask, cuts, switch, takes_over, units, use
+from rig_box import (
+    HOME,
+    NOTE,
+    STATUS,
+    ask,
+    cuts,
+    switch,
+    takes_over,
+    units,
+    use,
+)
 
 AT = STATUS["vswitcher"]
 PARTS = ("vswitcher-live", "vswitcher-media", "vswitcher-pages", "vswitcher-view", "vswitcher-server", "vswitcher-engine")
@@ -314,6 +324,12 @@ def journal(unit: str, since: float) -> str:
                           check=True, capture_output=True, text=True).stdout
 
 
+def tried() -> list[str]:
+    """The units of the release without what is off on this box, as `begin` found it."""
+    off = (HOME / "off").read_text().split()
+    return [unit for part in PARTS if (unit := f"{part}.service") not in off]
+
+
 def over(archive: Path) -> None:
     release, box = HOME / "release", Path.home() / ".local/state/vswitcher/vswitcher.json"
     for folder in (release, HOME / "state", HOME / "recordings", HOME / "pages", units()):
@@ -333,8 +349,8 @@ def over(archive: Path) -> None:
     if (now := cuts()) != (before := (HOME / "before").read_text()):
         raise RuntimeError(f"somebody else has switched meanwhile: {before} cut, and now {now}")
     takes_over()
-    for part in (*PARTS, "vswitcher-output@"):
-        (units() / f"{part}.service").write_text(moved((release / f"systemd/{part}.service").read_text()))
+    for unit in (*tried(), "vswitcher-output@.service"):
+        (units() / unit).write_text(moved((release / f"systemd/{unit}").read_text()))
     subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
     # When the installed vswitcher cuts, its programs would go on under the units of the release.
     parts = [f"{part}.service" for part in PARTS]
@@ -344,7 +360,7 @@ def over(archive: Path) -> None:
         raise RuntimeError(bad[0])
     switch("vswitcher")
     # The target begins only what is installed and enabled on the box, and a part can be new in the release.
-    subprocess.run(["systemctl", "--user", "start", *parts], check=True)
+    subprocess.run(["systemctl", "--user", "start", *tried()], check=True)
 
 
 def look() -> int:
@@ -446,7 +462,7 @@ def look() -> int:
         now = state()
         return everything() + [f"{key} is {now[key]}" for key in shown if now[key] != shown[key]]
 
-    for part in (*outputs(), *(f"{part}.service" for part in PARTS)):
+    for part in (*outputs(), *tried()):
         start = time.monotonic()
         report(f"{part} was killed and everything is there again", kill(part, as_before))
         # Also what was nearly a slot without a program is to be seen.

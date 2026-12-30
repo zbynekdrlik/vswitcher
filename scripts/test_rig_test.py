@@ -55,7 +55,7 @@ setsid "$@" > "$unit.log" 2>&1 & echo $! > "$unit"
 """
 SYSTEMCTL = """#!/usr/bin/env bash
 echo "$*" >> "$RIG/asked"
-case $2 in daemon-reload) [ ! -e "$RIG/no-reload" ]; exit;; disable) [ ! -e "$RIG/no-disable" ]; exit;; start)
+case $2 in list-unit-files) cat "$RIG/disabled" 2> /dev/null; exit;; daemon-reload) [ ! -e "$RIG/no-reload" ]; exit;; disable) [ ! -e "$RIG/no-disable" ]; exit;; start)
     [ "$3" = vswitcher-tray.service ] && [ -e "$RIG/no-tray" ] && exit 1
     # The installed one, when that of a release is gone.
     [ "$3" = vswitcher-server.service ] && [ -e "$RIG/never-a-server" ] && [ ! -e "$RIG/run/systemd/user.control/$3" ] && exit 1
@@ -103,7 +103,10 @@ DPKG = """#!/usr/bin/env bash
 """
 # Who takes the program of the strih over NDI.
 SS = """#!/usr/bin/env bash
-echo "0 0 10.0.0.1:5961 ${SPARE_PEER:-127.0.0.1}:50000"
+peer=${SPARE_PEER:-127.0.0.1}
+# The first one who asks is `begin`.
+[ -e "$RIG/spare-asked" ] || { touch "$RIG/spare-asked"; peer=${SPARE_BEFORE:-127.0.0.1}; }
+echo "0 0 10.0.0.1:5961 $peer:50000"
 """
 NPX = """#!/usr/bin/env bash
 echo "the page at $VSWITCHER_AT: $*"; echo $$ > "$RIG/browser"; [ -z "$PRESSES" ] || exec sleep "$PRESSES"; exit "${PAGE:-0}"
@@ -662,6 +665,48 @@ class Rig(unittest.TestCase):
         self.assertEqual(code, 1, said)
         self.assertIn("Zaloha kamera", said)
         self.assertEqual(self.cuts(), "obs")
+
+    def test_a_spare_picture_that_nobody_took_before_is_not_awaited(self):
+        code, said = self.run_it("r.LOOK = 'true'", "release", self.release(), SPARE_BEFORE="10.0.0.9", SPARE_PEER="10.0.0.9")
+        self.assertEqual((code, self.cuts()), (0, "obs"), said)
+        self.assertNotIn("Zaloha kamera", said)
+
+    def off(self, *parts):
+        """What systemd says of those that are disabled."""
+        lines = [f"{part}.service disabled enabled\n" for part in ("vswitcher-output@", *parts)]
+        (self.rig / "disabled").write_text("".join(lines))
+        self.addCleanup((self.rig / "disabled").unlink)
+
+    def test_a_part_that_is_off_on_the_box_is_not_tried(self):
+        (self.rig / "cuts").write_text("vswitcher")
+        self.off("vswitcher-live", "vswitcher-view")
+        # Somebody has started this one by hand.
+        (self.rig / "vswitcher-live.service").write_text(str(os.getpid()))
+        units = self.rig / "run/systemd/user.control"
+        code, said = self.run_it(f"r.LOOK = 'ls {units}'", "release", self.release())
+        self.assertEqual((code, self.cuts()), (0, "vswitcher"), said)
+        self.assertIn("vswitcher-live.service", said)
+        self.assertNotIn("vswitcher-view.service", said)
+        asked = (self.rig / "asked").read_text()
+        self.assertRegex(asked, r"--user start vswitcher-live.service vswitcher-media.service")
+        self.assertNotRegex(asked, r"--user start .*vswitcher-view")
+
+    def test_everything_is_tried_when_obs_cuts(self):
+        # The switch to OBS disables every part.
+        self.off(*rig_release.PARTS)
+        units = self.rig / "run/systemd/user.control"
+        code, said = self.run_it(f"r.LOOK = 'ls {units}'", "release", self.release())
+        self.assertEqual((code, self.cuts()), (0, "obs"), said)
+        for part in rig_release.PARTS:
+            self.assertIn(f"{part}.service", said)
+
+    def test_the_window_with_the_page_is_not_stopped(self):
+        """It is a unit of mediabox in Poprad, `vswitcher-page-app.service`."""
+        code, said = self.run_it("r.LOOK = 'true'", "release", self.release())
+        self.assertEqual(code, 0, said)
+        asked = (self.rig / "asked").read_text()
+        self.assertRegex(asked, r"--user stop vswitcher-engine.service .*vswitcher-output@\*.service .*vswitcher-view.service")
+        self.assertNotRegex(asked, r"--user stop .*vswitcher-\*")
 
     def test_a_spare_picture_that_cannot_be_read_does_not_keep_the_strih(self):
         code, said = self.run_it("r.LOOK = 'true'", "release", self.release(), VSW_RIG_STREAM="stream-snv.invalid")
