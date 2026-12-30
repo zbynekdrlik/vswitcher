@@ -6285,8 +6285,8 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "wstack-listen"
-version = "0.24.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.24.0#e7b415b41de3f01c917f5f4a62f9d785fc900277"
+version = "0.28.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.28.0#65c8f64749ac02bca8707898e3e923130d68f4c0"
 dependencies = [
  "opus",
  "tokio",
@@ -6295,16 +6295,16 @@ dependencies = [
 
 [[package]]
 name = "wstack-page"
-version = "0.24.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.24.0#e7b415b41de3f01c917f5f4a62f9d785fc900277"
+version = "0.28.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.28.0#65c8f64749ac02bca8707898e3e923130d68f4c0"
 dependencies = [
  "axum",
 ]
 
 [[package]]
 name = "wstack-state"
-version = "0.24.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.24.0#e7b415b41de3f01c917f5f4a62f9d785fc900277"
+version = "0.28.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.28.0#65c8f64749ac02bca8707898e3e923130d68f4c0"
 dependencies = [
  "aide",
  "axum",
@@ -6325,8 +6325,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-view"
-version = "0.24.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.24.0#e7b415b41de3f01c917f5f4a62f9d785fc900277"
+version = "0.28.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.28.0#65c8f64749ac02bca8707898e3e923130d68f4c0"
 dependencies = [
  "axum",
  "bytes",
