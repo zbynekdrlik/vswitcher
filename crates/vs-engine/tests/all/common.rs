@@ -162,9 +162,10 @@ impl Columns {
             let mut ticks = Ticks::new(grid());
             while !ends.load(Ordering::Relaxed) {
                 let slot = ticks.wait().slot;
-                // Each of them a few times in a second.
-                let camera = (slot.0 % 6) as usize;
-                if camera < now.load(Ordering::Relaxed) {
+                // Each of them twice or three times in a second. More of them leave nothing of a slow computer for
+                // the views: those that do not come within a second begin anew, and then take even longer.
+                let camera = (slot.0 / 2 % 6) as usize;
+                if slot.0.is_multiple_of(2) && camera < now.load(Ordering::Relaxed) {
                     let planes = [&columns[..], &colour, &colour];
                     send_planes(&cameras[camera], slot, 1920, 1080, planes);
                 }
