@@ -169,7 +169,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
     { "camera": "cam6", "reserveMs": 21, "lostInHour": 0 }
   ],
   "stream": { "address": "stream-snv.lan:7100", "quality": { "bitsPerPixel": 8, "lowestInHour": 8 } },
-  "computer": { "clockLocked": true, "cardPercent": 35, "processorPercent": 20, "memoryPercent": 48, "memoryLocked": true }
+  "computer": { "clockLocked": true, "cardPercent": 35, "cardCelsius": 48, "processorPercent": 20, "processorCelsius": 57, "memoryPercent": 48, "memoryLocked": true }
 }
 ```
 
@@ -181,7 +181,7 @@ The exact description is made from the code and served by vswitcher itself: a pa
 - `stream` is the program on its way out of the strih over JPEG XS, and `address` is where it goes.
 - `quality` is that of a stream over JPEG XS, and only what comes or goes that way has it. Its sender takes 4 to 8 bits a pixel: it goes down as soon as a picture is lost or late or its computer does not keep up, and up again by one after ten good seconds or more. `bitsPerPixel` is what it takes now. For a camera it is measured from what came, so a change is seen after three seconds; for the program it is told every five. `quality` is left out when no picture comes from the camera, and while nobody takes the program.
 - `lowestInHour` is the lowest of the last hour. A sender begins at 4, so its way up in the first minute after it came does not count; a fall in that minute does, and so does the way up of a camera that was away for less than ten seconds.
-- `clockLocked` says whether the clock of the strih goes with the one that all cameras go by, as dsync says it. `cardPercent` is how busy the graphics card is, and `processorPercent` all cores together. `memoryPercent` is how much of the memory of the strih all programs take; from 95 on the panel in the views and the Map of dcontroller warn of it. And `memoryLocked` says whether the one of the engine stays in place when others want it: without it a picture can wait for the disk. What cannot be read is left out.
+- `clockLocked` says whether the clock of the strih goes with the one that all cameras go by, as dsync says it. `cardPercent` is how busy the graphics card is, and `processorPercent` all cores together; `cardCelsius` and `processorCelsius` are how hot they are, in °C. `memoryPercent` is how much of the memory of the strih all programs take; from 95 on the panel in the views and the Map of dcontroller warn of it. And `memoryLocked` says whether the one of the engine stays in place when others want it: without it a picture can wait for the disk. What cannot be read is left out.
 
 ## Commands
 

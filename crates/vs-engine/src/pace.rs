@@ -504,6 +504,8 @@ mod tests {
         let computer = Computer {
             clock_locked: Some(true),
             card_percent: Some(35),
+            card_celsius: Some(48),
+            processor_celsius: Some(57),
             memory_percent: Some(48),
             memory_locked: Some(true),
             processor_percent: None,
