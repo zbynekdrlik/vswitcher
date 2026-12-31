@@ -41,7 +41,8 @@ impl Glass {
         let is_plain =
             |f: &TextureFormat| matches!(f, TextureFormat::Bgra8Unorm | TextureFormat::Rgba8Unorm);
         let format = (can.formats.into_iter().find(is_plain)).context("no plain 8-bit window")?;
-        // Neither of the two is ever torn. With the first the screen takes the newest picture, with the
+        // On a screen of this card neither of the two is ever torn, and for another one there is `panel.rs`. With the
+        // first the screen takes the newest picture, with the
         // second, which every card has, one after another.
         let newest = can.present_modes.contains(&PresentMode::Mailbox);
         let config = wgpu::SurfaceConfiguration {

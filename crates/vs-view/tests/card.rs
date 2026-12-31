@@ -161,7 +161,7 @@ impl Window {
         assert!(card.can_share(), "these tests need a card");
         let name = ShareName::under(share, name).unwrap();
         let (tell, news) = channel();
-        let feed = Feed::start(card.clone(), name, move || tell.send(()).is_ok()).unwrap();
+        let feed = Feed::start(card.clone(), name, |_| {}, move || tell.send(()).is_ok()).unwrap();
         Self { card, feed, news }
     }
 

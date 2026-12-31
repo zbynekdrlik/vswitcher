@@ -37,7 +37,7 @@ fn main() -> anyhow::Result<()> {
     ensure!(card.can_share(), "no card that can share pictures");
     let name = ShareName::under(&args.share, &format!("vswitcher/{}", args.name))?;
     let (tell, news) = channel();
-    let feed = Feed::start(card, name, move || tell.send(()).is_ok())?;
+    let feed = Feed::start(card, name, |_| {}, move || tell.send(()).is_ok())?;
 
     let end = Instant::now() + Duration::from_secs(args.seconds);
     // The time of the slot of each new picture, in ms.
