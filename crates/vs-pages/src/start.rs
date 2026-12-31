@@ -87,6 +87,21 @@ mod tests {
     }
 
     #[test]
+    fn a_card_that_goes_while_it_is_awaited_ends_the_wait() {
+        let mut times = 0;
+        let none = patiently(
+            || {
+                times += 1;
+                anyhow::ensure!(times == 1, "no card");
+                Ok(())
+            },
+            |()| false,
+            |_| (),
+        );
+        assert_eq!((none.is_err(), times), (true, 2));
+    }
+
+    #[test]
     fn without_a_card_nobody_waits() {
         let mut times = 0;
         let none = patiently(

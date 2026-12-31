@@ -55,6 +55,27 @@ fn half(a: [u8; 3], b: [u8; 3]) -> [u8; 3] {
     std::array::from_fn(|n| ((u16::from(a[n]) + u16::from(b[n])) / 2) as u8)
 }
 
+/// `vswitcher-pages` asks for it at its start. The user has the right only while the desktop runs, or in the group
+/// `render`; who runs this test may have none.
+#[test]
+fn the_card_takes_what_chromium_draws_only_with_the_right_to_its_node() {
+    let mut nodes: Vec<_> = std::fs::read_dir("/dev/dri")
+        .unwrap()
+        .map(|node| node.unwrap().path())
+        .filter(|node| node.to_string_lossy().contains("/renderD"))
+        .collect();
+    let node = nodes.pop().unwrap();
+    assert!(nodes.is_empty(), "more than one card");
+    let has_right = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(node)
+        .is_ok();
+    let share = tempfile::tempdir().unwrap();
+    let wall = CardWall::open(&Choice::Best, share.path().into(), SIZE).unwrap();
+    assert_eq!(wall.takes_from_card(), has_right);
+}
+
 #[test]
 fn a_page_lies_over_the_camera_and_never_the_one_from_before() {
     let share = tempfile::tempdir().unwrap();
