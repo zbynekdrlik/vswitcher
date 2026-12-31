@@ -616,9 +616,16 @@ fn lines(page: &mut Page, section: Rect, title: &str, lines: &[Line; 4]) {
             width: row.width - aside,
             ..row
         };
-        page.left(&pen, beside, name, LIGHT);
+        let name = beside_value(&pen, name, &value.text, beside.width as f32);
+        page.left(&pen, beside, &name, LIGHT);
         page.right(&pen, beside, &value.text, value.tone.text());
     }
+}
+
+/// As much of the name as fits in a line with its value.
+fn beside_value(pen: &Pen, name: &str, value: &str, width: f32) -> String {
+    let free = width - pen.width(value) - pen.width(" ");
+    pen.fit(name, free)
 }
 
 /// What it is painted on.
@@ -1361,20 +1368,27 @@ mod tests {
     }
 
     #[test]
-    fn a_line_has_room_for_how_busy_and_how_hot_it_is() {
+    fn a_name_leaves_room_for_its_value() {
         let letters = 25.6;
         let pen = Pen::text(TEXT * letters);
-        let long = |percent, celsius| {
-            let value = load(Some(percent), Some(celsius)).text;
-            (pen.width("Procesor") + pen.width(&value)) / letters
-        };
         let line = |panel: f32| {
             let part = (panel - 5.0 * GAP) / PARTS.iter().sum::<f32>();
-            part - 2.0 * PADDING.0 - DOT * 1.8
+            (part - 2.0 * PADDING.0 - DOT * 1.8) * letters
         };
-        // In the narrowest panel, and in one over four of five columns.
-        assert!(long(99, 99) < line(LEAST.0));
-        assert!(long(100, 100) < line(80.0) - 1.0);
+        let name = |percent, celsius, width| {
+            let value = load(Some(percent), Some(celsius)).text;
+            let name = beside_value(&pen, "Procesor", &value, width);
+            let long = pen.width(&name) + pen.width(" ") + pen.width(&value);
+            assert!(long <= width, "{name} {value}: {long} of {width}");
+            name
+        };
+        // In a panel over four of five columns, and in the narrowest one.
+        assert_eq!(name(100, 100, line(80.0)), "Procesor");
+        assert_eq!(name(27, 57, line(LEAST.0)), "Procesor");
+        for celsius in [57, 100] {
+            let cut = name(100, celsius, line(LEAST.0));
+            assert!(cut.starts_with("Proc") && cut.ends_with('…'), "{cut}");
+        }
     }
 
     #[test]
