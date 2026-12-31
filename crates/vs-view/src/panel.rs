@@ -1,167 +1,116 @@
-//! The panel that another card drives than the one that draws, asked through the kernel. It is only asked: nothing
-//! here sets anything.
+//! The panel that another card drives than the one that draws.
 
-use std::fs::{self, File, OpenOptions};
-use std::os::fd::{AsFd, BorrowedFd};
+mod card;
+
+use std::fs;
 use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, bail};
-use drm::control::{Device as _, connector};
-use drm::{Device as _, VblankWaitFlags, VblankWaitTarget};
-use rustix::time::{ClockId, clock_gettime};
+use anyhow::bail;
 use tracing::{info, warn};
 
-use crate::beam::{Beam, Blank, Times, behind};
+use self::card::Card;
+use crate::beam::{Beam, Blank, behind};
 
 /// From the window to the memory that the panel of strih-snv is sent from (vswitcher#142).
 const WAY: Duration = Duration::from_millis(6);
 
-/// No picture is held back for longer, whatever the panel says.
-const LONGEST: Duration = Duration::from_millis(50);
+/// No picture is held back for longer, whatever the panel says: the next one comes after 33 ms.
+const LONGEST: Duration = Duration::from_millis(25);
 
-/// How often it is asked for its mode. X can begin with another one than the desktop sets a moment later.
+/// How often the panel is asked. In that time its clock and ours move apart by less than 0.1 ms, but its mode can change:
+/// X begins with another one than the desktop sets a moment later.
 const AGAIN: Duration = Duration::from_secs(5);
+
+type Ask = Box<dyn FnMut() -> anyhow::Result<Blank> + Send>;
 
 /// Holds each picture back until it reaches the panel in a blank.
 pub(crate) struct Panel {
     /// As the kernel calls it.
     name: String,
-    card: Option<Card>,
-    /// `None` while that is not known. Then pictures go at once.
-    sent: Option<Sent>,
+    ask: Ask,
     asked: Option<Instant>,
+    /// `None` while it is not known. Then pictures go at once.
+    blank: Option<Blank>,
     beam: Beam,
 }
-
-/// What a panel is sent.
-#[derive(Clone, Copy, PartialEq)]
-struct Sent {
-    /// The number of what sends it, among those of its card.
-    pipe: u32,
-    times: Times,
-}
-
-struct Card(File);
-
-impl AsFd for Card {
-    fn as_fd(&self) -> BorrowedFd<'_> {
-        self.0.as_fd()
-    }
-}
-
-impl drm::Device for Card {}
-impl drm::control::Device for Card {}
 
 impl Panel {
     /// `None` for a screen of the card that draws, which waits for its blanks by itself.
     pub(crate) fn behind(screen: &str) -> Option<Self> {
-        Some(Self {
-            name: behind(screen)?,
-            card: None,
-            sent: None,
+        let name = behind(screen)?;
+        let (output, mut opened) = (name.clone(), None);
+        let ask = move || {
+            let card = match opened.take() {
+                Some(card) => card,
+                None => {
+                    let node = node(Path::new("/sys/class/drm"), &output)?;
+                    Card::open(&Path::new("/dev/dri").join(node))?
+                }
+            };
+            opened.insert(card).blank(&output)
+        };
+        Some(Self::new(name, Box::new(ask)))
+    }
+
+    fn new(name: String, ask: Ask) -> Self {
+        Self {
+            name,
+            ask,
             asked: None,
+            blank: None,
             beam: Beam::new(WAY),
-        })
+        }
     }
 
     /// Returns when the picture of this slot has to go.
     pub(crate) fn wait(&mut self, grid_ns: i64) {
-        if self.asked.is_none_or(|at| at.elapsed() >= AGAIN) {
-            let sent = self.ask();
-            self.learn(sent);
+        match self.look(Instant::now()) {
+            Some(Ok(news)) => info!("{news}"),
+            Some(Err(news)) => warn!("{news}"),
+            None => {}
         }
-        let (Some(card), Some(sent)) = (&self.card, self.sent) else {
-            return;
-        };
-        match card.blank(sent) {
+        if let Some(goes) = self.goes(grid_ns) {
+            sleep(goes.saturating_duration_since(Instant::now()).min(LONGEST));
+        }
+    }
+
+    fn goes(&mut self, grid_ns: i64) -> Option<Instant> {
+        let blank = self.blank?;
+        Some(self.beam.goes(grid_ns, Instant::now(), blank))
+    }
+
+    /// Asks it again after some time. Says what is new for the log, as an error when pictures go at once.
+    fn look(&mut self, now: Instant) -> Option<Result<String, String>> {
+        let is_known = |at: Instant| now.saturating_duration_since(at) < AGAIN;
+        if self.asked.is_some_and(is_known) {
+            return None;
+        }
+        let is_first = self.asked.replace(now).is_none();
+        let (name, before) = (&self.name, self.blank.take().map(|blank| blank.period));
+        match (self.ask)() {
             Ok(blank) => {
-                let goes = self.beam.goes(grid_ns, Instant::now(), blank);
-                sleep(goes.saturating_duration_since(Instant::now()).min(LONGEST));
+                self.blank = Some(blank);
+                (before != Some(blank.period)).then(|| {
+                    let period = blank.period.as_secs_f64() * 1000.0;
+                    Ok(format!(
+                        "pictures reach {name} in its blanks, one every {period:.3} ms"
+                    ))
+                })
             }
-            Err(why) => self.learn(Err(why)),
+            Err(why) => (is_first || before.is_some()).then(|| {
+                Err(format!(
+                    "pictures reach {name} at any time, which can tear them: {why:#}"
+                ))
+            }),
         }
-    }
-
-    fn ask(&mut self) -> anyhow::Result<Sent> {
-        let card = match self.card.take() {
-            Some(card) => card,
-            None => {
-                let node = card(Path::new("/sys/class/drm"), &self.name)?;
-                let mut open = OpenOptions::new();
-                Card(
-                    open.read(true)
-                        .write(true)
-                        .open(Path::new("/dev/dri").join(node))?,
-                )
-            }
-        };
-        let sent = card.sent(&self.name)?;
-        card.blank(sent)?;
-        self.card = Some(card);
-        Ok(sent)
-    }
-
-    fn learn(&mut self, sent: anyhow::Result<Sent>) {
-        let is_first = self.asked.replace(Instant::now()).is_none();
-        let name = &self.name;
-        match &sent {
-            Ok(sent) if self.sent != Some(*sent) => info!(
-                "pictures reach {name} in its blanks, one every {:.3} ms",
-                sent.times.period.as_secs_f64() * 1000.0
-            ),
-            Err(why) if is_first || self.sent.is_some() => {
-                warn!("pictures reach {name} at any time, which can tear them: {why:#}");
-            }
-            _ => {}
-        }
-        self.sent = sent.ok();
-    }
-}
-
-impl Card {
-    fn sent(&self, name: &str) -> anyhow::Result<Sent> {
-        let all = self.resource_handles()?;
-        // Without a new look at what hangs there, which could disturb it.
-        let mut outputs =
-            (all.connectors().iter()).filter_map(|at| self.get_connector(*at, false).ok());
-        let is_it = |output: &connector::Info| {
-            format!("{}-{}", output.interface().as_str(), output.interface_id()) == name
-        };
-        let output = outputs.find(is_it).context("its card does not know it")?;
-        let encoder = output.current_encoder().context("it is off")?;
-        let crtc = (self.get_encoder(encoder)?.crtc()).context("nothing is sent to it")?;
-        let pipe =
-            (all.crtcs().iter().position(|at| *at == crtc)).context("nothing sends to it")?;
-        let mode = self.get_crtc(crtc)?.mode().context("it has no mode")?;
-        let times = Times::of(mode.size().1, mode.vsync().2, mode.hsync().2, mode.clock());
-        Ok(Sent {
-            pipe: pipe.try_into()?,
-            times: times.context("its mode has no blank")?,
-        })
-    }
-
-    /// The last blank that is over.
-    fn blank(&self, sent: Sent) -> anyhow::Result<Blank> {
-        // None from now is the last one, and the answer comes at once.
-        let last = VblankWaitTarget::Relative(0);
-        let last = self.wait_vblank(last, VblankWaitFlags::empty(), sent.pipe, 0)?;
-        // The kernel says when the first line after it was sent, by the clock that `Instant` has too.
-        let ended = last.time().context("it says no time")?;
-        let (now, clock) = (Instant::now(), clock_gettime(ClockId::Monotonic));
-        let clock = Duration::new(clock.tv_sec.try_into()?, clock.tv_nsec.try_into()?);
-        let ago = clock.saturating_sub(ended) + sent.times.blank;
-        Ok(Blank {
-            began: now.checked_sub(ago).context("its time is wrong")?,
-            period: sent.times.period,
-        })
     }
 }
 
 /// The card with this output, when a screen hangs on it. The others are not even opened: whoever opens a card that
 /// nobody has could take the right to set its modes.
-fn card(folder: &Path, output: &str) -> anyhow::Result<String> {
+fn node(folder: &Path, output: &str) -> anyhow::Result<String> {
     let mut found = Vec::new();
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
@@ -184,6 +133,9 @@ fn card(folder: &Path, output: &str) -> anyhow::Result<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
 
     #[test]
@@ -194,7 +146,7 @@ mod tests {
             fs::create_dir_all(&at).unwrap();
             fs::write(at.join("status"), status).unwrap();
         };
-        let found = |name| card(folder.path(), name).map_err(|why| why.to_string());
+        let found = |name| node(folder.path(), name).map_err(|why| why.to_string());
         // As on strih-snv, where the first card has a panel by its number too, but none hangs on it.
         output("card1", "");
         output("card1-eDP-2", "disconnected\n");
@@ -206,6 +158,93 @@ mod tests {
         assert_eq!(found("DP-1"), Err("0 cards have a screen at DP-1".into()));
         output("card1-eDP-2", "connected\n");
         assert_eq!(found("eDP-2"), Err("2 cards have a screen at eDP-2".into()));
-        assert!(card(&folder.path().join("nothing"), "eDP-2").is_err());
+        assert!(node(&folder.path().join("nothing"), "eDP-2").is_err());
+    }
+
+    /// A panel that says each of these when it is asked, and how often it was.
+    fn panel(says: Vec<anyhow::Result<Blank>>) -> (Panel, Arc<AtomicUsize>) {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&asked);
+        let mut says = says.into_iter();
+        let ask = move || {
+            count.fetch_add(1, Ordering::Relaxed);
+            says.next().unwrap()
+        };
+        (Panel::new("eDP-2".into(), Box::new(ask)), asked)
+    }
+
+    #[test]
+    fn a_picture_is_held_back_until_it_reaches_a_blank() {
+        let began = Instant::now();
+        let period = Duration::from_millis(20);
+        let (mut panel, _) = panel(vec![Ok(Blank { began, period })]);
+        panel.wait(0);
+        let waited = began.elapsed();
+        assert!(waited >= period - WAY, "{waited:?}");
+    }
+
+    #[test]
+    fn nothing_is_held_back_for_long() {
+        let began = Instant::now();
+        let period = Duration::from_secs(3);
+        let (mut panel, _) = panel(vec![Ok(Blank { began, period })]);
+        panel.wait(0);
+        assert!((LONGEST..period / 2).contains(&began.elapsed()));
+    }
+
+    #[test]
+    fn a_panel_is_asked_now_and_then_and_may_be_silent() {
+        let now = Instant::now();
+        let every = |ms| Blank {
+            began: now,
+            period: Duration::from_millis(ms),
+        };
+        let silent = || Err(anyhow::anyhow!("it is off"));
+        let says = vec![
+            silent(),
+            silent(),
+            Ok(every(20)),
+            Ok(every(20)),
+            Ok(every(10)),
+            silent(),
+            silent(),
+        ];
+        let (mut panel, asked) = panel(says);
+        let mut look = |times: u32| {
+            // It is known until then.
+            if let Some(before) = times.checked_sub(1) {
+                let just_before = now + AGAIN * before + AGAIN - Duration::from_millis(1);
+                assert_eq!(panel.look(just_before), None);
+            }
+            assert_eq!(asked.load(Ordering::Relaxed), times as usize);
+            let news = panel.look(now + AGAIN * times);
+            (panel.blank, news)
+        };
+        let at_once = "pictures reach eDP-2 at any time, which can tear them: it is off";
+        let in_blanks = |every| {
+            Some(Ok(format!(
+                "pictures reach eDP-2 in its blanks, one every {every} ms"
+            )))
+        };
+        assert_eq!(look(0), (None, Some(Err(at_once.into()))));
+        // The log says only what is new.
+        assert_eq!(look(1), (None, None));
+        assert_eq!(look(2), (Some(every(20)), in_blanks("20.000")));
+        assert_eq!(look(3), (Some(every(20)), None));
+        assert_eq!(look(4), (Some(every(10)), in_blanks("10.000")));
+        assert_eq!(look(5), (None, Some(Err(at_once.into()))));
+        assert_eq!(look(6), (None, None));
+    }
+
+    #[test]
+    fn a_silent_panel_holds_nothing_back() {
+        let (mut panel, _) = panel(vec![Err(anyhow::anyhow!("it is off"))]);
+        assert_eq!(panel.goes(0), None);
+    }
+
+    #[test]
+    fn only_a_screen_of_another_card_is_waited_for() {
+        assert!(Panel::behind("DP-2").is_none());
+        assert_eq!(Panel::behind("eDP-1-2").unwrap().name, "eDP-2");
     }
 }

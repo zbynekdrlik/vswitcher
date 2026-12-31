@@ -8,6 +8,9 @@ use std::time::{Duration, Instant};
 /// With less than this to spare, a picture may come too late for a blank. They are not all ready equally soon.
 const SPARE: Duration = Duration::from_millis(4);
 
+/// So many pictures in a row have to have that before they go for the sooner blank: a second of them.
+const CALM: u32 = 30;
+
 /// A picture that comes so long after the one before has nothing to do with it.
 const TOGETHER: Duration = Duration::from_secs(1);
 
@@ -20,17 +23,35 @@ pub(crate) struct Blank {
     pub(crate) period: Duration,
 }
 
+impl Blank {
+    /// From what the kernel says: when the last blank ends, by a clock that says `clock` now. While there is one, it
+    /// is that one, and its end is still to come.
+    pub(crate) fn of(ends: Duration, clock: Duration, now: Instant, times: Times) -> Option<Self> {
+        let ago = (clock + times.blank).saturating_sub(ends);
+        Some(Self {
+            began: now.checked_sub(ago)?,
+            period: times.period,
+        })
+    }
+}
+
 /// Picks the moment for each picture.
 pub(crate) struct Beam {
     /// How long a picture is on its way from the window to the memory that the panel is sent from.
     way: Duration,
     /// The picture before: its slot in nanoseconds, and when it reaches the panel.
     before: Option<(i64, Instant)>,
+    /// How many in a row could have come one blank sooner than the one before, with enough to spare.
+    calm: u32,
 }
 
 impl Beam {
     pub(crate) fn new(way: Duration) -> Self {
-        Self { way, before: None }
+        Self {
+            way,
+            before: None,
+            calm: 0,
+        }
     }
 
     /// When the picture of this slot has to go, which is ready now.
@@ -43,12 +64,17 @@ impl Beam {
         let next = first + period;
         // For some minutes in each round the pictures are ready just when they still reach a blank or not. When each
         // of them took the first one it reaches, some would be on the panel for one refresh and some for three.
-        let is_like_before = |at: Instant| {
+        let is_sooner = self.expected(grid_ns).is_some_and(|at| {
             let apart = at.max(next) - at.min(next);
             apart < period / 2
+        });
+        let has_spare = first.saturating_duration_since(soonest) >= SPARE;
+        self.calm = if is_sooner && has_spare {
+            self.calm + 1
+        } else {
+            0
         };
-        let is_close = first.saturating_duration_since(soonest) < SPARE;
-        let arrives = if is_close && self.expected(grid_ns).is_some_and(is_like_before) {
+        let arrives = if is_sooner && self.calm < CALM {
             next
         } else {
             first
@@ -105,7 +131,6 @@ mod tests {
     const WAY: Duration = Duration::from_millis(6);
     /// A panel of 1000 refreshes in 10 seconds, so that the numbers are round.
     const PERIOD: Duration = Duration::from_millis(10);
-    const SLOT_NS: i64 = 20_000_000;
 
     fn ms(ms: u64) -> Duration {
         Duration::from_millis(ms)
@@ -116,9 +141,9 @@ mod tests {
         let began = Instant::now();
         let mut beam = Beam::new(WAY);
         let period = PERIOD;
-        let goes = ready.iter().map(|(slot, ready)| {
+        let goes = ready.iter().map(|(slot_ms, ready)| {
             let now = began + ms(*ready);
-            let goes = beam.goes(slot * SLOT_NS, now, Blank { began, period });
+            let goes = beam.goes(slot_ms * 1_000_000, now, Blank { began, period });
             assert!(goes >= now, "it is not there yet");
             (goes + WAY).duration_since(began).as_millis() as u64
         });
@@ -136,27 +161,85 @@ mod tests {
         assert_eq!(arrive(&[(0, 12_345)]), [12_360]);
     }
 
-    /// The panel and the program have clocks of their own, so for a while in each round the pictures are ready just
-    /// when they still reach a blank or not.
     #[test]
     fn pictures_that_are_ready_now_sooner_and_now_later_come_evenly() {
-        // One missed the blank at 10. The next ones could just reach those at 30 and 50, but would come unevenly.
+        // One missed the blank at 10. The next ones could reach those at 30 and 50, but would come unevenly.
         assert_eq!(
-            arrive(&[(0, 5), (1, 23), (2, 41), (3, 65)]),
+            arrive(&[(0, 5), (20, 23), (40, 41), (60, 65)]),
             [20, 40, 60, 80]
         );
-        // With 4 ms to spare it is worth it, and from then on nobody waits longer.
-        assert_eq!(arrive(&[(0, 5), (1, 20), (2, 43)]), [20, 30, 50]);
         // Without one before that waited longer, nothing is lost.
-        assert_eq!(arrive(&[(0, 3), (1, 23), (2, 43)]), [10, 30, 50]);
+        assert_eq!(arrive(&[(0, 3), (20, 23), (40, 43)]), [10, 30, 50]);
+        // One that comes just between two of them takes the sooner.
+        assert_eq!(arrive(&[(0, 5), (25, 33)]), [20, 40]);
+    }
+
+    #[test]
+    fn after_a_second_with_time_to_spare_they_go_for_the_sooner_blank() {
+        let last = |ready: &[(i64, u64)]| arrive(ready).into_iter().next_back().unwrap();
+        // The first one is late, and the others have as much to spare as this.
+        let with = |spare: u64, pictures: i64| {
+            let others = (1..pictures).map(|k| (k * 20, k as u64 * 20 + 4 - spare));
+            [(0, 5)].into_iter().chain(others).collect::<Vec<_>>()
+        };
+        assert_eq!(last(&with(4, 30)), 29 * 20 + 20);
+        assert_eq!(last(&with(4, 31)), 30 * 20 + 10);
+        assert_eq!(last(&with(3, 300)), 299 * 20 + 20);
+        // One in between that has not makes them wait for another second.
+        let mut broken = with(4, 40);
+        broken[20].1 += 1;
+        assert_eq!(last(&broken), 39 * 20 + 20);
+    }
+
+    /// The panel and the program have clocks of their own, so in half an hour each blank passes each moment of a slot.
+    #[test]
+    fn in_a_whole_round_the_pace_changes_once() {
+        let began = Instant::now();
+        let mut beam = Beam::new(WAY);
+        let period = Duration::from_nanos(16_666_822);
+        let blank = Blank { began, period };
+        let refresh = |slot: u32| {
+            // Ready 20 to 26 ms after the start of its slot, now sooner and now later.
+            let ready = ms(20) + Duration::from_micros(u64::from(slot) * 7919 % 6000);
+            let grid = Duration::from_nanos(u64::from(slot) * 1_000_000_000 / 30);
+            let goes = beam.goes(grid.as_nanos() as i64, began + grid + ready, blank);
+            let refreshes = ((goes + WAY - began).as_nanos()).div_euclid(period.as_nanos());
+            (refreshes, goes - (began + grid + ready))
+        };
+        let came: Vec<_> = (0..30 * 60 * 31).map(refresh).collect();
+        let uneven = came.windows(2).filter(|two| two[1].0 - two[0].0 != 2);
+        assert!(uneven.count() <= 2);
+        // Nobody waits for more than the refresh and what they had to spare.
+        assert!(
+            came.iter()
+                .all(|(_, waited)| *waited < period + SPARE + ms(6))
+        );
     }
 
     #[test]
     fn a_picture_long_after_the_last_one_starts_anew() {
         // A second between them, in which the view was away.
-        assert_eq!(arrive(&[(0, 5), (50, 1003)]), [20, 1010]);
+        assert_eq!(arrive(&[(0, 5), (1000, 1003)]), [20, 1010]);
+        assert_eq!(arrive(&[(0, 5), (980, 983)]), [20, 1000]);
         // The clock of the slots was set back.
-        assert_eq!(arrive(&[(9, 5), (0, 23)]), [20, 30]);
+        assert_eq!(arrive(&[(180, 5), (0, 23)]), [20, 30]);
+    }
+
+    #[test]
+    fn a_blank_is_known_also_while_it_is_there() {
+        let now = Instant::now();
+        let times = Times {
+            period: PERIOD,
+            blank: ms(2),
+        };
+        let began = |ends, clock| Blank::of(ms(ends), ms(clock), now, times).unwrap().began;
+        assert_eq!(began(1000, 1005), now - ms(7));
+        // It ends in one and began one ago.
+        assert_eq!(began(1000, 999), now - ms(1));
+        assert_eq!(began(1000, 998), now);
+        // It cannot be known before.
+        assert_eq!(began(1000, 900), now);
+        assert_eq!(Blank::of(ms(0), ms(0), now, times).unwrap().period, PERIOD);
     }
 
     #[test]

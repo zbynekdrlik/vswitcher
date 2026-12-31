@@ -268,6 +268,40 @@ fn is_the_same(state: &Arc<State>) {
 }
 
 #[test]
+fn a_picture_is_there_when_its_wait_is_over() {
+    let share = TempDir::new().unwrap();
+    let mut engine = Engine::start(share.path());
+    let card = Window::open(share.path()).card;
+    let name = ShareName::under(share.path(), "vswitcher/multiview").unwrap();
+    let (waits, waiting) = channel();
+    let (go, over) = channel::<()>();
+    let (tell, news) = channel();
+    let wait = move |slot| {
+        let _ = waits.send(slot);
+        let _ = over.recv();
+    };
+    let feed = Feed::start(card, name, wait, move || tell.send(()).is_ok()).unwrap();
+    let state = state(326, 182);
+    let end = Instant::now() + LONG;
+    let mut last = None;
+    for _ in 0..5 {
+        let slot = loop {
+            assert!(Instant::now() < end, "there is no picture");
+            engine.show(&state);
+            if let Ok(slot) = waiting.recv_timeout(SLOT) {
+                break slot;
+            }
+        };
+        assert_eq!(feed.newest().map(|shot| shot.grid_ns), last);
+        assert!(news.try_recv().is_err(), "it was told too early");
+        go.send(()).unwrap();
+        news.recv_timeout(LONG).unwrap();
+        last = Some(slot);
+        assert_eq!(feed.newest().map(|shot| shot.grid_ns), last);
+    }
+}
+
+#[test]
 fn every_view_has_its_name() {
     let share = TempDir::new().unwrap();
     let mut engine = Engine::start(share.path());

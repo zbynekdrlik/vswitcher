@@ -10,8 +10,6 @@ exclude_re = [
     'Packer::take',
     # And an output that shows what the engine offers.
     'vs-out/.* replace (Stage::(sharing|draw)|next) ',
-    # A panel on another card, which only strih-snv has.
-    'vs-view/src/panel.rs.* (Panel::|Card::|<impl .* for Card>)',
     # The page is a part of the program only with the feature `ui`, and the job with the browsers has it.
     'page.rs.* replace built_in ',
 ]
@@ -41,4 +39,5 @@ exclude_globs = [
     "crates/vs-ui/src/lib.rs",
     "crates/vs-ui/src/remote.rs",
     "crates/vs-view/src/feed.rs",
+    "crates/vs-view/src/panel/card.rs",
 ]
