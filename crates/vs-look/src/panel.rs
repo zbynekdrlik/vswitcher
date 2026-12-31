@@ -22,6 +22,8 @@ const LONG: u64 = 12 * 3600;
 const LITTLE_ROOM: u32 = 60;
 /// So are the card and the processor from this on, in percent.
 const NEAR_FULL: u32 = 85;
+/// And hot is either of them from this on, in °C, as in streamer.
+const HOT: u32 = 90;
 
 /// Lengths in hundredths of the width of the view, like those of the names and the frames.
 const LEAST: (f32, f32) = (60.0, 7.0);
@@ -163,10 +165,6 @@ impl Panel {
             })
             .collect();
         let has_alert = |code| state.alerts.iter().any(|alert| alert.code == code);
-        let busy = |percent: Option<u32>| match percent {
-            Some(percent) => said(format!("{percent} %"), Tone::near(percent >= NEAR_FULL)),
-            None => said(NONE, Tone::Unknown),
-        };
         Self {
             time: last.map_or(said(NONE, Tone::Unknown), |second| {
                 said(format!("{:.0}", second.longest_ms), tone(second))
@@ -204,11 +202,14 @@ impl Panel {
                 }),
                 line("Karta", {
                     match has_alert(AlertCode::CardFailed) {
-                        false => busy(computer.card_percent),
+                        false => load(computer.card_percent, computer.card_celsius),
                         true => said("nejde", Tone::Bad),
                     }
                 }),
-                line("Procesor", busy(computer.processor_percent)),
+                line(
+                    "Procesor",
+                    load(computer.processor_percent, computer.processor_celsius),
+                ),
                 line("Disk", {
                     let disk = state.recorder.disk;
                     disk.map_or(said(NONE, Tone::Unknown), |disk| {
@@ -352,6 +353,18 @@ impl Panel {
                 page.middle(&page.pen(TEXT), *row, &number.text, number.tone.text());
             }
         }
+    }
+}
+
+/// How busy and how hot a part of the computer is.
+fn load(percent: Option<u32>, celsius: Option<u32>) -> Said {
+    let is_near = percent >= Some(NEAR_FULL) || celsius >= Some(HOT);
+    let percent = percent.map(|percent| format!("{percent} %"));
+    let celsius = celsius.map(|celsius| format!("{celsius} °C"));
+    let known: Vec<_> = percent.into_iter().chain(celsius).collect();
+    match known.is_empty() {
+        true => said(NONE, Tone::Unknown),
+        false => said(known.join(" · "), Tone::near(is_near)),
     }
 }
 
@@ -603,9 +616,16 @@ fn lines(page: &mut Page, section: Rect, title: &str, lines: &[Line; 4]) {
             width: row.width - aside,
             ..row
         };
-        page.left(&pen, beside, name, LIGHT);
+        let name = beside_value(&pen, name, &value.text, beside.width as f32);
+        page.left(&pen, beside, &name, LIGHT);
         page.right(&pen, beside, &value.text, value.tone.text());
     }
+}
+
+/// As much of the name as fits in a line with its value.
+fn beside_value(pen: &Pen, name: &str, value: &str, width: f32) -> String {
+    let free = width - pen.width(value) - pen.width(" ");
+    pen.fit(name, free)
 }
 
 /// What it is painted on.
@@ -793,7 +813,9 @@ mod tests {
             computer: Computer {
                 clock_locked: Some(true),
                 card_percent: Some(84),
+                card_celsius: Some(48),
                 processor_percent: Some(24),
+                processor_celsius: Some(57),
                 ..Computer::default()
             },
         };
@@ -834,6 +856,7 @@ mod tests {
         performance.cameras[4].last_loss = Some(loss(LossKind::Lost, 12, 40));
         performance.cameras[4].quality = Some(quality(6));
         performance.computer.card_percent = Some(88);
+        performance.computer.processor_celsius = Some(91);
         state.sources[1].signal = Signal::Lost;
         state.recorder.disk.as_mut().unwrap().minutes_left = 48;
         state.recording.repeated = 1;
@@ -1312,10 +1335,6 @@ mod tests {
         }
         let apart = after("Hodiny", |_, told| told.computer.clock_locked = Some(false));
         assert_eq!(apart, is("mimo taktu", Tone::Near));
-        let busy = after("Procesor", |_, told| {
-            told.computer.processor_percent = Some(85)
-        });
-        assert_eq!(busy, is("85 %", Tone::Near));
         let failed = after("Karta", |state, _| {
             alert(state, AlertCode::CardFailed, None)
         });
@@ -1323,6 +1342,53 @@ mod tests {
         let (state, _) = well();
         let panel = Panel::of(&state, &Performance::default());
         assert_eq!((panel.time, panel.bars), (said("–", Tone::Unknown), vec![]));
+    }
+
+    #[test]
+    fn beside_how_busy_a_part_is_stands_how_hot_it_is() {
+        for (percent, celsius, text, tone) in [
+            (Some(84), Some(89), "84 % · 89 °C", Tone::Good),
+            (Some(85), Some(40), "85 % · 40 °C", Tone::Near),
+            (Some(27), Some(90), "27 % · 90 °C", Tone::Near),
+            (Some(27), None, "27 %", Tone::Good),
+            (None, Some(57), "57 °C", Tone::Good),
+            (None, None, "–", Tone::Unknown),
+        ] {
+            let processor = after("Procesor", |_, told| {
+                told.computer.processor_percent = percent;
+                told.computer.processor_celsius = celsius;
+            });
+            assert_eq!(processor, is(text, tone));
+            let card = after("Karta", |_, told| {
+                told.computer.card_percent = percent;
+                told.computer.card_celsius = celsius;
+            });
+            assert_eq!(card, is(text, tone));
+        }
+    }
+
+    #[test]
+    fn a_name_leaves_room_for_its_value() {
+        let letters = 25.6;
+        let pen = Pen::text(TEXT * letters);
+        let line = |panel: f32| {
+            let part = (panel - 5.0 * GAP) / PARTS.iter().sum::<f32>();
+            (part - 2.0 * PADDING.0 - DOT * 1.8) * letters
+        };
+        let name = |percent, celsius, width| {
+            let value = load(Some(percent), Some(celsius)).text;
+            let name = beside_value(&pen, "Procesor", &value, width);
+            let long = pen.width(&name) + pen.width(" ") + pen.width(&value);
+            assert!(long <= width, "{name} {value}: {long} of {width}");
+            name
+        };
+        // In a panel over four of five columns, and in the narrowest one.
+        assert_eq!(name(100, 100, line(80.0)), "Procesor");
+        assert_eq!(name(27, 57, line(LEAST.0)), "Procesor");
+        for celsius in [57, 100] {
+            let cut = name(100, celsius, line(LEAST.0));
+            assert!(cut.starts_with("Proc") && cut.ends_with('…'), "{cut}");
+        }
     }
 
     #[test]

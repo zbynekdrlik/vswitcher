@@ -168,9 +168,15 @@ pub struct Computer {
     /// How busy the graphics card is.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub card_percent: Option<u32>,
+    /// How hot it is.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub card_celsius: Option<u32>,
     /// How busy all cores of the processor are together.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub processor_percent: Option<u32>,
+    /// How hot it is.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub processor_celsius: Option<u32>,
     /// How much of its memory is taken, by all programs together.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub memory_percent: Option<u32>,

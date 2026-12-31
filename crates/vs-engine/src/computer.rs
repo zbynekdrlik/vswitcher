@@ -49,6 +49,23 @@ fn is_new(told: &mut Option<bool>, now: bool) -> bool {
     told.replace(now) != Some(now)
 }
 
+/// What the box itself says, in the words of the API.
+fn told(now: rig_computer::Now) -> Computer {
+    let rig_computer::Now {
+        processor,
+        card,
+        memory_percent,
+    } = now;
+    Computer {
+        card_percent: card.percent,
+        card_celsius: card.celsius,
+        processor_percent: processor.percent,
+        processor_celsius: processor.celsius,
+        memory_percent,
+        ..Computer::default()
+    }
+}
+
 fn tell(now: Computer) {
     let percent = now.memory_percent.unwrap_or_default();
     if now.lacks_memory() {
@@ -75,17 +92,10 @@ impl Asked {
     }
 
     fn now(&mut self) -> Computer {
-        let rig_computer::Now {
-            processor,
-            card,
-            memory_percent,
-        } = self.computer.now();
         Computer {
             clock_locked: self.is_locked(),
-            card_percent: card.percent,
-            processor_percent: processor.percent,
-            memory_percent,
             memory_locked: Some(rig_memory::is_kept()),
+            ..told(self.computer.now())
         }
     }
 
@@ -114,6 +124,29 @@ mod tests {
         let mut told = None;
         let is_new = [false, false, true, true, false].map(|now| is_new(&mut told, now));
         assert_eq!(is_new, [true, false, true, false, true]);
+    }
+
+    #[test]
+    fn how_busy_and_how_hot_each_part_is_goes_to_its_own_place() {
+        let load = |percent, celsius| rig_computer::Load {
+            percent: Some(percent),
+            celsius: Some(celsius),
+        };
+        let now = rig_computer::Now {
+            processor: load(27, 86),
+            card: load(40, 50),
+            memory_percent: Some(35),
+        };
+        let computer = Computer {
+            card_percent: Some(40),
+            card_celsius: Some(50),
+            processor_percent: Some(27),
+            processor_celsius: Some(86),
+            memory_percent: Some(35),
+            clock_locked: None,
+            memory_locked: None,
+        };
+        assert_eq!(told(now), computer);
     }
 
     /// Answers each question with the next of these.
