@@ -9,9 +9,11 @@
 mod card;
 #[cfg(feature = "chromium")]
 mod draw;
+mod start;
 mod state;
 
 pub use card::CardWall;
 #[cfg(feature = "chromium")]
 pub use draw::draw;
+pub use start::patiently;
 pub use state::follow;

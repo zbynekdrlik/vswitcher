@@ -4,10 +4,10 @@ use std::process::ExitCode;
 
 use anyhow::Context;
 use clap::Parser;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 use vs_gpu::{Choice, Size};
-use vs_pages::CardWall;
+use vs_pages::{CardWall, patiently};
 use web_chromium::Setup;
 
 /// Draws the web pages that vswitcher shows. Which ones, it learns from vswitcher.
@@ -51,14 +51,26 @@ fn main() -> ExitCode {
 fn draw(args: Args) -> anyhow::Result<std::convert::Infallible> {
     let size = Size::FULL_HD;
     let choice = args.card.map_or(Choice::Best, Choice::Named);
-    let wall = CardWall::open(&choice, args.share, size)?;
+    let open = || CardWall::open(&choice, args.share.clone(), size);
+    let wall = if args.on_processor {
+        open()?
+    } else {
+        patiently(open, CardWall::takes_from_card, std::thread::sleep)?
+    };
+    // Without this Chromium would draw on the card, and nobody would get its pictures.
+    let is_no_use = !args.on_processor && !wall.takes_from_card();
+    if is_no_use {
+        warn!(
+            "the right to the card's pictures did not come, so until the next start the processor draws"
+        );
+    }
     let setup = Setup {
         store: match args.store {
             Some(store) => store,
             None => own_store()?,
         },
         files: None,
-        on_processor: args.on_processor,
+        on_processor: args.on_processor || is_no_use,
         size: web_source::Size {
             width: size.width,
             height: size.height,

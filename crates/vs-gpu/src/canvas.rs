@@ -91,6 +91,12 @@ impl Easel {
         self.card.sharing.as_ref().ok_or(Error::CannotShare)
     }
 
+    /// Whether it can open pictures of other programs at all, which [`Canvas::take`] needs. The driver offers it only
+    /// to a user with the right to the card's render node.
+    pub fn opens(&self) -> bool {
+        self.card.opens
+    }
+
     /// Whether nothing works on it any more, so that it has to be opened again.
     pub fn is_lost(&self) -> bool {
         self.card.is_done(Work::Program, 0).is_err()
