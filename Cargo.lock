@@ -5196,7 +5196,7 @@ dependencies = [
 
 [[package]]
 name = "vs-api"
-version = "1.14.0"
+version = "1.14.1"
 dependencies = [
  "schemars",
  "serde",
@@ -5206,7 +5206,7 @@ dependencies = [
 
 [[package]]
 name = "vs-client"
-version = "1.14.0"
+version = "1.14.1"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -5223,7 +5223,7 @@ dependencies = [
 
 [[package]]
 name = "vs-core"
-version = "1.14.0"
+version = "1.14.1"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -5236,7 +5236,7 @@ dependencies = [
 
 [[package]]
 name = "vs-desk"
-version = "1.14.0"
+version = "1.14.1"
 dependencies = [
  "anyhow",
  "serde",
@@ -5251,7 +5251,7 @@ dependencies = [
 
 [[package]]
 name = "vs-engine"
-version = "1.14.0"
+version = "1.14.1"
 dependencies = [
  "anyhow",
  "av-ndi",
@@ -5296,7 +5296,7 @@ dependencies = [
 
 [[package]]
 name = "vs-feed"
-version = "1.14.0"
+version = "1.14.1"
 dependencies = [
  "anyhow",
  "card-share 2.13.1",
@@ -5306,7 +5306,7 @@ dependencies = [
 
 [[package]]
 name = "vs-gpu"
-version = "1.14.0"
+version = "1.14.1"
 dependencies = [
  "anyhow",
  "ash",
@@ -5321,7 +5321,7 @@ dependencies = [
 
 [[package]]
 name = "vs-hand"
-version = "1.14.0"
+version = "1.14.1"
 dependencies = [
  "serde_json",
  "vs-api",
@@ -5332,14 +5332,14 @@ dependencies = [
 
 [[package]]
 name = "vs-level"
-version = "1.14.0"
+version = "1.14.1"
 dependencies = [
  "vs-api",
 ]
 
 [[package]]
 name = "vs-link"
-version = "1.14.0"
+version = "1.14.1"
 dependencies = [
  "serde",
  "tempfile",
@@ -5352,7 +5352,7 @@ dependencies = [
 
 [[package]]
 name = "vs-live"
-version = "1.14.0"
+version = "1.14.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -5370,7 +5370,7 @@ dependencies = [
 
 [[package]]
 name = "vs-look"
-version = "1.14.0"
+version = "1.14.1"
 dependencies = [
  "image",
  "swash",
@@ -5384,7 +5384,7 @@ dependencies = [
 
 [[package]]
 name = "vs-media"
-version = "1.14.0"
+version = "1.14.1"
 dependencies = [
  "anyhow",
  "ash",
@@ -5426,7 +5426,7 @@ dependencies = [
 
 [[package]]
 name = "vs-out"
-version = "1.14.0"
+version = "1.14.1"
 dependencies = [
  "anyhow",
  "ash",
@@ -5450,7 +5450,7 @@ dependencies = [
 
 [[package]]
 name = "vs-pages"
-version = "1.14.0"
+version = "1.14.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -5471,7 +5471,7 @@ dependencies = [
 
 [[package]]
 name = "vs-server"
-version = "1.14.0"
+version = "1.14.1"
 dependencies = [
  "aide",
  "anyhow",
@@ -5505,7 +5505,7 @@ dependencies = [
 
 [[package]]
 name = "vs-sim"
-version = "1.14.0"
+version = "1.14.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -5530,7 +5530,7 @@ dependencies = [
 
 [[package]]
 name = "vs-ui"
-version = "1.14.0"
+version = "1.14.1"
 dependencies = [
  "console_error_panic_hook",
  "gloo-timers",
@@ -5550,7 +5550,7 @@ dependencies = [
 
 [[package]]
 name = "vs-view"
-version = "1.14.0"
+version = "1.14.1"
 dependencies = [
  "anyhow",
  "card-share 2.13.1",
@@ -5579,7 +5579,7 @@ dependencies = [
 
 [[package]]
 name = "vs-words"
-version = "1.14.0"
+version = "1.14.1"
 dependencies = [
  "vs-api",
  "vs-core",
