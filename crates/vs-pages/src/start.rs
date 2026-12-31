@@ -16,9 +16,19 @@ pub fn patiently<T>(
     can: impl Fn(&T) -> bool,
     mut rest: impl FnMut(Duration),
 ) -> anyhow::Result<T> {
-    let _ = (&can, &mut rest, TRIES, PAUSE);
-    warn!("not yet");
-    open()
+    let mut card = open()?;
+    for _ in 0..TRIES {
+        if can(&card) {
+            break;
+        }
+        warn!(
+            "the card cannot open pictures of other programs yet: the right to that comes with the desktop"
+        );
+        drop(card);
+        rest(PAUSE);
+        card = open()?;
+    }
+    Ok(card)
 }
 
 #[cfg(test)]

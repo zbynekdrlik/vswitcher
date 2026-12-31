@@ -7,7 +7,7 @@ use clap::Parser;
 use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
 use vs_gpu::{Choice, Size};
-use vs_pages::CardWall;
+use vs_pages::{CardWall, patiently};
 use web_chromium::Setup;
 
 /// Draws the web pages that vswitcher shows. Which ones, it learns from vswitcher.
@@ -51,7 +51,12 @@ fn main() -> ExitCode {
 fn draw(args: Args) -> anyhow::Result<std::convert::Infallible> {
     let size = Size::FULL_HD;
     let choice = args.card.map_or(Choice::Best, Choice::Named);
-    let wall = CardWall::open(&choice, args.share, size)?;
+    let open = || CardWall::open(&choice, args.share.clone(), size);
+    let wall = if args.on_processor {
+        open()?
+    } else {
+        patiently(open, CardWall::takes_from_card, std::thread::sleep)?
+    };
     let setup = Setup {
         store: match args.store {
             Some(store) => store,

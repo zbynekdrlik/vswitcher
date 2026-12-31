@@ -29,6 +29,11 @@ impl CardWall {
             canvases: HashMap::new(),
         })
     }
+
+    /// Whether the card can take what Chromium has drawn on it.
+    pub fn takes_from_card(&self) -> bool {
+        self.easel.opens()
+    }
 }
 
 impl Wall for CardWall {
