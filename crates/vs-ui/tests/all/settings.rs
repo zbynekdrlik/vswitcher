@@ -60,7 +60,7 @@ fn what_was_written_is_there_afterwards() {
 #[test]
 fn what_cannot_be_set_is_said_and_nothing_is_sent() {
     type Write = fn(&mut Form);
-    const FADE: &str = "Prelínačka trvá 0 až 10 sekúnd";
+    const FADE: &str = "Fade trvá 0 až 10 sekúnd";
     const MBPS: &str = "Nahrávka má 1 až 120 Mb/s";
     const DELAY: &str = "Oneskorenie zvuku je -500 až 1000 ms";
     const NDI: &str = "Výstup cez NDI má meno z 1 až 64 znakov";

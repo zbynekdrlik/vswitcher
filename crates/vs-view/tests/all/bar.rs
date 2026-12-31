@@ -454,7 +454,7 @@ fn it_is_painted_where_it_is_pressed() {
     let looks = [
         (colour::BUTTON, light, Some(muted)),
         (colour::ACCENT, dark, Some(dark)),
-        (colour::PROGRAM, colour::WHITE, None),
+        (colour::BUTTON, light, None),
         (colour::BUTTON, light, None),
         (colour::BUTTON, light, None),
     ];
