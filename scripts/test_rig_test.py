@@ -1053,6 +1053,8 @@ class Looks(unittest.TestCase):
         # Where Chromium took the program on strih-snv (vstack#218).
         scope = f"{slice_}/app-org.chromium.Chromium-840668.scope"
         self.assertEqual(rig_release.not_in_its_service(pages, f"{scope}\n"), [f"{pages} is in {scope}"])
+        self.assertEqual(rig_release.not_in_its_service(pages, rig_release.place("0")), [f"{pages} is in no place, it does not run"])
+        self.assertTrue(rig_release.place(str(os.getpid())).startswith("0::/"))
 
     def test_no_unit_of_a_release_names_an_installed_folder(self):
         for unit in (HERE.parent / "systemd").glob("vswitcher*.service"):

@@ -362,6 +362,19 @@ def not_by_the_card(pages: str) -> list[str]:
     return [line for line in offered if not line.endswith("drawn by the card")]
 
 
+def place(process: str) -> str:
+    """Where systemd has a program."""
+    try:
+        return Path(f"/proc/{process}/cgroup").read_text()
+    except FileNotFoundError:
+        return "no place, it does not run"
+
+
+def not_in_its_service(unit: str, cgroup: str) -> list[str]:
+    """Where a program is instead. Its log is then not found by the name of its unit (vstack#218)."""
+    return [] if cgroup.strip().endswith(f"/{unit}") else [f"{unit} is in {cgroup.strip()}"]
+
+
 def journal(unit: str, since: float) -> str:
     return subprocess.run(["journalctl", "--user", "-u", unit, "--since", f"@{since:.0f}", "--no-pager", "-o", "cat"],
                           check=True, capture_output=True, text=True).stdout
@@ -519,6 +532,8 @@ def look() -> int:
     engine, pages = journal("vswitcher-engine", began), journal("vswitcher-pages", began)
     report("the card made every picture", [line for line in engine.splitlines() if any(one in line for one in BY_PROCESSOR)])
     report("the pages are drawn on the card", not_by_the_card(pages))
+    report("each program is in its own service",
+           [bad for unit in (*outputs(), *tried()) for bad in not_in_its_service(unit, place(pid(unit)))])
     print(f"{report.failed} of the looks were bad" if report.failed else "all of it is good", flush=True)
     return 1 if report.failed else 0
 
