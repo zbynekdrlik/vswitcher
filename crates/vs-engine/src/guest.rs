@@ -10,7 +10,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use anyhow::anyhow;
 use grid_source::{Ending, Track};
 use rig_core::slots::{Grid, Slot, Ticks};
 use tracing::{info, warn};
@@ -277,16 +276,29 @@ impl Reception {
             }
             self.feed.be_transparent(is_transparent);
             self.feed.be_heard(is_heard);
-            let turn = AssertUnwindSafe(|| self.turn(&address, &mut layers));
-            // The panic itself is in the log already.
-            let done = catch_unwind(turn).unwrap_or_else(|_| Err(anyhow!("it broke")));
-            if let Err(why) = done {
-                self.tell(format!("{why:#}"));
-                self.feed.leave();
-                layers = None;
-                self.rest(&address);
-            }
+            self.go_on(&address, &mut layers);
         }
+    }
+
+    /// Takes the next picture. When that fails, it says why, lets go of the source and rests.
+    ///
+    /// The place on the card stays. To make a new one is to call the driver, and when another program is in it just
+    /// then, the program of vswitcher waits too. For a source that is off that would be at every attempt (#132).
+    fn go_on(&mut self, address: &str, layers: &mut Option<Layers>) {
+        let done = catch_unwind(AssertUnwindSafe(|| self.turn(address, layers)));
+        let why = match &done {
+            Ok(Ok(())) => return,
+            Ok(Err(why)) => format!("{why:#}"),
+            // The panic itself is in the log already.
+            Err(_) => "it broke".into(),
+        };
+        self.tell(why);
+        self.feed.leave();
+        if done.is_err() {
+            // Nobody knows in what state it is.
+            *layers = None;
+        }
+        self.rest(address);
     }
 
     fn turn(&mut self, address: &str, layers: &mut Option<Layers>) -> anyhow::Result<()> {
@@ -347,10 +359,74 @@ impl Reception {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU32;
+
+    use anyhow::bail;
     use av_ndi::library::NdiLibrary;
     use vs_core::Switcher;
+    use vs_gpu::{Choice, Setup, Size};
 
     use super::*;
+    use crate::mixing::Mixing;
+
+    const LONG: Duration = Duration::from_secs(20);
+
+    /// A source that is switched off.
+    struct Nobody;
+
+    impl Feed for Nobody {
+        fn next(&mut self, address: &str, _: &mut Layers) -> anyhow::Result<Option<Fed>> {
+            match address {
+                "broken" => panic!("on purpose"),
+                _ => bail!("nobody is there"),
+            }
+        }
+
+        fn leave(&mut self) {}
+    }
+
+    /// To make a place on the card is to call the driver. When another program is in it just then, the program waits
+    /// with the source (#132).
+    #[test]
+    fn a_source_that_is_off_keeps_its_place_on_the_card() {
+        let setup = Setup {
+            choice: Choice::Software,
+            size: Size {
+                width: 8,
+                height: 4,
+            },
+            pictures: 1,
+            layers: 1,
+            slots: 1,
+        };
+        let mixing = Mixing::start(setup, LONG, LONG).unwrap();
+        let grid = Grid::new(NonZeroU32::new(30).unwrap());
+        let held = Held {
+            address: String::new(),
+            is_transparent: true,
+            is_heard: false,
+            is_over: false,
+            track: Track::new(grid.rate()),
+            ear: Ear::default(),
+        };
+        let mut reception = Reception {
+            id: "sp-program".into(),
+            shelf: mixing.shelf(),
+            grid,
+            held: Arc::new(Mutex::new(held)),
+            ending: Arc::new(Ending::new(LONG)),
+            feed: Box::new(Nobody),
+            patience: LONG,
+            trouble: String::new(),
+        };
+        let mut layers = None;
+        reception.go_on("RESOLUME", &mut layers);
+        assert_eq!(reception.trouble, "nobody is there");
+        assert!(layers.is_some());
+        reception.go_on("broken", &mut layers);
+        assert_eq!(reception.trouble, "it broke");
+        assert!(layers.is_none());
+    }
 
     #[test]
     fn nothing_is_wanted_from_another_address_or_after_the_end() {

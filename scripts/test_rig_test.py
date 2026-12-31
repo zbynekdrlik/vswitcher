@@ -891,9 +891,48 @@ class Looks(unittest.TestCase):
     def test_nothing_is_cut_without_all_of_it(self):
         with tempfile.NamedTemporaryFile() as note, mock.patch.multiple(
                 rig_release, NOTE=Path(note.name), HOME=mock.Mock(**{"glob.return_value": iter([Path("vswitcher-v1-x.tar.zst")])}),
-                ask=mock.Mock(return_value={"version": "1"}), wait=mock.Mock(return_value=["cam7 is off"]), post=mock.DEFAULT) as fake:
+                ask=mock.Mock(return_value={"version": "1"}), wait=mock.Mock(return_value=["cam7 is off"]),
+                beside_nothing=mock.DEFAULT, post=mock.DEFAULT) as fake:
+            fake["beside_nothing"].return_value = []
             self.assertEqual(rig_release.look(), 1)
+        fake["beside_nothing"].assert_called_once_with()
         fake["post"].assert_not_called()
+
+    def test_a_program_that_waits_for_what_has_nothing_to_show_is_named(self):
+        desktop = ("Screen 0: minimum 8 x 8\nHDMI-0 disconnected (normal)\nDP-0 disconnected (normal)\nHDMI-1 disconnected\n"
+                   "DP-2 connected primary 1920x1080+0+0\nDP-1 disconnected 1920x1080+1920+0\nDP-3 disconnected (normal)\n")
+        runs, posts = [], []
+
+        def run(command, **_):
+            runs.append(" ".join(command[2:]))
+            return mock.Mock(stdout=desktop)
+
+        slow, nobody = "the longest picture took 26.0 ms", "the longest picture took None ms"
+        for missed, took, bad in (((2, 2), 25.0, []), ((2, 4), 4.0, ["slots without a program: 2 before, 4 after"]),
+                                  ((2, 2), 26.0, [slow]),
+                                  ((None, None), None, ["slots without a program: None before, None after", nobody])):
+            runs.clear(), posts.clear()
+            with (mock.patch.object(rig_release.subprocess, "run", run), mock.patch.object(rig_release.time, "sleep") as sleep,
+                  mock.patch.multiple(rig_release, outputs=lambda: ["vswitcher-output@HDMI-0.service"], longest=lambda _, took=took: took,
+                                      missed=mock.Mock(side_effect=missed), post=lambda *asked: posts.append(asked))):
+                self.assertEqual(rig_release.beside_nothing(), bad)
+            sleep.assert_called_once_with(rig_release.OFF_S)
+            screens = " ".join(f"vswitcher-output@{one}.service" for one in ("DP-0", "HDMI-1", "DP-3"))
+            self.assertEqual(runs[1:], [f"start {screens}", f"stop {screens}"])
+            # The sources are gone again: they are not a part of what is looked at next.
+            names = [f"sources/nobody-{number}" for number in range(3)]
+            self.assertEqual([asked[0] for asked in posts], names * 2)
+            self.assertEqual([asked[2] for asked in posts], ["PUT"] * 3 + ["DELETE"] * 3)
+        runs.clear()
+        refused = [None, rig_release.urllib.error.HTTPError("", 409, "full", {}, None), None]
+        with (mock.patch.object(rig_release.subprocess, "run", run), mock.patch.object(rig_release, "outputs", list),
+              mock.patch.object(rig_release, "missed", return_value=2), mock.patch.object(rig_release, "post", side_effect=refused) as post):
+            self.assertEqual(rig_release.beside_nothing(), ["a source that is off is refused: HTTP Error 409: full"])
+        self.assertEqual([asked.args[2] for asked in post.mock_calls], ["PUT", "PUT", "DELETE"])
+        self.assertNotIn("start", " ".join(runs))
+        with (mock.patch.object(rig_release.subprocess, "run", return_value=mock.Mock(stdout="DP-2 connected\n")),
+              mock.patch.object(rig_release, "outputs", list)):
+            self.assertEqual(rig_release.beside_nothing(), ["there is no connector without a screen"])
 
     def counts(self, received=0, lost=0, gaps=0, missed=2):
         return {"cameras": {"cam2": {"way": "jpeg-xs", "received": received, "lost": lost, "damaged": 0, "repeated": 0},
