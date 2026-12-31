@@ -95,7 +95,7 @@ test('what is pressed while the network stands still is not done later', async (
   await press(page.getByRole('button', { name: 'Cam 5', exact: true }));
   await expect(page.getByLabel('Náhľad', { exact: true })).toContainText('Cam 5');
   network.hold();
-  await press(page.getByRole('button', { name: 'Strih' }));
+  await press(page.getByRole('button', { name: 'Cut', exact: true }));
   await expect(page.getByRole('alert')).toContainText('Bez spojenia');
   // It may have been done, so the operator hears that nobody has answered.
   await expect(page.getByRole('status')).toHaveText('vswitcher neodpovedá');
@@ -122,7 +122,7 @@ test('no layout and no setting is changed after the page has given it up', async
 
   await press(page.getByRole('link', { name: '← Nastavenia' }));
   await press(page.getByText('Časy a kvalita'));
-  await page.getByLabel('Prelínačka zdrojov (s)').fill('0,8');
+  await page.getByLabel('Fade zdrojov (s)').fill('0,8');
   network.hold();
   await press(page.getByRole('button', { name: 'Uložiť' }));
   await expect(page.getByRole('alert')).toContainText('Bez spojenia');
@@ -211,7 +211,7 @@ test('an answer that came while the page stood still is not told as missing', as
   await expect(page.getByLabel('Program', { exact: true })).toContainText('Cam 1');
   // Late enough for the page to stand still by then.
   network.delay = 200;
-  await page.getByRole('button', { name: 'Strih' }).evaluate(async (button) => {
+  await page.getByRole('button', { name: 'Cut', exact: true }).evaluate(async (button) => {
     (button as HTMLElement).click();
     await new Promise((resolve) => setTimeout(resolve, 50));
     // As long as it takes until the page gives a connection up.
@@ -233,7 +233,7 @@ test('what vswitcher says about a command is read', async ({ page, vswitcher, pr
   await press(page.getByRole('button', { name: 'Cam 5', exact: true }));
   await expect(status).toHaveText('Príkaz sa nepodaril');
   await vswitcher.signal('cam2', 'lost');
-  await press(page.getByRole('button', { name: 'Strih' }));
+  await press(page.getByRole('button', { name: 'Cut', exact: true }));
   await expect(status).toHaveText('Zdroj v programe nemá obraz');
 });
 

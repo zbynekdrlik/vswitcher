@@ -74,8 +74,8 @@ fn it_says_the_state() {
         [
             ("SP-program", Some("vypnuté"), Look::Plain),
             ("Presenter", Some("vypnuté"), Look::Plain),
-            ("Strih", None, Look::Take),
-            ("Prelínačka", None, Look::Plain),
+            ("Cut", None, Look::Plain),
+            ("Fade", None, Look::Plain),
             ("Zmeniť kameru", None, Look::Plain),
         ]
     );
@@ -223,11 +223,11 @@ fn it_says_what_is_wrong() {
     assert_eq!(last(&Bar::new(WIDTH, HEIGHT, &blind)), warning(no_view));
 
     let answer = Shown {
-        notice: Some("Prelínačka ešte beží"),
+        notice: Some("Fade ešte beží"),
         ..shown(&state, &now)
     };
     let answer = Bar::new(WIDTH, HEIGHT, &answer);
-    assert_eq!(last(&answer), warning("Prelínačka ešte beží"));
+    assert_eq!(last(&answer), warning("Fade ešte beží"));
 
     state.alerts = vec![alert(&"Veľmi dlhá veta o tom, čo sa stalo. ".repeat(5))];
     let cut = last(&bar(&state)).0;
@@ -521,8 +521,8 @@ fn it_has_the_sizes_of_the_design() {
     let widths = [
         wide(&["SP-program"]),
         wide(&["Presenter", "v programe"]),
-        wide(&["Strih"]),
-        wide(&["Prelínačka"]),
+        wide(&["Cut"]),
+        wide(&["Fade"]),
         wide(&["Zmeniť kameru", "Vyber kameru"]),
     ];
     for (button, width) in bar.buttons.iter().zip(widths) {

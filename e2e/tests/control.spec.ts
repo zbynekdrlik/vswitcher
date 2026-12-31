@@ -1,6 +1,6 @@
 import { expect, pause, slow, test } from '../vswitcher.ts';
 
-test('a tap puts a source in preview, and Strih and Prelínačka in program', async ({ page, vswitcher, press }) => {
+test('a tap puts a source in preview, and Cut and Fade in program', async ({ page, vswitcher, press }) => {
   const preview = page.getByLabel('Náhľad', { exact: true });
   const program = page.getByLabel('Program', { exact: true });
   await press(page.getByRole('button', { name: 'Cam 5', exact: true }));
@@ -8,16 +8,24 @@ test('a tap puts a source in preview, and Strih and Prelínačka in program', as
   await expect(page.getByRole('button', { name: 'Cam 5', exact: true })).toHaveClass(/preview/);
   expect((await vswitcher.state()).preview).toBe('cam5');
 
-  await press(page.getByRole('button', { name: 'Strih' }));
+  await press(page.getByRole('button', { name: 'Cut', exact: true }));
   await expect(program).toContainText('Cam 5');
   await expect(page.getByRole('button', { name: 'Cam 5', exact: true })).toHaveClass(/program/);
   expect((await vswitcher.state()).program).toBe('cam5');
 
   await press(page.getByRole('button', { name: 'Moderatori', exact: true }));
   await expect(preview).toContainText('Moderatori');
-  await press(page.getByRole('button', { name: 'Prelínačka' }));
+  await press(page.getByRole('button', { name: 'Fade', exact: true }));
   await expect(program).toContainText('Moderatori');
   await expect.poll(async () => (await vswitcher.state()).transition).toMatchObject({ active: false, kind: 'fade' });
+});
+
+test('Cut is not red, which is only what is on air', async ({ page }) => {
+  const colour = (name: string) =>
+    page.getByRole('button', { name, exact: true }).evaluate((button) => getComputedStyle(button).backgroundColor);
+  await expect(page.getByRole('button', { name: 'Cam 1', exact: true })).toHaveClass(/program/);
+  expect(await colour('Cut')).toBe(await colour('Fade'));
+  expect(await colour('Cut')).not.toBe(await colour('Cam 1'));
 });
 
 test('each layer of CG has its own switch', async ({ page, vswitcher, press }) => {
@@ -196,7 +204,7 @@ test('what is on air is also said in words', async ({ page }) => {
 
 test('a notice stops no press', async ({ page, vswitcher, press }) => {
   await vswitcher.signal('cam2', 'lost');
-  await press(page.getByRole('button', { name: 'Strih' }));
+  await press(page.getByRole('button', { name: 'Cut', exact: true }));
   const notice = page.getByRole('status');
   await expect(notice).not.toBeEmpty();
   const isHit = await notice.evaluate((notice) => {
@@ -210,7 +218,7 @@ test('a notice never lies over something that changes the program', async ({ pag
   await press(page.getByRole('button', { name: /^Nahrávať samotnú kameru/ }));
   await press(page.getByRole('button', { name: 'Upraviť tlačidlá' }));
   await vswitcher.signal('cam2', 'lost');
-  await press(page.getByRole('button', { name: 'Strih' }));
+  await press(page.getByRole('button', { name: 'Cut', exact: true }));
   const notice = page.getByRole('status');
   await expect(notice).not.toBeEmpty();
   const under = await notice.evaluate((notice) => {
@@ -235,7 +243,7 @@ test('nothing moves under the finger when something comes or goes', async ({ pag
   settings.names[4].name = 'Kamera na žeriave nad celým pódiom vľavo';
   await vswitcher.setSettings(settings);
   await expect(page.getByRole('button', { name: /^Kamera na žeriave/ })).toBeVisible();
-  const cut = page.getByRole('button', { name: 'Strih' });
+  const cut = page.getByRole('button', { name: 'Cut', exact: true });
   const before = await cut.boundingBox();
   await vswitcher.signal('cam5', 'lost');
   await expect(page.getByRole('alert')).toContainText('pódiom vľavo nemá obraz');
@@ -256,7 +264,7 @@ test('the cameras of Moderatori stay under the finger when an alert comes', asyn
 
 test('that the connection is lost is said as clearly as any other alert', async ({ page, network }) => {
   await page.goto(network.address);
-  await expect(page.getByRole('button', { name: 'Strih' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Cut', exact: true })).toBeVisible();
   network.hold();
   const alert = page.getByRole('alert').getByText('Bez spojenia');
   await expect(alert).toBeVisible();

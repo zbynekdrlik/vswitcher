@@ -401,14 +401,14 @@ fn it_shows_nothing_that_may_not_be_true() {
     let Rect { x, y, height, .. } = field(&strih.state(), "cam1");
     let frame = (x + 1, y + height / 2);
     screen.see("a camera on air", frame.0, frame.1, colour::PROGRAM);
-    let (red_x, red_y) = button(&strih.state(), Action::Take(vs_api::TransitionKind::Cut));
-    screen.see("the button for a cut", red_x, red_y + 25, colour::PROGRAM);
+    let (cut_x, cut_y) = button(&strih.state(), Action::Take(vs_api::TransitionKind::Cut));
+    screen.see("the button for a cut", cut_x, cut_y + 25, colour::BUTTON);
 
     drop(strih);
     screen.see("the end of it", frame.0, frame.1, [0, 0, 0, 255]);
-    screen.see("the bar without buttons", red_x, red_y + 25, colour::PANEL);
+    screen.see("the bar without buttons", cut_x, cut_y + 25, colour::PANEL);
     // A click goes nowhere now, and not to vswitcher when it is there again.
-    screen.click((red_x, red_y));
+    screen.click((cut_x, cut_y));
 
     let strih = Strih::start(&address);
     screen.see("it again", frame.0, frame.1, colour::PROGRAM);
@@ -419,8 +419,8 @@ fn it_shows_nothing_that_may_not_be_true() {
     screen.x.configure_window(window, &half).unwrap();
     screen.x.flush().unwrap();
     screen.see("a smaller view", frame.0 / 2, frame.1 / 2, colour::PROGRAM);
-    screen.see("a smaller bar", red_x / 2, red_y / 2 + 12, colour::PROGRAM);
-    screen.click((red_x / 2, red_y / 2));
+    screen.see("a smaller bar", cut_x / 2, cut_y / 2 + 12, colour::BUTTON);
+    screen.click((cut_x / 2, cut_y / 2));
     until("a cut in the smaller window", || {
         (strih.state().program.as_str() == "cam2").then_some(())
     });
@@ -433,12 +433,12 @@ fn it_shows_nothing_that_may_not_be_true() {
         sleep(Duration::from_millis(300));
         if height == 40 {
             // The button for a cut, where the smaller bar had it.
-            screen.click((red_x / 2, (red_y - (HEIGHT - WIDTH / 16)) / 2));
+            screen.click((cut_x / 2, (cut_y - (HEIGHT - WIDTH / 16)) / 2));
             sleep(Duration::from_millis(300));
         }
     }
     assert_eq!(strih.state().rev, before);
-    screen.see("the bar again", red_x / 2, red_y / 2 + 12, colour::PROGRAM);
+    screen.see("the bar again", cut_x / 2, cut_y / 2 + 12, colour::BUTTON);
     screen.end(program, window);
 }
 
