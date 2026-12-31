@@ -154,8 +154,8 @@ fn Write(
 fn Times(paper: Paper) -> impl IntoView {
     type Part = fn(&mut Form) -> &mut String;
     let parts: [(&str, Part); 5] = [
-        ("Prelínačka zdrojov (s)", |form| &mut form.fade),
-        ("Prelínačka CG (s)", |form| &mut form.cg_fade),
+        ("Fade zdrojov (s)", |form| &mut form.fade),
+        ("Fade CG (s)", |form| &mut form.cg_fade),
         ("Nahrávka programu (Mb/s)", |form| &mut form.program_mbps),
         ("Nahrávka kamery (Mb/s)", |form| &mut form.camera_mbps),
         ("Oneskorenie zvuku (ms)", |form| &mut form.sound_delay_ms),

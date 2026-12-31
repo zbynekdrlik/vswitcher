@@ -1,9 +1,7 @@
 use jiff::{Timestamp, ZonedDateTime};
 use vs_api::{CgPhase, SceneItem, Source, SourceId, SourceKind, State, TransitionKind};
 use vs_hand::Action;
-use vs_look::colour::{
-    ACCENT, BAR, BUTTON, DARK, LIGHT, MUTED, PANEL, PREVIEW, PROGRAM, WARNING, WHITE,
-};
+use vs_look::colour::{ACCENT, BAR, BUTTON, DARK, LIGHT, MUTED, PANEL, PREVIEW, WARNING};
 use vs_look::{Canvas, Colour, Pen, Rect};
 
 /// Lengths in hundredths of the width of the bar.
@@ -56,8 +54,6 @@ pub enum Look {
     Plain,
     /// What it stands for is on.
     On,
-    /// It changes the program at once.
-    Take,
 }
 
 /// One line.
@@ -189,8 +185,8 @@ impl Bar {
         let is_fading = state.transition.active && state.transition.kind == TransitionKind::Fade;
         let fade = if is_fading { Look::On } else { Look::Plain };
         for (label, look, kind) in [
-            ("Strih", Look::Take, TransitionKind::Cut),
-            ("Prelínačka", fade, TransitionKind::Fade),
+            ("Cut", Look::Plain, TransitionKind::Cut),
+            ("Fade", fade, TransitionKind::Fade),
         ] {
             let place = plate.button_left(label);
             self.buttons.push(Button {
@@ -324,7 +320,6 @@ impl Bar {
             let (under, letters) = match button.look {
                 Look::Plain => (BUTTON, LIGHT),
                 Look::On => (ACCENT, DARK),
-                Look::Take => (PROGRAM, WHITE),
             };
             canvas.fill_round(button.place, round, under);
             let place = button.place;

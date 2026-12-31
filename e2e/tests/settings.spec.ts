@@ -5,7 +5,7 @@ test('settings are written, stored and there after the page is opened again', as
   const save = page.getByRole('button', { name: 'Uložiť' });
   await expect(save).toBeDisabled();
   await press(page.getByText('Časy a kvalita'));
-  await page.getByLabel('Prelínačka zdrojov (s)').fill('0,8');
+  await page.getByLabel('Fade zdrojov (s)').fill('0,8');
   await press(save);
   await expect(page.getByRole('status')).toHaveText('Zmeny platia');
   const state = await vswitcher.state();
@@ -13,7 +13,7 @@ test('settings are written, stored and there after the page is opened again', as
 
   await page.reload();
   await press(page.getByText('Časy a kvalita'));
-  await expect(page.getByLabel('Prelínačka zdrojov (s)')).toHaveValue('0,8');
+  await expect(page.getByLabel('Fade zdrojov (s)')).toHaveValue('0,8');
 });
 
 test('a camera is recorded together with the program', async ({ page, vswitcher, press }) => {
@@ -36,10 +36,10 @@ test('a camera is recorded together with the program', async ({ page, vswitcher,
 test('what cannot be set is said and stays on the screen', async ({ page, vswitcher, press }) => {
   await press(page.getByRole('link', { name: 'Nastavenia' }));
   await press(page.getByText('Časy a kvalita'));
-  const fade = page.getByLabel('Prelínačka zdrojov (s)');
+  const fade = page.getByLabel('Fade zdrojov (s)');
   await fade.fill('dlho');
   await press(page.getByRole('button', { name: 'Uložiť' }));
-  await expect(page.getByRole('status')).toHaveText('Prelínačka trvá 0 až 10 sekúnd');
+  await expect(page.getByRole('status')).toHaveText('Fade trvá 0 až 10 sekúnd');
   await expect(fade).toHaveValue('dlho');
   await press(page.getByRole('button', { name: 'Zahodiť zmeny' }));
   await expect(page.getByRole('button', { name: 'Uložiť' })).toBeDisabled();
@@ -136,16 +136,16 @@ test('settings that did not come are asked for again', async ({ page, press }) =
 test('nothing is written into settings that are being saved', async ({ page, press }) => {
   await press(page.getByRole('link', { name: 'Nastavenia' }));
   await press(page.getByText('Časy a kvalita'));
-  await page.getByLabel('Prelínačka zdrojov (s)').fill('0,8');
+  await page.getByLabel('Fade zdrojov (s)').fill('0,8');
   await page.route('**/api/v1/settings', async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 600));
     await route.continue();
   });
   await press(page.getByRole('button', { name: 'Uložiť' }));
-  await expect(page.getByLabel('Prelínačka CG (s)')).toBeDisabled();
+  await expect(page.getByLabel('Fade CG (s)')).toBeDisabled();
   await expect(page.getByRole('status')).toHaveText('Zmeny platia');
   await press(page.getByText('Časy a kvalita'));
-  await expect(page.getByLabel('Prelínačka CG (s)')).toBeEnabled();
+  await expect(page.getByLabel('Fade CG (s)')).toBeEnabled();
 });
 
 test('quick changes of a layout on a slow line are all kept', async ({ page, vswitcher, press }) => {
@@ -242,23 +242,23 @@ test('a change of one field leaves the others to everybody else', async ({ page,
 test('what is written after the changes were thrown away is kept', async ({ page, press }) => {
   await press(page.getByRole('link', { name: 'Nastavenia' }));
   await press(page.getByText('Časy a kvalita'));
-  await page.getByLabel('Prelínačka zdrojov (s)').fill('0,8');
+  await page.getByLabel('Fade zdrojov (s)').fill('0,8');
   await page.route('**/api/v1/settings', async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 600));
     await route.continue();
   });
   await press(page.getByRole('button', { name: 'Zahodiť zmeny' }));
-  await expect(page.getByLabel('Prelínačka zdrojov (s)')).toHaveValue('0,5');
-  await page.getByLabel('Prelínačka CG (s)').fill('0,2');
+  await expect(page.getByLabel('Fade zdrojov (s)')).toHaveValue('0,5');
+  await page.getByLabel('Fade CG (s)').fill('0,2');
   await page.waitForTimeout(1000);
-  await expect(page.getByLabel('Prelínačka CG (s)')).toHaveValue('0,2');
+  await expect(page.getByLabel('Fade CG (s)')).toHaveValue('0,2');
 });
 
 test('whoever leaves the settings while they are being saved breaks nothing', async ({ page, vswitcher, press }) => {
   await page.goto(`${vswitcher.address}/#nastavenia`);
   await slow(page, () => pause(400));
   await press(page.getByText('Časy a kvalita'));
-  await page.getByLabel('Prelínačka zdrojov (s)').fill('0,8');
+  await page.getByLabel('Fade zdrojov (s)').fill('0,8');
   await press(page.getByRole('button', { name: 'Uložiť' }));
   await press(page.getByRole('link', { name: 'Ovládanie' }));
   await expect(page.getByRole('status')).toHaveText('Zmeny platia');

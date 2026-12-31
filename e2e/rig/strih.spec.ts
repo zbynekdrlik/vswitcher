@@ -31,11 +31,11 @@ test('the page cuts the real cameras', async ({ page, vswitcher, press }) => {
   const sources: Source[] = (await vswitcher.state()).sources;
   const cameras = sources.filter((one) => one.kind === 'camera' && one.signal === 'ok');
   expect(cameras.length).toBeGreaterThan(1);
-  const strih = page.getByRole('button', { name: 'Strih', exact: true });
+  const cut = page.getByRole('button', { name: 'Cut', exact: true });
   for (const camera of cameras) {
     await press(page.getByRole('button', { name: camera.name, exact: true }));
     await expect(page.getByLabel('Náhľad', { exact: true })).toContainText(camera.name);
-    await press(strih);
+    await press(cut);
     await expect(page.getByLabel('Program', { exact: true })).toContainText(camera.name);
     await expect.poll(async () => (await vswitcher.state()).tally.program).toEqual([camera.id]);
   }
@@ -44,7 +44,7 @@ test('the page cuts the real cameras', async ({ page, vswitcher, press }) => {
 test('the page fades to Moderatori and lays CG over the program', async ({ page, vswitcher, press }) => {
   await press(page.getByRole('button', { name: 'Moderatori', exact: true }));
   await expect(page.getByLabel('Náhľad', { exact: true })).toContainText('Moderatori');
-  await press(page.getByRole('button', { name: 'Prelínačka' }));
+  await press(page.getByRole('button', { name: 'Fade', exact: true }));
   await expect(page.getByLabel('Program', { exact: true })).toContainText('Moderatori');
   const presenter = page.getByRole('button', { name: /CG Presenter/ });
   await press(presenter);
@@ -77,13 +77,13 @@ test('a scene with a new page over a camera is made, cut and deleted while the p
 
   await press(page.getByRole('link', { name: 'Ovládanie' }));
   await press(page.getByRole('button', { name: 'Nová scéna', exact: true }));
-  await press(page.getByRole('button', { name: 'Strih', exact: true }));
+  await press(page.getByRole('button', { name: 'Cut', exact: true }));
   await expect(page.getByLabel('Program', { exact: true })).toContainText('Nová scéna');
   await expect.poll(async () => (await state()).tally.program).toContain(camera.id);
   // Twice away from it, so it is in the preview no more.
   for (const name of [camera.name, 'Moderatori']) {
     await press(page.getByRole('button', { name, exact: true }));
-    await press(page.getByRole('button', { name: 'Strih', exact: true }));
+    await press(page.getByRole('button', { name: 'Cut', exact: true }));
   }
 
   await page.goto(`${vswitcher.address}/#sceny`);

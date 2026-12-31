@@ -46,7 +46,7 @@ impl Form {
     /// The settings to send: only what is different from `before`, so that nobody's change made meanwhile is
     /// written over. An error is for the operator.
     pub fn changes(&self, before: &Self, state: &State) -> Result<Settings, &'static str> {
-        const FADE: &str = "Prelínačka trvá 0 až 10 sekúnd";
+        const FADE: &str = "Fade trvá 0 až 10 sekúnd";
         const MBPS: &str = "Nahrávka má 1 až 120 Mb/s";
         const DELAY: &str = "Oneskorenie zvuku je -500 až 1000 ms";
         fn read<T: FromStr + PartialOrd>(text: &str, among: &RangeInclusive<T>) -> Option<T> {

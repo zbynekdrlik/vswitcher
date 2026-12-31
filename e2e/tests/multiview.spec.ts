@@ -47,7 +47,7 @@ test('a key that is held down is one press', async ({ page, vswitcher }) => {
   await hold();
   expect(await vswitcher.state()).toMatchObject({ program: 'cam1', preview: 'cam5' });
   // It cuts once, and not there and back again.
-  await page.getByRole('button', { name: 'Strih', exact: true }).focus();
+  await page.getByRole('button', { name: 'Cut', exact: true }).focus();
   await hold();
   expect(await vswitcher.state()).toMatchObject({ program: 'cam5', preview: 'cam1' });
 });
@@ -138,13 +138,13 @@ test('what the multiview shows changes with its layout, and its fields stay insi
 
 test('a wide screen shows the multiview with the whole bar under it, without scrolling', async ({ page, vswitcher }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
-  await isWhole(page, /^(Strih|Prelínačka|CG .*|Kamera Moderatori.*|Nahrávať program.*)$/, 6);
+  await isWhole(page, /^(Cut|Fade|CG .*|Kamera Moderatori.*|Nahrávať program.*)$/, 6);
   // The cameras for Moderatori lie over the multiview, and the bar stays where it is.
-  const strih = page.getByRole('button', { name: 'Strih', exact: true });
-  const before = await strih.boundingBox();
+  const cut = page.getByRole('button', { name: 'Cut', exact: true });
+  const before = await cut.boundingBox();
   await page.getByRole('button', { name: /^Kamera Moderatori/ }).click();
   await expect(page.getByRole('group', { name: 'Kamera Moderatori' })).toBeInViewport({ ratio: 1 });
-  expect(await strih.boundingBox()).toEqual(before);
+  expect(await cut.boundingBox()).toEqual(before);
   await page.getByRole('group', { name: 'Kamera Moderatori' }).getByRole('button', { name: 'Cam 4', exact: true }).click();
   await expect.poll(async () => (await vswitcher.state()).moderatori.camera).toBe('cam4');
   await vswitcher.signal('cam3', 'lost');
@@ -167,7 +167,7 @@ test('a phone that lies shows the whole multiview and what cuts beside it', asyn
   // What Safari leaves of an iPhone 15, and a larger one.
   for (const [width, height] of [[734, 343], [932, 400]] as const) {
     await page.setViewportSize({ width, height });
-    await isWhole(page, /^(Strih|Prelínačka|CG .*)$/, 4);
+    await isWhole(page, /^(Cut|Fade|CG .*)$/, 4);
   }
 });
 
@@ -177,7 +177,7 @@ test('a multiview of another shape fits in a wide screen too', async ({ page, vs
   await vswitcher.setView('multiview', { ...multiview, width: 2560, height: 1920 });
   const box = async () => (await page.getByRole('region', { name: 'Multiview' }).boundingBox())!;
   await expect.poll(async () => (await box()).width / (await box()).height).toBeCloseTo(4 / 3, 1);
-  await isWhole(page, /^(Strih|Prelínačka)$/, 2);
+  await isWhole(page, /^(Cut|Fade)$/, 2);
 });
 
 /** The multiview and these buttons are seen without scrolling. */

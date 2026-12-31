@@ -177,7 +177,7 @@ fn OneScene(
     };
     let hint = match is_cg {
         true => {
-            "Čo leží cez program, keď je zapnuté. Zapína sa to s prelínačkou. Hore je to, čo leží navrchu."
+            "Čo leží cez program, keď je zapnuté. Zapína sa to cez fade. Hore je to, čo leží navrchu."
         }
         false => "Hore je to, čo leží navrchu. Každá zmena platí hneď.",
     };

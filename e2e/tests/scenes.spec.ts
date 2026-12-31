@@ -73,7 +73,7 @@ test('a scene is made, named, cut and deleted', async ({ page, vswitcher, press 
 
   await press(page.getByRole('link', { name: 'Ovládanie' }));
   await press(page.getByRole('button', { name: 'Hostia', exact: true }));
-  await press(page.getByRole('button', { name: 'Strih', exact: true }));
+  await press(page.getByRole('button', { name: 'Cut', exact: true }));
   await expect(page.getByLabel('Program', { exact: true })).toContainText('Hostia');
   await expect.poll(async () => (await vswitcher.state()).tally.program).toContain('cam5');
 
