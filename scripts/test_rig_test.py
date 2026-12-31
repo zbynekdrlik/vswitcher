@@ -1055,6 +1055,8 @@ class Looks(unittest.TestCase):
         self.assertEqual(rig_release.not_in_its_service(pages, f"{scope}\n"), [f"{pages} is in {scope}"])
         self.assertEqual(rig_release.not_in_its_service(pages, rig_release.place("0")), [f"{pages} is in no place, it does not run"])
         self.assertTrue(rig_release.place(str(os.getpid())).startswith("0::/"))
+        with mock.patch.object(Path, "read_text", side_effect=ProcessLookupError):
+            self.assertEqual(rig_release.place("1"), "no place, it does not run")
 
     def test_no_unit_of_a_release_names_an_installed_folder(self):
         for unit in (HERE.parent / "systemd").glob("vswitcher*.service"):

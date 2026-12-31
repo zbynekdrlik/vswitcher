@@ -366,7 +366,7 @@ def place(process: str) -> str:
     """Where systemd has a program."""
     try:
         return Path(f"/proc/{process}/cgroup").read_text()
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):  # the second when it ends while it is read
         return "no place, it does not run"
 
 
