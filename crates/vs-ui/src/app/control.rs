@@ -37,8 +37,8 @@ pub fn Control() -> impl IntoView {
         // Under the multiview of a wide screen, it is the bar of the operator's window.
         <div class="bar">
             <section class="pair">
-                <button class="big take" on:click=move |_| take(TransitionKind::Cut)>"Strih"</button>
-                <button class="big" on:click=move |_| take(TransitionKind::Fade)>"Prelínačka"</button>
+                <button class="big" on:click=move |_| take(TransitionKind::Cut)>"Cut"</button>
+                <button class="big" on:click=move |_| take(TransitionKind::Fade)>"Fade"</button>
                 <Cg/>
             </section>
             <section class="more quick">

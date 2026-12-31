@@ -9,7 +9,7 @@ use vs_api::{
 pub fn refused(code: ErrorCode) -> &'static str {
     match code {
         ErrorCode::NotSupported => "Táto verzia to ešte nevie",
-        ErrorCode::TransitionActive => "Prelínačka ešte beží",
+        ErrorCode::TransitionActive => "Fade ešte beží",
         ErrorCode::Unavailable => "vswitcher neodpovedá",
         ErrorCode::InUse => "Nedá sa zmazať, ešte sa používa",
         ErrorCode::Exists => "Medzitým to pridal niekto iný, skús to znova",

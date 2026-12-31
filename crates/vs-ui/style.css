@@ -137,7 +137,6 @@ nav a[aria-current] { color: var(--text); border-color: var(--accent); }
 .big { min-height: 64px; font-size: 18px; }
 .big small { color: var(--muted); }
 .big.on small { color: var(--bg); }
-.take { background: var(--pgm-deep); color: #fff; }
 
 .row, .lines li, .settings label, .edit label {
     display: flex; justify-content: space-between; align-items: center; gap: 12px;
