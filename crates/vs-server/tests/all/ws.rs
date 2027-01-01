@@ -26,6 +26,26 @@ async fn a_fade_ends_by_itself_with_a_change() {
     assert_eq!(end["set"]["tally"]["program"], json!(["cam2"]));
 }
 
+/// The change and the result are two small messages. Held back, the second one goes only when the client's computer has
+/// confirmed the first, and while commands follow each other quickly that takes 40 ms.
+#[tokio::test]
+async fn a_result_does_not_wait_until_the_change_is_confirmed() {
+    let s = server().await;
+    let mut c = s.connect().await;
+    c.next().await;
+    let mut took = Vec::new();
+    for (number, source) in (0..21).zip(["cam2", "cam5"].into_iter().cycle()) {
+        let start = Instant::now();
+        let id = number.to_string();
+        c.command(&id, "preview", json!({ "source": source })).await;
+        while c.next().await["type"] != "result" {}
+        took.push(start.elapsed());
+    }
+    took.sort();
+    // A busy computer makes some of them late, and none of them is late by itself.
+    assert!(took[10] < Duration::from_millis(20), "{took:?}");
+}
+
 #[tokio::test]
 async fn a_disk_that_hangs_holds_neither_a_cut_nor_the_news() {
     let folder = tempfile::tempdir().unwrap();
