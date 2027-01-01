@@ -43,9 +43,11 @@ pub fn has_nvidia(devices: &Path) -> bool {
 ///
 /// - The right to pictures of other programs comes to the user only with the desktop. Without it the processor has to
 ///   draw in the end.
-/// - While X is there and does not let this program in, NVIDIA's driver gives no card at all, and the second one of a
-///   notebook is the best there is. Chromium draws on NVIDIA's all the same and the engine has it too, so nothing can
-///   be passed on over the other. In the end that is an error, and systemd starts the program anew.
+/// - While the desktop starts, NVIDIA's driver may give this program no card at all for a moment, and then the second one
+///   of a notebook is the best there is. It was seen at one start of many on strih-snv, within two seconds after the
+///   login, and why is not known: an X that refuses the program is not enough for it. Chromium draws on NVIDIA's all the
+///   same and the engine has it too, so nothing can be passed on over the other. In the end that is an error, and systemd
+///   starts the program anew.
 ///
 /// `on_processor` is what was asked for, and then no right is needed. With `nvidia_only` no card of another maker is
 /// taken. `rest` rests so long and says how much time has gone since the start of the program, so there is no card and
