@@ -1,5 +1,8 @@
 //! The way of a web page into the program picture, over a real card, as `vswitcher-pages` gives it to the engine.
 
+use std::collections::BTreeSet;
+use std::fs::File;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::thread;
@@ -59,18 +62,16 @@ fn half(a: [u8; 3], b: [u8; 3]) -> [u8; 3] {
 /// `render`; who runs this test may have none.
 #[test]
 fn the_card_takes_what_chromium_draws_only_with_the_right_to_its_node() {
-    let mut nodes: Vec<_> = std::fs::read_dir("/dev/dri")
-        .unwrap()
-        .map(|node| node.unwrap().path())
+    let may_open = |node: &Path| File::options().read(true).write(true).open(node).is_ok();
+    let nodes = std::fs::read_dir("/dev/dri").unwrap();
+    let nodes = nodes.map(|node| node.unwrap().path());
+    let rights: BTreeSet<_> = nodes
         .filter(|node| node.to_string_lossy().contains("/renderD"))
+        .map(|node| may_open(&node))
         .collect();
-    let node = nodes.pop().unwrap();
-    assert!(nodes.is_empty(), "more than one card");
-    let has_right = std::fs::File::options()
-        .read(true)
-        .write(true)
-        .open(node)
-        .is_ok();
+    // A notebook has two cards. The right comes for all of them at once.
+    assert_eq!(rights.len(), 1, "{rights:?}");
+    let has_right = rights.contains(&true);
     let share = tempfile::tempdir().unwrap();
     let wall = CardWall::open(&Choice::Best, share.path().into(), SIZE).unwrap();
     assert_eq!(wall.takes_from_card(), has_right);

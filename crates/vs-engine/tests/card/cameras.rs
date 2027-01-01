@@ -18,6 +18,9 @@ fn a_camera_is_whole_while_another_program_shows_it_large() {
     let ports = [(); 6].map(|()| free_port());
     let mut config = config(&ports, free_port(), Choice::Best);
     config.size = Size::FULL_HD;
+    // On a strih the real vswitcher runs beside this test, and both have to fit into its 8 GB. Every slot of the
+    // delay takes some 95 MB.
+    config.delay = Duration::from_millis(3 * 1000 / 30 + 10);
     config.sharing = Some(Sharing::under(share.path()));
     let engine = Engine::start(config).unwrap();
     let cameras = Columns::start(ports, 6);
