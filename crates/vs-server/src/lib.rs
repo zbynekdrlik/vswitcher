@@ -132,7 +132,7 @@ pub async fn serve(
     stop: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
     // Each small message goes at once. Otherwise the second of two waits until the client's computer has confirmed the
-    // first, which takes 40 ms.
+    // first, and when messages follow each other quickly that takes 40 ms.
     let listener = listener.tap_io(|stream| {
         if let Err(e) = stream.set_nodelay(true) {
             warn!("the messages of a connection may come late: {e}");

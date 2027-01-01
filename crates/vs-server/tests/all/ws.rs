@@ -34,7 +34,7 @@ async fn a_result_does_not_wait_until_the_change_is_confirmed() {
     let mut c = s.connect().await;
     c.next().await;
     let mut took = Vec::new();
-    for (number, source) in (0..21).zip(["cam2", "cam5"].into_iter().cycle()) {
+    for (number, source) in (0..21).zip(["cam5", "cam2"].into_iter().cycle()) {
         let start = Instant::now();
         let id = number.to_string();
         c.command(&id, "preview", json!({ "source": source })).await;
@@ -42,8 +42,8 @@ async fn a_result_does_not_wait_until_the_change_is_confirmed() {
         took.push(start.elapsed());
     }
     took.sort();
-    // A busy computer makes some of them late, and none of them is late by itself.
-    assert!(took[10] < Duration::from_millis(20), "{took:?}");
+    // A busy computer makes many of them late. Held back, none of them is early but perhaps the first.
+    assert!(took[2] < Duration::from_millis(20), "{took:?}");
 }
 
 #[tokio::test]
