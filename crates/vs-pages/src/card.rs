@@ -35,7 +35,7 @@ impl CardWall {
     /// Which card it is, and whether it can take what Chromium has drawn on it.
     pub fn seen(&self) -> Seen {
         Seen {
-            is_nvidia: self.easel.is_nvidia(),
+            maker: self.easel.maker(),
             opens: self.easel.opens(),
         }
     }

@@ -119,12 +119,12 @@ impl Card {
         self.own.name()
     }
 
-    /// Whether NVIDIA made it, by the number that PCI gives each maker.
-    pub(crate) fn is_nvidia(&self) -> bool {
+    /// The number of its maker, which PCI gives.
+    pub(crate) fn maker(&self) -> u32 {
         // SAFETY: the card belongs to this instance, which lives as long as `own`.
         let properties =
             unsafe { (self.own.instance()).get_physical_device_properties(self.own.physical()) };
-        properties.vendor_id == 0x10de
+        properties.vendor_id
     }
 
     /// To make things on it.
@@ -308,6 +308,13 @@ mod tests {
     use super::*;
     use crate::Setup;
     use crate::gate::Gate;
+
+    #[test]
+    fn a_card_says_who_made_it() {
+        let card = Card::open(&Choice::Software, Purpose::Passing).unwrap();
+        // Mesa has no number of PCI, so Khronos gave it one.
+        assert_eq!(card.maker(), vk::VendorId::MESA.as_raw() as u32);
+    }
 
     /// Neither a picture nor the validation layer shows it when this wait is missing.
     #[test]

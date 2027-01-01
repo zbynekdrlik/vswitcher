@@ -1,13 +1,14 @@
 use std::io::IsTerminal;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Instant;
 
 use anyhow::Context;
 use clap::Parser;
 use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
 use vs_gpu::{Choice, Size};
-use vs_pages::{CardWall, patiently};
+use vs_pages::{CardWall, has_nvidia, patiently};
 use web_chromium::Setup;
 
 /// Draws the web pages that vswitcher shows. Which ones, it learns from vswitcher.
@@ -49,16 +50,19 @@ fn main() -> ExitCode {
 }
 
 fn draw(args: Args) -> anyhow::Result<std::convert::Infallible> {
-    let size = Size::FULL_HD;
+    let (size, begun) = (Size::FULL_HD, Instant::now());
     // Whoever names a card gets that one.
-    let is_named = args.card.is_some();
+    let nvidia_only = args.card.is_none() && has_nvidia(Path::new("/sys/bus/pci/devices"));
     let choice = args.card.map_or(Choice::Best, Choice::Named);
     let (wall, on_processor) = patiently(
         || CardWall::open(&choice, args.share.clone(), size),
         CardWall::seen,
-        || !is_named && is_nvidia_here(),
+        nvidia_only,
         args.on_processor,
-        std::thread::sleep,
+        |pause| {
+            std::thread::sleep(pause);
+            begun.elapsed()
+        },
     )?;
     let setup = Setup {
         store: match args.store {
@@ -78,11 +82,6 @@ fn draw(args: Args) -> anyhow::Result<std::convert::Infallible> {
         args.vswitcher
     );
     vs_pages::draw(args.vswitcher, &setup, wall)
-}
-
-/// Whether this computer has a card that NVIDIA's driver works with, also when it gives it to nobody yet.
-fn is_nvidia_here() -> bool {
-    std::fs::read_dir("/proc/driver/nvidia/gpus").is_ok_and(|mut gpus| gpus.next().is_some())
 }
 
 fn own_store() -> anyhow::Result<PathBuf> {

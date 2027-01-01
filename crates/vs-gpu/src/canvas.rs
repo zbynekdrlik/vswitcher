@@ -86,9 +86,9 @@ impl Easel {
         })
     }
 
-    /// Whether NVIDIA made the card. Its name does not always say so.
-    pub fn is_nvidia(&self) -> bool {
-        self.card.is_nvidia()
+    /// The number of the card's maker. Its name does not always say who that is.
+    pub fn maker(&self) -> u32 {
+        self.card.maker()
     }
 
     /// The card on which pictures of other programs are opened.
