@@ -6,6 +6,8 @@ use tracing::info;
 use vs_gpu::{Canvas, Choice, Described, Easel, Foreign, Size};
 use web_source::{CardPicture, Shot, Wall};
 
+use crate::Seen;
+
 /// How long the card may take for one picture. It has only to copy it.
 const PATIENCE: Duration = Duration::from_millis(500);
 
@@ -30,9 +32,12 @@ impl CardWall {
         })
     }
 
-    /// Whether the card can take what Chromium has drawn on it.
-    pub fn takes_from_card(&self) -> bool {
-        self.easel.opens()
+    /// Which card it is, and whether it can take what Chromium has drawn on it.
+    pub fn seen(&self) -> Seen {
+        Seen {
+            maker: self.easel.maker(),
+            opens: self.easel.opens(),
+        }
     }
 }
 

@@ -74,7 +74,13 @@ fn the_card_takes_what_chromium_draws_only_with_the_right_to_its_node() {
     let has_right = rights.contains(&true);
     let share = tempfile::tempdir().unwrap();
     let wall = CardWall::open(&Choice::Best, share.path().into(), SIZE).unwrap();
-    assert_eq!(wall.takes_from_card(), has_right);
+    assert_eq!(wall.seen().opens, has_right);
+    // NVIDIA's comes before the other one, and the bus of a real computer says that it is there.
+    let is_nvidia = wall.seen().maker == 0x10de;
+    assert_eq!(
+        vs_pages::has_nvidia(Path::new("/sys/bus/pci/devices")),
+        is_nvidia
+    );
 }
 
 #[test]

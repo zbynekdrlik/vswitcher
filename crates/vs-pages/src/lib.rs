@@ -15,5 +15,5 @@ mod state;
 pub use card::CardWall;
 #[cfg(feature = "chromium")]
 pub use draw::draw;
-pub use start::patiently;
+pub use start::{Seen, has_nvidia, patiently};
 pub use state::follow;

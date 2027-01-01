@@ -86,6 +86,11 @@ impl Easel {
         })
     }
 
+    /// The number of the card's maker. Its name does not always say who that is.
+    pub fn maker(&self) -> u32 {
+        self.card.maker()
+    }
+
     /// The card on which pictures of other programs are opened.
     pub fn sharing(&self) -> Result<&CardDevice, Error> {
         self.card.sharing.as_ref().ok_or(Error::CannotShare)
