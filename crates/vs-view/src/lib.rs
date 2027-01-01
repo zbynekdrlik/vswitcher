@@ -4,12 +4,10 @@
 //! [`Bar`] says what the control bar shows, and [`run`] puts them together in a window.
 
 mod bar;
-mod beam;
 mod feed;
 mod frame;
 mod glass;
 mod keyboard;
-mod panel;
 mod window;
 
 pub use bar::{Bar, Button, Look, Shown};

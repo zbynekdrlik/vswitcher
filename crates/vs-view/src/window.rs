@@ -22,7 +22,6 @@ use crate::feed::Feed;
 use crate::frame::Frame;
 use crate::glass::{Glass, Sheet};
 use crate::keyboard::Keyboard;
-use crate::panel::Panel;
 use crate::{Bar, Shown};
 use vs_client::{News, Remote};
 
@@ -140,13 +139,10 @@ struct Open {
 impl App {
     fn open(&self, events: &ActiveEventLoop) -> anyhow::Result<Open> {
         let window = Window::default_attributes().with_title("vswitcher");
-        // A smaller window can be moved to another screen.
-        let mut panel = None;
         let window = match self.setup.size {
             Some((width, height)) => window.with_inner_size(PhysicalSize::new(width, height)),
             None => {
                 let screen = screen(events, self.setup.screen.as_deref())?;
-                panel = screen.name();
                 // A window manager does the same, but there may be none.
                 window
                     .with_position(screen.position())
@@ -160,13 +156,7 @@ impl App {
             let name = ShareName::under(&self.setup.share, &vs_feed::view(ViewId::Multiview))?;
             let proxy = self.proxy.clone();
             let news = move || proxy.send_event(Wake::Picture).is_ok();
-            let mut panel = panel.as_deref().and_then(Panel::behind);
-            let wait = move |slot| {
-                if let Some(panel) = &mut panel {
-                    panel.wait(slot);
-                }
-            };
-            Some(Feed::start(glass.card().clone(), name, wait, news)?)
+            Some(Feed::start(glass.card().clone(), name, news)?)
         } else {
             warn!("this card cannot show the pictures of vswitcher");
             None

@@ -161,12 +161,10 @@ impl Sharing {
 
 impl Feed {
     /// Shows the view with this name from now on. `news` is called for each new picture, and when there is
-    /// none any more; when it says `false`, nobody is interested in the pictures. Before a new picture is there,
-    /// `wait` is called with its slot, and may take some time.
+    /// none any more; when it says `false`, nobody is interested in the pictures.
     pub fn start(
         card: Card,
         name: ShareName,
-        wait: impl FnMut(i64) + Send + 'static,
         news: impl Fn() -> bool + Send + 'static,
     ) -> io::Result<Self> {
         let sharing = card.sharing.clone();
@@ -182,7 +180,7 @@ impl Feed {
         };
         let thread = thread::Builder::new().name("feed".into()).spawn({
             let stop = Arc::clone(&stop);
-            move || following.run(&stop, wait, news)
+            move || following.run(&stop, news)
         })?;
         Ok(Self {
             newest,
@@ -226,16 +224,16 @@ struct Following {
 }
 
 impl Following {
-    fn run(mut self, stop: &AtomicBool, mut wait: impl FnMut(i64), news: impl Fn() -> bool) {
+    fn run(mut self, stop: &AtomicBool, news: impl Fn() -> bool) {
         while !stop.load(Ordering::Relaxed) {
-            if self.turn(&mut wait) && !news() {
+            if self.turn() && !news() {
                 return;
             }
         }
     }
 
     /// Waits a moment for a new picture. `true` when there is something else to show than before.
-    fn turn(&mut self, wait: &mut impl FnMut(i64)) -> bool {
+    fn turn(&mut self) -> bool {
         let (shots, card, sharing) = (&mut self.shots, &self.card, &self.sharing);
         let turn = self.follower.turn(&sharing.card, TURN, |offered| {
             let texture = free(shots, card, offered.width, offered.height);
@@ -244,7 +242,6 @@ impl Following {
         });
         match turn {
             Turn::New((texture, grid_ns)) => {
-                wait(grid_ns);
                 let shot = Arc::new(Shot {
                     texture,
                     grid_ns,

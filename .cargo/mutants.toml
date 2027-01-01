@@ -39,5 +39,4 @@ exclude_globs = [
     "crates/vs-ui/src/lib.rs",
     "crates/vs-ui/src/remote.rs",
     "crates/vs-view/src/feed.rs",
-    "crates/vs-view/src/panel/card.rs",
 ]
