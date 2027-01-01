@@ -2,12 +2,12 @@ use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use anyhow::{Context, bail};
+use anyhow::Context;
 use clap::Parser;
-use tracing::{error, info, warn};
+use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
 use vs_gpu::{Choice, Size};
-use vs_pages::{CardWall, Lack, lack, patiently};
+use vs_pages::{CardWall, patiently};
 use web_chromium::Setup;
 
 /// Draws the web pages that vswitcher shows. Which ones, it learns from vswitcher.
@@ -51,33 +51,22 @@ fn main() -> ExitCode {
 fn draw(args: Args) -> anyhow::Result<std::convert::Infallible> {
     let size = Size::FULL_HD;
     // Whoever names a card gets that one.
-    let has_nvidia = args.card.is_none() && is_nvidia_here();
+    let is_named = args.card.is_some();
     let choice = args.card.map_or(Choice::Best, Choice::Named);
-    let open = || CardWall::open(&choice, args.share.clone(), size);
-    // What the processor draws needs no right to pictures of others, but it is offered on the card of the engine too.
-    let lacks = |wall: &CardWall| {
-        let opens = args.on_processor || wall.takes_from_card();
-        lack(wall.card(), opens, has_nvidia)
-    };
-    let wall = patiently(open, lacks, std::thread::sleep)?;
-    let lack = lacks(&wall);
-    if let Some(other @ Lack::Other) = lack {
-        bail!("{other}");
-    }
-    // Without this Chromium would draw on the card, and nobody would get its pictures.
-    let is_no_use = lack.is_some();
-    if is_no_use {
-        warn!(
-            "the right to the card's pictures did not come, so until the next start the processor draws"
-        );
-    }
+    let (wall, on_processor) = patiently(
+        || CardWall::open(&choice, args.share.clone(), size),
+        CardWall::seen,
+        || !is_named && is_nvidia_here(),
+        args.on_processor,
+        std::thread::sleep,
+    )?;
     let setup = Setup {
         store: match args.store {
             Some(store) => store,
             None => own_store()?,
         },
         files: None,
-        on_processor: args.on_processor || is_no_use,
+        on_processor,
         size: web_source::Size {
             width: size.width,
             height: size.height,

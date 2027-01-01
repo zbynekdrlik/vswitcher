@@ -119,6 +119,14 @@ impl Card {
         self.own.name()
     }
 
+    /// Whether NVIDIA made it, by the number that PCI gives each maker.
+    pub(crate) fn is_nvidia(&self) -> bool {
+        // SAFETY: the card belongs to this instance, which lives as long as `own`.
+        let properties =
+            unsafe { (self.own.instance()).get_physical_device_properties(self.own.physical()) };
+        properties.vendor_id == 0x10de
+    }
+
     /// To make things on it.
     pub(crate) fn kit(&self) -> Kit {
         Kit::new(&self.own)

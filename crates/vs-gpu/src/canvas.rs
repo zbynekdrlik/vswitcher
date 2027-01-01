@@ -86,9 +86,9 @@ impl Easel {
         })
     }
 
-    /// The name of the card.
-    pub fn name(&self) -> &str {
-        self.card.name()
+    /// Whether NVIDIA made the card. Its name does not always say so.
+    pub fn is_nvidia(&self) -> bool {
+        self.card.is_nvidia()
     }
 
     /// The card on which pictures of other programs are opened.

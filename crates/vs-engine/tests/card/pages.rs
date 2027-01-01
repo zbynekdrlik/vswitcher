@@ -74,7 +74,7 @@ fn the_card_takes_what_chromium_draws_only_with_the_right_to_its_node() {
     let has_right = rights.contains(&true);
     let share = tempfile::tempdir().unwrap();
     let wall = CardWall::open(&Choice::Best, share.path().into(), SIZE).unwrap();
-    assert_eq!(wall.takes_from_card(), has_right);
+    assert_eq!(wall.seen().opens, has_right);
 }
 
 #[test]
