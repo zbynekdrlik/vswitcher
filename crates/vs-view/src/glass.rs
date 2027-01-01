@@ -41,8 +41,9 @@ impl Glass {
         let is_plain =
             |f: &TextureFormat| matches!(f, TextureFormat::Bgra8Unorm | TextureFormat::Rgba8Unorm);
         let format = (can.formats.into_iter().find(is_plain)).context("no plain 8-bit window")?;
-        // Neither of the two is ever torn. With the first the screen takes the newest picture, with the
-        // second, which every card has, one after another.
+        // With the first the screen takes the newest picture, with the second, which every card has, one after another.
+        // Neither is ever torn on a screen of this card. On one that another card drives X may copy the pictures when it
+        // likes, and then nothing here can help (vswitcher#142).
         let newest = can.present_modes.contains(&PresentMode::Mailbox);
         let config = wgpu::SurfaceConfiguration {
             format,

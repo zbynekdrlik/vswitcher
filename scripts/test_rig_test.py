@@ -1044,6 +1044,20 @@ class Looks(unittest.TestCase):
         self.assertEqual(rig_release.not_by_the_card(f"{card}\n{processor}\n"), [processor])
         self.assertEqual(rig_release.not_by_the_card("vswitcher-pages 1.12.7 draws\n"), ["no page was offered"])
 
+    def test_a_program_that_left_its_service_is_named(self):
+        slice_ = "0::/user.slice/user-1000.slice/user@1000.service/app.slice"
+        pages = "vswitcher-pages.service"
+        self.assertEqual(rig_release.not_in_its_service(pages, f"{slice_}/{pages}\n"), [])
+        screen = "vswitcher-output@HDMI-1.service"
+        self.assertEqual(rig_release.not_in_its_service(screen, f"{slice_}/app-vswitcher\\x2doutput.slice/{screen}\n"), [])
+        # Where Chromium took the program on strih-snv (vstack#218).
+        scope = f"{slice_}/app-org.chromium.Chromium-840668.scope"
+        self.assertEqual(rig_release.not_in_its_service(pages, f"{scope}\n"), [f"{pages} is in {scope}"])
+        self.assertEqual(rig_release.not_in_its_service(pages, rig_release.place("0")), [f"{pages} is in no place, it does not run"])
+        self.assertTrue(rig_release.place(str(os.getpid())).startswith("0::/"))
+        with mock.patch.object(Path, "read_text", side_effect=ProcessLookupError):
+            self.assertEqual(rig_release.place("1"), "no place, it does not run")
+
     def test_no_unit_of_a_release_names_an_installed_folder(self):
         for unit in (HERE.parent / "systemd").glob("vswitcher*.service"):
             if unit.name not in ("vswitcher-sim.service", "vswitcher-tray.service"):
