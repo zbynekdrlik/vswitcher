@@ -1,3 +1,4 @@
+use std::fmt::{self, Display, Formatter};
 use std::time::Duration;
 
 use tracing::warn;
@@ -7,23 +8,47 @@ const TRIES: u32 = 20;
 /// The rest before each of them.
 const PAUSE: Duration = Duration::from_secs(1);
 
-/// Opens the card, again and again until it can take pictures of other programs. The right to that comes to the user
-/// only with the desktop, and this program may be started before it. After twenty seconds the card is given as it is.
+/// Why a card is of no use yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lack {
+    /// It cannot open pictures of other programs.
+    Right,
+    /// It is not the card that the engine and Chromium draw on.
+    Other,
+}
+
+impl Display for Lack {
+    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+        f.write_str(match self {
+            Self::Right => {
+                "the card cannot open pictures of other programs yet: the right to that comes with the desktop"
+            }
+            Self::Other => "NVIDIA's card is not there yet, only another one: it comes with the desktop",
+        })
+    }
+}
+
+/// What the card of this name lacks, when it `opens` pictures of other programs or not. `has_nvidia` says whether this
+/// computer has a card of NVIDIA.
+pub fn lack(_name: &str, opens: bool, _has_nvidia: bool) -> Option<Lack> {
+    (!opens).then_some(Lack::Right)
+}
+
+/// Opens the card, again and again until it lacks nothing. Before the desktop is there it does, and this program may be
+/// started before that. After twenty seconds the card is given as it is.
 ///
-/// What it is opened with, what says that it can, and what rests are given, so there is no card and no clock here.
+/// What it is opened with, what says what it lacks, and what rests are given, so there is no card and no clock here.
 pub fn patiently<T>(
     mut open: impl FnMut() -> anyhow::Result<T>,
-    can: impl Fn(&T) -> bool,
+    lacks: impl Fn(&T) -> Option<Lack>,
     mut rest: impl FnMut(Duration),
 ) -> anyhow::Result<T> {
     let mut card = open()?;
     for _ in 0..TRIES {
-        if can(&card) {
+        let Some(lack) = lacks(&card) else {
             break;
-        }
-        warn!(
-            "the card cannot open pictures of other programs yet: the right to that comes with the desktop"
-        );
+        };
+        warn!("{lack}");
         drop(card);
         rest(PAUSE);
         card = open()?;
@@ -42,8 +67,34 @@ mod tests {
             times += 1;
             Ok(times >= can_from)
         };
-        let card = patiently(open, |can| *can, |pause| rested += pause).unwrap();
+        let lacks = |can: &bool| (!can).then_some(Lack::Right);
+        let card = patiently(open, lacks, |pause| rested += pause).unwrap();
         (card, times, rested)
+    }
+
+    /// A notebook has two cards, and for a moment before the desktop is there NVIDIA's driver gives none.
+    #[test]
+    fn another_card_is_not_taken_while_that_of_nvidia_is_not_there_yet() {
+        let (nvidia, amd) = (
+            "NVIDIA GeForce RTX 5050 Laptop GPU",
+            "AMD Radeon 780M Graphics (RADV PHOENIX)",
+        );
+        assert_eq!(lack(amd, true, true), Some(Lack::Other));
+        assert_eq!(lack(amd, false, true), Some(Lack::Other));
+        assert_eq!(lack(nvidia, false, true), Some(Lack::Right));
+        assert_eq!(lack(nvidia, true, true), None);
+    }
+
+    #[test]
+    fn a_computer_without_a_card_of_nvidia_takes_the_one_it_has() {
+        assert_eq!(
+            lack("AMD Radeon 780M Graphics (RADV PHOENIX)", true, false),
+            None
+        );
+        assert_eq!(
+            lack("AMD Radeon 780M Graphics (RADV PHOENIX)", false, false),
+            Some(Lack::Right)
+        );
     }
 
     #[test]
@@ -79,7 +130,7 @@ mod tests {
                 times += 1;
                 Ok(Card(&open))
             },
-            |_| false,
+            |_| Some(Lack::Right),
             |_| (),
         );
         drop(last);
@@ -95,7 +146,7 @@ mod tests {
                 anyhow::ensure!(times == 1, "no card");
                 Ok(())
             },
-            |()| false,
+            |()| Some(Lack::Right),
             |_| (),
         );
         assert_eq!((none.is_err(), times), (true, 2));
@@ -109,7 +160,7 @@ mod tests {
                 times += 1;
                 anyhow::bail!("no card")
             },
-            |(): &()| false,
+            |(): &()| Some(Lack::Right),
             |_| (),
         );
         assert_eq!((none.is_err(), times), (true, 1));

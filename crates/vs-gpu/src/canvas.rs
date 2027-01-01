@@ -86,6 +86,11 @@ impl Easel {
         })
     }
 
+    /// The name of the card.
+    pub fn name(&self) -> &str {
+        self.card.name()
+    }
+
     /// The card on which pictures of other programs are opened.
     pub fn sharing(&self) -> Result<&CardDevice, Error> {
         self.card.sharing.as_ref().ok_or(Error::CannotShare)

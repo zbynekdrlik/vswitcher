@@ -30,6 +30,11 @@ impl CardWall {
         })
     }
 
+    /// The name of the card.
+    pub fn card(&self) -> &str {
+        self.easel.name()
+    }
+
     /// Whether the card can take what Chromium has drawn on it.
     pub fn takes_from_card(&self) -> bool {
         self.easel.opens()

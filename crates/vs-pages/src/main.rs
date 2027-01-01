@@ -7,7 +7,7 @@ use clap::Parser;
 use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 use vs_gpu::{Choice, Size};
-use vs_pages::{CardWall, patiently};
+use vs_pages::{CardWall, lack, patiently};
 use web_chromium::Setup;
 
 /// Draws the web pages that vswitcher shows. Which ones, it learns from vswitcher.
@@ -55,7 +55,11 @@ fn draw(args: Args) -> anyhow::Result<std::convert::Infallible> {
     let wall = if args.on_processor {
         open()?
     } else {
-        patiently(open, CardWall::takes_from_card, std::thread::sleep)?
+        patiently(
+            open,
+            |wall| lack(wall.card(), wall.takes_from_card(), false),
+            std::thread::sleep,
+        )?
     };
     // Without this Chromium would draw on the card, and nobody would get its pictures.
     let is_no_use = !args.on_processor && !wall.takes_from_card();
