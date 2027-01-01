@@ -176,6 +176,10 @@ test('the live multiview is seen and moves, a click in it is preview and a doubl
 test('each camera is seen large and moves, and nothing there cuts', async ({ page, network, vswitcher, press }) => {
   const { sources, program, preview } = await vswitcher.state();
   const cameras: Source[] = sources.filter((one: Source) => one.kind === 'camera' && one.signal === 'ok');
+  // The box of a camera that is switched off sends a picture that stands still.
+  const standing = (await vswitcher.cameras()).filter((one) => one.hasSignal === false).map((one) => one.camera);
+  const moving = cameras.filter((one) => !standing.includes(one.id));
+  expect(moving.length, `all cameras are off: ${standing}`).toBeGreaterThan(0);
   await page.goto(`${network.address}/#kamera/${cameras[0]!.id}`);
   for (const camera of cameras) {
     await press(page.getByRole('navigation', { name: 'Kamery' }).getByRole('link', { name: camera.name, exact: true }));
@@ -183,7 +187,7 @@ test('each camera is seen large and moves, and nothing there cuts', async ({ pag
     await expect(large, camera.name).toHaveClass(/live/, { timeout: 15_000 });
     const size = await large.locator('canvas').evaluate((canvas: HTMLCanvasElement) => [canvas.width, canvas.height]);
     expect(size, camera.name).toEqual([1920, 1080]);
-    await moves(large);
+    if (moving.includes(camera)) await moves(large);
     await press(large);
     await large.dblclick();
   }

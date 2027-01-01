@@ -19,6 +19,12 @@ export class Vswitcher {
     return await answer.json();
   }
 
+  /** How each camera comes. */
+  async cameras(): Promise<{ camera: string; hasSignal?: boolean }[]> {
+    const answer = await fetch(`${this.address}/api/v1/cameras`);
+    return await answer.json();
+  }
+
   /** What another client does meanwhile. */
   async command(name: string, body: object, method = 'POST'): Promise<void> {
     await this.ask(method, `/api/v1/${name}`, body);
