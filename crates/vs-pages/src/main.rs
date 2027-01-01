@@ -2,12 +2,12 @@ use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use clap::Parser;
 use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 use vs_gpu::{Choice, Size};
-use vs_pages::{CardWall, lack, patiently};
+use vs_pages::{CardWall, Lack, lack, patiently};
 use web_chromium::Setup;
 
 /// Draws the web pages that vswitcher shows. Which ones, it learns from vswitcher.
@@ -50,19 +50,22 @@ fn main() -> ExitCode {
 
 fn draw(args: Args) -> anyhow::Result<std::convert::Infallible> {
     let size = Size::FULL_HD;
+    // Whoever names a card gets that one.
+    let has_nvidia = args.card.is_none() && is_nvidia_here();
     let choice = args.card.map_or(Choice::Best, Choice::Named);
     let open = || CardWall::open(&choice, args.share.clone(), size);
-    let wall = if args.on_processor {
-        open()?
-    } else {
-        patiently(
-            open,
-            |wall| lack(wall.card(), wall.takes_from_card(), false),
-            std::thread::sleep,
-        )?
+    // What the processor draws needs no right to pictures of others, but it is offered on the card of the engine too.
+    let lacks = |wall: &CardWall| {
+        let opens = args.on_processor || wall.takes_from_card();
+        lack(wall.card(), opens, has_nvidia)
     };
+    let wall = patiently(open, lacks, std::thread::sleep)?;
+    let lack = lacks(&wall);
+    if let Some(other @ Lack::Other) = lack {
+        bail!("{other}");
+    }
     // Without this Chromium would draw on the card, and nobody would get its pictures.
-    let is_no_use = !args.on_processor && !wall.takes_from_card();
+    let is_no_use = lack.is_some();
     if is_no_use {
         warn!(
             "the right to the card's pictures did not come, so until the next start the processor draws"
@@ -86,6 +89,11 @@ fn draw(args: Args) -> anyhow::Result<std::convert::Infallible> {
         args.vswitcher
     );
     vs_pages::draw(args.vswitcher, &setup, wall)
+}
+
+/// Whether this computer has a card that NVIDIA's driver works with, also when it gives it to nobody yet.
+fn is_nvidia_here() -> bool {
+    std::fs::read_dir("/proc/driver/nvidia/gpus").is_ok_and(|mut gpus| gpus.next().is_some())
 }
 
 fn own_store() -> anyhow::Result<PathBuf> {

@@ -30,8 +30,15 @@ impl Display for Lack {
 
 /// What the card of this name lacks, when it `opens` pictures of other programs or not. `has_nvidia` says whether this
 /// computer has a card of NVIDIA.
-pub fn lack(_name: &str, opens: bool, _has_nvidia: bool) -> Option<Lack> {
-    (!opens).then_some(Lack::Right)
+///
+/// Before X lets this program in, NVIDIA's driver gives it no card, and then the second one of a notebook is the best
+/// there is. Chromium draws on NVIDIA's all the same, and the engine has it too, so the other can pass nothing on.
+pub fn lack(name: &str, opens: bool, has_nvidia: bool) -> Option<Lack> {
+    if has_nvidia && !name.contains("NVIDIA") {
+        Some(Lack::Other)
+    } else {
+        (!opens).then_some(Lack::Right)
+    }
 }
 
 /// Opens the card, again and again until it lacks nothing. Before the desktop is there it does, and this program may be
